@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [polyfill, bundling, memory]
 created: "2026-09-10T01:38:27"
-updated: "2026-10-13T08:06:27"
+updated: "2026-10-18T02:48:24"
 ---
 
 <!-- compiled_truth -->
@@ -62,4 +62,9 @@ updated: "2026-10-13T08:06:27"
   kind: reversal
   summary: "反转 2026-09-13 条目的「rodata 仍写 tracked 基线 src/polyfill_default.c」：该 tracked 基线政策已被 bytecode-build-artifact（2026-09-30）推翻。现状：所有模式产物（default/compressed/external/host + worker_boot_default.c）全部 untracked，生成目录 build/generated/polyfill/（CMakeLists.txt:106-108 _polyfill_gen_dir）。理由=非可复现（同源两构建可差几字节 → committed 副本必然漂移，反复误伤 fuzz-corpus 对齐门）。模式分家（各模式写不同文件而非互覆）仍成立。同时作废 build.js 旧注释「fresh clone 无需 polyfill 工具链」。built 需要 node + npm --prefix polyfill ci。"
   source: ".gitignore:13-31 + CMakeLists.txt:106-108 + bytecode-build-artifact 页"
+
+- time: 2026-10-18T02:48:24
+  kind: decision
+  summary: "子目录构建的 polyfill 源依赖必须用 CMAKE_CURRENT_SOURCE_DIR,不是 CMAKE_SOURCE_DIR。qzjs 被宿主 add_subdirectory 时后者指向宿主树:qzjs 自己的 polyfill 改动不触发重建(旧字节码静默进产物),宿主改 polyfill 反而触发 qzjs 重建。tinybrowser 集成实测(改 url.js 后仍报旧错误);改正后 URL 修复才进产物。"
+  source: "2026-10-18 tinybrowser 集成"
   affects: [polyfill-bundling-policy]
