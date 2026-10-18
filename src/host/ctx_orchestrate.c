@@ -147,6 +147,20 @@ int qz_ctx_wire_up(qz_t *rt, qz_ctx_t *ctx)
         goto fail;
     }
 
+    /* 非主 context 的可选引导字节码（qz_config_t.per_context_bytecode）：
+     * polyfill + ext init 完成后，再求值一遍宿主的 initial_bytecode，让
+     * “每个文档一个 realm”都带上宿主引导程序。主 context（slot 0）由启动路径
+     * 求值，这里跳过避免重复。失败 = 建 context 失败（不静默留半成品 realm）。 */
+    if (slot != 0 && rt->config.per_context_bytecode && rt->config.initial_bytecode) {
+        char *err = NULL;
+        if (qz_eval_bytecode_internal(rt, rt->config.initial_bytecode,
+                                      rt->config.initial_bytecode_len, &err) != 0) {
+            fprintf(stderr, "qzjs: per-context bytecode error: %s\n", err ? err : "?");
+            free(err);
+            goto fail;
+        }
+    }
+
     return 0;
 
 fail:

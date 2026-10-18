@@ -15,7 +15,7 @@ typedef struct qz_t qz_t;
  * 重新编译宿主。qz_config_t 按值跨库边界传递（qz_create 整块拷贝），跨版本
  * 混用会越界读宿主栈上的结构体尾部，abi_version 门控把这个静默的内存不安全
  * 变成显式的 qz_create 失败 + 诊断串。 */
-#define QZ_ABI_VERSION 3
+#define QZ_ABI_VERSION 4
 
 /* 库侧运行时 ABI 版本。宿主用它核对「编译时头文件」与「运行时库」是否同
  * 版本——动态链接场景下这是唯一能提前发现 ABI 错配的手段（否则症状是随机的
@@ -118,6 +118,17 @@ typedef struct qz_config_s {
      * 触发的 eval 超限时宿主会收到错误帧而非静默超时。用本字段的宿主仍应
      * 自行准备超时兜底（错误帧是 best-effort，极端双重 OOM 下也只退静态帧）。 */
     size_t memory_limit;
+    /* 非主 context 是否也要跑宿主的 initial_bytecode。
+     *   0（默认）= 现状：只有主 context 跑宿主字节码（thread.c / rt_main.c 的
+     *     启动路径），`op:"context" new` / `qzContext.spawn` 建出来的子 context
+     *     仅注入 qzjs 自带 polyfill。
+     *   1 = 每个**非主** context 在建好（polyfill + ext init 完成）后，再求值一遍
+     *     rt->config.initial_bytecode —— 宿主借此让它建立的「每个文档一个全新
+     *     全局环境」都带上自己的引导程序（例如浏览器 polyfill）。子 context 的
+     *     字节码求值失败 = 建 context 失败（不静默留一个没有引导程序、只能报
+     *     一堆 "xxx is not defined" 的空 realm）。主 context（slot 0）仍由启动
+     *     路径求值，这里跳过以免同一段字节码被求值两次。 */
+    int per_context_bytecode;        /* 0 = 主 context only（默认）| 1 = 每个 context */
 } qz_config_t;
 
 /* 初始化 qz_config_t 的 ABI 门控字段（struct_size / abi_version）与其余字段的
