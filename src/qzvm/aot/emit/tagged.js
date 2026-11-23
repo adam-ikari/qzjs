@@ -1771,6 +1771,16 @@ Emitter.prototype._tryTypeofLitEqI32 = function (e, boxed) {
     if (op !== K.EqualsEqualsEqualsToken && op !== K.ExclamationEqualsEqualsToken
         && op !== K.EqualsEqualsToken && op !== K.ExclamationEqualsToken) return false;
     const neg = op === K.ExclamationEqualsEqualsToken || op === K.ExclamationEqualsToken;
+    const strict = op === K.EqualsEqualsEqualsToken || op === K.ExclamationEqualsEqualsToken;
+    const isNull = (n) => n.kind === K.NullKeyword;
+    const nullCmp = isNull(e.left) || isNull(e.right);
+    if (strict && nullCmp) {
+        if (isNull(e.left)) { this._emitNull(); this.emitTaggedExpr(e.right); }
+        else { this.emitTaggedExpr(e.left); this._emitNull(); }
+        if (op === K.EqualsEqualsEqualsToken) this.m.i64Eq(); else this.m.i64Ne();
+        if (boxed) this.emitBoxBool();
+        return true;
+    }
     let ty = null, lit = null;
     if (ts.isTypeOfExpression(e.left) && ts.isStringLiteral(e.right)) { ty = e.left; lit = e.right; }
     else if (ts.isTypeOfExpression(e.right) && ts.isStringLiteral(e.left)) { ty = e.right; lit = e.left; }
@@ -2987,7 +2997,7 @@ Emitter.prototype.emitTaggedBinary = function (e) {
         this.emitNullish(e.left, e.right);
         this._emitVarStore(e.left.text, this.scratchB); return;
     }
-    // typeof x === "字面量" / 两字面量比较：见 _tryTypeofLitEqI32（省 qz.seq/qz.sne 跨界）
+    // typeof x === "字面量" / 两字面量比较 / x === null：见 _tryTypeofLitEqI32（省 qz.seq/qz.sne 跨界）
     if (this._tryTypeofLitEqI32(e, true)) return;
     // 拼接左操作数来历 → 是否允许原地追加（_emitConcat 内部读 _concatInPlace）
     if (op === ts.SyntaxKind.PlusToken) this._concatInPlace = this._concatSafe(e.left);
