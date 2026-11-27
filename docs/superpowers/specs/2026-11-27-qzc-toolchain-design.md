@@ -89,6 +89,8 @@ loader.js → WAMR → AOT（失败回退 wasm）→ 内嵌 qzvm
 
 `qzc` 是唯一用户入口，内部阶段如下：
 
+`qzc` 本体保持 C 二进制，内嵌 qzvm 并创建 JS realm，qzvm 内运行 JS 编译驱动、`compileTS` 和 emitter；TS 管线不依赖 Node。`wasm-merge`、`wamrc` 和 ELF 所需 C 编译器仍作为外部原生工具调用。
+
 1. 解析 CLI，选择产物类别和 guest 变体。
 2. 调用 `compileTS`，在临时目录生成 emitter wasm 与元数据。
 3. 用 `wasm-merge` 合并 emitter wasm 与选定的 `libqzvm` guest。
@@ -263,7 +265,7 @@ ELF 不使用 JS loader，也不需要 sidecar。qzc 只保证产物按声明目
 
 ## 错误与诊断
 
-- 缺少 `wamrc`、`wasm-merge`、Node、guest 产物或必要头文件时，构建阶段失败并指出缺失工具。
+- 缺少 `wamrc`、`wasm-merge`、guest 产物或必要头文件时，构建阶段失败并指出缺失工具。
 - emitter 不支持的语法必须 fail-closed，不静默生成错模块。
 - async/generator 等解释回退源码进入 `qzc.meta`，由内嵌 qzvm 的 `qz_eval` 执行。
 - 合并后不得存在 `qz.*` imports。
@@ -286,8 +288,7 @@ ELF 不使用 JS loader，也不需要 sidecar。qzc 只保证产物按声明目
 
 ## 待用户确认
 
-1. **qzc 入口实现**：建议保留 C 二进制入口，TS 模式转发到 Node 内部管线；备选是直接改成 Node CLI。
-2. **入口参数**：首版支持无参 `main()`，还是必须支持 `main(args: string[])`。
-3. **loader 路径**：首版接受“从包目录运行”，还是要求 qzjs 先增加通用 script-path 能力。
-4. **ELF guest 变体**：建议复用 WASI guest，由 ELF 内置宿主实现 WASI；备选是无 WASI guest。
-5. **wasm2c 时序**：建议首版只实现 WAMR，wasm2c 作为后续同层后端。
+1. **入口参数**：首版支持无参 `main()`，还是必须支持 `main(args: string[])`。
+2. **loader 路径**：首版接受“从包目录运行”，还是要求 qzjs 先增加通用 script-path 能力。
+3. **ELF guest 变体**：建议复用 WASI guest，由 ELF 内置宿主实现 WASI；备选是无 WASI guest。
+4. **wasm2c 时序**：建议首版只实现 WAMR，wasm2c 作为后续同层原生后端。
