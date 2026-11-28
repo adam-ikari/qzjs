@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-11-27T16:05:03"
+updated: "2026-11-28T17:30:39"
 ---
 
 <!-- compiled_truth -->
@@ -13,7 +13,7 @@ updated: "2026-11-27T16:05:03"
 
 ## 定位
 
-`qzc` 是唯一 TS→JS+wasm 编译入口，保留旧 `JS → QuickJS 字节码` 模式。`qzc` 本体是 C 二进制，内嵌 qzvm 并创建 JS realm，在 qzvm 内运行 JS 编译驱动、`compileTS`/emitter、合并驱动、loader 生成和元数据写入；TS 管线不依赖 Node。
+`qzc` 是唯一 TS→JS+wasm 编译入口，保留旧 `JS → QuickJS 字节码` 模式。`qzc` 本体是 C 二进制，内嵌 qzvm 并创建 JS realm，在 qzvm 内运行 JS 编译驱动、`compileTS`/emitter、合并驱动、loader 生成和元数据写入；TS 管线运行时不依赖 Node。
 
 **qzc 的 TS 输出恰好是两个文件：`<module>.js` 与 `<module>.wasm`。** 不生成目录、`index.json`、AOT、ELF、C、`.so` 或 bare-metal，不调用 `wamrc`、wasm2c 或 ELF C 编译器。AOT 是其他工具链范围；C/原生由文档说明使用 wasm2c 消费 qzc 生成的 wasm。
 
@@ -41,6 +41,7 @@ qzc 负责 CLI、TS 编译、qzvm 合并、元数据、loader、模块身份、i
 - 使用无 WASI 的 qzjs guest 变体，只保留 `qz_host.*` 或零平台 imports。
 - 不生成 `.meta.json`、`.strings.json`、`.interp.js` sidecar。
 - qzjs 运行期不编译 TS、不合并模块、不生成 AOT。
+- 首版 loader 从当前输出目录读取 sibling wasm；入口只调用无参 `main()`。
 
 ## qzc 非目标
 
@@ -63,54 +64,25 @@ qzc 负责 CLI、TS 编译、qzvm 合并、元数据、loader、模块身份、i
 
 共用 qzvm C 源码、无 WASI guest 构建目标、`qzc.meta` 格式、生命周期导出 ABI、`qz_host.*` 签名、loader 模板和测试 corpus。qzc 只生成 JS+wasm；qzjs 运行期加载执行。
 
+## 实现约束
+
+- 构建期用 Node/esbuild 打包 TypeScript、emitter 和 qzc driver；qzc 二进制内嵌打包结果与 no-WASI guest。
+- qzc 通过 `QZ_RT_SERVER=/proc/self/exe` 重 exec 自身为 RT server，不依赖 `qzjs-rt` sidecar。
+- ISOLATED 启动帧发送期间临时使用 blocking socket，避免大体积内嵌驱动写入 socket buffer 后 `EAGAIN`；发送后恢复 libuv nonblocking 模式。
+- qzjs 暴露的原生 PAL 全局名是 `__native__`；polyfill 初始化后会删除 `__native_inject__`。
+- qzc 新 guest 的 `qz.log` 写 stdout；旧 `qzvm-guest` 保持 stderr。
+- `qzc.meta.contentHash` 对合并后、追加 meta 前的 wasm 计算 SHA-256。
+
+- qzc 从内嵌 guest wasm 的 table section 读取真实容量，并传给 emitter 的 `inModuleTableCap`；新增 guest C 回调改变表大小时不会覆盖 guest 最后槽。
+- qzc driver 用 `qzc-chunk`/`qzc-complete` 分块发送 wasm/meta/loader，避免 16MB IPC 单帧上限。
+- loader 在实例化前校验 `qzc.meta.contentHash`；哈希不匹配拒绝加载。
+- `QZ_QZC_TS` 默认 OFF，`make build`/`make test` 显式开启；独立 CI job 覆盖 qzc。
+- `--module-name`/`--module-version` 写入 meta，不改输出前缀。
 ## 命名与职责
 
 module name、version、content hash、target 分离。module name 默认取入口源文件 basename；输出为 `<module>.js` 与 `<module>.wasm`，文件名不编码架构或哈希。qzc 只生成两文件并声明运行契约，不实现 qzjs 之外的运行环境。
 
-## 待确认
-
-- loader 如何定位 sibling wasm：首版接受从输出目录运行，还是先为 qzjs 增加通用 script-path 能力。
-- 入口首版是否只支持无参 `main()`。
-
 相关：[[release-artifact-topology]]、[[aot-generic-compiler-target]]。
-
-
-## Timeline
-
-- time: 2026-11-27T14:23:22
-  kind: decision
-  summary: "Created this page: qzc TS 工具链：跨平台 wasm 与绑定机器产物"
-  source: "2026-11-27 qzc 工具链设计讨论"
-  affects: [qzc-toolchain]
-
-- time: 2026-11-27T14:23:23
-  kind: decision
-  summary: "汇总 qzc 工具链已定架构、产物契约、职责边界与待确认项"
-  source: "用户 2026-11-27 系列裁决"
-  affects: [qzc-toolchain]
-
-- time: 2026-11-27T15:51:44
-  kind: decision
-  summary: "qzc 改为 C 二进制内嵌 qzvm 执行 JS 编译管线，不依赖 Node"
-  source: "用户裁决 2026-11-27：qzc 内部使用 qzvm"
-  affects: [qzc-toolchain]
-
-- time: 2026-11-27T15:57:32
-  kind: decision
-  summary: "qzc 只生成 wasm；C/原生与 AOT/包/ELF 移交下游文档和工具"
-  source: "用户裁决 2026-11-27：qzc 只生成 wasm，C 使用 wasm2c"
-  affects: [qzc-toolchain]
-
-- time: 2026-11-27T15:59:22
-  kind: decision
-  summary: "qzc 唯一 TS 产物改为 qzjs 目录包"
-  source: "用户优先插话 2026-11-27：需要目录包且只有这一种格式"
-  affects: [qzc-toolchain]
-
-- time: 2026-11-27T16:03:19
-  kind: decision
-  summary: "qzc 最终输出改为 JS + wasm 两文件，无目录和 AOT"
-  source: "用户优先纠正 2026-11-27：生成 JS 和 wasm，不是目录形式"
 
 
 ## Timeline
@@ -143,4 +115,140 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: decision
   summary: "同步 qzc JS+wasm 两文件契约"
   source: "用户优先纠正 2026-11-27"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T15:34:55
+  kind: decision
+  summary: "确认 sibling loader 与无参 main，并记录 qzc 自宿主 RT 实现"
+  source: "2026-11-28 qzc 实现与 e2e 验证"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T15:34:55
+  kind: decision
+  summary: "确认 sibling wasm loader 与无参 main；qzc 自宿主 RT，避免 qzjs-rt sidecar"
+  source: "2026-11-28 qzc 实现与 e2e"
+
+
+## Timeline
+
+- time: 2026-11-27T14:26:40
+  kind: decision
+  summary: "Created this page: qzc TS 工具链：跨平台 wasm 与绑定机器产物"
+  source: "2026-11-27 qzc 工具链设计讨论"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T14:26:40
+  kind: decision
+  summary: "汇总 qzc 工具链已定架构、产物契约、职责边界与待确认项"
+  source: "用户 2026-11-27 系列裁决"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T15:51:49
+  kind: decision
+  summary: "同步 qzc 内嵌 qzvm 决策"
+  source: "用户裁决 2026-11-27：qzc 内部使用 qzvm"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T15:57:44
+  kind: decision
+  summary: "同步 qzc 只生成 wasm 决策"
+  source: "用户裁决 2026-11-27"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T16:05:03
+  kind: decision
+  summary: "同步 qzc JS+wasm 两文件契约"
+  source: "用户优先纠正 2026-11-27"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T15:34:55
+  kind: decision
+  summary: "确认 sibling loader 与无参 main，并记录 qzc 自宿主 RT 实现"
+  source: "2026-11-28 qzc 实现与 e2e 验证"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T15:34:55
+  kind: decision
+  summary: "确认 sibling wasm loader 与无参 main；qzc 自宿主 RT，避免 qzjs-rt sidecar"
+  source: "2026-11-28 qzc 实现与 e2e"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T16:23:15
+  kind: decision
+  summary: "修正产物名并记录动态 guest table 容量契约"
+  source: 2026-11-28 qzc class/async e2e
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T16:23:15
+  kind: decision
+  summary: "qzc 运行时读取 guest table 容量并传给 emitter，避免合并表槽碰撞"
+  source: "2026-11-28 class e2e 间接调用类型不匹配根因"
+
+
+## Timeline
+
+- time: 2026-11-27T14:26:40
+  kind: decision
+  summary: "Created this page: qzc TS 工具链：跨平台 wasm 与绑定机器产物"
+  source: "2026-11-27 qzc 工具链设计讨论"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T14:26:40
+  kind: decision
+  summary: "汇总 qzc 工具链已定架构、产物契约、职责边界与待确认项"
+  source: "用户 2026-11-27 系列裁决"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T15:51:49
+  kind: decision
+  summary: "同步 qzc 内嵌 qzvm 决策"
+  source: "用户裁决 2026-11-27：qzc 内部使用 qzvm"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T15:57:44
+  kind: decision
+  summary: "同步 qzc 只生成 wasm 决策"
+  source: "用户裁决 2026-11-27"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T16:05:03
+  kind: decision
+  summary: "同步 qzc JS+wasm 两文件契约"
+  source: "用户优先纠正 2026-11-27"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T15:34:55
+  kind: decision
+  summary: "确认 sibling loader 与无参 main，并记录 qzc 自宿主 RT 实现"
+  source: "2026-11-28 qzc 实现与 e2e 验证"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T15:34:55
+  kind: decision
+  summary: "确认 sibling wasm loader 与无参 main；qzc 自宿主 RT，避免 qzjs-rt sidecar"
+  source: "2026-11-28 qzc 实现与 e2e"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T16:23:15
+  kind: decision
+  summary: "修正产物名并记录动态 guest table 容量契约"
+  source: 2026-11-28 qzc class/async e2e
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T16:23:15
+  kind: decision
+  summary: "qzc 运行时读取 guest table 容量并传给 emitter，避免合并表槽碰撞"
+  source: "2026-11-28 class e2e 间接调用类型不匹配根因"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T17:30:39
+  kind: decision
+  summary: "记录分块 mailbox、哈希校验和可选 qzc TS 构建"
+  source: "2026-11-28 qzc 审查修复"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T17:30:39
+  kind: decision
+  summary: "qzc 审查修复：分块 IPC、loader 哈希校验、CTest/CI、可选 TS 构建与模块元数据"
+  source: "2026-11-28 qzc 分支审查"
   affects: [qzc-toolchain]

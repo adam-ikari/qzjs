@@ -63,6 +63,28 @@ qzjs 0.2.0 (WinterTC runtime) — type JS, Ctrl-D to exit
 3
 ```
 
+### TypeScript 模式
+
+`qzc` 把导出的无参 `main()` 编译成两个文件：
+
+```bash
+qzc main.ts -o dist/main
+cd dist
+qzjs main.js
+```
+
+产物恰好是 `main.js` 和 `main.wasm`。JS 只是薄 loader，从当前目录读取
+sibling wasm；wasm 内嵌应用、qzvm 和 `qzc.meta` custom section。TypeScript
+编译在 qzc 内嵌的 qzvm 中执行，编译器运行时不依赖 Node。合并 wasm 需要
+Binaryen 或 Emscripten SDK 提供的 `wasm-merge`。
+
+入口是导出的无参 `main()`。`--module-name` 和 `--module-version` 只写
+`qzc.meta`，不改输出前缀。直接使用 CMake 时需加 `-DQZ_QZC_TS=ON`；`make build`
+会默认开启。
+
+`qzc` 不生成 AOT、C、ELF、共享库、目录包或元数据 sidecar。下游工具直接消费
+`main.wasm`。
+
 ### 字节码模式
 
 一次编译，多次运行——字节码在启动时跳过解析。编译由独立工具 `qzc` 完成：

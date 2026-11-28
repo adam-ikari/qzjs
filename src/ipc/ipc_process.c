@@ -343,6 +343,12 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
      * socketpair is full-duplex, so parent-writes-then-reads is deadlock-free.
      * Uses the raw sv[0] fd: uv_pipe_open above already took ownership of it
      * for the loop, but the numeric descriptor stays valid until close. */
+    /* uv_pipe_open sets the socket nonblocking. Startup frames can be much
+     * larger than the socket buffer (the embedded qzc driver is ~10 MB), so
+     * send them while the descriptor is blocking, then restore libuv's mode. */
+    int startup_flags = fcntl(sv[0], F_GETFL, 0);
+    if (startup_flags >= 0 && fcntl(sv[0], F_SETFL, startup_flags & ~O_NONBLOCK) < 0)
+        startup_flags = -1;
     if (script_src && script_len > 0) {
         if (qz_ipc_write_frame(sv[0], (const uint8_t *)script_src, script_len) < 0) {
             kill_err = QZ_ERR_IO;
@@ -358,6 +364,8 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
             goto kill_fail;
         }
     }
+    if (startup_flags >= 0)
+        fcntl(sv[0], F_SETFL, startup_flags);
 
     /* ── Handshake (§3.3): child sends first, parent validates, replies ack.
      * 仅当 require_handshake 且 role>=0（调用方要求 qzjs 信封协议握手）；

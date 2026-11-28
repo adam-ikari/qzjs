@@ -1,0 +1,32 @@
+"use strict";
+const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { compileTS } = require("./emitter.js");
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qzc-compile-"));
+const input = path.join(dir, "main.ts");
+const output = path.join(dir, "main.wasm");
+fs.writeFileSync(input, "export function add(a: number, b: number) { return a + b; }\nexport function main() { return add(2, 3); }\n");
+
+try {
+    const memory = compileTS(input, null, {
+        inModuleLink: true,
+        compilerOptions: { noLib: true },
+    });
+    assert(memory.wasm instanceof Uint8Array, "compileTS must return wasm bytes");
+    assert.deepStrictEqual([...memory.wasm.slice(0, 4)], [0, 97, 115, 109]);
+    assert(!fs.existsSync(output), "null output must not write a file");
+
+    const disk = compileTS(input, output, {
+        inModuleLink: true,
+        compilerOptions: { noLib: true },
+    });
+    assert(disk.wasm instanceof Uint8Array, "disk compile must also return bytes");
+    assert.deepStrictEqual(disk.wasm, memory.wasm, "memory and disk bytes must match");
+    assert.deepStrictEqual(fs.readFileSync(output), Buffer.from(memory.wasm));
+    console.log("PASS: qzc compileTS memory output");
+} finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+}

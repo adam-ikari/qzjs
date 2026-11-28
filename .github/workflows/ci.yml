@@ -1344,6 +1344,51 @@ jobs:
         run: bash test/test_inmodule_guest_e2e.sh
 
   # ============================================================================
+  # qzc TypeScript toolchain：driver/guest contract、两文件产物与真实 qzjs 运行。
+  # ============================================================================
+  qzc-toolchain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    name: qzc TypeScript toolchain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/ccache-setup
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build binaryen
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install qzc build dependencies
+        run: |
+          npm ci --prefix src/polyfill
+          npm ci --prefix src/qzvm/aot
+
+      - name: Configure qzc
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQZ_BUILD_TESTS=ON \
+            -DQZ_QZC_TS=ON \
+            -DWASM_MERGE=/usr/bin/wasm-merge
+
+      - name: Build qzc and qzjs
+        run: cmake --build build --target qz_qzc qz_cli --parallel
+
+      - name: Test qzc
+        run: |
+          node src/qzvm/aot/test_qzc_compile.js
+          node src/qzvm/aot/test_qzc_driver.js
+          ctest --test-dir build -R '^test_qzc_' --output-on-failure
+
+  # ============================================================================
   # WAMR debug-interp（GDB RSP）+ DWARF 地址约定。源码级调试通道此前仅 /tmp 手验，
   # 不入仓也不被 CI 跑：ext_wamr.c 接线 / RSP 帧 / DWARF 地址约定一改无人发现。此
   # job 固化全链：debug 构建 → 编译 strw(--debug) → 纯 .wasm 加载(--no-aot) →

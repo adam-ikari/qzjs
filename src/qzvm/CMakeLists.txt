@@ -97,4 +97,40 @@ if(QZ_IN_MODULE)
     # M6b PoC: reactor 模式默认 export memory（libqzvm.wasm exports "memory"），
     # emitter 产物 import "qz" "memory" 共享 linear memory（已验 multi-module 链接）。
     # 无需 --export-memory（wasm-ld-14 无此 flag，--export=memory 报 symbol not found）。
+
+    # qzc 专用 guest：保留原 WASI guest，同时提供只导入 qz_host.* 的合并载体。
+    if(QZ_QZJS_GUEST)
+        add_executable(qzvm-qzjs-guest
+            ${CMAKE_CURRENT_SOURCE_DIR}/context.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/vm_core.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/ext_lifecycle.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/guest_entry.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/guest_qzjs_host.c)
+        target_compile_definitions(qzvm-qzjs-guest PRIVATE
+            QZ_VM_GUEST QZ_QZJS_GUEST
+            QZ_WITH_WAMR=0 QZ_WITH_WASM3=0
+            QZ_WITH_COMPRESS=0 QZ_WITH_CRYPTO_EXT=0 QZ_WITH_TEXTCODEC=0
+            QZ_WITH_NONUTF_ENCODINGS=0 QZ_WITH_TLS=0
+            QZ_POLYFILL_MODE=0)
+        target_include_directories(qzvm-qzjs-guest PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/..
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+            ${QUICKJS_DIR})
+        target_link_libraries(qzvm-qzjs-guest PRIVATE qjs)
+        set_target_properties(qzvm-qzjs-guest PROPERTIES
+            OUTPUT_NAME qzvm-qzjs
+            SUFFIX ".wasm"
+            PREFIX "lib")
+        target_link_options(qzvm-qzjs-guest PRIVATE
+            -mexec-model=reactor
+            -Wl,--initial-memory=67108864
+            -Wl,--export=malloc -Wl,--export=free
+            -Wl,--export-table
+            -Wl,--growable-table
+            -Wl,--wrap=__wasi_clock_time_get
+            -Wl,--wrap=__wasi_fd_close
+            -Wl,--wrap=__wasi_fd_write
+            -Wl,--wrap=__wasi_fd_seek
+            -Wl,--wrap=__wasi_fd_fdstat_get)
+    endif()
 endif()

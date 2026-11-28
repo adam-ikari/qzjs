@@ -3,7 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
--
+- **feat(qzc): TypeScript → loader JS + self-contained wasm**. `qzc main.ts -o dist/main` creates `dist/main.js` and `dist/main.wasm`; the wasm embeds the application, qzvm, and `qzc.meta`, with only `qz_host.*` imports. Compilation runs inside qzc's embedded qzvm, so the compiler does not require Node. The loader reads its sibling wasm from the current directory and calls an exported zero-argument `main()`. Existing JS-to-QuickJS-bytecode mode is unchanged. Regression: `test/test_qzc_ts_e2e.sh` covers class output, async/generator interpreter fallback, nested output directories, import restrictions, metadata, and content hashes.
 ### AOT: `in` operator and non-callable instanceof RHS match V8 (2026-11-13)
 - **`in` operator**
   - **Class value**: `"k" in C` returned `false` for static fields (stored in wasm memory, invisible to the JS class object). `in_op` now walks the classMeta static chain (fields/methods/getters/setters); `staticFields` is added to the runtime class metadata.

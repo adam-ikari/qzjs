@@ -67,14 +67,26 @@ const { hoistPureCalls } = require("./pure-hoist.js");
 require("./tagged.js");   // 副作用：挂上 Emitter.prototype 的 tagged 发射方法
 
 function compileTS(input, outWasm, opts = {}) {
+    const inModuleTableCap = opts.inModuleTableCap || INMOD_TABLE_CAP;
     // tsc 的 createProgram **自带模块解析**（import 链）：它把被 import 的 .ts 文件全部
     // 纳入 program.getSourceFiles()。这是现成的 TS 内联工具——不自己实现模块图遍历。
     // 每个源文件（非声明文件）的顶层函数/类都编进**同一个** wasm 模块（内联）；跨文件
     // 引用经 tsc 解析后是同模块内的普通 call（名字域 = wasm 函数索引）。
     // module: None —— interp 回退要直接 emit 出可内联的 JS（见下方 interpJs），不希望 tsc 生成
     // require/exports 包装；wasm 路径只用 AST，不受影响。
-    const compilerOpts = { strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None, moduleResolution: ts.ModuleResolutionKind.NodeJs };
-    const program = ts.createProgram([input], compilerOpts);
+    const compilerOpts = { strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None, moduleResolution: ts.ModuleResolutionKind.NodeJs, ...(opts.compilerOptions || {}) };
+    const sys = opts.sys || ts.sys;
+    const host = ts.createCompilerHost(compilerOpts);
+    if (opts.sys) {
+        host.fileExists = sys.fileExists;
+        host.readFile = sys.readFile;
+        host.directoryExists = sys.directoryExists;
+        host.getDirectories = sys.getDirectories;
+        host.realpath = sys.realpath;
+        host.useCaseSensitiveFileNames = () => sys.useCaseSensitiveFileNames;
+        host.getCurrentDirectory = () => opts.cwd || process.cwd();
+    }
+    const program = ts.createProgram([input], compilerOpts, host);
     /* tsc 的 program 会把 `import type` 的传递依赖也收进来（类型检查需要），但这些文件在
      * 运行时被完全擦除：内联它们会污染名字域，并把无关 async 代码拖进 interp 判定
      * （实测 zod util.ts：83 个 program 源文件里运行时只依赖 2 个，却因类型依赖链上的
@@ -113,15 +125,16 @@ function compileTS(input, outWasm, opts = {}) {
             for (const st of f.statements) {
                 const spec = runtimeEdge(st);
                 if (!spec) continue;
-                const r = ts.resolveModuleName(spec, f.fileName, compilerOpts, ts.sys).resolvedModule;
+                const r = ts.resolveModuleName(spec, f.fileName, compilerOpts, sys).resolvedModule;
                 const dep = r && byPath.get(path.resolve(r.resolvedFileName));
                 if (dep) visit(dep);
             }
             state.set(key, 2);
             if (!f.isDeclarationFile && f.fileName.endsWith(".ts")) out.push(f);
         };
-        const entry = program.getSourceFile(input);
+        const entry = byPath.get(path.resolve(input));
         if (entry) visit(entry);
+        else throw new Error("TypeScript entry not found: " + path.resolve(input) + "; sources: " + [...byPath.keys()].join(","));
         return out;
     })();
     // 语法错误的源码必须 loud 拒绝：TS 照常产出（残缺）AST，编译「成功」但语义错值。
@@ -1442,7 +1455,7 @@ function compileTS(input, outWasm, opts = {}) {
             if (opts.inModuleLink) {
                 m.importMemory("qz", "memory", INMOD_PAGES, INMOD_PAGES);
                 m.exportMemory(0);   // re-export 链接到的 memory（导入 memory 索引恒 0），供宿主驱动读结果
-                m.addTableImport(INMOD_TABLE_CAP, "__indirect_function_table", "qz");
+                m.addTableImport(inModuleTableCap, "__indirect_function_table", "qz");
             } else {
                 m.addMemory(layout.pages, layout.maxPages);   // 初 40MiB，上限 640MiB（qzs_ckmem 按需 grow）
             }
@@ -1649,7 +1662,7 @@ function compileTS(input, outWasm, opts = {}) {
                 if (!rets.length) em._emitUndefined();
                 m.return_();
                 m.endBody();
-                const base = em._inModuleLink ? INMOD_TABLE_CAP : 1;
+                const base = em._inModuleLink ? inModuleTableCap : 1;
                 const slot = base + ((em._trampSlots && em._trampSlots.size) || 0) + em._clsTrampSlots.size;
                 em._clsTrampSlots.set(mthName, slot);
                 m.addElem(slot, m._funcIdx[tn]);
@@ -1690,9 +1703,10 @@ function compileTS(input, outWasm, opts = {}) {
         }
     }
     if (totalTramp > 0) {
-        m.emitTableInit(totalTramp, INMOD_TABLE_CAP);
+        m.emitTableInit(totalTramp, inModuleTableCap);
     }
-    fs.writeFileSync(outWasm, m.build());
+    const wasm = m.build();
+    if (outWasm) fs.writeFileSync(outWasm, wasm);
     // funcMeta: 每导出函数 {name, mode(num/tagged), params}
     const funcMeta = fns.map(f => {
         const fm = _aotStats.get(f.name.text);
@@ -1714,7 +1728,7 @@ function compileTS(input, outWasm, opts = {}) {
         lamMeta[m._funcIdx[meta.fname]] = { name: meta.fname, n: meta.n, rest: !!meta.rest, synthThis: !!meta.synthThis, src, needsArgs: !!(lamNode && lamNode._qzNeedsArgs) };
     }
     const classMeta = em._clsMetaBuild || [];
-    return { dbgInterp, module: m, strings: em.strings || [], fields: em.fieldMap ? [...em.fieldMap.keys()] : [], funcMeta, lamMeta, classMeta, interpJs, trampSlots: em._trampSlots || new Map(),
+    return { dbgInterp, module: m, wasm, strings: em.strings || [], fields: em.fieldMap ? [...em.fieldMap.keys()] : [], funcMeta, lamMeta, classMeta, interpJs, trampSlots: em._trampSlots || new Map(),
              arenaEnd: opts.inModuleLink ? null : memLayout(opts).arenaEnd,
              modInterpBindings: [...modInterpBindings.keys()] };   // 模块级 const 绑 async/generator 闭包的名（interp 映射须含）
 }

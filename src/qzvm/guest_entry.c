@@ -39,6 +39,10 @@ static JSValue js_guest_fs_read(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv);
 static JSValue js_set_result(JSContext *ctx, JSValueConst this_val,
                              int argc, JSValueConst *argv);
+#ifdef QZ_QZJS_GUEST
+static JSValue js_guest_log_value(JSContext *ctx, JSValueConst this_val,
+                                  int argc, JSValueConst *argv);
+#endif
 __attribute__((import_module("qz_host"), import_name("drain")))
 extern int qz_host_drain(void *buf, int max);
 
@@ -109,6 +113,15 @@ uint32_t qz_guest_create(uint32_t cfg_ptr, uint32_t cfg_len)
         JS_NewCFunction(jctx, js_guest_fs_read, "fsRead", 1));
     JS_SetPropertyStr(jctx, g, "__qz_set_result",
         JS_NewCFunction(jctx, js_set_result, "__qz_set_result", 1));
+#ifdef QZ_QZJS_GUEST
+    JSValue console_obj = JS_NewObject(jctx);
+    const char *console_methods[] = {"log", "info", "warn", "error"};
+    for (size_t i = 0; i < sizeof(console_methods) / sizeof(console_methods[0]); i++) {
+        JSValue method = JS_NewCFunction(jctx, js_guest_log_value, console_methods[i], 1);
+        JS_SetPropertyStr(jctx, console_obj, console_methods[i], method);
+    }
+    JS_SetPropertyStr(jctx, g, "console", console_obj);
+#endif
     JS_FreeValue(jctx, g);
     g_current_rt = rt;  /* M6b: 宿主驱动原语（emitter 产物经 multi-module 调 qz.*）需活动 rt */
 
@@ -732,6 +745,49 @@ static void qz_set_throw(JSContext *ctx, JSValue err)
     if (g_throw_set) JS_FreeValue(ctx, g_throw_val);
     g_throw_val = err;   /* 取所有权（调用方传 fresh value，不 dup） */
     g_throw_set = 1;
+}
+
+/* emitter 的 qz.interp_fn_value：从 guest realm 的 __qzc_interp 取 JS 函数，
+ * 转为 wasm 侧可经 call_value 调用的 tagged handle。 */
+__attribute__((export_name("interp_fn_value")))
+int64_t qz_guest_interp_fn_value(int32_t name_id)
+{
+    if (!g_current_rt) return 0;
+    JSContext *ctx = qz_get_active_jsctx(g_current_rt);
+    if (!ctx) return 0;
+    size_t len = 0;
+    const char *name = qz_str_by_id(name_id, &len);
+    if (!name) {
+        qz_set_throw(ctx, JS_NewString(ctx, "interp_fn_value: invalid string id"));
+        return 0;
+    }
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue table = JS_GetPropertyStr(ctx, global, "__qzc_interp");
+    JS_FreeValue(ctx, global);
+    if (!JS_IsObject(table)) {
+        JS_FreeValue(ctx, table);
+        table = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, table, "name", JS_NewString(ctx, "ReferenceError"));
+        JS_SetPropertyStr(ctx, table, "message",
+            JS_NewString(ctx, "interp_fn_value: __qzc_interp is missing"));
+        qz_set_throw(ctx, table);
+        return 0;
+    }
+    JSAtom atom = JS_NewAtomLen(ctx, name, len);
+    JSValue fn = JS_GetProperty(ctx, table, atom);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, table);
+    if (JS_IsUndefined(fn)) {
+        table = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, table, "name", JS_NewString(ctx, "ReferenceError"));
+        JS_SetPropertyStr(ctx, table, "message",
+            JS_NewString(ctx, "interp_fn_value: binding is missing"));
+        qz_set_throw(ctx, table);
+        return 0;
+    }
+    int64_t out = qz_ret(ctx, fn);
+    JS_FreeValue(ctx, fn);
+    return out;
 }
 
 /* emitter _emitErrCheck 调用：取出 pending throw（转 handle 写入产物 __err），取完清零。 */
@@ -2721,6 +2777,24 @@ int64_t qz_guest_regex(int32_t strId)
     return r;
 }
 
+#ifdef QZ_QZJS_GUEST
+static JSValue js_guest_log_value(JSContext *ctx, JSValueConst this_val,
+                                  int argc, JSValueConst *argv)
+{
+    for (int i = 0; i < argc; i++) {
+        if (i) fputc(' ', stdout);
+        size_t len = 0;
+        const char *text = JS_ToCStringLen(ctx, &len, argv[i]);
+        if (text) {
+            fwrite(text, 1, len, stdout);
+            JS_FreeCString(ctx, text);
+        }
+    }
+    fputc('\n', stdout);
+    return JS_UNDEFINED;
+}
+#endif
+
 /* log(v)：调试输出到 stderr。*/
 __attribute__((export_name("log")))
 void qz_guest_log(int64_t v)
@@ -2731,7 +2805,14 @@ void qz_guest_log(int64_t v)
     JSValue s = qz_tojs(ctx, v);
     size_t len = 0;
     const char *p = JS_ToCStringLen(ctx, &len, s);
-    if (p) { fwrite(p, 1, len, stderr); fputc('\n', stderr); JS_FreeCString(ctx, p); }
+    if (p) {
+#ifdef QZ_QZJS_GUEST
+        fwrite(p, 1, len, stdout); fputc('\n', stdout);
+#else
+        fwrite(p, 1, len, stderr); fputc('\n', stderr);
+#endif
+        JS_FreeCString(ctx, p);
+    }
     JS_FreeValue(ctx, s);
 }
 

@@ -1,0 +1,314 @@
+"use strict";
+module.exports = String.raw`(async function () {
+    const wasmName = __QZC_WASM_NAME__;
+    const utf8 = new TextEncoder();
+    const decoder = new TextDecoder();
+    let memory = null;
+    let nextOp = 1;
+    const pending = new Map();
+    const completed = [];
+
+    function readCString(ptr) {
+        const bytes = new Uint8Array(memory.buffer, ptr);
+        let end = 0;
+        while (end < bytes.length && bytes[end] !== 0) end++;
+        return decoder.decode(bytes.subarray(0, end));
+    }
+
+    function writeEvent(ptr, max, event) {
+        const data = event.data || new Uint8Array();
+        const count = Math.min(data.length, Math.max(0, max - 12));
+        const view = new DataView(memory.buffer);
+        view.setInt32(ptr, event.id, true);
+        view.setInt32(ptr + 4, event.status, true);
+        view.setInt32(ptr + 8, count, true);
+        new Uint8Array(memory.buffer, ptr + 12, count).set(data.subarray(0, count));
+        return 12 + count;
+    }
+
+    const qzHost = {
+        fs_read(ptr, len) {
+            const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+            const id = nextOp++;
+            pending.set(id, globalThis.qzjs.fs.readFileBinary(path).then(
+                data => completed.push({ id, status: 0, data: new Uint8Array(data) }),
+                error => completed.push({ id, status: 1, data: utf8.encode(String(error && error.message || error)) })
+            ));
+            return id;
+        },
+        drain(ptr, max) {
+            const event = completed.shift();
+            return event ? writeEvent(ptr, max, event) : 0;
+        },
+        clock_time_get(_clock, _precision, ptr) {
+            new DataView(memory.buffer).setBigUint64(ptr, BigInt(Date.now()) * 1000000n, true);
+            return 0;
+        },
+        fd_close(_fd) { return 0; },
+        fd_write(fd, iovs, count, written) {
+            const view = new DataView(memory.buffer);
+            let size = 0;
+            for (let i = 0; i < count; i++) size += view.getUint32(iovs + i * 8 + 4, true);
+            const out = new Uint8Array(size);
+            let at = 0;
+            for (let i = 0; i < count; i++) {
+                const ptr = view.getUint32(iovs + i * 8, true);
+                const len = view.getUint32(iovs + i * 8 + 4, true);
+                out.set(new Uint8Array(memory.buffer, ptr, len), at);
+                at += len;
+            }
+            let text = decoder.decode(out);
+            if (text.endsWith("\n")) text = text.slice(0, -1);
+            if (fd === 2) console.error(text);
+            else console.log(text);
+            view.setUint32(written, size, true);
+            return 0;
+        },
+        fd_seek(_fd, offset, _whence, out) {
+            new DataView(memory.buffer).setBigInt64(out, offset, true);
+            return 0;
+        },
+        fd_fdstat_get(fd, out) {
+            const bytes = new Uint8Array(memory.buffer, out, 64);
+            bytes.fill(0);
+            const view = new DataView(memory.buffer);
+            view.setUint8(out, fd <= 2 ? 2 : 4, true);
+            view.setBigUint64(out + 8, 0xffffffffffffffffn, true);
+            view.setBigUint64(out + 16, 0xffffffffffffffffn, true);
+            return 0;
+        },
+    };
+
+    function uleb(bytes, state) {
+        let value = 0;
+        let shift = 0;
+        for (;;) {
+            if (state.at >= bytes.length) throw new Error("qzc.meta: truncated wasm");
+            const b = bytes[state.at++];
+            value += (b & 0x7f) * (2 ** shift);
+            if (!(b & 0x80)) return value;
+            shift += 7;
+        }
+    }
+
+    function readMeta(bytes) {
+        const state = { at: 8 };
+        while (state.at < bytes.length) {
+            const sectionStart = state.at;
+            const id = bytes[state.at++];
+            const size = uleb(bytes, state);
+            const end = state.at + size;
+            if (id === 0) {
+                const nameLen = uleb(bytes, state);
+                const name = decoder.decode(bytes.subarray(state.at, state.at + nameLen));
+                state.at += nameLen;
+                if (name === "qzc.meta")
+                    return { meta: JSON.parse(decoder.decode(bytes.subarray(state.at, end))), start: sectionStart };
+            }
+            state.at = end;
+        }
+        throw new Error("qzc.meta section is missing");
+    }
+
+    const bytes = new Uint8Array(await globalThis.qzjs.fs.readFileBinary(wasmName));
+    const parsed = readMeta(bytes);
+    const meta = parsed.meta;
+    if (meta.format !== "qzc.meta" || meta.version !== 1) throw new Error("unsupported qzc.meta version");
+    if (meta.contentHash) {
+        if (!globalThis.crypto || !globalThis.crypto.subtle)
+            throw new Error("qzc.meta content hash verification requires Web Crypto");
+        const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes.subarray(0, parsed.start)));
+        const actual = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+        const expected = String(meta.contentHash).replace(/^sha256:/, "");
+        if (actual !== expected) throw new Error("qzc.meta content hash mismatch");
+    }
+    const instantiated = await WebAssembly.instantiate(bytes, { qz_host: qzHost });
+    const instance = instantiated && instantiated.instance ? instantiated.instance : instantiated;
+    const ex = instance.exports;
+    memory = ex.memory;
+    const rt = ex.qz_create(0, 0);
+    if (!rt) throw new Error("qz_create failed");
+
+    function alloc(size) {
+        const ptr = ex.alloc(size);
+        if (!ptr) throw new Error("guest allocation failed");
+        return ptr;
+    }
+
+    function setStrings(names) {
+        if (!names || !names.length) return;
+        const blobs = names.map(name => utf8.encode(name));
+        const table = 4 + blobs.length * 8;
+        const base = alloc(table + blobs.reduce((n, b) => n + b.length, 0) + 16);
+        const view = new DataView(memory.buffer);
+        view.setUint32(base, blobs.length, true);
+        let cur = base + table;
+        blobs.forEach((blob, i) => {
+            view.setUint32(base + 4 + i * 8, cur, true);
+            view.setUint32(base + 8 + i * 8, blob.length, true);
+            new Uint8Array(memory.buffer, cur, blob.length).set(blob);
+            cur += blob.length;
+        });
+        ex.__set_strtab(base);
+    }
+
+    function setFields(fields) {
+        if (!fields || !fields.length) return;
+        const blobs = fields.map(name => utf8.encode(name));
+        const table = 4 + blobs.length * 8;
+        const base = alloc(table + blobs.reduce((n, b) => n + b.length, 0) + 16);
+        const view = new DataView(memory.buffer);
+        view.setUint32(base, blobs.length, true);
+        let cur = base + table;
+        blobs.forEach((blob, i) => {
+            view.setUint32(base + 4 + i * 8, cur, true);
+            view.setUint32(base + 8 + i * 8, blob.length, true);
+            new Uint8Array(memory.buffer, cur, blob.length).set(blob);
+            cur += blob.length;
+        });
+        ex.__set_fields(base);
+    }
+
+    function setClasses(classes) {
+        if (!classes || !classes.length) return;
+        const items = classes.map(c => {
+            const methods = Object.values(c.methods || {});
+            const statics = Object.values(c.staticMethods || {});
+            const accessors = Object.entries(c.getters || {}).map(([name, getter]) => ({
+                nameStrId: getter.nameStrId, getSlot: getter.slot,
+                setSlot: (c.setters || {})[name] ? (c.setters[name]).slot : -1,
+            }));
+            const saNames = [...new Set([...Object.keys(c.staticGetters || {}), ...Object.keys(c.staticSetters || {})])];
+            const staticAccessors = saNames.map(name => ({
+                nameStrId: ((c.staticGetters || {})[name] || (c.staticSetters || {})[name]).nameStrId,
+                getSlot: (c.staticGetters || {})[name] ? (c.staticGetters[name]).slot : -1,
+                setSlot: (c.staticSetters || {})[name] ? (c.staticSetters[name]).slot : -1,
+            }));
+            const staticFields = Object.values(c.staticFields || {}).map(f => ({ nameStrId: f.nameStrId }));
+            return {
+                c, methods, statics, accessors, staticAccessors, staticFields,
+                bytes: 36 + methods.length * 16 + statics.length * 12 + accessors.length * 12 + staticAccessors.length * 12 + staticFields.length * 4,
+            };
+        });
+        const indexSize = 4 + items.length * 4;
+        const base = alloc(indexSize + items.reduce((n, item) => n + item.bytes, 0) + 16);
+        const view = new DataView(memory.buffer);
+        view.setUint32(base, items.length, true);
+        let cur = base + indexSize;
+        items.forEach((item, i) => {
+            view.setUint32(base + 4 + i * 4, cur, true);
+            const c = item.c;
+            view.setUint32(cur, c.id, true);
+            view.setInt32(cur + 4, c.parent == null ? -1 : c.parent, true);
+            view.setInt32(cur + 8, c.size || 0, true);
+            view.setInt32(cur + 12, c.ctorSlot == null ? -1 : c.ctorSlot, true);
+            view.setUint32(cur + 16, item.methods.length, true);
+            view.setUint32(cur + 20, item.statics.length, true);
+            view.setUint32(cur + 24, item.accessors.length, true);
+            view.setUint32(cur + 28, item.staticAccessors.length, true);
+            view.setUint32(cur + 32, item.staticFields.length, true);
+            let out = cur + 36;
+            for (const method of item.methods) {
+                view.setUint32(out, method.nameStrId, true);
+                view.setInt32(out + 4, method.slot, true);
+                view.setInt32(out + 8, method.n, true);
+                view.setInt8(out + 12, method.rest ? 1 : 0);
+                out += 16;
+            }
+            for (const method of item.statics) {
+                view.setUint32(out, method.nameStrId, true);
+                view.setInt32(out + 4, method.slot, true);
+                view.setInt32(out + 8, method.n, true);
+                out += 12;
+            }
+            for (const accessor of item.accessors) {
+                view.setUint32(out, accessor.nameStrId, true);
+                view.setInt32(out + 4, accessor.getSlot, true);
+                view.setInt32(out + 8, accessor.setSlot, true);
+                out += 12;
+            }
+            for (const accessor of item.staticAccessors) {
+                view.setUint32(out, accessor.nameStrId, true);
+                view.setInt32(out + 4, accessor.getSlot, true);
+                view.setInt32(out + 8, accessor.setSlot, true);
+                out += 12;
+            }
+            for (const field of item.staticFields) {
+                view.setUint32(out, field.nameStrId, true);
+                out += 4;
+            }
+            cur += item.bytes;
+        });
+        ex.__set_clsmeta(base);
+    }
+
+    function setLambdaSynth(lambdas, slots) {
+        if (!lambdas || !slots || !slots.length) return;
+        const values = Object.values(lambdas);
+        const rows = slots.filter(([name]) => {
+            const base = name.replace(/\$t$/, "");
+            const item = values.find(m => m && m.name === base);
+            return item && item.synthThis;
+        });
+        if (!rows.length) return;
+        const base = alloc(8 + rows.length * 8 + 16);
+        const view = new DataView(memory.buffer);
+        view.setInt32(base, 0, true);
+        view.setInt32(base + 4, rows.length, true);
+        rows.forEach(([slot], i) => {
+            view.setInt32(base + 8 + i * 8, slot, true);
+            view.setInt32(base + 12 + i * 8, 1, true);
+        });
+        ex.__set_lamsynth(base, rows.length);
+    }
+
+    function evalGuest(source) {
+        const data = utf8.encode(source);
+        const ptr = alloc(data.length + 1);
+        new Uint8Array(memory.buffer, ptr, data.length).set(data);
+        new Uint8Array(memory.buffer)[ptr + data.length] = 0;
+        const rc = ex.qz_eval(rt, ptr, data.length);
+        if (rc !== 0) throw new Error("guest evaluation failed");
+    }
+
+    try {
+        setStrings(meta.strings);
+        setFields(meta.fields);
+        setClasses(meta.classes);
+        setLambdaSynth(meta.lambdas, meta.trampSlots);
+        if (meta.interpJs) {
+            const bindings = new Set(meta.interpBindings || []);
+            const entries = (meta.interpNames || []).map(name => {
+                const value = bindings.has(name)
+                    ? "typeof " + name + " !== \"undefined\" ? " + name + " : undefined"
+                    : "typeof " + name + " === \"function\" ? " + name + " : undefined";
+                return JSON.stringify(name) + ": " + value;
+            });
+            evalGuest("globalThis.__qzc_interp = (function () {\n" + meta.interpJs + "\nreturn {" + entries.join(",") + "};\n})();");
+        }
+        if (typeof ex.__module_init === "function") {
+            ex.__module_init();
+            if (typeof ex.__take_err === "function" && BigInt(ex.__take_err()) !== 0n)
+                throw new Error("module initialization failed");
+        }
+        if (ex.__bump_reset) ex.__bump_reset();
+        const entryMeta = (meta.funcs || []).find(f => f.name === meta.entry);
+        if (!entryMeta) throw new Error("entry metadata is missing");
+        if (entryMeta.mode === "interp") evalGuest("globalThis.__qzc_interp." + meta.entry + "();");
+        else ex[meta.entry]();
+
+        let quiet = 0;
+        while (quiet < 4) {
+            const work = ex.qz_tick(rt);
+            quiet = work > 0 ? 0 : quiet + 1;
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }
+    } finally {
+        ex.qz_destroy(rt);
+    }
+})().catch(error => {
+    const message = error && error.message || String(error);
+    console.error("qzc: " + message);
+    if (error && error.stack) console.error(error.stack);
+    throw error;
+});`;

@@ -24,6 +24,7 @@ GRPC_DIR    ?= build_grpc
 DOCS_DIR    ?= docs
 CMAKE       ?= cmake
 BUILD_TYPE  ?= Release
+QZC_TS_OPT  = $(if $(filter %.ts,$(SRC)),-DQZ_QZC_TS=ON,)
 
 .PHONY: all build qzjs run qzc bc example grpc test test-offline docs docs-dev \
         verify asan asan-rt ubsan gates clean
@@ -32,7 +33,7 @@ all: build
 
 ## 配置 + 编译（Release，含 examples）→ build/qzjs qzc qzjs-rt
 build:
-	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_EXAMPLES=ON
+	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_EXAMPLES=ON -DQZ_QZC_TS=ON
 	$(CMAKE) --build $(BUILD_DIR) --parallel
 
 ## 运行 qzjs CLI（make qzjs ARGS='-e "console.log(1)"' 或 make qzjs ARGS='script.js'）
@@ -46,6 +47,7 @@ run: qzjs
 ## qzc 编译 JS → 字节码（make qzc SRC=app.js [OUT=app.bc]；缺省 <SRC>.bc）
 qzc:
 	@test -n "$(SRC)" || { echo "usage: make qzc SRC=app.js [OUT=app.bc]"; exit 2; }
+	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(QZC_TS_OPT)
 	$(CMAKE) --build $(BUILD_DIR) --target qz_qzc --parallel
 	./$(BUILD_DIR)/qzc $(SRC) $(if $(OUT),-o $(OUT))
 
@@ -65,13 +67,13 @@ grpc:
 
 ## 构建测试套件并跑全部测试（含 test262；fresh clone 请用 test-offline）
 test:
-	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON
+	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON -DQZ_QZC_TS=ON
 	$(CMAKE) --build $(BUILD_DIR) --parallel
 	cd $(BUILD_DIR) && ctest --output-on-failure
 
 ## 只跑 offline 标签测试（fresh clone 的正确默认：test262 corpus 未初始化）
 test-offline:
-	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON
+	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON -DQZ_QZC_TS=ON
 	$(CMAKE) --build $(BUILD_DIR) --parallel
 	cd $(BUILD_DIR) && ctest -L offline --output-on-failure
 
@@ -153,7 +155,7 @@ gates:
 
 ## 全套本地验证：门 + 离线测试 + e2e + 示例 + 三套 sanitizer 矩阵
 verify: gates
-	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON
+	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON -DQZ_QZC_TS=ON
 	$(CMAKE) --build $(BUILD_DIR) --parallel
 	cd $(BUILD_DIR) && ctest -L offline --output-on-failure
 	$(CMAKE) -B build_rt -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=OFF \
