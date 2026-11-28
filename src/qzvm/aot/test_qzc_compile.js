@@ -26,6 +26,14 @@ try {
     assert(disk.wasm instanceof Uint8Array, "disk compile must also return bytes");
     assert.deepStrictEqual(disk.wasm, memory.wasm, "memory and disk bytes must match");
     assert.deepStrictEqual(fs.readFileSync(output), Buffer.from(memory.wasm));
+
+    const largeInput = path.join(dir, "large.ts");
+    fs.writeFileSync(largeInput, `export const payload = "${"x".repeat(1024 * 1024)}";\nexport function main() { return payload.length; }\n`);
+    const large = compileTS(largeInput, null, {
+        inModuleLink: true,
+        compilerOptions: { noLib: true },
+    });
+    assert(large.wasm.length > 1024 * 1024, "large literals must survive wasm serialization");
     console.log("PASS: qzc compileTS memory output");
 } finally {
     fs.rmSync(dir, { recursive: true, force: true });

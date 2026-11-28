@@ -410,7 +410,9 @@ class Module {
         // data 段（字符串字面量 UTF-8；active，i32.const offset + 字节）—— wasm 段序要求排在 code(10) 之后
         if (this.data.length) {
             const body = vec(this.data.map(d => [...uleb(0x00), OP.i32_const, ...sleb(d.offset), OP.end, ...uleb(d.bytes.length), ...d.bytes]));
-            out.push(11, ...uleb(body.length), ...body);
+            out.push(11);
+            for (const b of uleb(body.length)) out.push(b);
+            for (const b of body) out.push(b);
         }
         // name 段（custom section，id 0）：子段 1=函数名、子段 2=局部名。
         // 可选（debug）：wat/wasm 反汇编显示 $名 / $局部名，DAP 友好。不影响执行。

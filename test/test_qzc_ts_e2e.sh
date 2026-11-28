@@ -99,5 +99,16 @@ TS
 "$build/qzc" "$work/interp.ts" -o "$work/interp" >/dev/null
 interp_output=$(cd "$work" && "$build/qzjs" interp.js)
 test "$interp_output" = "sum 3"
+
+node - "$work/large.ts" <<'NODE'
+const fs = require('fs');
+const size = 17 * 1024 * 1024;
+fs.writeFileSync(process.argv[2], `export const payload = "${'x'.repeat(size)}";\nexport function main(): void { console.log(payload.length); }\n`);
+NODE
+"$build/qzc" "$work/large.ts" -o "$work/large" >/dev/null
+large_output=$(cd "$work" && "$build/qzjs" large.js)
+test "$large_output" = "17825792"
+test "$(stat -c %s "$work/large.wasm")" -gt $((16 * 1024 * 1024))
+
 ! grep -q 'qzvm.js' "$work/main.js"
 printf 'PASS: qzc emits loader JS and self-contained wasm\n'

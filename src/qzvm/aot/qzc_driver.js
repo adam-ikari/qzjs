@@ -92,13 +92,15 @@ function postQzcResult(out) {
 }
 
 if (typeof globalThis.__qzcArgv !== "undefined") {
-    try {
-        const [input, wasmName, moduleName, moduleVersion] = globalThis.__qzcArgv;
-        if (!input || !wasmName) throw new Error("qzc driver requires input and wasm output name");
-        postQzcResult(buildQzc(input, wasmName, moduleName, moduleVersion));
-    } catch (error) {
-        postMessage({ type: "qzc-error", error: String(error && error.name || "Error") + ": " + String(error && error.message || error) + "\n" + String(error && error.stack || "") });
-    }
+    setTimeout(() => {
+        try {
+            const [input, wasmName, moduleName, moduleVersion] = globalThis.__qzcArgv;
+            if (!input || !wasmName) throw new Error("qzc driver requires input and wasm output name");
+            postQzcResult(buildQzc(input, wasmName, moduleName, moduleVersion));
+        } catch (error) {
+            postMessage({ type: "qzc-error", error: String(error && error.name || "Error") + ": " + String(error && error.message || error) + "\n" + String(error && error.stack || "") });
+        }
+    }, 0);
 }
 
 module.exports = { buildQzc, postQzcResult };
