@@ -100,6 +100,21 @@ TS
 interp_output=$(cd "$work" && "$build/qzjs" interp.js)
 test "$interp_output" = "sum 3"
 
+mkdir -p "$work/src/lib"
+cat > "$work/src/lib/box.ts" <<'TS'
+export class Box {
+    constructor(public value: number) {}
+    double(): number { return this.value * 2; }
+}
+TS
+cat > "$work/src/main.ts" <<'TS'
+import { Box } from "./lib/box";
+export function main(): void { console.log(new Box(21).double()); }
+TS
+"$build/qzc" "$work/src/main.ts" -o "$work/multi/main" >/dev/null
+multi_output=$(cd "$work/multi" && "$build/qzjs" main.js)
+test "$multi_output" = "42"
+
 node - "$work/large.ts" <<'NODE'
 const fs = require('fs');
 const size = 17 * 1024 * 1024;
