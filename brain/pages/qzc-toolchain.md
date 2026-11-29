@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-11-28T19:33:32"
+updated: "2026-11-29T15:37:37"
 ---
 
 <!-- compiled_truth -->
@@ -80,6 +80,7 @@ qzc 负责 CLI、TS 编译、qzvm 合并、元数据、loader、模块身份、i
 - `--module-name`/`--module-version` 写入 meta，不改输出前缀。
 - qzc driver 必须用 `setTimeout(..., 0)` 把编译推迟到 realm ready 之后；初始脚本同步编译受 5 秒握手窗口限制。
 - wasm data 段不得展开大数组；QuickJS 函数实参上限 65535，17 MiB 字面量必须循环写段。
+- qzc guest 不提供 timer；异步入口只能依赖微任务，loader 用 `qz_tick` 排空 Promise，`setTimeout` 场景不受支持。
 ## 命名与职责
 
 module name、version、content hash、target 分离。module name 默认取入口源文件 basename；输出为 `<module>.js` 与 `<module>.wasm`，文件名不编码架构或哈希。qzc 只生成两文件并声明运行契约，不实现 qzjs 之外的运行环境。
@@ -333,4 +334,96 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: decision
   summary: "修复 17 MiB qzc：data 段避免大 spread，编译延迟到 ready 后"
   source: "2026-11-28 大模块回归"
+
+
+## Timeline
+
+- time: 2026-11-27T14:26:40
+  kind: decision
+  summary: "Created this page: qzc TS 工具链：跨平台 wasm 与绑定机器产物"
+  source: "2026-11-27 qzc 工具链设计讨论"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T14:26:40
+  kind: decision
+  summary: "汇总 qzc 工具链已定架构、产物契约、职责边界与待确认项"
+  source: "用户 2026-11-27 系列裁决"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T15:51:49
+  kind: decision
+  summary: "同步 qzc 内嵌 qzvm 决策"
+  source: "用户裁决 2026-11-27：qzc 内部使用 qzvm"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T15:57:44
+  kind: decision
+  summary: "同步 qzc 只生成 wasm 决策"
+  source: "用户裁决 2026-11-27"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-27T16:05:03
+  kind: decision
+  summary: "同步 qzc JS+wasm 两文件契约"
+  source: "用户优先纠正 2026-11-27"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T15:34:55
+  kind: decision
+  summary: "确认 sibling loader 与无参 main，并记录 qzc 自宿主 RT 实现"
+  source: "2026-11-28 qzc 实现与 e2e 验证"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T15:34:55
+  kind: decision
+  summary: "确认 sibling wasm loader 与无参 main；qzc 自宿主 RT，避免 qzjs-rt sidecar"
+  source: "2026-11-28 qzc 实现与 e2e"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T16:23:15
+  kind: decision
+  summary: "修正产物名并记录动态 guest table 容量契约"
+  source: 2026-11-28 qzc class/async e2e
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T16:23:15
+  kind: decision
+  summary: "qzc 运行时读取 guest table 容量并传给 emitter，避免合并表槽碰撞"
+  source: "2026-11-28 class e2e 间接调用类型不匹配根因"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T17:30:39
+  kind: decision
+  summary: "记录分块 mailbox、哈希校验和可选 qzc TS 构建"
+  source: "2026-11-28 qzc 审查修复"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T17:30:39
+  kind: decision
+  summary: "qzc 审查修复：分块 IPC、loader 哈希校验、CTest/CI、可选 TS 构建与模块元数据"
+  source: "2026-11-28 qzc 分支审查"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T19:33:32
+  kind: decision
+  summary: "记录大模块编译的握手与 data 段约束"
+  source: "2026-11-28 17 MiB qzc 实测"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-28T19:33:32
+  kind: decision
+  summary: "修复 17 MiB qzc：data 段避免大 spread，编译延迟到 ready 后"
+  source: "2026-11-28 大模块回归"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-29T15:37:37
+  kind: decision
+  summary: "记录 qzc guest 的异步入口边界"
+  source: "2026-11-29 async main 实测"
+  affects: [qzc-toolchain]
+
+- time: 2026-11-29T15:37:37
+  kind: decision
+  summary: "qzc 异步入口边界：微任务由 qz_tick 排空，guest 无 timer"
+  source: "2026-11-29 async main 实测"
   affects: [qzc-toolchain]
