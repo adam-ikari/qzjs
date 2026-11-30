@@ -36,6 +36,17 @@ module.exports = String.raw`(async function () {
             ));
             return id;
         },
+        fs_read_sync(ptr, len, out, cap) {
+            const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+            const data = utf8.encode(globalThis.__native__.fsReadSync(path));
+            if (cap > 0) new Uint8Array(memory.buffer, out, cap).set(data.subarray(0, cap));
+            return data.length;
+        },
+        post_message(ptr, len) {
+            const text = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+            globalThis.postMessage(JSON.parse(text));
+            return 0;
+        },
         drain(ptr, max) {
             const event = completed.shift();
             return event ? writeEvent(ptr, max, event) : 0;

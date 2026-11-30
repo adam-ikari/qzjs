@@ -42,6 +42,10 @@ static JSValue js_set_result(JSContext *ctx, JSValueConst this_val,
 #ifdef QZ_QZJS_GUEST
 static JSValue js_guest_log_value(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv);
+static JSValue js_qzc_read_file_sync(JSContext *ctx, JSValueConst this_val,
+                                     int argc, JSValueConst *argv);
+static JSValue js_qzc_post_message(JSContext *ctx, JSValueConst this_val,
+                                   int argc, JSValueConst *argv);
 #endif
 __attribute__((import_module("qz_host"), import_name("drain")))
 extern int qz_host_drain(void *buf, int max);
@@ -50,6 +54,13 @@ extern int qz_host_drain(void *buf, int max);
 __attribute__((import_module("qz_host"),
                 import_name("fs_read")))
 extern int qz_host_fs_read(const char *path, int len);
+#ifdef QZ_QZJS_GUEST
+__attribute__((import_module("qz_host"), import_name("fs_read_sync")))
+extern int32_t qz_host_fs_read_sync(const char *path, int32_t len,
+                                    uint8_t *out, int32_t cap);
+__attribute__((import_module("qz_host"), import_name("post_message")))
+extern int32_t qz_host_post_message(const char *data, int32_t len);
+#endif
 
 /* M6b: TLS current_rt — qz_guest_eval 进入设, qz_guest_add（被 emitter 产物经
  * multi-module 调, 无 rt handle 参数）读。wasm 单线程, static 等价 TLS。
@@ -121,6 +132,10 @@ uint32_t qz_guest_create(uint32_t cfg_ptr, uint32_t cfg_len)
         JS_SetPropertyStr(jctx, console_obj, console_methods[i], method);
     }
     JS_SetPropertyStr(jctx, g, "console", console_obj);
+    JS_SetPropertyStr(jctx, g, "__qzcReadFileSync",
+        JS_NewCFunction(jctx, js_qzc_read_file_sync, "__qzcReadFileSync", 1));
+    JS_SetPropertyStr(jctx, g, "__qzcPostMessage",
+        JS_NewCFunction(jctx, js_qzc_post_message, "__qzcPostMessage", 1));
 #endif
     JS_FreeValue(jctx, g);
     g_current_rt = rt;  /* M6b: 宿主驱动原语（emitter 产物经 multi-module 调 qz.*）需活动 rt */
@@ -261,6 +276,45 @@ static JSValue js_guest_fs_read(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, resolving[1]);
     return promise;
 }
+
+#ifdef QZ_QZJS_GUEST
+static JSValue js_qzc_read_file_sync(JSContext *ctx, JSValueConst this_val,
+                                     int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "__qzcReadFileSync requires path");
+    size_t path_len = 0;
+    const char *path = JS_ToCStringLen(ctx, &path_len, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    int32_t size = qz_host_fs_read_sync(path, (int32_t)path_len, NULL, 0);
+    if (size < 0) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "__qzcReadFileSync: host read failed");
+    }
+    uint8_t *data = (uint8_t *)malloc((size_t)size + 1);
+    if (!data) { JS_FreeCString(ctx, path); return JS_ThrowOutOfMemory(ctx); }
+    int32_t got = qz_host_fs_read_sync(path, (int32_t)path_len, data, size);
+    JS_FreeCString(ctx, path);
+    if (got < 0) { free(data); return JS_ThrowTypeError(ctx, "__qzcReadFileSync: host read failed"); }
+    JSValue value = JS_NewStringLen(ctx, (const char *)data, (size_t)got);
+    free(data);
+    return value;
+}
+
+static JSValue js_qzc_post_message(JSContext *ctx, JSValueConst this_val,
+                                   int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "__qzcPostMessage requires JSON text");
+    size_t len = 0;
+    const char *json = JS_ToCStringLen(ctx, &len, argv[0]);
+    if (!json) return JS_EXCEPTION;
+    int32_t rc = qz_host_post_message(json, (int32_t)len);
+    JS_FreeCString(ctx, json);
+    if (rc != 0) return JS_ThrowTypeError(ctx, "__qzcPostMessage: host post failed");
+    return JS_UNDEFINED;
+}
+#endif
 
 /* __qz_set_result(v)：M5 结果读出——JS 把 resolve 值写进静态槽，宿主经
  * qz_result_ptr/len 从 guest 内存读。M6 改宿主直接 eval 取 global。 */
