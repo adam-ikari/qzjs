@@ -1,6 +1,8 @@
 // Byte-level encoder kernels shared by the qzc compiler core.
 // Keep this module free of Node and TypeScript compiler APIs so qzc can compile it.
 
+export function main(): void {}
+
 export function uleb(value: number, out: Uint8Array, at: number): number {
     let n = value >>> 0;
     let p = at;
@@ -16,7 +18,7 @@ export function uleb(value: number, out: Uint8Array, at: number): number {
 export function sleb(value: number, out: Uint8Array, at: number): number {
     let n = value | 0;
     let p = at;
-    for (;;) {
+    while (true) {
         let byte = n & 0x7f;
         n >>= 7;
         if ((n === 0 && (byte & 0x40) === 0) || (n === -1 && (byte & 0x40) !== 0)) {

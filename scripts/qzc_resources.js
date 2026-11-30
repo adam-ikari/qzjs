@@ -3,9 +3,13 @@
 const fs = require("fs");
 const path = require("path");
 
-const [driverPath, guestPath, outputPath] = process.argv.slice(2);
+const [driverPath, guestPath, outputPath, kernelWasmPath, kernelAotPath] = process.argv.slice(2);
 if (!driverPath || !guestPath || !outputPath) {
-    console.error("usage: qzc_resources.js DRIVER GUEST OUTPUT.c");
+    console.error("usage: qzc_resources.js DRIVER GUEST OUTPUT.c [KERNEL_WASM KERNEL_AOT]");
+    process.exit(2);
+}
+if ((kernelWasmPath ? 1 : 0) !== (kernelAotPath ? 1 : 0)) {
+    console.error("qzc_resources.js: kernel wasm and AOT must be given together");
     process.exit(2);
 }
 
@@ -22,4 +26,7 @@ fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
 fs.writeFileSync(outputPath,
     "#include <stddef.h>\n#include <stdint.h>\n" +
     emit("qzc_driver_js", driverPath) +
-    emit("qzc_guest_wasm", guestPath));
+    emit("qzc_guest_wasm", guestPath) +
+    (kernelWasmPath
+        ? emit("qzc_encoder_kernel_wasm", kernelWasmPath) + emit("qzc_encoder_kernel_aot", kernelAotPath)
+        : ""));
