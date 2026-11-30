@@ -16,9 +16,24 @@
 
 "use strict";
 
+let encoderKernel = null;
+try { encoderKernel = require("./qzc_encoder_kernel.js"); } catch (_) {}
+function kernelEncoded(name, value) {
+    if (!encoderKernel || typeof encoderKernel.call !== "function") return null;
+    try {
+        let packed = encoderKernel.call(name, [value]);
+        if (packed == null) return null;
+        const out = [];
+        if (packed === 0) packed = 1;
+        while (packed > 0) { out.push(packed % 256); packed = Math.floor(packed / 256); }
+        out.pop(); // sentinel
+        return out;
+    } catch (_) { return null; }
+}
+
 // ---------- LEB128 ----------
-function uleb(n) { const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; }
-function sleb(n) { const out = []; let more = true; while (more) { let b = n & 0x7f; n >>= 7; if ((n === 0 && !(b & 0x40)) || (n === -1 && (b & 0x40))) more = false; else b |= 0x80; out.push(b); } return out; }
+function uleb(n) { const encoded = kernelEncoded("ulebPack", n); if (encoded) return encoded; const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; }
+function sleb(n) { const encoded = kernelEncoded("slebPack", n); if (encoded) return encoded; const out = []; let more = true; while (more) { let b = n & 0x7f; n >>= 7; if ((n === 0 && !(b & 0x40)) || (n === -1 && (b & 0x40))) more = false; else b |= 0x80; out.push(b); } return out; }
 function vec(items) { const out = uleb(items.length); for (const i of items) for (const b of i) out.push(b); return out; }
 // 64 位 LEB（i64 常量、大偏移）：BigInt 版，`>>`/`|` 均为 32 位不可用
 function uleb64(n) { n = BigInt(n) & 0xffffffffffffffffn; const out = []; do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; out.push(b); } while (n); return out; }

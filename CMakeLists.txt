@@ -1128,6 +1128,7 @@ if(QZ_BUILD_CLI)
     endif()
 
     if(QZ_QZC_TS)
+    target_compile_definitions(qz_qzc PRIVATE QZ_QZC_KERNEL=1)
     find_program(QZC_NODE_EXECUTABLE NAMES node REQUIRED)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/polyfill/node_modules/esbuild")
         message(FATAL_ERROR "qzc build requires esbuild; run npm ci --prefix src/polyfill")
@@ -1168,6 +1169,7 @@ if(QZ_BUILD_CLI)
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_path_shim.js"
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_os_shim.js"
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_fs_shim.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_encoder_kernel.js"
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/emitter.js"
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/wasm-encoder.js"
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/wasm-dwarf.js"

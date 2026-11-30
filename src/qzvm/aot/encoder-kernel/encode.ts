@@ -1,42 +1,40 @@
 // Byte-level encoder kernels shared by the qzc compiler core.
 // Keep this module free of Node and TypeScript compiler APIs so qzc can compile it.
+// Exports use numeric mode: LEB bytes are packed into a JS number (one byte per
+// base-256 digit) so the AOT bridge needs no tagged-value marshalling.
 
 export function main(): void {}
 
-export function uleb(value: number, out: Uint8Array, at: number): number {
+export function ulebPack(value: number): number {
     let n = value >>> 0;
-    let p = at;
+    let out = 0;
+    let scale = 1;
     do {
         let byte = n & 0x7f;
         n >>>= 7;
         if (n !== 0) byte |= 0x80;
-        out[p++] = byte;
+        out += byte * scale;
+        scale *= 256;
     } while (n !== 0);
-    return p;
+    out += scale; // sentinel so trailing zero bytes survive unpacking
+    return out;
 }
 
-export function sleb(value: number, out: Uint8Array, at: number): number {
+export function slebPack(value: number): number {
     let n = value | 0;
-    let p = at;
+    let out = 0;
+    let scale = 1;
     while (true) {
         let byte = n & 0x7f;
         n >>= 7;
-        if ((n === 0 && (byte & 0x40) === 0) || (n === -1 && (byte & 0x40) !== 0)) {
-            out[p++] = byte;
-            return p;
+        if ((n === 0 && !(byte & 0x40)) || (n === -1 && (byte & 0x40))) {
+            out += byte * scale;
+            break;
         }
-        out[p++] = byte | 0x80;
+        out += (byte | 0x80) * scale;
+        scale *= 256;
     }
-}
-
-export function emitBytes(out: Uint8Array, at: number, bytes: Uint8Array): number {
-    for (let i = 0; i < bytes.length; i++) out[at + i] = bytes[i];
-    return at + bytes.length;
-}
-
-export function f64Bits(value: number): bigint {
-    const buffer = new ArrayBuffer(8);
-    const view = new DataView(buffer);
-    view.setFloat64(0, value, true);
-    return view.getBigUint64(0, true);
+    scale *= 256;
+    out += scale; // sentinel so trailing zero bytes survive unpacking
+    return out;
 }

@@ -92,8 +92,9 @@ function postQzcResult(out) {
 }
 
 if (typeof globalThis.__qzcArgv !== "undefined") {
-    setTimeout(() => {
+    setTimeout(async () => {
         try {
+            await require("./qzc_encoder_kernel.js").install();
             const [input, wasmName, moduleName, moduleVersion] = globalThis.__qzcArgv;
             if (!input || !wasmName) throw new Error("qzc driver requires input and wasm output name");
             postQzcResult(buildQzc(input, wasmName, moduleName, moduleVersion));

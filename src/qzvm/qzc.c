@@ -24,6 +24,12 @@ extern const uint8_t qzc_driver_js[];
 extern const size_t qzc_driver_js_len;
 extern const uint8_t qzc_guest_wasm[];
 extern const size_t qzc_guest_wasm_len;
+#ifdef QZ_QZC_KERNEL
+extern const uint8_t qzc_encoder_kernel_wasm[];
+extern const size_t qzc_encoder_kernel_wasm_len;
+extern const uint8_t qzc_encoder_kernel_aot[];
+extern const size_t qzc_encoder_kernel_aot_len;
+#endif
 
 #ifndef QZC_WASM_MERGE
 #define QZC_WASM_MERGE "wasm-merge"
@@ -356,6 +362,22 @@ static int guest_table_capacity(const uint8_t *wasm, size_t len, uint32_t *capac
     return -1;
 }
 
+#ifdef QZ_QZC_KERNEL
+static char *write_temp(const uint8_t *bytes, size_t size) {
+    char path[] = "/tmp/qzc-kernel-XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) return NULL;
+    size_t at = 0;
+    while (at < size) {
+        ssize_t n = write(fd, bytes + at, size - at);
+        if (n <= 0) { close(fd); unlink(path); return NULL; }
+        at += (size_t)n;
+    }
+    close(fd);
+    return strdup(path);
+}
+#endif
+
 static int run_driver(const char *input, const char *wasm_name,
                       const char *module_name, const char *module_version,
                       driver_result *result) {
@@ -376,23 +398,61 @@ static int run_driver(const char *input, const char *wasm_name,
     char *wasm_json = json_string(wasm_name);
     char *module_json = module_name ? json_string(module_name) : strdup("null");
     char *version_json = module_version ? json_string(module_version) : strdup("null");
+#ifdef QZ_QZC_KERNEL
+    char *kernel_wasm_path = write_temp(qzc_encoder_kernel_wasm, qzc_encoder_kernel_wasm_len);
+    char *kernel_aot_path = write_temp(qzc_encoder_kernel_aot, qzc_encoder_kernel_aot_len);
+    char *kernel_wasm_json = kernel_wasm_path ? json_string(kernel_wasm_path) : NULL;
+    char *kernel_aot_json = kernel_aot_path ? json_string(kernel_aot_path) : NULL;
+    if (!kernel_wasm_json || !kernel_aot_json) {
+        free(input_json); free(cwd_json); free(wasm_json);
+        free(module_json); free(version_json);
+        free(kernel_wasm_json); free(kernel_aot_json);
+        if (kernel_wasm_path) { unlink(kernel_wasm_path); free(kernel_wasm_path); }
+        if (kernel_aot_path) { unlink(kernel_aot_path); free(kernel_aot_path); }
+        return -1;
+    }
+#endif
     if (!input_json || !cwd_json || !wasm_json || !module_json || !version_json) {
         free(input_json); free(cwd_json); free(wasm_json); free(module_json); free(version_json); return -1;
     }
     size_t args_len = strlen(input_json) + strlen(cwd_json) + strlen(wasm_json) +
-                      strlen(module_json) + strlen(version_json) + 160;
+                      strlen(module_json) + strlen(version_json) + 512;
+#ifdef QZ_QZC_KERNEL
+    args_len += strlen(kernel_wasm_json) + strlen(kernel_aot_json) + 160;
+#endif
     char *args = malloc(args_len);
     if (!args) {
-        free(input_json); free(cwd_json); free(wasm_json); free(module_json); free(version_json); return -1;
+        free(input_json); free(cwd_json); free(wasm_json); free(module_json); free(version_json);
+#ifdef QZ_QZC_KERNEL
+        free(kernel_wasm_json); free(kernel_aot_json);
+        unlink(kernel_wasm_path); free(kernel_wasm_path);
+        unlink(kernel_aot_path); free(kernel_aot_path);
+#endif
+        return -1;
     }
     snprintf(args, args_len, "globalThis.__qzcCwd=%s;globalThis.__qzcArgv=[%s,%s,%s,%s];globalThis.__qzcTableCap=%u;\n",
              cwd_json, input_json, wasm_json, module_json, version_json, table_cap);
+#ifdef QZ_QZC_KERNEL
+    snprintf(args + strlen(args), args_len - strlen(args),
+             "globalThis.__qzcKernelPaths=[%s,%s];\n", kernel_wasm_json, kernel_aot_json);
+    if (getenv("QZC_TRACE_KERNEL"))
+        snprintf(args + strlen(args), args_len - strlen(args),
+                 "globalThis.__qzcTraceKernel=1;\n");
+#endif
     free(input_json); free(cwd_json); free(wasm_json); free(module_json); free(version_json);
+#ifdef QZ_QZC_KERNEL
+    free(kernel_wasm_json); free(kernel_aot_json);
+#endif
     static const char driver_prefix[] = "try {\n";
     static const char driver_suffix[] = "\n} catch (__qzc_init_error) { postMessage({type:'qzc-error',error:String(__qzc_init_error && __qzc_init_error.name || 'Error') + ': ' + String(__qzc_init_error && __qzc_init_error.message || __qzc_init_error) + '\\n' + String(__qzc_init_error && __qzc_init_error.stack || '')}); }\n";
     size_t script_len = strlen(args) + qzc_driver_js_len + sizeof(driver_prefix) - 1 + sizeof(driver_suffix) - 1;
     char *script = malloc(script_len + 1);
-    if (!script) { free(args); return -1; }
+    if (!script) { free(args);
+#ifdef QZ_QZC_KERNEL
+        unlink(kernel_wasm_path); free(kernel_wasm_path);
+        unlink(kernel_aot_path); free(kernel_aot_path);
+#endif
+        return -1; }
     size_t at = 0;
     memcpy(script + at, driver_prefix, sizeof(driver_prefix) - 1); at += sizeof(driver_prefix) - 1;
     memcpy(script + at, args, strlen(args)); at += strlen(args);
@@ -414,7 +474,12 @@ static int run_driver(const char *input, const char *wasm_name,
 #endif
     qz_t *rt = qz_create(&cfg);
     free(script);
-    if (!rt) { fprintf(stderr, "qzc: cannot create compiler realm\n"); return -1; }
+    if (!rt) { fprintf(stderr, "qzc: cannot create compiler realm\n");
+#ifdef QZ_QZC_KERNEL
+        unlink(kernel_wasm_path); free(kernel_wasm_path);
+        unlink(kernel_aot_path); free(kernel_aot_path);
+#endif
+        return -1; }
 
     uint8_t *fields[3] = {0};
     size_t totals[3] = {0}, received[3] = {0};
@@ -514,10 +579,18 @@ static int run_driver(const char *input, const char *wasm_name,
         goto fail;
     }
     qz_destroy(rt);
+#ifdef QZ_QZC_KERNEL
+    unlink(kernel_wasm_path); free(kernel_wasm_path);
+    unlink(kernel_aot_path); free(kernel_aot_path);
+#endif
     return 0;
 
 fail:
     qz_destroy(rt);
+#ifdef QZ_QZC_KERNEL
+    unlink(kernel_wasm_path); free(kernel_wasm_path);
+    unlink(kernel_aot_path); free(kernel_aot_path);
+#endif
     for (int i = 0; i < 3; i++) free(fields[i]);
     free(result->wasm); free(result->meta); free(result->loader);
     memset(result, 0, sizeof *result);
