@@ -1,5 +1,7 @@
 # qzc 薄驱动自举设计
 
+> **SUPERSEDED (2026-11-30):** user redefined bootstrap as accelerating qzc's own compiler logic with qzc. See `2026-11-30-qzc-compiler-core-acceleration-design.md`.
+
 日期：2026-11-30
 
 ## 意图与边界

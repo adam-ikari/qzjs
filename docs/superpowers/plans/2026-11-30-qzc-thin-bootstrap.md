@@ -1,5 +1,7 @@
 # qzc 薄驱动自举 Implementation Plan
 
+> **SUPERSEDED (2026-11-30):** replaced by the compiler-core acceleration plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让 qzc1 内嵌并执行 qzc0 生成的薄 TypeScript 驱动 artifact，同时保持 qzc 的 JS+wasm 两文件输出契约。
