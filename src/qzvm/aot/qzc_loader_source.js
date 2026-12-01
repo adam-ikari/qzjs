@@ -302,8 +302,7 @@ module.exports = String.raw`(async function () {
             if (typeof ex.__take_err === "function" && BigInt(ex.__take_err()) !== 0n)
                 throw new Error("module initialization failed");
         }
-        /* 不能在 entry 前重置 bump arena：模块级对象/闭包单元就分配在里面，
-         * 重置会让 JS 侧缓存的闭包函数读到被复用的内存（slot/env 失效）。*/
+        if (ex.__bump_reset) ex.__bump_reset();
         const entryMeta = (meta.funcs || []).find(f => f.name === meta.entry);
         if (!entryMeta) throw new Error("entry metadata is missing");
         if (entryMeta.mode === "interp") evalGuest("globalThis.__qzc_interp." + meta.entry + "();");
