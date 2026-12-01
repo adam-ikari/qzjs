@@ -3447,7 +3447,9 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
     if ((uint16_t)(ru >> 48) == 0x7FF9) {
         int32_t fi = qz_field_index(mid);
         uint32_t ioff = (uint32_t)(ru & 0xFFFFFFFFu);
-        if (fi >= 0 && ioff >= 8) {
+        /* 0x7FF9 还用于宿主对象句柄（低 32 位是句柄表下标），只有落在
+         * QZ_POJO_MIN_OFF 以上的才是内存块 POJO；否则会拿句柄下标当地址读。*/
+        if (fi >= 0 && ioff >= QZ_POJO_MIN_OFF) {
             int32_t sz = 0; memcpy(&sz, (const void *)(uintptr_t)(ioff + 4), 4);
             uint32_t foff = (uint32_t)(fi + 1) * 8;
             if (foff + 8 <= (uint32_t)sz) {
@@ -4855,7 +4857,8 @@ void qz_guest_object_set_method(int64_t obj, int32_t nameStrId, int64_t slot)
     if (!ctx) return;
     uint32_t off = 0;
     if (qz_mem_block_of(obj, &off)) {
-        qz_slot_write(off, nameStrId, slot);
+        if (!qz_slot_write(off, nameStrId, slot))
+            qz_set_throw(ctx, JS_NewTypeError(ctx, "对象方法字段未在 fieldMap 登记"));
         return;
     }
     JSValue o = qz_tojs(ctx, obj);

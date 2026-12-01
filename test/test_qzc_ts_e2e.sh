@@ -101,6 +101,8 @@ interp_output=$(cd "$work" && "$build/qzjs" interp.js)
 test "$interp_output" = "sum 3"
 
 cat > "$work/objmethod.ts" <<'TS'
+const keep: unknown[] = [];
+for (let i = 0; i < 40; i++) keep.push({ x: i });
 const o = {
     v: 5,
     add(x: number): number { return x + this.v; },
@@ -110,6 +112,16 @@ TS
 "$build/qzc" "$work/objmethod.ts" -o "$work/objmethod" >/dev/null
 objmethod_output=$(cd "$work" && "$build/qzjs" objmethod.js)
 test "$objmethod_output" = "42"
+
+cat > "$work/objmany.ts" <<'TS'
+const o = { m(a: number, b: number, c: number, d: number): number { return a + b + c + d; } };
+export function main(): void { console.log(o.m(1, 2, 3, 4)); }
+TS
+if "$build/qzc" "$work/objmany.ts" -o "$work/objmany" >"$work/objmany.out" 2>"$work/objmany.err"; then
+    echo "qzc accepted an object method with 4 params" >&2
+    exit 1
+fi
+grep -q '对象字面量方法最多 3 个形参' "$work/objmany.err"
 
 mkdir -p "$work/src/lib"
 cat > "$work/src/lib/box.ts" <<'TS'

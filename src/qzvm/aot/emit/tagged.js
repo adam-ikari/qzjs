@@ -787,6 +787,10 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                 this.emitTaggedExpr(p.expression);
                 M.call("qz.obj_merge");
             } else if (ts.isMethodDeclaration(p)) {
+                /* 对象方法闭包蹦床是 (env, self, a1, a2, a3) 四值槽；self 占首槽，
+                 * 最多再接 3 个用户形参。更多形参没有 ovf 通道，静默丢参会更糟。*/
+                if (p.parameters.length > 3)
+                    throw new Error("[tagged] 对象字面量方法最多 3 个形参（this 占闭包首槽）");
                 if (nm !== undefined) {                                   // 字符串名
                     M.localGet(t.v); M.i32Const(this._strId(nm));
                     this.emitTaggedExpr(this._memberLambda(p));
