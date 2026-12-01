@@ -102,9 +102,10 @@ test "$interp_output" = "sum 3"
 
 cat > "$work/objmethod.ts" <<'TS'
 const o = {
-    add(x: number): number { return x + 1; },
+    v: 5,
+    add(x: number): number { return x + this.v; },
 };
-export function main(): void { console.log(o.add(41)); }
+export function main(): void { console.log(o.add(37)); }
 TS
 "$build/qzc" "$work/objmethod.ts" -o "$work/objmethod" >/dev/null
 objmethod_output=$(cd "$work" && "$build/qzjs" objmethod.js)
