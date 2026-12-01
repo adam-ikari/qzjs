@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-11-29T15:37:37"
+updated: "2026-12-01T10:26:35"
 ---
 
 <!-- compiled_truth -->
