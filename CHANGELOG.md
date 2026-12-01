@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+Reference: `bench/qzc-encoder/bench.mjs --baseline /tmp/qzc-encoder-baseline.json --gate`. Measured p50 ratios: small `1.0318`, literal 1 MiB `0.7943`, literal 17 MiB `0.6181` (gate: small ≤1.05, literals ≤0.90). The encoder kernel is AOT-compiled by qzc-bootstrap/wamrc and embedded in qzc; small inputs skip it to avoid instantiation overhead. Large-literal wins also come from buffer-chunked wasm data-section assembly instead of flattening every byte into a JS number array.
 - **feat(qzc): TypeScript → loader JS + self-contained wasm**. `qzc main.ts -o dist/main` creates `dist/main.js` and `dist/main.wasm`; the wasm embeds the application, qzvm, and `qzc.meta`, with only `qz_host.*` imports. Compilation runs inside qzc's embedded qzvm, so the compiler does not require Node. The loader reads its sibling wasm from the current directory and calls an exported zero-argument `main()`. Existing JS-to-QuickJS-bytecode mode is unchanged. Regression: `test/test_qzc_ts_e2e.sh` covers class output, async/generator interpreter fallback, nested output directories, import restrictions, metadata, and content hashes.
 ### AOT: `in` operator and non-callable instanceof RHS match V8 (2026-11-13)
 - **`in` operator**

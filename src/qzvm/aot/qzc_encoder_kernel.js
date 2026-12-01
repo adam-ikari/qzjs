@@ -81,6 +81,7 @@ async function install() {
     if (installed) return;
     const paths = globalThis.__qzcKernelPaths;
     if (!paths) return;
+    if ((globalThis.__qzcKernelInputBytes || 0) < 256 * 1024) return;
     const [wasmPath, aotPath] = paths;
     const wasmBytes = new Uint8Array(await globalThis.qzjs.fs.readFileBinary(wasmPath));
     const aotBytes = new Uint8Array(await globalThis.qzjs.fs.readFileBinary(aotPath));

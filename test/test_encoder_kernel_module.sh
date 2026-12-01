@@ -5,10 +5,13 @@ build=${1:-"$root/build-qzc-release"}
 qzc="$build/qzc"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cat > "$work/main.ts" <<'EOF'
-function add(a: number, b: number): number { return a + b; }
-export function main(): void { console.log(add(2, 3)); }
-EOF
+# Large literal exercises the AOT kernel activation path.
+python3 - "$work/main.ts" <<'PY'
+import sys
+path = sys.argv[1]
+text = 'export const v = "' + 'x' * (300 * 1024) + '";\nexport function main(): void { console.log(v.length); }\n'
+open(path, 'w').write(text)
+PY
 QZC_TRACE_KERNEL=1 "$qzc" "$work/main.ts" -o "$work/out" >"$work/out.log" 2>"$work/err.log"
 grep -q 'encoder kernel AOT active' "$work/err.log"
 test -f "$work/out.js"

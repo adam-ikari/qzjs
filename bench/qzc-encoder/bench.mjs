@@ -9,6 +9,40 @@ import { performance } from "node:perf_hooks";
 const args = process.argv.slice(2);
 const outIndex = args.indexOf("--out");
 const outFile = outIndex >= 0 ? args[outIndex + 1] : null;
+const baselineIndex = args.indexOf("--baseline");
+const baselineFile = baselineIndex >= 0 ? args[baselineIndex + 1] : null;
+const candidateIndex = args.indexOf("--candidate");
+const candidateFile = candidateIndex >= 0 ? args[candidateIndex + 1] : null;
+const gate = args.includes("--gate");
+if (gate && !baselineFile) {
+    console.error("bench/qzc-encoder: --gate requires --baseline FILE");
+    process.exit(2);
+}
+
+function applyGate(result, baselineFile) {
+    const baseline = JSON.parse(fs.readFileSync(baselineFile, "utf8"));
+    const checks = {
+        small: result.fixtures.small.p50_ms <= baseline.fixtures.small.p50_ms * 1.05,
+        literal_1m: result.fixtures.literal_1m.p50_ms <= baseline.fixtures.literal_1m.p50_ms * 0.9,
+        literal_17m: result.fixtures.literal_17m.p50_ms <= baseline.fixtures.literal_17m.p50_ms * 0.9,
+    };
+    result.gate = {
+        passed: Object.values(checks).every(Boolean),
+        checks,
+        ratios: Object.fromEntries(Object.keys(checks).map(name =>
+            [name, Number((result.fixtures[name].p50_ms / baseline.fixtures[name].p50_ms).toFixed(4))])),
+    };
+    return result;
+}
+
+if (gate && candidateFile) {
+    const result = applyGate(JSON.parse(fs.readFileSync(candidateFile, "utf8")), baselineFile);
+    const text = JSON.stringify(result, null, 2) + "\n";
+    if (outFile) fs.writeFileSync(outFile, text);
+    process.stdout.write(text);
+    process.exitCode = result.gate.passed ? 0 : 1;
+    process.exit(process.exitCode);
+}
 const root = path.resolve(import.meta.dirname, "..", "..");
 const qzc = process.env.QZC || path.join(root, "build-qzc-release", "qzc");
 const reps = 5;
@@ -68,7 +102,15 @@ try {
     }
     const text = JSON.stringify(result, null, 2) + "\n";
     if (outFile) fs.writeFileSync(outFile, text);
-    process.stdout.write(text);
+    if (gate) {
+        const result = applyGate(result, baselineFile);
+        const gated = JSON.stringify(result, null, 2) + "\n";
+        if (outFile) fs.writeFileSync(outFile, gated);
+        process.stdout.write(gated);
+        if (!result.gate.passed) process.exitCode = 1;
+    } else {
+        process.stdout.write(text);
+    }
 } finally {
     fs.rmSync(work, { recursive: true, force: true });
 }

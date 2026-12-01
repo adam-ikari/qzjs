@@ -393,6 +393,10 @@ static int run_driver(const char *input, const char *wasm_name,
     char cwd[PATH_MAX], resolved[PATH_MAX];
     if (!getcwd(cwd, sizeof cwd)) return -1;
     if (!realpath(input, resolved)) snprintf(resolved, sizeof resolved, "%s", input);
+#ifdef QZ_QZC_KERNEL
+    struct stat input_stat;
+    long long input_bytes = stat(input, &input_stat) == 0 ? (long long)input_stat.st_size : 0;
+#endif
     char *input_json = json_string(resolved);
     char *cwd_json = json_string(cwd);
     char *wasm_json = json_string(wasm_name);
@@ -434,7 +438,8 @@ static int run_driver(const char *input, const char *wasm_name,
              cwd_json, input_json, wasm_json, module_json, version_json, table_cap);
 #ifdef QZ_QZC_KERNEL
     snprintf(args + strlen(args), args_len - strlen(args),
-             "globalThis.__qzcKernelPaths=[%s,%s];\n", kernel_wasm_json, kernel_aot_json);
+             "globalThis.__qzcKernelPaths=[%s,%s];globalThis.__qzcKernelInputBytes=%lld;\n",
+             kernel_wasm_json, kernel_aot_json, input_bytes);
     if (getenv("QZC_TRACE_KERNEL"))
         snprintf(args + strlen(args), args_len - strlen(args),
                  "globalThis.__qzcTraceKernel=1;\n");
