@@ -78,7 +78,9 @@ that reads its sibling wasm from the current directory; the wasm contains the
 application, qzvm, and a `qzc.meta` custom section. TypeScript compilation runs
 inside qzc's embedded qzvm, so the compiler does not need Node at runtime.
 `wasm-merge` from Binaryen or the Emscripten SDK is required to build the
-combined wasm.
+combined wasm. The TypeScript-capable `qzc` build also requires `wamrc` on
+`PATH` or via `WAMRC` to AOT-compile its internal encoder kernel at build time;
+the runtime never calls `wamrc`.
 
 The entry point is an exported, zero-argument `main()`. `--module-name` and
 `--module-version` set `qzc.meta` fields without changing the output prefix.

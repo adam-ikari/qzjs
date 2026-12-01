@@ -26,7 +26,7 @@ AOT、ELF、C 和共享库都是 wasm 之后的部署后端，不属于 qzc。AO
 ## 非目标
 
 - 不生成目录包或 `index.json`。
-- 不生成 AOT 或调用 `wamrc`。
+- 不生成用户产物的 AOT；运行期不调用 `wamrc`。例外：构建期可用 `wamrc` 把内部 encoder kernel AOT 后嵌入 qzc。
 - 不生成 ELF、C、`.so` 或 bare-metal。
 - 不调用 wasm2c 或 ELF C 编译器。
 - 不单独发行除 JS+wasm 之外的运行产物。
@@ -227,7 +227,7 @@ ELF 由下游宿主选择 WAMR AOT 或 wasm2c，并内嵌对应 runtime、native
 | `compileTS` | 在 qzvm 内使用 | 不使用 | qzc 内部库 |
 | qzvm C 源码 | 编入 guest | 执行 guest | 同一源码与 ABI |
 | qzjs guest | 合并进 wasm | 实例化 | 同一构建目标 |
-| AOT | 不调用 | 不生成 | 其他工具链 |
+| AOT | 仅构建期内部 kernel | 不生成 | 其他工具链 |
 | wasm2c | 不调用 | 不使用 | 下游原生后端 |
 | `qzc.meta` | 写入 | loader 读取 | 同一格式与测试 |
 | 生命周期导出 | 生成/校验 | 调用 | 同一 ABI |
@@ -239,7 +239,7 @@ ELF 由下游宿主选择 WAMR AOT 或 wasm2c，并内嵌对应 runtime、native
 ## 错误与诊断
 
 - 缺少 `wasm-merge`、qzjs guest 产物或内部 qzvm 编译资源时，构建阶段失败并指出缺失项。
-- qzc 不要求 `wamrc`、wasm2c、Node 或 ELF C 编译器存在。
+- `QZ_QZC_TS=ON` 构建要求 `wamrc`（`PATH` 或 `WAMRC`）；运行期不要求。qzc 运行时不要求 wasm2c、Node 或 ELF C 编译器。
 - emitter 不支持的语法必须 fail-closed，不静默生成错模块。
 - async/generator 等解释回退源码进入 `qzc.meta`，由内嵌 qzvm 的 `qz_eval` 执行。
 - 合并后不得存在 `qz.*` imports。

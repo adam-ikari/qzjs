@@ -1218,6 +1218,9 @@ if(QZ_BUILD_CLI)
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts"
         COMMENT "Compiling encoder kernel with qzc"
         VERBATIM)
+    if(NOT WAMRC)
+        message(FATAL_ERROR "qzc encoder kernel AOT requires wamrc; set WAMRC or put wamrc on PATH")
+    endif()
     add_custom_command(OUTPUT "${QZC_KERNEL_AOT}"
         COMMAND "${WAMRC}" -o "${QZC_KERNEL_AOT}" "${QZC_KERNEL_WASM}"
         DEPENDS "${QZC_KERNEL_WASM}"

@@ -57,7 +57,10 @@ loader; the wasm contains the application, qzvm, and a `qzc.meta` custom section
 The loader reads the sibling wasm from the current directory, so run it from the
 output directory. TypeScript compilation runs inside qzc's embedded qzvm and
 does not require Node at runtime. Merging requires Binaryen `wasm-merge` on
-`PATH`, `WASM_MERGE`, or the Emscripten SDK default location.
+`PATH`, `WASM_MERGE`, or the Emscripten SDK default location. Building the
+TypeScript-capable qzc also requires `wamrc` on `PATH` or via `WAMRC`; it
+AOT-compiles the internal encoder kernel at build time. This is build-only:
+`qzc` never invokes `wamrc` at runtime.
 
 The entry point is an exported, zero-argument `main()`. `--module-name` and
 `--module-version` set metadata without changing the output prefix. Raw CMake
