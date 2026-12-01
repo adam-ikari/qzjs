@@ -791,6 +791,8 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                  * 最多再接 3 个用户形参。更多形参没有 ovf 通道，静默丢参会更糟。*/
                 if (p.parameters.length > 3)
                     throw new Error("[tagged] 对象字面量方法最多 3 个形参（this 占闭包首槽）");
+                if (p.parameters.some(q => q.dotDotDotToken))
+                    throw new Error("[tagged] 对象字面量方法暂不支持 rest 形参");
                 if (nm !== undefined) {                                   // 字符串名
                     M.localGet(t.v); M.i32Const(this._strId(nm));
                     this.emitTaggedExpr(this._memberLambda(p));

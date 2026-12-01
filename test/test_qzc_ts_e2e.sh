@@ -123,6 +123,16 @@ if "$build/qzc" "$work/objmany.ts" -o "$work/objmany" >"$work/objmany.out" 2>"$w
 fi
 grep -q '对象字面量方法最多 3 个形参' "$work/objmany.err"
 
+cat > "$work/objrest.ts" <<'TS'
+const o = { m(...xs: number[]): number { return xs.length; } };
+export function main(): void { console.log(o.m(1, 2, 3)); }
+TS
+if "$build/qzc" "$work/objrest.ts" -o "$work/objrest" >"$work/objrest.out" 2>"$work/objrest.err"; then
+    echo "qzc accepted an object method with a rest parameter" >&2
+    exit 1
+fi
+grep -q '对象字面量方法暂不支持 rest 形参' "$work/objrest.err"
+
 mkdir -p "$work/src/lib"
 cat > "$work/src/lib/box.ts" <<'TS'
 export class Box {
