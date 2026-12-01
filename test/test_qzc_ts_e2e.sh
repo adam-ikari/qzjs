@@ -100,6 +100,16 @@ TS
 interp_output=$(cd "$work" && "$build/qzjs" interp.js)
 test "$interp_output" = "sum 3"
 
+cat > "$work/objmethod.ts" <<'TS'
+const o = {
+    add(x: number): number { return x + 1; },
+};
+export function main(): void { console.log(o.add(41)); }
+TS
+"$build/qzc" "$work/objmethod.ts" -o "$work/objmethod" >/dev/null
+objmethod_output=$(cd "$work" && "$build/qzjs" objmethod.js)
+test "$objmethod_output" = "42"
+
 mkdir -p "$work/src/lib"
 cat > "$work/src/lib/box.ts" <<'TS'
 export class Box {

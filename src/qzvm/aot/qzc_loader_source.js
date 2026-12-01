@@ -260,13 +260,13 @@ module.exports = String.raw`(async function () {
             const base = name.replace(/\$t$/, "");
             const item = values.find(m => m && m.name === base);
             return item && item.synthThis;
-        });
+        }).map(([, slot]) => slot);
         if (!rows.length) return;
         const base = alloc(8 + rows.length * 8 + 16);
         const view = new DataView(memory.buffer);
         view.setInt32(base, 0, true);
         view.setInt32(base + 4, rows.length, true);
-        rows.forEach(([slot], i) => {
+        rows.forEach((slot, i) => {
             view.setInt32(base + 8 + i * 8, slot, true);
             view.setInt32(base + 12 + i * 8, 1, true);
         });
@@ -291,7 +291,7 @@ module.exports = String.raw`(async function () {
             const bindings = new Set(meta.interpBindings || []);
             const entries = (meta.interpNames || []).map(name => {
                 const value = bindings.has(name)
-                    ? "typeof " + name + " !== \"undefined\" ? " + name + " : undefined"
+                    ? "typeof " + name + " !== \"undefined\" ? " + name + " : (typeof " + name + "$local !== \"undefined\" ? " + name + "$local : undefined)"
                     : "typeof " + name + " === \"function\" ? " + name + " : undefined";
                 return JSON.stringify(name) + ": " + value;
             });
@@ -302,7 +302,8 @@ module.exports = String.raw`(async function () {
             if (typeof ex.__take_err === "function" && BigInt(ex.__take_err()) !== 0n)
                 throw new Error("module initialization failed");
         }
-        if (ex.__bump_reset) ex.__bump_reset();
+        /* 不能在 entry 前重置 bump arena：模块级对象/闭包单元就分配在里面，
+         * 重置会让 JS 侧缓存的闭包函数读到被复用的内存（slot/env 失效）。*/
         const entryMeta = (meta.funcs || []).find(f => f.name === meta.entry);
         if (!entryMeta) throw new Error("entry metadata is missing");
         if (entryMeta.mode === "interp") evalGuest("globalThis.__qzc_interp." + meta.entry + "();");

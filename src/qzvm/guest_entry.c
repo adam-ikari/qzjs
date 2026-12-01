@@ -2861,7 +2861,7 @@ void qz_guest_log(int64_t v)
     const char *p = JS_ToCStringLen(ctx, &len, s);
     if (p) {
 #ifdef QZ_QZJS_GUEST
-        fwrite(p, 1, len, stdout); fputc('\n', stdout);
+        fwrite(p, 1, len, stdout); fputc('\n', stdout); fflush(stdout);
 #else
         fwrite(p, 1, len, stderr); fputc('\n', stderr);
 #endif
@@ -2897,16 +2897,17 @@ int64_t qz_guest_err_stack(int64_t v)
     return r;
 }
 
-/* object_rest(src, nExcl, excl0, excl1, excl2)→i64：{...rest}——去掉已绑定键。*/
+/* object_rest(src, excl0..excl7)→i64：{...rest}——去掉已绑定键；-1 为空槽。*/
 __attribute__((export_name("object_rest")))
-int64_t qz_guest_object_rest(int64_t src, int32_t nExcl, int32_t e0, int32_t e1, int32_t e2)
+int64_t qz_guest_object_rest(int64_t src, int32_t e0, int32_t e1, int32_t e2,
+                             int32_t e3, int32_t e4, int32_t e5, int32_t e6, int32_t e7)
 {
     if (!g_current_rt) return 0;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return 0;
     JSValue s = qz_tojs(ctx, src);
     JSValue out = JS_NewObject(ctx);
-    int32_t excl[3] = { e0, e1, e2 };
+    int32_t excl[8] = { e0, e1, e2, e3, e4, e5, e6, e7 };
     JSPropertyEnum *tab = NULL;
     uint32_t n = 0;
     if (JS_IsObject(s) &&
@@ -2915,7 +2916,8 @@ int64_t qz_guest_object_rest(int64_t src, int32_t nExcl, int32_t e0, int32_t e1,
             const char *k = JS_AtomToCString(ctx, tab[i].atom);
             int skip = 0;
             if (k) {
-                for (int32_t e = 0; e < nExcl && e < 3; e++) {
+                for (int32_t e = 0; e < 8; e++) {
+                    if (excl[e] < 0) continue;
                     size_t el = 0;
                     const char *es = qz_str_by_id(excl[e], &el);
                     if (es && el == strlen(k) && memcmp(es, k, el) == 0) { skip = 1; break; }
@@ -3440,6 +3442,21 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
     /* 用户类实例（0x7FFE|off）：recv 内存 [off]=clsId → 沿 classMeta 继承链查
      * 方法槽，调蹦床。emitter 静态分派的类方法已蹦床化进共享表。 */
     uint64_t ru = (uint64_t)recv;
+    /* 对象字面量方法：POJO 字段持闭包（object_set_method 写入）→ 带 receiver 调。
+     * 必须独立于类实例分支，POJO tag 是 0x7FF9。 */
+    if ((uint16_t)(ru >> 48) == 0x7FF9) {
+        int32_t fi = qz_field_index(mid);
+        uint32_t ioff = (uint32_t)(ru & 0xFFFFFFFFu);
+        if (fi >= 0 && ioff >= 8) {
+            int32_t sz = 0; memcpy(&sz, (const void *)(uintptr_t)(ioff + 4), 4);
+            uint32_t foff = (uint32_t)(fi + 1) * 8;
+            if (foff + 8 <= (uint32_t)sz) {
+                int64_t fv; memcpy(&fv, (const void *)(uintptr_t)(ioff + foff), 8);
+                if (((uint64_t)fv >> 48) == 0x7FFF)
+                    return qz_guest_closure_call(fv, a0, a1, a2, a3, recv);
+            }
+        }
+    }
     if ((uint16_t)(ru >> 48) == 0x7FFE) {
         int32_t dynCls = qz_dyncls_cls((uint32_t)(ru & 0xFFFFFFFFu));
         if (dynCls >= 0) {
@@ -3618,6 +3635,8 @@ int64_t qz_guest_closure_call(int64_t handle, int64_t a0, int64_t a1, int64_t a2
     int32_t slot, env;
     memcpy(&slot, (const void *)(uintptr_t)off, 4);
     memcpy(&env, (const void *)(uintptr_t)(off + 4), 4);
+    if (qz_lam_synth_this(slot))
+        return qz_lam_dispatch(slot, env, recv, a0, a1, a2);
     return qz_lam_dispatch(slot, env, a0, a1, a2, a3);
 }
 /* oom() → void：bump arena 越界（emitter qzs_ckmem 调用）。抛 RangeError 让 JS 层 catch，
@@ -4040,11 +4059,11 @@ int64_t qz_guest_call_named_rest(int32_t id, int64_t restArr, int32_t n)
     return qz_guest_call_named(id, restArr, 0);
 }
 
-/* fn_value(nameId) → i64：取命名函数作为值（用于赋值/作实参）。*/
+/* fn_value(nameId, arity, hasThis, isNum) → i64：取命名函数作为值（用于赋值/作实参）。*/
 __attribute__((export_name("fn_value")))
-int64_t qz_guest_fn_value(int32_t id, int32_t arity, int32_t pad)
+int64_t qz_guest_fn_value(int32_t id, int32_t arity, int32_t hasThis, int32_t isNum)
 {
-    (void)arity; (void)pad;   /* 契约保留位：arity 供宿主包装时定形参数 */
+    (void)arity; (void)hasThis; (void)isNum;   /* 契约保留位：宿主包装时定形参数 */
     if (!g_current_rt) return 0;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return 0;
@@ -4440,21 +4459,21 @@ int64_t qz_guest_super_method_dyn(int64_t recv, int32_t homeClsId, int32_t mid,
     return f(recv, a0, a1, a2, a3);
 }
 
-/* super_ctor(clsId, a0..a3, ovf) → i64：子类 ctor 调父类 ctor。*/
+/* super_ctor(clsId, self, a0..a3) → void：子类 ctor 调父类 ctor。*/
 __attribute__((export_name("super_ctor")))
-int64_t qz_guest_super_ctor(int32_t clsId, int64_t self, int64_t a0, int64_t a1,
-                            int64_t a2, int64_t a3)
+void qz_guest_super_ctor(int32_t clsId, int64_t self, int64_t a0, int64_t a1,
+                         int64_t a2, int64_t a3)
 {
     uint32_t off = qz_clsmeta_item_off(clsId);
-    if (!off) return 0;
+    if (!off) return;
     int32_t parent; memcpy(&parent, (const unsigned char *)(uintptr_t)off + 4, 4);
-    if (parent < 0) return 0;
+    if (parent < 0) return;
     uint32_t poff = qz_clsmeta_item_off(parent);
-    if (!poff) return 0;
+    if (!poff) return;
     int32_t ctorSlot; memcpy(&ctorSlot, (const unsigned char *)(uintptr_t)poff + 12, 4);
-    if (ctorSlot < 0) return 0;
+    if (ctorSlot < 0) return;
     qz_cls_fn f = (qz_cls_fn)(uintptr_t)(uint32_t)ctorSlot;
-    return f(self, a0, a1, a2, a3);
+    (void)f(self, a0, a1, a2, a3);
 }
 
 /* class_expr_value(clsId) → i64：类表达式作值求值（每次调用一个新类）。
@@ -4827,16 +4846,28 @@ void qz_guest_obj_accessor(int64_t obj, int32_t nameStrId, int64_t getClo, int64
     g_accs[k].setClo = setClo;
 }
 
-/* 对象字面量方法在 in-module 档无法承载：C 侧不能把 wasm 闭包包成可调用 JS 值，
- * 而旧实现是静默占位（方法凭空消失，`o.m()` 读 undefined）→ 改为构造期 loud。*/
+/* 对象字面量方法：内存块 POJO 把闭包写入字段槽，由 method_call 的字段闭包分支
+ * 带 receiver 调；宿主对象则物化为 JS 函数存属性。`const f = o.m; f()` 由 call_value 调。*/
 __attribute__((export_name("object_set_method")))
 void qz_guest_object_set_method(int64_t obj, int32_t nameStrId, int64_t slot)
 {
-    (void)obj; (void)nameStrId; (void)slot;
     JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
-    if (ctx) qz_set_throw(ctx, JS_NewTypeError(ctx,
-        "in-module 档不支持对象字面量方法（无法把 wasm 闭包登记为可调用值）；"
-        "改为具名函数赋值或类方法，或在独立档（JS 宿主）运行"));
+    if (!ctx) return;
+    uint32_t off = 0;
+    if (qz_mem_block_of(obj, &off)) {
+        qz_slot_write(off, nameStrId, slot);
+        return;
+    }
+    JSValue o = qz_tojs(ctx, obj);
+    JSValue k = qz_strval(ctx, nameStrId);
+    JSAtom a = JS_ValueToAtom(ctx, k);
+    /* 宿主对象属性里存的是 i64 tagged 值;闭包值必须物化成 JS 函数,
+     * 否则 `o.m()` 的属性读只拿到数字,method_call 的 JS 回退看不到函数。*/
+    JSValue fn = qz_closure_materialize(ctx, (uint32_t)slot);
+    JS_SetProperty(ctx, o, a, fn);
+    JS_FreeAtom(ctx, a);
+    JS_FreeValue(ctx, k);
+    JS_FreeValue(ctx, o);
 }
 
 __attribute__((export_name("object_set_method_key")))

@@ -1836,7 +1836,8 @@ class Emitter {
             this._trampSlots = this._trampSlots || new Map();
             const tn0 = fname + "$t";
             slot0 = this._trampSlots.get(tn0);
-            if (slot0 === undefined) { slot0 = INMOD_TABLE_CAP + this._trampSlots.size; this._trampSlots.set(tn0, slot0); }
+            const base = this._inModuleTableCap || INMOD_TABLE_CAP;
+            if (slot0 === undefined) { slot0 = base + this._trampSlots.size; this._trampSlots.set(tn0, slot0); }
         }
         this._lamById.set(lam, { id, fname, caps, n: params.length, tableSlot: slot0,
                                  rest: !!(lam._qzRest || (astParams.length && astParams[astParams.length - 1].dotDotDotToken)), synthThis: thisSlot });

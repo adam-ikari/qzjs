@@ -489,10 +489,17 @@ static int run_driver(const char *input, const char *wasm_name,
     uint8_t *fields[3] = {0};
     size_t totals[3] = {0}, received[3] = {0};
     int complete = 0;
+    int timeout_ms = 300000;
+    { const char *te = getenv("QZC_TIMEOUT_MS");
+      if (te && *te) {
+          char *end = NULL;
+          long v = strtol(te, &end, 10);
+          if (end != te && *end == '\0' && v > 0 && v <= 3600000) timeout_ms = (int)v;
+      } }
     while (!complete) {
         char *message = NULL;
         size_t message_len = 0;
-        int rc = qz_recv_message(rt, &message, &message_len, 300000);
+        int rc = qz_recv_message(rt, &message, &message_len, timeout_ms);
         if (rc != 0) {
             fprintf(stderr, "qzc: compiler driver timed out or failed\n");
             goto fail;

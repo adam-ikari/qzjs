@@ -1635,8 +1635,9 @@ static JSValue wamr_instance_constructor(JSContext *ctx, JSValueConst new_target
                                  error_buf[0] ? error_buf : "instantiation failed");
     }
 
-    /* Create exec env */
-    wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(module_inst, 64 * 1024);
+    /* Create exec env. 64 KiB overflows on large qzc interpJs bundles (zod's
+     * module-init eval); 1 MiB keeps deep QuickJS parser recursion alive. */
+    wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(module_inst, 1024 * 1024);
     if (!exec_env) {
         wasm_runtime_deinstantiate(module_inst);
         if (wrap) {

@@ -1391,6 +1391,7 @@ function compileTS(input, outWasm, opts = {}) {
     const emitAll = (m, contract, passOpts) => {
         const _opts = passOpts || {};
         const em = new Emitter(m);
+        em._inModuleTableCap = _opts.inModuleTableCap || INMOD_TABLE_CAP;
         em.sf = sf;
         em.hoistedFns = hoistedFns;   // 顶层函数声明（其余函数声明按闭包处理）
         em.fieldMap = new Map([["__cls", 0], ...preNames.map((n, i) => [n, i + 1])]);   // 预登记字段表（与产物一起冻结）
@@ -1637,7 +1638,7 @@ function compileTS(input, outWasm, opts = {}) {
     const arenaBase = opts.inModuleLink ? undefined : ((litEnd + 7) & ~7);
     // 第二趟：按采集到的子集注册契约面，真发产物。
     const m = new Module({ debug: !!opts.debug, debugLine: !!opts.debug || !!opts.debugLine, srcFile: input });
-    const em = emitAll(m, contract, { arenaBase });
+    const em = emitAll(m, contract, { arenaBase, inModuleTableCap });
     em._trampSlots = em._trampSlots || new Map();
     /* 类方法蹦床：与闭包蹦床同模式（统一 5 参 (i64 self, i64×4)），供 C 侧类原语
      * 按 clsId+方法名 查表分派。每条 classMeta 项记录方法名→槽。 */

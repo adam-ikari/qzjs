@@ -84,7 +84,9 @@ the runtime never calls `wamrc`.
 
 The entry point is an exported, zero-argument `main()`. `--module-name` and
 `--module-version` set `qzc.meta` fields without changing the output prefix.
-Raw CMake builds require `-DQZ_QZC_TS=ON`; `make build` enables it.
+Raw CMake builds require `-DQZ_QZC_TS=ON`; `make build` enables it. For large
+modules, `QZC_TIMEOUT_MS` raises the compiler timeout (milliseconds, default
+300000, maximum 3600000).
 
 `qzc` does not emit AOT, C, ELF, shared libraries, directory packages, or
 metadata sidecars. Downstream tools consume `main.wasm` directly.

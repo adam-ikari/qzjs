@@ -615,6 +615,10 @@ if(QZ_WITH_WAMR)
     # Relax warnings on vmlib (WAMR has some shadow/unused-parameter warnings)
     if(TARGET vmlib)
         target_compile_options(vmlib PRIVATE -Wno-error -Wno-unused-parameter -Wno-shadow)
+        # qzc merges emitter trampolines into the guest table at instantiation via
+        # table.grow. WAMR defaults growable tables without an explicit max to
+        # max(2*init, WASM_TABLE_MAX_SIZE=1024), too small for large apps.
+        target_compile_definitions(vmlib PRIVATE WASM_TABLE_MAX_SIZE=65536)
     endif()
     # WAMR 编译代码流有意用 2/4 字节步长嵌 8 字节指针（x86 硬件支持未对齐，
     # WASM_CPU_SUPPORTS_UNALIGNED_ADDR_ACCESS=1 直接解引用）——UBSan alignment
