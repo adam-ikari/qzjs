@@ -21,6 +21,7 @@ esbuild.build({
     outfile,
     bundle: true,
     format: "iife",
+    minify: true,
     platform: "browser",
     target: "es2020",
     nodePaths: [path.join(aot, "node_modules")],

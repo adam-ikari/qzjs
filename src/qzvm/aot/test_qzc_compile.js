@@ -34,6 +34,23 @@ try {
         compilerOptions: { noLib: true },
     });
     assert(large.wasm.length > 1024 * 1024, "large literals must survive wasm serialization");
+    const { buildQzc } = require("./qzc_driver.js");
+    globalThis.__native__ = { fsReadSync: f => fs.readFileSync(f, "utf8") };
+    const jsonInput = path.join(dir, "json.ts");
+    fs.writeFileSync(jsonInput, `function jsonWork(n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    const o = JSON.parse('{"x":1}');
+    t = t + o.x;
+  }
+  return t;
+}
+export function main() { return jsonWork(3); }
+`);
+    const qzc = buildQzc(jsonInput, "main.wasm", "json", null);
+    const qzcMeta = JSON.parse(qzc.meta);
+    assert(qzcMeta.interpNames.includes("jsonWork"), "JSON.parse host-heavy functions must fall back to interp");
+
     console.log("PASS: qzc compileTS memory output");
 } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -1207,6 +1207,13 @@ if(QZ_BUILD_CLI)
         VERBATIM)
     target_sources(qz_qzc_bootstrap PRIVATE "${QZC_BOOTSTRAP_RESOURCE_C}")
 
+    set(QZC_DRIVER_BC "${CMAKE_CURRENT_BINARY_DIR}/qzc-driver.bc")
+    add_custom_command(OUTPUT "${QZC_DRIVER_BC}"
+        COMMAND "$<TARGET_FILE:qz_qzc_bootstrap>" "${QZC_DRIVER_BUNDLE}" -o "${QZC_DRIVER_BC}"
+        DEPENDS qz_qzc_bootstrap "${QZC_DRIVER_BUNDLE}"
+        COMMENT "Precompiling qzc driver to QuickJS bytecode"
+        VERBATIM)
+
     set(QZC_KERNEL_WASM "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.wasm")
     set(QZC_KERNEL_AOT "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.aot")
     if(DEFINED ENV{WAMRC})
@@ -1235,9 +1242,9 @@ if(QZ_BUILD_CLI)
     add_custom_command(OUTPUT "${QZC_RESOURCE_C}"
         COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
             "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}" "${QZC_RESOURCE_C}"
-            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}"
+            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
         DEPENDS "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}"
-            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}"
+            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
             "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
         COMMENT "Embedding qzc driver, guest and encoder kernel"
         VERBATIM)

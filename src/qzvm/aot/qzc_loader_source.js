@@ -122,6 +122,9 @@ module.exports = String.raw`(async function () {
     }
 
     const bytes = new Uint8Array(await globalThis.qzjs.fs.readFileBinary(wasmName));
+    const aotName = String(wasmName).replace(/\.wasm$/, ".aot");
+    let aotBytes = null;
+    try { aotBytes = await globalThis.qzjs.fs.readFileBinary(aotName); } catch (_) { /* 无 sibling AOT：纯 wasm 路径 */ }
     const parsed = readMeta(bytes);
     const meta = parsed.meta;
     if (meta.format !== "qzc.meta" || meta.version !== 1) throw new Error("unsupported qzc.meta version");
@@ -133,7 +136,14 @@ module.exports = String.raw`(async function () {
         const expected = String(meta.contentHash).replace(/^sha256:/, "");
         if (actual !== expected) throw new Error("qzc.meta content hash mismatch");
     }
-    const instantiated = await WebAssembly.instantiate(bytes, { qz_host: qzHost });
+    let instantiated;
+    if (aotBytes && aotBytes.byteLength) {
+        if (globalThis.env && globalThis.env.QZC_TRACE_AOT)
+            console.error("qzc: using sibling AOT");
+        instantiated = await WebAssembly.instantiate(bytes, { qz_host: qzHost }, { aot: aotBytes });
+    } else {
+        instantiated = await WebAssembly.instantiate(bytes, { qz_host: qzHost });
+    }
     const instance = instantiated && instantiated.instance ? instantiated.instance : instantiated;
     const ex = instance.exports;
     memory = ex.memory;
@@ -260,15 +270,20 @@ module.exports = String.raw`(async function () {
             const base = name.replace(/\$t$/, "");
             const item = values.find(m => m && m.name === base);
             return item && item.synthThis;
-        }).map(([, slot]) => slot);
+        }).map(([name, slot]) => {
+            const item = values.find(m => m && m.name === name.replace(/\$t$/, ""));
+            return [slot, item.n, item.rest ? 1 : 0];
+        });
         if (!rows.length) return;
-        const base = alloc(8 + rows.length * 8 + 16);
+        const base = alloc(8 + rows.length * 16 + 16);
         const view = new DataView(memory.buffer);
         view.setInt32(base, 0, true);
         view.setInt32(base + 4, rows.length, true);
-        rows.forEach((slot, i) => {
-            view.setInt32(base + 8 + i * 8, slot, true);
-            view.setInt32(base + 12 + i * 8, 1, true);
+        rows.forEach(([slot, n, rest], i) => {
+            view.setInt32(base + 8 + i * 16, slot, true);
+            view.setInt32(base + 12 + i * 16, 1, true);
+            view.setInt32(base + 16 + i * 16, n, true);
+            view.setInt32(base + 20 + i * 16, rest, true);
         });
         ex.__set_lamsynth(base, rows.length);
     }

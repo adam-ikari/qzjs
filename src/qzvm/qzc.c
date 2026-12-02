@@ -25,6 +25,8 @@ extern const size_t qzc_driver_js_len;
 extern const uint8_t qzc_guest_wasm[];
 extern const size_t qzc_guest_wasm_len;
 #ifdef QZ_QZC_KERNEL
+extern const uint8_t qzc_driver_bc[];
+extern const size_t qzc_driver_bc_len;
 extern const uint8_t qzc_encoder_kernel_wasm[];
 extern const size_t qzc_encoder_kernel_wasm_len;
 extern const uint8_t qzc_encoder_kernel_aot[];
@@ -448,9 +450,15 @@ static int run_driver(const char *input, const char *wasm_name,
 #ifdef QZ_QZC_KERNEL
     free(kernel_wasm_json); free(kernel_aot_json);
 #endif
+#ifdef QZ_QZC_KERNEL
+    /* driver 已在构建期编成 QuickJS bytecode；运行时只需注入参数脚本，
+     * 避免每次启动解析 11MB JS bundle（实测占自举耗时大头）。 */
+    size_t script_len = strlen(args) + 1;
+#else
     static const char driver_prefix[] = "try {\n";
     static const char driver_suffix[] = "\n} catch (__qzc_init_error) { postMessage({type:'qzc-error',error:String(__qzc_init_error && __qzc_init_error.name || 'Error') + ': ' + String(__qzc_init_error && __qzc_init_error.message || __qzc_init_error) + '\\n' + String(__qzc_init_error && __qzc_init_error.stack || '')}); }\n";
     size_t script_len = strlen(args) + qzc_driver_js_len + sizeof(driver_prefix) - 1 + sizeof(driver_suffix) - 1;
+#endif
     char *script = malloc(script_len + 1);
     if (!script) { free(args);
 #ifdef QZ_QZC_KERNEL
@@ -459,16 +467,24 @@ static int run_driver(const char *input, const char *wasm_name,
 #endif
         return -1; }
     size_t at = 0;
+#ifndef QZ_QZC_KERNEL
     memcpy(script + at, driver_prefix, sizeof(driver_prefix) - 1); at += sizeof(driver_prefix) - 1;
+#endif
     memcpy(script + at, args, strlen(args)); at += strlen(args);
+#ifndef QZ_QZC_KERNEL
     memcpy(script + at, qzc_driver_js, qzc_driver_js_len); at += qzc_driver_js_len;
     memcpy(script + at, driver_suffix, sizeof(driver_suffix) - 1); at += sizeof(driver_suffix) - 1;
+#endif
     script[at] = 0;
     free(args);
 
     qz_config_t cfg;
     qz_config_init(&cfg);
     cfg.initial_script = script;
+#ifdef QZ_QZC_KERNEL
+    cfg.initial_bytecode = qzc_driver_bc;
+    cfg.initial_bytecode_len = qzc_driver_bc_len;
+#endif
 #ifdef QZ_WITH_RT_MAIN
     char self[PATH_MAX];
     ssize_t self_len = readlink("/proc/self/exe", self, sizeof self - 1);

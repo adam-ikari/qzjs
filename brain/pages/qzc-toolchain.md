@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-01T15:28:26"
+updated: "2026-12-02T17:16:13"
 ---
 
 <!-- compiled_truth -->
@@ -1582,4 +1582,76 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "qzc compilation of even z.boolean() exceeds the 300s driver timeout; Node compile of full zodbench is ~8s. Added QZC_TIMEOUT_MS override (default 300000, max 3600000) to measure/finish long compiles."
   source: 2026-12-01 qzc zodbool timing
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T08:07:16
+  kind: evidence
+  summary: "zodperf 10000 safeParse: qzc wasm p50=4081ms (0.408ms/op), qzjs JS bundle 123ms, Node 66ms; qzc 33x slower than same-runtime JS and 62x than Node (startup ~6ms). CI AOT bench(100) p50=114ms (1.14ms/op), interp 0.508ms; qzc wasm ~2.8x faster than CI AOT but ~80x slower than CI interp (cross-machine reference)."
+  source: 2026-12-02 qzc wasm runtime comparison
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T11:21:42
+  kind: reversal
+  summary: "作废 2026-12-02 的 zodbench 4081ms / 560-interp 数据：那是宽对象方法整模块退 interp 的代码生成回归，不是 qzc 固有性能。"
+  source: 2026-12-02 qzc object-method ABI fix
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T11:21:42
+  kind: decision
+  summary: "对象字面量方法无外部 ABI 契约：内部 closure_call/蹦床扩为 (env,a0..a3,ovf) 六参，物化 JS 回调按 lamMeta 的 n/rest 补打包；移除宽对象方法整模块 interp 降级，编译期拒绝不恢复。"
+  source: 2026-12-02 qzc object-method ABI fix
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T11:21:42
+  kind: evidence
+  summary: "修复后 zodbench 10000 safeParse 墙钟中位 2523ms（vs qzjs JS 122ms / Node 67ms）；numWork(3000) qzc 15599ms vs qzjs JS 8345ms / Node 776ms（历史 AOT 367ms）；reWork(20000) qzc 661ms vs qzjs JS 13ms / Node 29ms。修复 guest regex 字面量 /pattern/flags 解析后 regex 结果 18000。"
+  source: 2026-12-02 qzc wasm workload comparison
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T13:28:41
+  kind: evidence
+  summary: "CI aot-perf.yml 扩为六档：qzjs-interp / node-JS / tsc-wasm-interp / tsc-wasm-AOT / qzc-wasm-interp / qzc-wasm-AOT，共用 bench/aot-product/workloads/aotp.ts。本地同机验证 qzc AOT 可用；关键是 WebAssembly.instantiate 第三参数前必须把 wasm 字节包成 Uint8Array，否则报 qzc.meta section is missing。"
+  source: 2026-12-02 CI qzc perf matrix
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T13:28:42
+  kind: decision
+  summary: "qzc 基准 guest 无 performance.now，Date.now 毫秒粒度不够；改用自适应重复次数（单次 <5ms 时最多放大 100 倍再除以 reps），保证 AOT 亚毫秒档位不出现 0ms。"
+  source: 2026-12-02 CI qzc perf matrix
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T15:26:53
+  kind: decision
+  summary: "qzc driver 自动把函数体内含 JSON.parse 的顶层函数退 interp（宿主对象属性访问跨界是负优化）；JSON.stringify 不列入，否则含 console.log(JSON.stringify(...)) 的入口 main 被误退，宿主桥开销拖慢所有数值档。"
+  source: 2026-12-02 qzc self-host perf optimization
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T15:26:53
+  kind: evidence
+  summary: "JSON.parse interp 判定后本地六档：jsonWork qzc AOT 388→138ms、qzc interp 11812→4279ms；computeWork qzc AOT 5→2ms，validation/hpack/varint/hash/policyGate 的 qzc AOT 与 tsc-wasm-AOT 基本持平。根因是此前 main 因 JSON.stringify 被误退 interp。"
+  source: 2026-12-02 qzc self-host perf optimization
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T16:29:41
+  kind: decision
+  summary: "qzc 自举加速：构建期用 esbuild minify driver bundle，再用 qzc-bootstrap 预编译为 QuickJS bytecode 并内嵌；运行时 qz_config_t.initial_script 只注参数，driver 走 initial_bytecode，避免每次解析 11MB JS。IPC 帧上限 16MB→256MB（54MB 未 minify 字节码触发，minify 后 21MB）。"
+  source: 2026-12-02 qzc bootstrap bytecode
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T16:29:41
+  kind: evidence
+  summary: "aotp.ts 自举编译墙钟中位：原 JS 驱动 1326ms，未 minify bytecode 980ms，minify+bytecode 902ms；Node emitter 434ms。minify 前后生成 wasm 字节完全一致；qzc 二进制 72MB→33MB，driver.bc 54MB→21MB。e2e/test_qzc_compile/test_aot 全绿。"
+  source: 2026-12-02 qzc bootstrap bytecode
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T17:16:13
+  kind: decision
+  summary: "qzc 契约仍是 JS+wasm 两文件；loader 只可选消费同目录 sibling .aot，不生成 AOT、不调用 wamrc。AOT 加载失败 loud，不静默回退；QZC_TRACE_AOT=1 打 marker 证明真实加载。"
+  source: 2026-12-02 qzc AOT productization
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T17:16:13
+  kind: evidence
+  summary: "基准脚本改用产品 loader；interp 档显式删除遗留 .aot（曾导致两档都走原生码）。本地六档 marker=1，computeWork qzc interp 29ms/AOT 2ms，jsonWork interp 4146ms/AOT 118ms；e2e/compile/AOT 回归全绿。"
+  source: 2026-12-02 qzc AOT productization
   affects: [qzc-toolchain]

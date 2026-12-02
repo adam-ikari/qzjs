@@ -970,25 +970,13 @@ function compileTS(input, outWasm, opts = {}) {
     // 坑：`program.emit` 会**跳过 external library 文件**（`node_modules` 下的源文件被 tsc 当作
     // 外部库，实测 `program.emit(sf)` 对它们返回空串）。而 interp 函数可能来自任意被 inline 的
     // 文件（zod：`initializeContext` 在 to-json-schema.ts）→ 漏掉就得到「未定义函数」。
-    //  修法：再建一个 program，把这些文件全部列为 root（root 不受 external 判定影响）。
-    //  但**必须复用 prog1 的 SourceFile 对象**：collectDecls 给匿名 `export default function(){}`
-    //  就地补过合成名 `__default_N`（写在节点上），重新解析会得到无名的声明 → tsc transform
-    //  直接 `Debug Failure`；且 strip 里的 import 改名依赖同一符号表。故用自定义 host 返回旧节点。
+    // 不能为绕开它而再建一个 program：QuickJS 上对 zod 的第二个 createProgram 会耗掉 >180s。
+    // 改为发射前临时给 SourceFile 换一个不在 node_modules 的 `path`，发射后还原。AST 与 checker
+    // 仍是 program1 的：collectDecls 的就地合成名和 import 别名解析都依赖同一符号表。
     let interpJs = "";
     if (interpSet.size > 0 || modInterpBindings.size > 0) {   // interp 函数 或 模块级 const 绑 async/generator 闭包（interp_fn_value 取同名绑定）
-        const sfByFile = new Map(sfs.map(f => [path.resolve(f.fileName), f]));
-        const baseHost = ts.createCompilerHost({ strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None, moduleResolution: ts.ModuleResolutionKind.NodeJs });
-        const host = {
-            ...baseHost,
-            getSourceFile: (fileName, langVersion) => sfByFile.get(path.resolve(fileName)) || baseHost.getSourceFile(fileName, langVersion),
-            fileExists: (f) => sfByFile.has(path.resolve(f)) || baseHost.fileExists(f),
-            readFile: (f) => { const s = sfByFile.get(path.resolve(f)); return s ? s.text : baseHost.readFile(f); },
-        };
-        const prog2 = ts.createProgram(sfs.map(f => f.fileName), {
-            strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None,
-            moduleResolution: ts.ModuleResolutionKind.NodeJs,
-        }, host);
-        const checker2 = prog2.getTypeChecker();
+        const prog2 = program;
+        const checker2 = checker;
         /* 清掉「这是模块」的标记再 emit：`module: None` 仍会因 SourceFile 上的
          * impliedNodeFormat / externalModuleIndicator 走 CommonJS transform，产出
          * `exports.X = …` + `require("./x.js")`（实测 zod parse.ts：189 处 exports.*）。
@@ -1328,12 +1316,14 @@ function compileTS(input, outWasm, opts = {}) {
             order.push(f);
         };
         for (const f of interpFiles) visitFile(f);
-        /* 只 emit **运行时文件**（prog2 的 roots 全部是 root，不会被 external 判定跳过）：
-         * 整 program emit 会把类型依赖也转成 JS 拼进来，等于撤销上面的剪枝。
-         * strip transform 用 checker2（prog2 的符号表）解析 import 绑定 → 引用点改名正确。 */
+        /* 只 emit **运行时文件**：整 program emit 会把类型依赖也转成 JS 拼进来，等于撤销上面的剪枝。
+         * strip transform 用 program1 的 checker 解析 import 绑定 → 引用点改名正确。 */
         const emitted = new Map();
         for (const sf2 of order) {
+            const savedPath = sf2.path;
+            sf2.path = "__qzc_inline__" + savedPath;
             prog2.emit(sf2, (fname, text) => { emitted.set(fname, text); }, undefined, false, { before: [stripModuleSyntax] });
+            sf2.path = savedPath;
             const text = emitted.get(sf2.fileName.replace(/\.ts$/, ".js"));
             if (text) interpJs += text + "\n";
         }

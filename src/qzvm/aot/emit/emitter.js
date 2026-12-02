@@ -1176,6 +1176,7 @@ class Emitter {
             this._emitUndefined();   // ovf（实参 4..；当前恒 undefined，>4 形参支持后由调用点传入）
             M.call("qz.method_call");
             for (let i = cp3.length; i < 4; i++) this._emitUndefined();
+            this._emitUndefined();   // ovf（实参 4..；当前恒 undefined）
             this._emitUndefined();                                    // recv（展开/可变调用：普通调用 = undefined）
             M.call("qz.closure_call");
         }
@@ -1290,6 +1291,7 @@ class Emitter {
                 if (i < args.length) this.emitTaggedExpr(args[i]); else this._emitUndefined();
             }
         }
+        this._emitUndefined();                                        // ovf（实参 4..；当前恒 undefined）
         this._emitUndefined();                                        // recv（普通调用 = undefined）
         M.call("qz.closure_call");
         this._emitErrCheck();
@@ -2016,13 +2018,13 @@ class Emitter {
     _emitLambdaTrampoline(fname, nParams) {
         const M = this.m, tn = fname + "$t";
         const hasOvf = nParams > 4;
-        M.declareFunc(tn, ["i32", "i64", "i64", "i64", "i64"].concat(hasOvf ? ["i64"] : []), ["i64"]);
+        M.declareFunc(tn, ["i32", "i64", "i64", "i64", "i64", "i64"], ["i64"]);
         M.startBody(tn, []);
-        /* 蹦床接收 5 个实参槽（i32 env + 4×i64），闭包体只声明它自己的形参个数 →
-         * 按 nParams 精确转发，多出的槽直接丢弃（wasm 调用参数必须严格匹配）。 */
+        /* 蹦床统一 6 参（i32 env + 5×i64：a0..a3 + ovf），与 C 侧 funcref 表类型一致。
+         * 闭包体按自己的形参个数精确转发；无 ovf 的 lambda 忽略第 6 槽。 */
         M.localGet(0);
         for (let i = 0; i < Math.min(nParams, 4); i++) M.localGet(1 + i);
-        if (hasOvf) M.localGet(5);   // ovf 槽透传
+        if (hasOvf) M.localGet(5);
         M.call(fname);
         M.return_();
         M.endBody();

@@ -29,6 +29,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* tagged undefined：与 emitter 的 i64ConstBits(0, 0x7ff90000) 一致。 */
+#define QZ_UNDEF_HANDLE ((int64_t)((uint64_t)0x7FF9ULL << 48))
+
+static int64_t qz_new_arr_from_js(JSContext *ctx, JSValue arr);
+
 /* ── 宿主能力 import（§10.3/§10.4）────────────────────────────────── */
 /* §10.4 import 拉：拉 host 侧完成队列，返回写入 [buf] 的字节数（0=无）。
  * 事件格式：[op_id:i32][status:i32][len:i32][data...status==0 为文件内容，
@@ -430,7 +435,7 @@ static uint32_t g_clo_off[QZ_CLO_CACHE_MAX];
 static int g_clo_count = 0;
 
 static int64_t qz_lam_dispatch(int32_t slot, int32_t env, int64_t a0, int64_t a1,
-                               int64_t a2, int64_t a3);
+                               int64_t a2, int64_t a3, int64_t ovf);
 
 /* ── lambda 合成 this 表：宿主注入「该蹦床表槽是否收 this」。─────────────
  * emitter 的 lamMeta 逐 lambda 带 synthThis；C 侧按表槽索引查。
@@ -448,17 +453,35 @@ void qz_guest_set_lamsynth(int32_t base, int32_t count)
 static int qz_lam_synth_this(int32_t slot)
 {
     if (!g_lamsynth_base || slot < 0) return 0;
-    /* 表布局：[slotBase:i32][count:i32] 后跟 count 个 (slot:i32, synth:i32)。*/
+    /* 表布局：[slotBase:i32][count:i32] 后跟 count 个 (slot:i32, synth:i32, n:i32, rest:i32)。*/
     const unsigned char *b = (const unsigned char *)(uintptr_t)g_lamsynth_base;
     int32_t n;
     memcpy(&n, b + 4, 4);
     for (int32_t i = 0; i < n; i++) {
         int32_t sl, sy;
-        memcpy(&sl, b + 8 + i * 8, 4);
-        memcpy(&sy, b + 12 + i * 8, 4);
+        memcpy(&sl, b + 8 + i * 16, 4);
+        memcpy(&sy, b + 12 + i * 16, 4);
         if (sl == slot) return sy;
     }
     return 0;
+}
+
+static void qz_lam_info(int32_t slot, int32_t *pn, int32_t *prest)
+{
+    *pn = 0; *prest = 0;
+    if (!g_lamsynth_base || slot < 0) return;
+    const unsigned char *b = (const unsigned char *)(uintptr_t)g_lamsynth_base;
+    int32_t n;
+    memcpy(&n, b + 4, 4);
+    for (int32_t i = 0; i < n; i++) {
+        int32_t sl;
+        memcpy(&sl, b + 8 + i * 16, 4);
+        if (sl == slot) {
+            memcpy(pn, b + 16 + i * 16, 4);
+            memcpy(prest, b + 20 + i * 16, 4);
+            return;
+        }
+    }
 }
 static int64_t qz_host_obj_handle(JSContext *ctx, JSValue r);
 
@@ -490,10 +513,37 @@ static JSValue qz_js_closure_cb(JSContext *ctx, JSValueConst this_val, int argc,
         a[3] = a[2]; a[2] = a[1]; a[1] = a[0];
         a[0] = (JS_IsUndefined(this_val) || JS_IsNull(this_val))
             ? undef : qz_host_obj_handle(ctx, JS_DupValue(ctx, this_val));
-        int64_t r = qz_lam_dispatch(slot, env, a[0], a[1], a[2], a[3]);
+        int32_t pn = 0, prest = 0;
+        qz_lam_info(slot, &pn, &prest);
+        if (prest && pn > 1) {
+            int32_t nFixUser = pn - 2;   /* pn 含 self；最后一个用户形参是 rest */
+            if (nFixUser < 0) nFixUser = 0;
+            JSValue arr = JS_NewArray(ctx);
+            for (int i = nFixUser; i < argc; i++)
+                JS_SetPropertyUint32(ctx, arr, (uint32_t)(i - nFixUser), JS_DupValue(ctx, argv[i]));
+            int64_t restH = qz_new_arr_from_js(ctx, arr);
+            JS_FreeValue(ctx, arr);
+            a[1] = undef; a[2] = undef; a[3] = undef;
+            for (int i = 1; i < pn - 1 && i <= 3; i++) {
+                int ju = i - 1;
+                a[i] = (ju < nFixUser && ju < argc) ? qz_ret(ctx, argv[ju]) : undef;
+            }
+            if (pn - 1 <= 3) a[pn - 1] = restH;
+            int64_t r = qz_lam_dispatch(slot, env, a[0], a[1], a[2], a[3], undef);
+            return qz_tojs(ctx, r);
+        }
+        int64_t ovf = undef;
+        if (argc > 3) {   /* synthThis 的 ovf[0] = JS 实参 3（第 4 个用户实参） */
+            JSValue arr = JS_NewArray(ctx);
+            for (int i = 3; i < argc; i++)
+                JS_SetPropertyUint32(ctx, arr, (uint32_t)(i - 3), JS_DupValue(ctx, argv[i]));
+            ovf = qz_new_arr_from_js(ctx, arr);
+            JS_FreeValue(ctx, arr);
+        }
+        int64_t r = qz_lam_dispatch(slot, env, a[0], a[1], a[2], a[3], ovf);
         return qz_tojs(ctx, r);
     }
-    int64_t r = qz_lam_dispatch(slot, env, a[0], a[1], a[2], a[3]);
+    int64_t r = qz_lam_dispatch(slot, env, a[0], a[1], a[2], a[3], undef);
     (void)nargs;
     return qz_tojs(ctx, r);
 }
@@ -1680,7 +1730,7 @@ static int64_t qz_arr_sort_op(int64_t recv, int64_t cb, int toSorted);
 
 /* 前向：闭包分派（定义于 closure_call 节）。*/
 int64_t qz_guest_closure_call(int64_t handle, int64_t a0, int64_t a1, int64_t a2,
-                              int64_t a3, int64_t recv);
+                              int64_t a3, int64_t ovf, int64_t recv);
 int g_dbg_mode = 0;
 __attribute__((export_name("__set_dbg"))) void qz_set_dbg(int v) { g_dbg_mode = v; }
 
@@ -1725,7 +1775,7 @@ void qz_guest_prop_set(int64_t obj, int32_t keyId, int64_t val)
     /* 访问器优先：命中且有 setter → 调 setter(val)，不写底层属性 */
     { int32_t ai = qz_acc_find(obj, keyId);
       if (ai >= 0 && g_accs[ai].setClo) {
-          qz_guest_closure_call(g_accs[ai].setClo, val, 0, 0, 0, obj);
+          qz_guest_closure_call(g_accs[ai].setClo, val, 0, 0, 0, QZ_UNDEF_HANDLE, obj);
           JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
           return;
       } }
@@ -2268,7 +2318,7 @@ int64_t qz_guest_prop_get(int64_t recv, int32_t keyId)
       if (ai >= 0) {
           int64_t g = g_accs[ai].getClo;
           JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
-          return g ? qz_guest_closure_call(g, 0, 0, 0, 0, recv) : 0;
+          return g ? qz_guest_closure_call(g, 0, 0, 0, 0, QZ_UNDEF_HANDLE, recv) : 0;
       } }
     /* 类实例 getter：classMeta.accessors → 表槽 → 蹦床(self) */
     if ((uint16_t)((uint64_t)recv >> 48) == 0x7FFE) {
@@ -2816,14 +2866,36 @@ int64_t qz_guest_regex(int32_t strId)
     size_t len = 0;
     const char *s = qz_str_by_id(strId, &len);
     if (!s) return 0;
-    /* 无公开 RegExp 构造 API：走全局 RegExp（字面量 /re/ 由 QuickJS 侧解析字面量文本）*/
+    /* 编译期正则字面量以 `/pattern/flags` 原文进字符串表；RegExp 构造只收 pattern + flags，
+     * 直接把整段原文传进去会把首尾斜杠也当模式字符（re.test("abc123") 静默 false）。*/
+    const char *pat = s;
+    size_t patLen = len;
+    const char *flags = "";
+    size_t flagsLen = 0;
+    if (len >= 2 && s[0] == '/') {
+        size_t end = len;
+        while (end > 1) {
+            char c = s[end - 1];
+            if (c == 'd' || c == 'g' || c == 'i' || c == 'm' || c == 's' || c == 'u' || c == 'v' || c == 'y') end--;
+            else break;
+        }
+        if (end > 1 && s[end - 1] == '/') {
+            pat = s + 1;
+            patLen = end - 2;
+            flags = s + end;
+            flagsLen = len - end;
+        }
+    }
     JSValue g = JS_GetGlobalObject(ctx);
     JSValue ctor = JS_GetPropertyStr(ctx, g, "RegExp");
     JSValue re = JS_EXCEPTION;
     if (JS_IsFunction(ctx, ctor)) {
-        JSValue arg = JS_NewStringLen(ctx, s, len);
-        re = JS_Call(ctx, ctor, g, 1, &arg);
-        JS_FreeValue(ctx, arg);
+        JSValue args[2] = {
+            JS_NewStringLen(ctx, pat, patLen),
+            JS_NewStringLen(ctx, flags, flagsLen),
+        };
+        re = JS_Call(ctx, ctor, g, 2, args);
+        JS_FreeValue(ctx, args[0]); JS_FreeValue(ctx, args[1]);
     }
     JS_FreeValue(ctx, ctor); JS_FreeValue(ctx, g);
     int64_t r = qz_ret(ctx, re);
@@ -3455,7 +3527,7 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
             if (foff + 8 <= (uint32_t)sz) {
                 int64_t fv; memcpy(&fv, (const void *)(uintptr_t)(ioff + foff), 8);
                 if (((uint64_t)fv >> 48) == 0x7FFF)
-                    return qz_guest_closure_call(fv, a0, a1, a2, a3, recv);
+                    return qz_guest_closure_call(fv, a0, a1, a2, a3, ovf, recv);
             }
         }
     }
@@ -3520,7 +3592,7 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
               if (foff + 8 <= (uint32_t)sz) {
                   int64_t fv; memcpy(&fv, (const void *)(uintptr_t)(ioff + foff), 8);
                   if (((uint64_t)fv >> 48) == 0x7FFF)
-                      return qz_guest_closure_call(fv, a0, a1, a2, a3, recv);
+                      return qz_guest_closure_call(fv, a0, a1, a2, a3, ovf, recv);
               }
           } }
     }
@@ -3583,28 +3655,28 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
  *
  * 分派的是一张**共享 funcref 表**（产物 import qz.__indirect_function_table，
  * 由本模块 --export-table --growable-table 导出）。表项是产物里的蹦床，签名固定
- * (i32 env, i64 a0..a3) → i64，故这里只需一种函数指针类型。
+ * (i32 env, i64 a0..a3, i64 ovf) → i64，故这里只需一种函数指针类型。
  * 蹦床内部按自己的形参个数精确转发，并自行处理 synthThis/rest 的槽位重排——
  * 这些语义在 emit 期就已确定，C 侧不需要知道。*/
-/* 闭包蹦床：(i32 env, i64 a0..a3) — emitter 统一 5 参；env 是 i32。 */
-typedef int64_t (*qz_lam_fn)(int32_t, int64_t, int64_t, int64_t, int64_t);
+/* 闭包蹦床：(i32 env, i64 a0..a3, i64 ovf) — emitter 统一 6 参；env 是 i32。 */
+typedef int64_t (*qz_lam_fn)(int32_t, int64_t, int64_t, int64_t, int64_t, int64_t);
 /* 类方法蹦床：(i64 self, i64 a0..a3) — self 是 tagged 实例句柄。 */
 typedef int64_t (*qz_cls_fn)(int64_t, int64_t, int64_t, int64_t, int64_t);
 
 /* 表槽号 → 函数指针：clang 把它编成 call_indirect。槽号来自产物蹦床分配
  * （emitter: INMOD_TABLE_CAP + i），与本模块导出的同一张 funcref 表对齐。*/
 static int64_t qz_lam_dispatch(int32_t slot, int32_t env, int64_t a0, int64_t a1,
-                               int64_t a2, int64_t a3)
+                               int64_t a2, int64_t a3, int64_t ovf)
 {
     qz_lam_fn f = (qz_lam_fn)(uintptr_t)(uint32_t)slot;
-    return f(env, a0, a1, a2, a3);
+    return f(env, a0, a1, a2, a3, ovf);
 }
 
-/* closure_call(handle, a0..a3, recv) → i64
+/* closure_call(handle, a0..a3, ovf, recv) → i64
  * handle 是闭包值句柄（0x7FFF|off）；宿主函数句柄（0x7FF9|idx）走 JS 调用。*/
 __attribute__((export_name("closure_call")))
 int64_t qz_guest_closure_call(int64_t handle, int64_t a0, int64_t a1, int64_t a2,
-                              int64_t a3, int64_t recv)
+                              int64_t a3, int64_t ovf, int64_t recv)
 {
     if (!g_current_rt) return 0;
     uint64_t u = (uint64_t)handle;
@@ -3615,9 +3687,19 @@ int64_t qz_guest_closure_call(int64_t handle, int64_t a0, int64_t a1, int64_t a2
         if (!ctx) return 0;
         JSValue fn = qz_tojs(ctx, handle);
         if (!JS_IsFunction(ctx, fn)) { JS_FreeValue(ctx, fn); return 0; }
-        JSValue argv[4];
+        JSValue argv[16];
         int argc = qz_collect_args(ctx, argv, 4, qz_tojs(ctx, a0), qz_tojs(ctx, a1),
                                    qz_tojs(ctx, a2), qz_tojs(ctx, a3), JS_UNDEFINED);
+        if (ovf != QZ_UNDEF_HANDLE && ovf != 0) {
+            JSValue ov = qz_tojs(ctx, ovf);
+            JSValue lv = JS_GetPropertyStr(ctx, ov, "length");
+            int32_t n = 0;
+            JS_ToInt32(ctx, &n, lv);
+            JS_FreeValue(ctx, lv);
+            for (int32_t i = 0; i < n && argc < 16; i++)
+                argv[argc++] = JS_GetPropertyUint32(ctx, ov, (uint32_t)i);
+            JS_FreeValue(ctx, ov);
+        }
         JSValue self = qz_tojs(ctx, recv);
         int64_t out = 0;
         JSValue res = JS_Call(ctx, fn, self, argc, argv);
@@ -3638,8 +3720,8 @@ int64_t qz_guest_closure_call(int64_t handle, int64_t a0, int64_t a1, int64_t a2
     memcpy(&slot, (const void *)(uintptr_t)off, 4);
     memcpy(&env, (const void *)(uintptr_t)(off + 4), 4);
     if (qz_lam_synth_this(slot))
-        return qz_lam_dispatch(slot, env, recv, a0, a1, a2);
-    return qz_lam_dispatch(slot, env, a0, a1, a2, a3);
+        return qz_lam_dispatch(slot, env, recv, a0, a1, a2, ovf);
+    return qz_lam_dispatch(slot, env, a0, a1, a2, a3, ovf);
 }
 /* oom() → void：bump arena 越界（emitter qzs_ckmem 调用）。抛 RangeError 让 JS 层 catch，
  * 替代 unreachable trap（整实例不可恢复）。QuickJS wasm 调用返回时 runtime 检测
@@ -3700,7 +3782,7 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
         int64_t scal = undef;
         for (int32_t i = 0; i < n; i++) {
             int64_t el = qz_arr_at(recv, i);
-            int64_t rv = qz_guest_closure_call(cb, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef);
+            int64_t rv = qz_guest_closure_call(cb, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef, undef);
             if (!strcmp(nm, "map")) { JS_SetPropertyUint32(ctx, out, (uint32_t)oi++, qz_tojs(ctx, rv)); }
             else if (!strcmp(nm, "filter")) { if (qz_tagged_truthy(rv)) JS_SetPropertyUint32(ctx, out, (uint32_t)oi++, qz_tojs(ctx, el)); }
             else if (!strcmp(nm, "forEach")) { /* 丢弃 */ }
@@ -3734,7 +3816,7 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
         }
         for (int32_t i = start; i < n; i++) {
             int64_t el = qz_arr_at(recv, i);
-            int64_t nv = qz_guest_closure_call(cb, acc, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef);
+            int64_t nv = qz_guest_closure_call(cb, acc, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef);
             acc = nv;
         }
         return acc;
@@ -3823,7 +3905,7 @@ static int qz_sort_cmp(int64_t x, int64_t y, int64_t cb, int hasCb, int *err)
         return r;
     }
     /* 比较器按规范以 this=undefined 调用（第 3 实参也不给）。 */
-    int64_t rv = qz_guest_closure_call(cb, x, y, undef, undef, undef);
+    int64_t rv = qz_guest_closure_call(cb, x, y, undef, undef, undef, undef);
     JSValue v = qz_tojs(ctx, rv);
     double d = 0;
     int rc = JS_ToFloat64(ctx, &d, v);
@@ -3970,7 +4052,7 @@ int64_t qz_guest_closure_call_spread(int64_t handle, int64_t arr)
     JSValue v2 = JS_GetPropertyUint32(ctx, a, 2);
     JSValue v3 = JS_GetPropertyUint32(ctx, a, 3);
     int64_t r = qz_guest_closure_call(handle, qz_ret(ctx, v0), qz_ret(ctx, v1),
-                                      qz_ret(ctx, v2), qz_ret(ctx, v3), 0);
+                                      qz_ret(ctx, v2), qz_ret(ctx, v3), QZ_UNDEF_HANDLE, 0);
     JS_FreeValue(ctx, v0); JS_FreeValue(ctx, v1);
     JS_FreeValue(ctx, v2); JS_FreeValue(ctx, v3);
     JS_FreeValue(ctx, a);
@@ -3992,7 +4074,7 @@ int64_t qz_guest_call_value(int64_t v, int64_t a0, int64_t a1, int64_t a2,
 {
     uint64_t u = (uint64_t)v;
     uint16_t h = (uint16_t)(u >> 48);
-    if (h == 0x7FFF || h == 0x7FFB) return qz_guest_closure_call(v, a0, a1, a2, a3, recv);
+    if (h == 0x7FFF || h == 0x7FFB) return qz_guest_closure_call(v, a0, a1, a2, a3, ovf, recv);
     if (h == 0x7FF9) {
         if (!g_current_rt) return 0;
         JSContext *ctx = qz_get_active_jsctx(g_current_rt);

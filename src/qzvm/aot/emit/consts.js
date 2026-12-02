@@ -53,7 +53,7 @@ const QZ = {
   str_method: { params: ["i64", "i32", "i64", "i64"], results: ["i64"] },
   // 闭包调用：closure_call(句柄, a0, a1, a2, a3) → i64。JS 侧按句柄内 funcidx
   // 跳 __lam_N（wasm 导出），最多 4 参（缺省 undefined 句柄）。返回 tagged 值。
-  closure_call: { params: ["i64", "i64", "i64", "i64", "i64", "i64"], results: ["i64"] },   // handle, a0..a3, recv
+  closure_call: { params: ["i64", "i64", "i64", "i64", "i64", "i64", "i64"], results: ["i64"] },   // handle, a0..a3, ovf, recv
   // 通用方法调用回退：method_call(recv, mid, a0, a1, a2, a3) → i64。
   // qz 侧按 recv 类型派发：字符串 → str_method 逻辑；类实例（内存 [0]=__cls≠0）→
   // 按 classMeta[clsId].methods[mid]（含继承链）调 wasm 导出 __m_<C>$<m>(recv, a0..a3)。

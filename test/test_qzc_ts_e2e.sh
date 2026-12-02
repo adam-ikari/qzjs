@@ -117,21 +117,17 @@ cat > "$work/objmany.ts" <<'TS'
 const o = { m(a: number, b: number, c: number, d: number): number { return a + b + c + d; } };
 export function main(): void { console.log(o.m(1, 2, 3, 4)); }
 TS
-if "$build/qzc" "$work/objmany.ts" -o "$work/objmany" >"$work/objmany.out" 2>"$work/objmany.err"; then
-    echo "qzc accepted an object method with 4 params" >&2
-    exit 1
-fi
-grep -q '对象字面量方法最多 3 个形参' "$work/objmany.err"
+"$build/qzc" "$work/objmany.ts" -o "$work/objmany" >/dev/null
+objmany_output=$(cd "$work" && "$build/qzjs" objmany.js)
+test "$objmany_output" = "10"
 
 cat > "$work/objrest.ts" <<'TS'
 const o = { m(...xs: number[]): number { return xs.length; } };
 export function main(): void { console.log(o.m(1, 2, 3)); }
 TS
-if "$build/qzc" "$work/objrest.ts" -o "$work/objrest" >"$work/objrest.out" 2>"$work/objrest.err"; then
-    echo "qzc accepted an object method with a rest parameter" >&2
-    exit 1
-fi
-grep -q '对象字面量方法暂不支持 rest 形参' "$work/objrest.err"
+"$build/qzc" "$work/objrest.ts" -o "$work/objrest" >/dev/null
+objrest_output=$(cd "$work" && "$build/qzjs" objrest.js)
+test "$objrest_output" = "3"
 
 mkdir -p "$work/src/lib"
 cat > "$work/src/lib/box.ts" <<'TS'
@@ -157,6 +153,16 @@ NODE
 large_output=$(cd "$work" && "$build/qzjs" large.js)
 test "$large_output" = "17825792"
 test "$(stat -c %s "$work/large.wasm")" -gt $((16 * 1024 * 1024))
+
+if [[ -n "${WAMRC:-}" && -x "$WAMRC" ]]; then
+  "$WAMRC" -o "$work/main.aot" "$work/main.wasm" >/dev/null 2>&1
+  aot_output=$(cd "$work" && QZC_TRACE_AOT=1 "$build/qzjs" main.js 2>"$work/aot.err")
+  test "$aot_output" = "42"
+  grep -q 'qzc: using sibling AOT' "$work/aot.err"
+  rm "$work/main.aot"
+  wasm_output=$(cd "$work" && "$build/qzjs" main.js)
+  test "$wasm_output" = "42"
+fi
 
 ! grep -q 'qzvm.js' "$work/main.js"
 printf 'PASS: qzc emits loader JS and self-contained wasm\n'

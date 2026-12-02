@@ -91,7 +91,7 @@ int qz_ipc_read_frame(int fd, uint8_t **out_frame, size_t *out_len,
     uint8_t hdrbuf[4];
     if (read_all_deadline(fd, hdrbuf, 4, deadline_ms) < 0) return -1;
     uint32_t flen = qz_rd32(hdrbuf);
-    if (flen > 16u * 1024 * 1024) return -1;
+    if (flen > 256u * 1024 * 1024) return -1;
     uint8_t *frame = (uint8_t *)malloc(flen ? flen : 1);
     if (!frame) return -1;
     if (flen > 0 && read_all_deadline(fd, frame, flen, deadline_ms) < 0) {
@@ -906,7 +906,7 @@ static void proc_process_rx(qz_proc_t *proc)
             proc->rbuf_len -= 4;
             if (proc->rbuf_len > 0)
                 memmove(proc->rbuf, proc->rbuf + 4, proc->rbuf_len);
-            if (proc->frame_len > 16u * 1024 * 1024) {
+            if (proc->frame_len > 256u * 1024 * 1024) {
                 /* protocol error → treat as peer death (reap + release slot) */
                 proc_peer_dead(proc);
                 return;
@@ -1201,7 +1201,7 @@ int qz_proc_ping(qz_proc_t *proc, int32_t timeout_ms)
                     proc->rbuf_len -= 4;
                     if (proc->rbuf_len > 0)
                         memmove(proc->rbuf, proc->rbuf + 4, proc->rbuf_len);
-                    if (proc->frame_len > 16u * 1024 * 1024) {
+                    if (proc->frame_len > 256u * 1024 * 1024) {
                         /* 与 proc_process_rx 一致：协议错误按对端死亡处理
                          * （收尸 + 释放槽位），不留垃圾 frame_len 卡死通道。 */
                         proc_peer_dead(proc);
