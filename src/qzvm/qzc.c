@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern const uint8_t qzc_driver_js[];
@@ -36,6 +37,12 @@ extern const size_t qzc_encoder_kernel_aot_len;
 #ifndef QZC_WASM_MERGE
 #define QZC_WASM_MERGE "wasm-merge"
 #endif
+
+static long long qzc_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static void usage(FILE *out) {
     fprintf(out,
@@ -422,7 +429,7 @@ static int run_driver(const char *input, const char *wasm_name,
         free(input_json); free(cwd_json); free(wasm_json); free(module_json); free(version_json); return -1;
     }
     size_t args_len = strlen(input_json) + strlen(cwd_json) + strlen(wasm_json) +
-                      strlen(module_json) + strlen(version_json) + 512;
+                      strlen(module_json) + strlen(version_json) + 640;
 #ifdef QZ_QZC_KERNEL
     args_len += strlen(kernel_wasm_json) + strlen(kernel_aot_json) + 160;
 #endif
@@ -438,6 +445,8 @@ static int run_driver(const char *input, const char *wasm_name,
     }
     snprintf(args, args_len, "globalThis.__qzcCwd=%s;globalThis.__qzcArgv=[%s,%s,%s,%s];globalThis.__qzcTableCap=%u;\n",
              cwd_json, input_json, wasm_json, module_json, version_json, table_cap);
+    if (getenv("QZC_TRACE_TIMING"))
+        snprintf(args + strlen(args), args_len - strlen(args), "globalThis.__qzcTraceTiming=1;\n");
 #ifdef QZ_QZC_KERNEL
     snprintf(args + strlen(args), args_len - strlen(args),
              "globalThis.__qzcKernelPaths=[%s,%s];globalThis.__qzcKernelInputBytes=%lld;\n",
@@ -651,12 +660,16 @@ static int compile_ts(const char *input, const char *output,
     uint8_t *merged = NULL, *final_wasm = NULL;
     size_t merged_len = 0, final_len = 0;
     int rc = 1, wasm_committed = 0;
+    const int trace_timing = getenv("QZC_TRACE_TIMING") != NULL;
+    const long long t_start = qzc_now_ms();
 
     if (mkdir_parents(js_path) != 0) {
         fprintf(stderr, "qzc: cannot create output directory: %s\n", strerror(errno));
         goto cleanup;
     }
     if (run_driver(input, wasm_name, module_name, module_version, &result) != 0) goto cleanup;
+    const long long t_driver = qzc_now_ms();
+    if (trace_timing) fprintf(stderr, "qzc timing: realm+driver=%lldms\n", t_driver - t_start);
     if (temp_file(emitter_path) != 0 || temp_file(guest_path) != 0 || temp_file(merged_path) != 0) {
         fprintf(stderr, "qzc: cannot create temporary files: %s\n", strerror(errno));
         goto cleanup;
@@ -675,6 +688,8 @@ static int compile_ts(const char *input, const char *output,
         fprintf(stderr, "qzc: wasm-merge failed\n");
         goto cleanup;
     }
+    const long long t_merge = qzc_now_ms();
+    if (trace_timing) fprintf(stderr, "qzc timing: merge=%lldms\n", t_merge - t_driver);
     if (read_file(merged_path, &merged, &merged_len) != 0) {
         fprintf(stderr, "qzc: cannot read merged wasm: %s\n", strerror(errno));
         goto cleanup;
@@ -714,6 +729,8 @@ static int compile_ts(const char *input, const char *output,
         goto cleanup;
     }
     printf("%s\n%s\n", js_path, wasm_path);
+    if (trace_timing) fprintf(stderr, "qzc timing: package=%lldms total=%lldms\n",
+                              qzc_now_ms() - t_merge, qzc_now_ms() - t_start);
     rc = 0;
 
 cleanup:

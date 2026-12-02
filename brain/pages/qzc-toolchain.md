@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-02T22:48:34"
+updated: "2026-12-03T01:27:17"
 ---
 
 <!-- compiled_truth -->
@@ -1660,4 +1660,16 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "GitHub CI run 46901762186（ubuntu-24.04 / 4 vCPU Xeon 6975P / node 22.23.5 / wamrc 2.4.5）六档 × 8 负载全绿，AOT marker=1。qzc-wasm-AOT p50：compute 2.5ms（tsc 2.232）、validation 0.06（tsc 0.054）、mixed 2（2.217）、hpack 0.6（0.589）、varint 2（1.832）、hash 5（4.384）、policyGate 0.05（0.054）、jsonWork 81（61.999）；qzc-wasm-interp jsonWork 3037ms，AOT 快 37×。"
   source: 2026-12-02 CI aot-perf matrix
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T23:06:15
+  kind: decision
+  summary: "用户裁决：基于 CI run 46901762186 六档矩阵，qzc 可替代 tsc/emitter 工具链；继续优化 qzc 本身。边界记录：该结论针对 AOT 产物等价与运行时性能，compile-time 902ms vs Node 434ms、guest-in-wasm interp 的 jsonWork 仍是已知差距。"
+  source: 2026-12-02 user ruling
+  affects: [qzc-toolchain]
+
+- time: 2026-12-03T01:27:17
+  kind: evidence
+  summary: "qzc 编译优化：interp 发射快路径（ts.transpileModule，单函数）把 benchmark main.ts 的 compileTS 从 547ms 降到 331ms，qzc 总编译 902ms→~660ms（5 次 657-666ms）；interp emit 196ms→9ms。慢路径保留：有 import/export、跨文件重名、interp 依赖非 interp 顶层声明时回退 program.emit。QZC_TRACE_TIMING=1 可输出 realm/emitPass1/pass2/merge 分段。fast/fallback/objrest/multi/interp 场景均已实际运行通过；test_qzc_ts_e2e.sh 仍在既有 objmany（4 形参对象方法）处失败，与本次改动无关。"
+  source: 2026-12-03 local build-qzc-release
   affects: [qzc-toolchain]

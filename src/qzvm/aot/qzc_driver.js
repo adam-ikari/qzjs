@@ -124,11 +124,17 @@ function postQzcResult(out) {
 
 if (typeof globalThis.__qzcArgv !== "undefined") {
     setTimeout(async () => {
+        const trace = !!(globalThis.__qzcTraceTiming || (globalThis.env && globalThis.env.QZC_TRACE_TIMING));
+        const t0 = Date.now();
         try {
             await require("./qzc_encoder_kernel.js").install();
+            const t1 = Date.now();
             const [input, wasmName, moduleName, moduleVersion] = globalThis.__qzcArgv;
             if (!input || !wasmName) throw new Error("qzc driver requires input and wasm output name");
-            postQzcResult(buildQzc(input, wasmName, moduleName, moduleVersion));
+            const out = buildQzc(input, wasmName, moduleName, moduleVersion);
+            const t2 = Date.now();
+            if (trace) console.error(`qzc timing: kernel=${t1 - t0}ms build=${t2 - t1}ms driver=${t2 - t0}ms`);
+            postQzcResult(out);
         } catch (error) {
             postMessage({ type: "qzc-error", error: String(error && error.name || "Error") + ": " + String(error && error.message || error) + "\n" + String(error && error.stack || "") });
         }

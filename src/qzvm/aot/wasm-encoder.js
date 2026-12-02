@@ -300,6 +300,8 @@ class Module {
 
     // ---------- 段编码 ----------
     build() {
+        const traceBuild = !!(globalThis.__qzcTraceTiming || (globalThis.env && globalThis.env.QZC_TRACE_TIMING) || (typeof process !== "undefined" && process.env && process.env.QZC_TRACE_TIMING));
+        const tBuild0 = Date.now();
         const out = [];
         // magic + version
         out.push(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
@@ -389,6 +391,7 @@ class Module {
             out.push(9, ...uleb(body.length), ...body);
         }
         let dwarfPayload = null;   // { entries:[{c, low, size}], payloadLen }
+        const tCode = Date.now();
         if (this.codes.length) {
             const hole = this.codes.findIndex(c => !c);
             if (hole >= 0) throw new Error(`[wasm-encoder] 函数体未闭合（codes[${hole}] = ${(this._pending || {})[hole]}）：startBody 后漏了 endBody`);
@@ -422,6 +425,7 @@ class Module {
                 dwarfPayload = { entries, payloadLen: rel };
             }
         }
+        if (traceBuild) console.error(`qzc timing: encoder code=${Date.now() - tCode}ms codes=${this.codes.length}`);
         // data 段（字符串字面量 UTF-8；active，i32.const offset + 字节）—— wasm 段序要求排在 code(10) 之后
         if (this.data.length) {
             const parts = this.data.map(d => [[0x00, OP.i32_const, ...sleb(d.offset), OP.end, ...uleb(d.bytes.length)], d.bytes]);
@@ -510,6 +514,7 @@ class Module {
             }
         }
         if (pending.length) buffers.push(Buffer.from(pending));
+        if (traceBuild) console.error(`qzc timing: encoder total=${Date.now() - tBuild0}ms bytes=${buffers.reduce((n, b) => n + b.length, 0)}`);
         return Buffer.concat(buffers);
     }
 }

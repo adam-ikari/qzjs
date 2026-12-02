@@ -67,6 +67,8 @@ const { hoistPureCalls } = require("./pure-hoist.js");
 require("./tagged.js");   // 副作用：挂上 Emitter.prototype 的 tagged 发射方法
 
 function compileTS(input, outWasm, opts = {}) {
+    const traceTiming = !!(globalThis.__qzcTraceTiming || (globalThis.env && globalThis.env.QZC_TRACE_TIMING) || (typeof process !== "undefined" && process.env && process.env.QZC_TRACE_TIMING));
+    const timingStart = Date.now();
     const inModuleTableCap = opts.inModuleTableCap || INMOD_TABLE_CAP;
     // tsc 的 createProgram **自带模块解析**（import 链）：它把被 import 的 .ts 文件全部
     // 纳入 program.getSourceFiles()。这是现成的 TS 内联工具——不自己实现模块图遍历。
@@ -87,6 +89,7 @@ function compileTS(input, outWasm, opts = {}) {
         host.getCurrentDirectory = () => opts.cwd || process.cwd();
     }
     const program = ts.createProgram([input], compilerOpts, host);
+    const timingProgram = Date.now();
     /* tsc 的 program 会把 `import type` 的传递依赖也收进来（类型检查需要），但这些文件在
      * 运行时被完全擦除：内联它们会污染名字域，并把无关 async 代码拖进 interp 判定
      * （实测 zod util.ts：83 个 program 源文件里运行时只依赖 2 个，却因类型依赖链上的
@@ -147,6 +150,7 @@ function compileTS(input, outWasm, opts = {}) {
             throw new Error(`[inline] 源码语法错误: ${path.basename(f.fileName)}:${pos.line + 1}:${pos.character + 1} ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`);
         }
     }
+    const timingSfs = Date.now();
     const sf = program.getSourceFile(input);   // 入口文件（默认 em.sf；逐函数按源文件覆盖）
     // 收集顶层函数/类，并记录各自源文件（`ts.getSourceFileOfNode` 需要 parent 指针，
     // 而未绑定的 program 里 parent 为空；收集时就近记录，避免额外触发类型绑定）。
@@ -400,6 +404,7 @@ function compileTS(input, outWasm, opts = {}) {
         }
     };
     for (const f of sfs) collectDecls(f);
+    const timingDecls = Date.now();
     // 模块级 const 的**静态键序**（对象字面量 + 对已知 const 的展开；未知则整条跳过 = 保持既有行为）
     const modObjKeys = new Map();
     {
@@ -973,8 +978,76 @@ function compileTS(input, outWasm, opts = {}) {
     // 不能为绕开它而再建一个 program：QuickJS 上对 zod 的第二个 createProgram 会耗掉 >180s。
     // 改为发射前临时给 SourceFile 换一个不在 node_modules 的 `path`，发射后还原。AST 与 checker
     // 仍是 program1 的：collectDecls 的就地合成名和 import 别名解析都依赖同一符号表。
+    const timingAnalysis = Date.now();
+    /* 快路径：interp 函数只依赖自身/其他 interp 函数、且模块图里没有 import/export 时，
+     * 直接把顶层函数声明转成 ES2020 JS。program.emit 会为 568B 的函数体付出完整
+     * checker/transform 初始化成本（QuickJS 上约 190ms）；transpileModule 是纯语法转换，
+     * 单函数约 5ms。任何跨模块引用/重命名都退回原路径，保证语义不变。 */
+    const fastInterpJs = () => {
+        if (modInterpBindings.size > 0 || fileRename.size > 0) return null;
+        if (interpSet.size === 0) return null;
+        const fnByName = new Map();
+        for (const f of fns) if (f.name) fnByName.set(f.name.text, f);
+        for (const name of interpSet) {
+            const fn = fnByName.get(name);
+            if (!fn || !fn.body) return null;
+        }
+        const topNames = new Set();
+        let duplicateTopName = false;
+        const addBinding = (name) => {
+            if (ts.isIdentifier(name)) {
+                if (topNames.has(name.text)) duplicateTopName = true;
+                topNames.add(name.text);
+            }
+            else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+                for (const el of name.elements) if (ts.isBindingElement(el)) addBinding(el.name);
+            }
+        };
+        for (const f of sfs) {
+            for (const st of f.statements) {
+                if (ts.isImportDeclaration(st) || ts.isImportEqualsDeclaration(st) || ts.isExportDeclaration(st)) return null;
+                if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) ||
+                     ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st)) && st.name) addBinding(st.name);
+                else if (ts.isVariableStatement(st)) {
+                    for (const d of st.declarationList.declarations) addBinding(d.name);
+                }
+            }
+        }
+        if (duplicateTopName) return null;
+        for (const name of interpSet) {
+            const fn = fnByName.get(name);
+            let bad = false;
+            const walk = (n) => {
+                if (bad) return;
+                if (ts.isIdentifier(n)) {
+                    const t = n.text;
+                    if (topNames.has(t) && t !== name && !interpSet.has(t)) bad = true;
+                }
+                ts.forEachChild(n, walk);
+            };
+            walk(fn.body);
+            if (bad) return null;
+        }
+        let out = "";
+        for (const name of interpSet) {
+            const fn = fnByName.get(name);
+            const sf0 = fn.getSourceFile();
+            let src = stripTsTypes(fn, sf0).replace(/^\s*export\s+(?:default\s+)?/, "");
+            const js = ts.transpileModule(src, {
+                compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None },
+            }).outputText;
+            if (/(?:^|[;\n])\s*(?:export|import)\s/.test(js)) return null;
+            out += js + "\n";
+        }
+        return out;
+    };
+    let interpEmitMs = 0;
     let interpJs = "";
     if (interpSet.size > 0 || modInterpBindings.size > 0) {   // interp 函数 或 模块级 const 绑 async/generator 闭包（interp_fn_value 取同名绑定）
+        const fast = fastInterpJs();
+        if (fast !== null) {
+            interpJs = fast;
+        } else {
         const prog2 = program;
         const checker2 = checker;
         /* 清掉「这是模块」的标记再 emit：`module: None` 仍会因 SourceFile 上的
@@ -1322,7 +1395,9 @@ function compileTS(input, outWasm, opts = {}) {
         for (const sf2 of order) {
             const savedPath = sf2.path;
             sf2.path = "__qzc_inline__" + savedPath;
+            const emitStart = Date.now();
             prog2.emit(sf2, (fname, text) => { emitted.set(fname, text); }, undefined, false, { before: [stripModuleSyntax] });
+            interpEmitMs += Date.now() - emitStart;
             sf2.path = savedPath;
             const text = emitted.get(sf2.fileName.replace(/\.ts$/, ".js"));
             if (text) interpJs += text + "\n";
@@ -1342,7 +1417,9 @@ function compileTS(input, outWasm, opts = {}) {
             interpJs += `\nconst ${nm} = ${final};\n`;
         }
         if (!process.env.QZD_NO_DCE && globalRename.size === 0) interpJs = dceInterpJs(interpJs, new Set([...interpSet, ...modInterpBindings.keys()]));
+        }
     }
+    const timingInterp = Date.now();
     /* 函数体引用 arguments 的顶层函数名（真实编译名）。num 模式没有全量实参数组通道，
      * 故这些函数与其直调者都必须是 tagged（funcMode 第二参数）。import 别名要展开成
      * 目标名后再传给调用方判定，否则跨文件直调点仍会被判成 num。 */
@@ -1621,7 +1698,9 @@ function compileTS(input, outWasm, opts = {}) {
     // 调 qz.math_pow（** 运算）；不跑则 contract=null → registerQz 不执行 → import 未注册。
     // 同时它给出字面量段末尾（_litCursor）→ 第二趟据此定 arena 基址。
     const mc = new Module({ collectImports: true });
+    const tPass1 = Date.now();
     const em1 = emitAll(mc, null);
+    const tPass2 = Date.now();
     let contract = mc.collected;
     // 字面量段 [STR_BASE, litEnd) 是编译期常量；arena 接在其后（对齐到 8）。
     const litEnd = Math.max((em1._litCursor || STR_BASE) | 0, STR_BASE);
@@ -1629,6 +1708,7 @@ function compileTS(input, outWasm, opts = {}) {
     // 第二趟：按采集到的子集注册契约面，真发产物。
     const m = new Module({ debug: !!opts.debug, debugLine: !!opts.debug || !!opts.debugLine, srcFile: input });
     const em = emitAll(m, contract, { arenaBase, inModuleTableCap });
+    if (traceTiming) console.error(`qzc timing: emitPass1=${tPass2 - tPass1}ms emitPass2=${Date.now() - tPass2}ms`);
     em._trampSlots = em._trampSlots || new Map();
     /* 类方法蹦床：与闭包蹦床同模式（统一 5 参 (i64 self, i64×4)），供 C 侧类原语
      * 按 clsId+方法名 查表分派。每条 classMeta 项记录方法名→槽。 */
@@ -1697,6 +1777,8 @@ function compileTS(input, outWasm, opts = {}) {
         m.emitTableInit(totalTramp, inModuleTableCap);
     }
     const wasm = m.build();
+    const timingBuild = Date.now();
+    if (traceTiming) console.error(`qzc timing: program=${timingProgram - timingStart}ms sfs=${timingSfs - timingProgram}ms decls=${timingDecls - timingSfs}ms analysis=${timingAnalysis - timingDecls}ms interp=${timingInterp - timingAnalysis}ms tscEmit=${interpEmitMs}ms wasm=${timingBuild - timingInterp}ms meta=${Date.now() - timingBuild}ms total=${Date.now() - timingStart}ms interpJs=${interpJs.length}`);
     if (outWasm) fs.writeFileSync(outWasm, wasm);
     // funcMeta: 每导出函数 {name, mode(num/tagged), params}
     const funcMeta = fns.map(f => {
