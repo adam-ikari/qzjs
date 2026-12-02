@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-02T17:16:13"
+updated: "2026-12-02T22:48:34"
 ---
 
 <!-- compiled_truth -->
@@ -1654,4 +1654,10 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "基准脚本改用产品 loader；interp 档显式删除遗留 .aot（曾导致两档都走原生码）。本地六档 marker=1，computeWork qzc interp 29ms/AOT 2ms，jsonWork interp 4146ms/AOT 118ms；e2e/compile/AOT 回归全绿。"
   source: 2026-12-02 qzc AOT productization
+  affects: [qzc-toolchain]
+
+- time: 2026-12-02T22:48:34
+  kind: evidence
+  summary: "GitHub CI run 46901762186（ubuntu-24.04 / 4 vCPU Xeon 6975P / node 22.23.5 / wamrc 2.4.5）六档 × 8 负载全绿，AOT marker=1。qzc-wasm-AOT p50：compute 2.5ms（tsc 2.232）、validation 0.06（tsc 0.054）、mixed 2（2.217）、hpack 0.6（0.589）、varint 2（1.832）、hash 5（4.384）、policyGate 0.05（0.054）、jsonWork 81（61.999）；qzc-wasm-interp jsonWork 3037ms，AOT 快 37×。"
+  source: 2026-12-02 CI aot-perf matrix
   affects: [qzc-toolchain]
