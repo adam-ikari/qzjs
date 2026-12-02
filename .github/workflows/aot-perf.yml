@@ -84,8 +84,10 @@ jobs:
           echo "WASM_MERGE=$M" >> "$GITHUB_ENV"
 
       # qzc 自包含构建：CMake 用 npm 装好的 esbuild/TypeScript 打 driver bundle，
-      # 再嵌套构建无 WASI guest；WASM_MERGE 由上一步写入 GITHUB_ENV。
+      # 再嵌套构建无 WASI guest；WASM_MERGE 由上一步写入 GITHUB_ENV，WAMRC 用预编译包。
       - name: Build qzc Release (TS mode)
+        env:
+          WAMRC: /tmp/wamrc
         run: |
           set -euo pipefail
           cmake -S . -B build-qzc -G Ninja \
