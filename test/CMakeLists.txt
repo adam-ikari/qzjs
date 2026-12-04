@@ -105,7 +105,10 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
     add_test(NAME test_qzc_ts_e2e
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_qzc_ts_e2e.sh
                 $<TARGET_FILE_DIR:qz_qzc>)
-    set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e
+    add_test(NAME test_qzc_instruction_split
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_qzc_instruction_split.sh
+                $<TARGET_FILE_DIR:qz_qzc>)
+    set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e test_qzc_instruction_split
         PROPERTIES LABELS "offline" TIMEOUT 300)
 endif()
 

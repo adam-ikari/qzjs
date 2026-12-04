@@ -63,6 +63,7 @@ const { registerQz, stripTsTypes, usesArguments, ctorName, symbolNameOf, methNam
 const { SCRATCH, STR_BASE, STR_BUMP, INMOD_HOST_LIMIT, INMOD_STR_BUMP, INMOD_TABLE_CAP, INMOD_STR_BASE, INMOD_PAGES, memLayout, emitBumpAlloc, emitMemHelpers, emitStringHelpers, emitNumArrHelpers, numArrNames, funcMode, aotWorthiness } = require("./layout.js");
 const { Emitter } = require("./emitter.js");
 const { __extractFragments: extractFragments } = require("./extract.js");
+const { splitInterpFragments } = require("./split.js");
 const { hoistPureCalls } = require("./pure-hoist.js");
 require("./tagged.js");   // 副作用：挂上 Emitter.prototype 的 tagged 发射方法
 
@@ -797,6 +798,24 @@ function compileTS(input, outWasm, opts = {}) {
         if (!f.name || !f.body) continue;
         _aotStats.set(f.name.text, aotWorthiness(f));
     }
+    /* 指令级混合执行：对未被硬性规则判为 interp 的每个顶层函数，用成本模型找
+     * 边界操作密集的循环体，替换成一次 JS 片段调用；函数本体仍留 wasm。
+     * 不是按名字/JSON 特判：所有函数走同一 AST 代价评分与安全约束。 */
+    const interpFragments = [];
+    const interpFragNames = new Set();
+    const fragCounter = { n: 0 };
+    if (opts.interpSplit) {
+        const knownTop = new Set(fns.map(f => f.name && f.name.text).filter(Boolean));
+        for (const f of fns) {
+            if (!f.name || !f.body || interpSet.has(f.name.text)) continue;
+            const sf0 = fnSf.get(f) || sf;
+            const frag = splitInterpFragments(f, sf0, fragCounter, knownTop);
+            if (frag) {
+                interpFragments.push(frag);
+                interpFragNames.add(frag.name);
+            }
+        }
+    }
     // 整模块退 interp 后 wasm 侧不承载任何函数 → 也不能发射类（类方法体属 wasm 侧发射单元）。
     // 类方法直调 interp 顶层函数由 call_value 通道承载（见上方 tagged.js 分支）。
     const emitClassesToWasm = hasClasses && !fns.every(f => interpSet.has(f.name.text));
@@ -1419,6 +1438,7 @@ function compileTS(input, outWasm, opts = {}) {
         if (!process.env.QZD_NO_DCE && globalRename.size === 0) interpJs = dceInterpJs(interpJs, new Set([...interpSet, ...modInterpBindings.keys()]));
         }
     }
+    for (const frag of interpFragments) interpJs += "\n" + frag.source;
     const timingInterp = Date.now();
     /* 函数体引用 arguments 的顶层函数名（真实编译名）。num 模式没有全量实参数组通道，
      * 故这些函数与其直调者都必须是 tagged（funcMode 第二参数）。import 别名要展开成
@@ -1495,6 +1515,7 @@ function compileTS(input, outWasm, opts = {}) {
         em._fnNodes = new Map();         // 顶层函数名 → 声明节点（rest 形参打包用）
         for (const st of fns) em._fnNodes.set(st.name.text, st);
         for (const st of fns) { if (st.body && usesArguments(st.body)) em._fnArgs.add(st.name.text); em.fnNames.add(st.name.text); em._fnHasThis.set(st.name.text, st.parameters.some(p2 => ts.isIdentifier(p2.name) && p2.name.text === "this")); em._fnParams.set(st.name.text, st.parameters.length); }
+        for (const name of interpFragNames) em.fnNames.add(name);
         // 导入名也是「顶层函数」（排除闭包捕获误判）。命名空间导入名除外——它只是
         // `ns.member` 的前缀（由 nsAlias 改写成目标名），不持有函数值；若登记会让同名
         // 局部变量（zod `const checks` 与 `import * as checks`）漏捕获。
@@ -1803,7 +1824,8 @@ function compileTS(input, outWasm, opts = {}) {
     const classMeta = em._clsMetaBuild || [];
     return { dbgInterp, module: m, wasm, strings: em.strings || [], fields: em.fieldMap ? [...em.fieldMap.keys()] : [], funcMeta, lamMeta, classMeta, interpJs, trampSlots: em._trampSlots || new Map(),
              arenaEnd: opts.inModuleLink ? null : memLayout(opts).arenaEnd,
-             modInterpBindings: [...modInterpBindings.keys()] };   // 模块级 const 绑 async/generator 闭包的名（interp 映射须含）
+             modInterpBindings: [...modInterpBindings.keys()],
+             interpFragNames: [...interpFragNames] };   // 算法切出的 JS 片段名（loader 需登记）
 }
 
 

@@ -49,7 +49,11 @@ export function main() { return jsonWork(3); }
 `);
     const qzc = buildQzc(jsonInput, "main.wasm", "json", null);
     const qzcMeta = JSON.parse(qzc.meta);
-    assert(qzcMeta.interpNames.includes("jsonWork"), "JSON.parse host-heavy functions must fall back to interp");
+    const jsonFn = qzcMeta.funcs.find(f => f.name === "jsonWork");
+    assert(jsonFn && jsonFn.mode !== "interp", "JSON loop stays in wasm");
+    assert(qzcMeta.interpNames.some(n => n.startsWith("__qzc_interp_frag_")),
+        "JSON boundary loop must be extracted as a JS fragment");
+    assert(String(qzcMeta.interpJs).includes("JSON.parse"), "fragment source must contain JSON.parse");
 
     console.log("PASS: qzc compileTS memory output");
 } finally {

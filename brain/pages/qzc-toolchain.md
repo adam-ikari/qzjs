@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-03T01:27:17"
+updated: "2026-12-04T08:18:55"
 ---
 
 <!-- compiled_truth -->
@@ -1672,4 +1672,16 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "qzc 编译优化：interp 发射快路径（ts.transpileModule，单函数）把 benchmark main.ts 的 compileTS 从 547ms 降到 331ms，qzc 总编译 902ms→~660ms（5 次 657-666ms）；interp emit 196ms→9ms。慢路径保留：有 import/export、跨文件重名、interp 依赖非 interp 顶层声明时回退 program.emit。QZC_TRACE_TIMING=1 可输出 realm/emitPass1/pass2/merge 分段。fast/fallback/objrest/multi/interp 场景均已实际运行通过；test_qzc_ts_e2e.sh 仍在既有 objmany（4 形参对象方法）处失败，与本次改动无关。"
   source: 2026-12-03 local build-qzc-release
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T08:18:55
+  kind: reversal
+  summary: "作废 qzc driver 按 JSON.parse 名单整函数退 interp 的固定规则；改为算法化指令级切分：emit/split.js 用 AST 边界操作/数值操作成本比选循环体，生成 __qzc_interp_frag_N JS 片段，函数本体留 wasm，经 interp_fn_value/call_value 调用。"
+  source: 2026-12-04 qzc instruction split implementation
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T08:18:55
+  kind: decision
+  summary: "qzc 指令级切分由 opts.interpSplit 显式启用，qzc driver 置 true；单函数当前选一个最高分安全循环体。安全约束：var/嵌套声明/return/break/continue/throw/try/await/yield/this/super/new/function/class/赋值给未知名一律拒绝；自由变量<=4且仅允许一个外层输出。test_qzc_instruction_split 覆盖 JSON、对象字面量两个边界密集循环被切、纯数值循环与嵌套作用域循环不切，输出 284。"
+  source: 2026-12-04 qzc split tests
   affects: [qzc-toolchain]

@@ -3,7 +3,6 @@ const path = require("path");
 const fs = require("fs");
 const { compileTS } = require("./emitter.js");
 const loaderSource = require("./qzc_loader_source.js");
-const ts = require("typescript");
 const compilerSys = {
     fileExists: file => fs.existsSync(file),
     readFile: file => fs.readFileSync(file, "utf8"),
@@ -29,39 +28,14 @@ function base64(bytes, start = 0, end = bytes.length) {
     return out;
 }
 
-// JSON.parse/stringify 产宿主对象：每次属性读写都要跨 qz.* 边界，wasm 化在该负载上
-// 是负优化（CI 实测 jsonWork 的 wasm-AOT 仅 0.50× qzjs 解释）。与旧 AOT 工具链的
-// --interp 名单对齐：本体留原生 JS 在 guest 里跑，调用方仍经 interp_fn_value 调它。
-function hostJsonFunctions(input) {
-    const source = compilerSys.readFile(input);
-    const sf = ts.createSourceFile(input, source, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TS);
-    const names = new Set();
-    const scan = (node, visit) => {
-        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-            && ts.isIdentifier(node.expression.expression)
-            && node.expression.expression.text === "JSON"
-            && node.expression.name.text === "parse")
-            visit();
-        ts.forEachChild(node, child => scan(child, visit));
-    };
-    const visit = node => {
-        if (ts.isFunctionDeclaration(node) && node.name && node.body) {
-            let heavy = false;
-            scan(node.body, () => { heavy = true; });
-            if (heavy) names.add(node.name.text);
-        }
-        ts.forEachChild(node, visit);
-    };
-    visit(sf);
-    return [...names];
-}
-
+// JSON.parse/stringify 以前靠固定名单退 interp；现在由 emit/split.js 的成本模型
+// 按 AST 边界操作密度决定切哪个循环体，不再按函数名/JSON 特判。
 function buildQzc(input, wasmName, moduleName, moduleVersion) {
     const tableCap = Number(globalThis.__qzcTableCap) || 514;
     const result = compileTS(input, null, {
         inModuleLink: true,
         inModuleTableCap: tableCap,
-        interp: hostJsonFunctions(input),
+        interpSplit: true,
         sys: compilerSys,
         cwd: globalThis.__qzcCwd || process.cwd(),
         /* qzc 不消费 tsc 语义诊断；noCheck 去掉 zod 等大型输入的 bind/check 开销。
@@ -73,6 +47,7 @@ function buildQzc(input, wasmName, moduleName, moduleVersion) {
     const interpNames = [...new Set([
         ...funcs.filter(f => f.mode === "interp").map(f => f.name),
         ...(result.modInterpBindings || []),
+        ...(result.interpFragNames || []),
     ])];
     const imports = ["fs_read", "drain", "clock_time_get", "fd_close", "fd_write", "fd_seek", "fd_fdstat_get"]
         .map(name => ({ module: "qz_host", name, kind: "function" }));
