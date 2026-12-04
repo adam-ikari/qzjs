@@ -27,10 +27,10 @@ function jsonIngest(iterations) {
 }
 
 // 2) HPACK integer codec (RFC 7541 §5.1), same algorithm as
-//    src/polyfill/src/hpack.js decodeInt.  The byte sequence is the real
-//    prefix-5 continuation encoding from RFC 7541 Appendix C.1.
+//    src/polyfill/src/hpack.js decodeInt.  The bytes are the RFC 7541
+//    §5.1 example for 1337 with a 5-bit prefix: 0x1f 0x9a 0x0a.
 function hpackIntDecode(iterations) {
-  const wire = [0x0a, 0x1f, 0x9a, 0x0a, 0x1f, 0x9a, 0x0a];
+  const wire = [0x1f, 0x9a, 0x0a, 0x1f, 0x9a, 0x0a];
   let checksum = 0;
   for (let r = 0; r < iterations; r++) {
     let pos = 0;
