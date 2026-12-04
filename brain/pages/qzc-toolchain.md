@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-04T12:25:46"
+updated: "2026-12-04T18:03:05"
 ---
 
 <!-- compiled_truth -->
@@ -1702,4 +1702,16 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: decision
   summary: "interp 片段切分只允许数值自由变量：字符串/对象/数组跨 wasm/JS 边界会在每次循环分配 tagged 值，几十万次后耗尽 guest 64MiB；非数值自由变量保持原函数形态。"
   source: feat/qzc-toolchain
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T18:03:05
+  kind: decision
+  summary: "qzc 热点选择由 interpSplit 成本模型自动完成：分配型热循环整函数退 interp，边界密集循环生成 interp 片段；bench 不再手工传 jsonWork interp 名单。"
+  source: "feat/qzc-toolchain 自动热点"
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T18:03:05
+  kind: evidence
+  summary: "本地 qzcBench 自动模式：jsonWork/tagLoop 自动为 interp；jsonWork qzc 812-953ms（qzjs ~100ms），比 hoist 前 4.2s 快约 5x，check 1251075000 一致。"
+  source: "feat/qzc-toolchain 自动热点"
   affects: [qzc-toolchain]
