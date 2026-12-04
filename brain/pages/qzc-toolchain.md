@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-05T00:10:20"
+updated: "2026-12-05T01:27:38"
 ---
 
 <!-- compiled_truth -->
@@ -1732,4 +1732,10 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "真实负载基准（本地 qzc JS+wasm vs qzjs）：各 1000 轮，jsonIngest 79ms vs 1.55ms、hpackIntDecode 79ms vs 0.65ms、protobufDecode 34ms vs 1.6ms、policyBatch 1.3ms vs 0.15ms；qzjs 与 qzc checksum 全部一致。qzc 仍是 wasm 解释执行，动态 JSON/字符串/字节负载显著慢于原生 qzjs；真实负载 AOT 档在 qz_destroy 触发 OOB，CI 暂只跑 wasm-interp。"
   source: feat/qzc-toolchain bench real
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T01:27:38
+  kind: evidence
+  summary: "分派优化（2026-12-05）：wholeInterpFunctions 对“边界密集 + 自由值非数值”的循环把整函数退 bytecode（允许嵌套声明/break/continue、放宽 boundary ratio，但仍只允许 ≤4 个自由值）。本地 1000 轮 hpackIntDecode 82→25ms、protobufDecode 39→40ms、jsonIngest 81→71ms；仍远慢于原生 qzjs。放宽到 5+ 自由值会把 policyBatch 从 1.35ms 退化到 2.8ms，已拒绝。"
+  source: feat/qzc-toolchain dispatch optimization
   affects: [qzc-toolchain]

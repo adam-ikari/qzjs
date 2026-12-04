@@ -65,11 +65,14 @@ function isTypeNode(n) {
     return typeof ts.isTypeNode === "function" && ts.isTypeNode(n);
 }
 
-/* Return {boundary, native, topCall, free, output, alloc, score} or null.
- * allowAlloc scores allocating loops for whole-function interp instead of
- * rejecting them (the per-iteration bridge cannot safely run those). */
+/* Return {boundary, native, topCall, free, output, alloc, nonNumericFree, score}
+ * or null. allowAlloc scores allocating loops for whole-function interp instead
+ * of rejecting them (the per-iteration bridge cannot safely run those). */
 function analyzeBlock(block, sf, outerNames, knownTop, checker, opts = {}) {
     const allowAlloc = !!opts.allowAlloc;
+    const allowLoopControl = !!opts.allowLoopControl;
+    const allowNestedDecls = !!opts.allowNestedDecls;
+    const allowLowBoundary = !!opts.allowLowBoundary;
     const numericFreeOnly = opts.numericFreeOnly !== false;
     const inner = new Set();
     collectInner(block, inner);
@@ -78,6 +81,7 @@ function analyzeBlock(block, sf, outerNames, knownTop, checker, opts = {}) {
     const freeNodes = new Map();
     const assigned = new Set();
     let boundary = 0, native = 0, topCall = false, unsupported = false, alloc = false;
+    const markUnsupported = () => { unsupported = true; };
 
     const addFree = (name, node) => {
         if (freeSet.has(name)) return;
@@ -88,31 +92,37 @@ function analyzeBlock(block, sf, outerNames, knownTop, checker, opts = {}) {
     const walk = (n) => {
         if (!n || unsupported) return;
         if (isTypeNode(n)) return;
-        if (ts.isThisKeyword ? ts.isThisKeyword(n) : n.kind === ts.SyntaxKind.ThisKeyword) { unsupported = true; return; }
-        if (n.kind === ts.SyntaxKind.SuperKeyword) { unsupported = true; return; }
+        if (ts.isThisKeyword ? ts.isThisKeyword(n) : n.kind === ts.SyntaxKind.ThisKeyword) { markUnsupported(n); return; }
+        if (n.kind === ts.SyntaxKind.SuperKeyword) { markUnsupported(n); return; }
+        if (ts.isBreakStatement(n) || ts.isContinueStatement(n)) {
+            /* The fragment bridge can only replace a loop body that has no
+             * local control transfer. Whole-function interp keeps the loop
+             * intact, so nested break/continue is not a reason to reject it. */
+            if (!allowLoopControl) markUnsupported(n);
+            return;
+        }
         if (ts.isAwaitExpression(n) || ts.isYieldExpression(n) || ts.isReturnStatement(n)
-            || ts.isBreakStatement(n) || ts.isContinueStatement(n) || ts.isThrowStatement(n)
-            || ts.isTryStatement(n) || ts.isDebuggerStatement(n) || ts.isLabeledStatement(n)
-            || ts.isSwitchStatement(n) || ts.isDeleteExpression(n)) { unsupported = true; return; }
+            || ts.isThrowStatement(n) || ts.isTryStatement(n) || ts.isDebuggerStatement(n)
+            || ts.isLabeledStatement(n) || ts.isSwitchStatement(n) || ts.isDeleteExpression(n)) { markUnsupported(n); return; }
         if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n)
             || ts.isClassDeclaration(n) || ts.isClassExpression(n) || ts.isMethodDeclaration(n)
             || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) {
-            unsupported = true; return;
+            markUnsupported(n); return;
         }
         if (ts.isNewExpression(n)) {
-            if (!allowAlloc) { unsupported = true; return; }
+            if (!allowAlloc) { markUnsupported(n); return; }
             alloc = true; boundary += 2;
         }
         if (ts.isVariableStatement(n) && !(n.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) {
-            unsupported = true; return;   // var would escape the fragment scope
+            markUnsupported(n); return;   // var would escape the fragment scope
         }
         if (ts.isVariableDeclarationList(n) && !(n.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) {
-            unsupported = true; return;   // for (var ...) escapes
+            markUnsupported(n); return;   // for (var ...) escapes
         }
         if (ts.isVariableDeclaration(n)) {
             const names = new Set();
             addBinding(n.name, names);
-            for (const nm of names) if (!inner.has(nm)) { unsupported = true; return; }
+            for (const nm of names) if (!inner.has(nm)) { if (allowNestedDecls) inner.add(nm); else { markUnsupported(n); return; } }
             if (n.initializer) walk(n.initializer);
             return;
         }
@@ -129,10 +139,10 @@ function analyzeBlock(block, sf, outerNames, knownTop, checker, opts = {}) {
                 const name = n.text;
                 if (inner.has(name)) return;
                 if (outerNames.has(name)) addFree(name, n);
-                else if (name === "globalThis") unsupported = true;
+                else if (name === "globalThis") markUnsupported(n);
                 else if (BUILTIN_GLOBALS.has(name)) return;
                 else if (name === "undefined" || name === "NaN" || name === "Infinity") return;
-                else unsupported = true;
+                else markUnsupported(n);
             }
             return;
         }
@@ -143,9 +153,9 @@ function analyzeBlock(block, sf, outerNames, knownTop, checker, opts = {}) {
                     const name = n.left.text;
                     if (inner.has(name)) { /* local */ }
                     else if (outerNames.has(name)) { assigned.add(name); if (!freeNodes.has(name)) freeNodes.set(name, n.left); }
-                    else unsupported = true;
+                    else markUnsupported(n);
                 } else if (!ts.isPropertyAccessExpression(n.left) && !ts.isElementAccessExpression(n.left)) {
-                    unsupported = true;   // destructuring would write multiple outer slots
+                    markUnsupported(n);   // destructuring would write multiple outer slots
                 }
             }
             if (op === ts.SyntaxKind.PlusToken || op === ts.SyntaxKind.MinusToken || op === ts.SyntaxKind.AsteriskToken
@@ -174,7 +184,7 @@ function analyzeBlock(block, sf, outerNames, knownTop, checker, opts = {}) {
              * eventually hits a QuickJS GC during the nested call and corrupts
              * the guest realm (qz_destroy OOB). Strict split rejects it; the
              * whole-function path may still move the entire loop to interp. */
-            if (!allowAlloc) { unsupported = true; return; }
+            if (!allowAlloc) { markUnsupported(n); return; }
             alloc = true;
             boundary += ts.isObjectLiteralExpression(n) ? 2 : 1;
         }
@@ -189,14 +199,14 @@ function analyzeBlock(block, sf, outerNames, knownTop, checker, opts = {}) {
                      * strings. A per-iteration re-entrant call eventually GCs inside
                      * the guest and corrupts the realm; strict split keeps the loop
                      * in wasm, while whole-function interp remains safe. */
-                    if (!allowAlloc) { unsupported = true; return; }
+                    if (!allowAlloc) { markUnsupported(n); return; }
                     alloc = true; boundary += 2;
                 } else topCall = true;   // outer/local function value: not safe across the boundary
             } else if (ts.isPropertyAccessExpression(callee)) {
                 const base = callee.expression;
                 if (ts.isIdentifier(base) && BUILTIN_GLOBALS.has(base.text)) {
                     if (base.text === "Math") boundary += 2;   // numeric, allocation-free
-                    else if (!allowAlloc) { unsupported = true; return; }
+                    else if (!allowAlloc) { markUnsupported(n); return; }
                     else { alloc = true; boundary += 2; }
                 } else boundary++;
             } else if (ts.isElementAccessExpression(callee)) {
@@ -215,16 +225,20 @@ function analyzeBlock(block, sf, outerNames, knownTop, checker, opts = {}) {
      * values (strings/objects/arrays) cross the wasm/JS boundary as tagged allocations
      * and exhaust the 64 MiB guest after a few hundred thousand iterations. Keep the
      * splitter's contract to scalar numbers; anything else stays in the wasm function. */
-    if (numericFreeOnly && checker) {
+    let nonNumericFree = false;
+    if (checker) {
         for (const [name, node] of freeNodes) {
             const t = checker.getTypeAtLocation(node);
-            if (!t || !(t.flags & ts.TypeFlags.NumberLike)) return null;
+            if (!t || !(t.flags & ts.TypeFlags.NumberLike)) {
+                nonNumericFree = true;
+                if (numericFreeOnly) return null;
+            }
         }
     }
     const total = boundary + native;
     const ratio = total > 0 ? boundary / total : 0;
-    if (boundary < 3 || native < 1 || ratio < 0.4) return null;
-    return { boundary, native, free, output, alloc, score: ratio * total };
+    if (boundary < 3 || native < 1 || (ratio < 0.4 && !(allowLowBoundary && boundary >= 4))) return null;
+    return { boundary, native, free, output, alloc, nonNumericFree, score: ratio * total };
 }
 
 function splitInterpFragments(f, sf, counter, knownTop, checker) {
@@ -274,9 +288,12 @@ function splitInterpFragments(f, sf, counter, knownTop, checker) {
 }
 
 /* A loop that allocates objects/strings cannot use the per-iteration fragment
- * bridge safely: GC during the re-entrant call corrupts the guest realm. If the
- * loop is boundary-heavy, move the whole function to bytecode instead of
- * leaving it in wasm, so the loop runs once per call rather than per iteration. */
+ * bridge safely: GC during the re-entrant call corrupts the guest realm. A
+ * boundary-heavy loop with non-numeric free values has the same problem for a
+ * different reason: the bridge only carries scalar numbers. Both stay in wasm
+ * today, which pays the tagged/boundary tax on every access. Move the whole
+ * function to bytecode instead, so the loop runs once per invocation rather
+ * than crossing the wasm/host boundary per iteration. */
 function wholeInterpFunctions(fns, sfFor, checker, knownTop) {
     const out = [];
     for (const f of fns) {
@@ -289,8 +306,13 @@ function wholeInterpFunctions(fns, sfFor, checker, knownTop) {
                 const outer = new Set();
                 collectOuter(f, n.statement, sf, outer);
                 const a = analyzeBlock(n.statement, sf, outer, knownTop, checker,
-                    { allowAlloc: true, numericFreeOnly: false });
-                if (a && a.alloc) hit = true;
+                    { allowAlloc: true, allowLoopControl: true, allowNestedDecls: true, allowLowBoundary: true, numericFreeOnly: false });
+                /* A boundary-heavy loop with non-numeric free values cannot use
+                 * the per-iteration fragment bridge (the splitter requires scalar
+                 * numbers), but leaving it in tagged wasm pays the boundary tax
+                 * on every access. Run the whole function in bytecode instead:
+                 * one wasm->JS call per invocation, not per iteration. */
+                if (a && (a.alloc || a.nonNumericFree)) hit = true;
             }
             ts.forEachChild(n, visit);
         };

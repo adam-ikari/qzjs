@@ -58,6 +58,12 @@ guest teardown。`jsonIngest` 会被 qzc 自动回退到 interp（动态 JSON �
 对象表，wasm 热循环访问会在大迭代后静默错值）；这是正确性优先的预期行为，不是
 AOT 热点。
 
+分派成本模型现在也把**边界密集且自由值非数值**的循环整函数退到 bytecode：
+`splitInterpFragments` 的 per-iteration bridge 只能携带标量，这类循环原先把每次
+数组/属性访问都留在 tagged wasm。本地 1000 轮实测 `hpackIntDecode` 82→25 ms，
+`protobufDecode` 约 40 ms，`jsonIngest` 约 71 ms；仍远低于原生 qzjs，说明分派
+只能减少 wasm 跨界税，不能替代 AOT/JIT。
+
 ## 权威 CI 基线
 
 性能/内存基线只取自 CI job `aot-perf-baseline`（`ubuntu-latest`、Release qzjs、Node 22、

@@ -127,7 +127,7 @@ function main() {
         console.table(rows);
         console.log(`qzc compile: ${compileMs} ms; wasm: ${fs.statSync(wasm).size} B; loader: ${fs.statSync(loader).size} B`);
         console.log("columns: */_p50 in ms; >1 means qzc is faster");
-        console.log("note: jsonIngest is auto-interp (dynamic JSON.parse); hpack/protobuf are tagged wasm");
+        console.log("note: qzc chooses interp for boundary-heavy loops (see qzc.meta); jsonIngest is always auto-interp");
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
