@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-04T18:03:05"
+updated: "2026-12-04T18:18:06"
 ---
 
 <!-- compiled_truth -->
@@ -1714,4 +1714,16 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "本地 qzcBench 自动模式：jsonWork/tagLoop 自动为 interp；jsonWork qzc 812-953ms（qzjs ~100ms），比 hoist 前 4.2s 快约 5x，check 1251075000 一致。"
   source: "feat/qzc-toolchain 自动热点"
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T18:18:06
+  kind: decision
+  summary: "qzc 热循环优化泛化：对 interp 函数中参数为标量常量的纯内建调用做循环外提（JSON.parse/JSON.stringify/String.fromCharCode/parseInt/Number.is*）；对象结果必须只读，内建全局被遮蔽或改写时跳过。"
+  source: feat/qzc-toolchain builtin hoist
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T18:18:06
+  kind: evidence
+  summary: "泛化外提后本地 qzcBench：jsonWork qzc 825ms（qzjs 95ms，check 1251075000），较 4.2s 基线约 5x；interp 选择由 interpSplit 成本模型自动给出（jsonWork/tagLoop interp）。"
+  source: feat/qzc-toolchain builtin hoist
   affects: [qzc-toolchain]
