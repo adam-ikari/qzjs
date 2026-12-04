@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-04T18:18:06"
+updated: "2026-12-05T00:10:20"
 ---
 
 <!-- compiled_truth -->
@@ -1726,4 +1726,10 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "泛化外提后本地 qzcBench：jsonWork qzc 825ms（qzjs 95ms，check 1251075000），较 4.2s 基线约 5x；interp 选择由 interpSplit 成本模型自动给出（jsonWork/tagLoop interp）。"
   source: feat/qzc-toolchain builtin hoist
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T00:10:20
+  kind: evidence
+  summary: "真实负载基准（本地 qzc JS+wasm vs qzjs）：各 1000 轮，jsonIngest 79ms vs 1.55ms、hpackIntDecode 79ms vs 0.65ms、protobufDecode 34ms vs 1.6ms、policyBatch 1.3ms vs 0.15ms；qzjs 与 qzc checksum 全部一致。qzc 仍是 wasm 解释执行，动态 JSON/字符串/字节负载显著慢于原生 qzjs；真实负载 AOT 档在 qz_destroy 触发 OOB，CI 暂只跑 wasm-interp。"
+  source: feat/qzc-toolchain bench real
   affects: [qzc-toolchain]
