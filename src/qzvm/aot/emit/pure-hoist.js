@@ -351,6 +351,467 @@ function resultEscapesOrMutated(root, name) {
     return bad;
 }
 
+
+function jsonParseConst(call, constLits, before, sf) {
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)
+        || call.expression.name.text !== "parse"
+        || !ts.isIdentifier(call.expression.expression)
+        || call.expression.expression.text !== "JSON"
+        || call.arguments.length !== 1) return null;
+    const a = call.arguments[0];
+    if (ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a)) return a.text;
+    if (ts.isIdentifier(a) && constLits.has(a.text)) {
+        const e = constLits.get(a.text);
+        if (e.pos < before && (ts.isStringLiteral(e.init) || ts.isNoSubstitutionTemplateLiteral(e.init))) return e.init.text;
+    }
+    return null;
+}
+
+function chainValue(root, id) {
+    let value = root, node = id;
+    for (;;) {
+        const p = node.parent;
+        if (!p) break;
+        if (ts.isPropertyAccessExpression(p) && p.expression === node && !p.questionDotToken) {
+            if (value === null || value === undefined) return { bad: true };
+            const key = p.name.text;
+            if (key !== "length" && (typeof value !== "object" || value === null)) {
+                // JSON 标量只有 length 是稳定纯属性；其他属性一律不猜。
+                if (typeof value !== "string") return { bad: true };
+            }
+            try { value = value[key]; } catch (_) { return { bad: true }; }
+            node = p;
+            continue;
+        }
+        if (ts.isElementAccessExpression(p) && p.expression === node && !p.questionDotToken) {
+            const a = p.argumentExpression;
+            let key = null;
+            if (ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a)) key = a.text;
+            else if (ts.isNumericLiteral(a)) key = Number(a.text);
+            else return { bad: true };
+            if (value === null || value === undefined) return { bad: true };
+            try { value = value[key]; } catch (_) { return { bad: true }; }
+            node = p;
+            continue;
+        }
+        break;
+    }
+    return { value, top: node };
+}
+
+function readContext(top) {
+    const p = top.parent;
+    if (!p) return true;
+    if (ts.isBinaryExpression(p) && p.left === top && p.operatorToken
+        && p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && p.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return false;
+    if ((ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)) && p.operand === top) return false;
+    if (ts.isDeleteExpression(p) && p.expression === top) return false;
+    if ((ts.isCallExpression(p) || ts.isNewExpression(p)) && p.expression === top) return false;
+    if ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === top) return false;
+    if (ts.isForInStatement(p) || ts.isForOfStatement(p)) return false;
+    return true;
+}
+
+function primitiveLiteral(value) {
+    if (value === null) return ts.factory.createNull();
+    if (value === true || value === false) return value ? ts.factory.createTrue() : ts.factory.createFalse();
+    if (typeof value === "string") return ts.factory.createStringLiteral(value);
+    if (typeof value === "number") {
+        if (!Number.isFinite(value) || Object.is(value, -0)) return null;
+        const n = Math.abs(value);
+        const lit = ts.factory.createNumericLiteral(String(n));
+        return value < 0 ? ts.factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, lit) : lit;
+    }
+    return null;
+}
+
+function identifierReferenced(n, parent) {
+    if (ts.isVariableDeclaration(parent) && parent.name === n) return false;
+    if (ts.isParameter(parent)) return false;
+    if (ts.isPropertyAccessExpression(parent) && parent.name === n) return false;
+    if (ts.isPropertyAssignment(parent) && parent.name === n) return false;
+    if (ts.isBindingElement(parent) && parent.name === n) return false;
+    if ((ts.isFunctionDeclaration(parent) || ts.isClassDeclaration(parent)) && parent.name === n) return false;
+    return true;
+}
+
+
+/** 删除只被 JSON 常量折叠消耗掉的 const 字符串/数字声明；它们没有副作用。 */
+function removeUnusedConstLiterals(fn) {
+    let removed = 0;
+    if (!fn.body) return removed;
+    const candidates = [];
+    const visit = (n) => {
+        if (!n) return;
+        if (ts.isVariableStatement(n) && (n.declarationList.flags & ts.NodeFlags.Const)
+            && n.declarationList.declarations.length === 1) {
+            const d = n.declarationList.declarations[0];
+            if (ts.isIdentifier(d.name) && d.initializer
+                && (ts.isStringLiteral(d.initializer) || ts.isNumericLiteral(d.initializer)
+                    || ts.isNoSubstitutionTemplateLiteral(d.initializer))
+                && n.parent && ts.isBlock(n.parent)) candidates.push({ st: n, d });
+        }
+        ts.forEachChild(n, visit);
+    };
+    visit(fn.body);
+    for (const { st, d } of candidates) {
+        const name = d.name.text;
+        let refs = 0;
+        const walk = (n) => {
+            if (!n) return;
+            if (ts.isIdentifier(n) && n.text === name && !(n.parent === d && n === d.name)) refs++;
+            ts.forEachChild(n, walk);
+        };
+        walk(fn.body);
+        if (refs) continue;
+        const p = st.parent;
+        const i = p ? p.statements.indexOf(st) : -1;
+        if (i >= 0) { p.statements.splice(i, 1); removed++; }
+    }
+    return removed;
+}
+
+/** 同名局部声明在不同作用域重复（块内 let t 遮蔽外层 t）时，
+ *  当前的 num 发射路径处理不完善；这类函数保守地不做标量改写。 */
+function hasShadowedDeclNames(fn) {
+    const seen = new Set();
+    let dup = false;
+    const add = (name) => {
+        if (!name || dup) return;
+        if (seen.has(name)) dup = true;
+        else seen.add(name);
+    };
+    const walk = (n) => {
+        if (!n || dup) return;
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) add(n.name.text);
+        if (ts.isParameter(n) && ts.isIdentifier(n.name)) add(n.name.text);
+        ts.forEachChild(n, walk);
+    };
+    walk(fn);
+    return dup;
+}
+
+function containsClassLike(n) {
+    let hit = false;
+    const walk = (x) => {
+        if (hit || !x) return;
+        if (ts.isClassDeclaration(x) || ts.isClassExpression(x)) { hit = true; return; }
+        ts.forEachChild(x, walk);
+    };
+    walk(n);
+    return hit;
+}
+
+function foldConstJsonReads(fns, fnSf) {
+    let folded = 0;
+    for (let k = 0; k < fns.length; k++) {
+        const fn = fns[k];
+        if (!fn.name || !fn.body) continue;
+        const sf = fnSf.get(fn);
+        if (!sf) continue;
+        if (fn.name.text === "__module_init") continue;
+        // 类体判定依赖原有 parent/声明关系；JSON 折叠只处理普通函数，避免改动类 AST。
+        if (containsClassLike(fn)) continue;
+        if (hasShadowedDeclNames(fn)) continue;
+        ts.setParentRecursive(fn, false);
+        const shadow = new Set();
+        collectShadowedGlobals(sf, shadow, new Set(["JSON"]));
+        if (shadow.size) continue;
+        const constLits = new Map();
+        collectScalarConsts(fn.body, constLits, sf);
+        const declarations = [];
+        const visit = (n) => {
+            if (!n) return;
+            if (ts.isVariableStatement(n) && (n.declarationList.flags & ts.NodeFlags.Const)
+                && n.declarationList.declarations.length === 1) {
+                const d = n.declarationList.declarations[0];
+                if (ts.isIdentifier(d.name) && d.initializer) declarations.push({ st: n, d });
+            }
+            ts.forEachChild(n, visit);
+        };
+        visit(fn.body);
+
+        const replacements = new Map();
+        const removals = new Set();
+        for (const { st, d } of declarations) {
+            const localRepl = new Map();
+            const name = d.name.text;
+            const text = jsonParseConst(d.initializer, constLits, d.getStart(sf), sf);
+            if (text === null) continue;
+            let value;
+            try { value = JSON.parse(text); } catch (_) { continue; }
+            // 只处理直接位于 block 里的声明，避免 for 初始化器等无法安全删除的位置。
+            if (!st.parent || !ts.isBlock(st.parent)) continue;
+            let unsafe = false, nested = false;
+            const uses = [];
+            const scan = (n, insideNested) => {
+                if (!n || unsafe) return;
+                if (n !== fn.body && ts.isFunctionLike(n)) { nested = insideNested || true; if (insideNested) { unsafe = true; return; } }
+                if (ts.isIdentifier(n) && n.text === name) {
+                    const p = n.parent;
+                    if (p === d) { /* declaration name */ }
+                    else if (identifierReferenced(n, p)) {
+                        if (insideNested) { unsafe = true; return; }
+                        uses.push(n);
+                    }
+                }
+                ts.forEachChild(n, (c) => scan(c, insideNested || (n !== fn.body && ts.isFunctionLike(n))));
+            };
+            scan(fn.body, false);
+            // 同名声明/参数会改变引用绑定，直接放弃。
+            const shadowed = (root) => {
+                let hit = false;
+                const walk = (n) => {
+                    if (!n || hit) return;
+                    if (n !== d && ((ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name)
+                        || (ts.isParameter(n) && ts.isIdentifier(n.name) && n.name.text === name)
+                        || (n !== fn && ts.isFunctionDeclaration(n) && n.name && n.name.text === name))) { hit = true; return; }
+                    ts.forEachChild(n, walk);
+                };
+                walk(root);
+                return hit;
+            };
+            if (nested || shadowed(fn.body)) continue;
+            for (const use of uses) {
+                const r = chainValue(value, use);
+                if (!r || r.bad || r.value === undefined) { unsafe = true; break; }
+                if (!readContext(r.top)) { unsafe = true; break; }
+                const lit = primitiveLiteral(r.value);
+                if (!lit || !canReplace(r.top)) { unsafe = true; break; }
+                localRepl.set(r.top, lit);
+            }
+            if (unsafe) { continue; }
+            for (const [n, v] of localRepl) replacements.set(n, v);
+            removals.add(st);
+            folded++;
+        }
+        if (!removals.size) continue;
+        for (const st of removals) {
+            const p = st.parent;
+            if (p && ts.isBlock(p)) {
+                const i = p.statements.indexOf(st);
+                if (i >= 0) p.statements.splice(i, 1);
+            }
+        }
+        let applied = true;
+        for (const [n, v] of replacements) if (!replaceNode(n, v)) { applied = false; break; }
+        if (!applied) continue;
+        removeUnusedConstLiterals(fn);
+        fn.__qzcAstRewritten = true;
+    }
+    return { folded };
+}
+
+function replaceNode(top, lit) {
+    const p = top.parent;
+    if (!p) return false;
+    if (ts.isBinaryExpression(p)) {
+        if (p.left === top) p.left = lit;
+        else if (p.right === top) p.right = lit;
+        else return false;
+    } else if ((ts.isVariableDeclaration(p) && p.initializer === top)
+        || (ts.isPropertyAssignment(p) && p.initializer === top)
+        || (ts.isParenthesizedExpression(p) && p.expression === top)
+        || (ts.isExpressionStatement(p) && p.expression === top)) {
+        if (ts.isExpressionStatement(p)) p.expression = lit;
+        else p.initializer = lit;
+    } else if ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === top) {
+        p.expression = lit;
+    } else if (ts.isReturnStatement(p) && p.expression === top) {
+        p.expression = lit;
+    } else if (ts.isCallExpression(p)) {
+        if (p.expression === top) p.expression = lit;
+        else {
+            const i = p.arguments.indexOf(top);
+            if (i < 0) return false;
+            p.arguments[i] = lit;
+        }
+    } else return false;
+    lit.parent = p;
+    return true;
+}
+
+function canReplace(top) {
+    const p = top.parent;
+    if (!p) return false;
+    if (ts.isBinaryExpression(p)) return p.left === top || p.right === top;
+    if (ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p)) return p.initializer === top;
+    if (ts.isParenthesizedExpression(p) || ts.isExpressionStatement(p)) return p.expression === top;
+    if (ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) return p.expression === top;
+    if (ts.isReturnStatement(p)) return p.expression === top;
+    if (ts.isCallExpression(p)) return p.expression === top || p.arguments.indexOf(top) >= 0;
+    return false;
+}
+
+function pureScalarExpr(n) {
+    if (!n) return false;
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isNumericLiteral(n)) return true;
+    if (n.kind === ts.SyntaxKind.TrueKeyword || n.kind === ts.SyntaxKind.FalseKeyword
+        || n.kind === ts.SyntaxKind.NullKeyword) return true;
+    if (ts.isIdentifier(n)) return true;
+    if (ts.isParenthesizedExpression(n)) return pureScalarExpr(n.expression);
+    if (ts.isBinaryExpression(n)) {
+        const op = n.operatorToken.kind;
+        if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment) return false;
+        return pureScalarExpr(n.left) && pureScalarExpr(n.right);
+    }
+    if (ts.isPrefixUnaryExpression(n)) return pureScalarExpr(n.operand);
+    if (ts.isPostfixUnaryExpression(n)) return pureScalarExpr(n.operand);
+    if (ts.isConditionalExpression(n)) {
+        return pureScalarExpr(n.condition) && pureScalarExpr(n.whenTrue) && pureScalarExpr(n.whenFalse);
+    }
+    return false;
+}
+
+function collectExprNames(n, out) {
+    if (!n) return;
+    if (ts.isIdentifier(n)) {
+        const p = n.parent;
+        if (!(p && ((ts.isPropertyAccessExpression(p) && p.name === n)
+            || (ts.isPropertyAssignment(p) && p.name === n)
+            || (ts.isVariableDeclaration(p) && p.name === n)
+            || (ts.isParameter(p) && p.name === n)))) out.add(n.text);
+        return;
+    }
+    ts.forEachChild(n, (c) => collectExprNames(c, out));
+}
+
+function blockWrites(body, names) {
+    let hit = false;
+    const walk = (n) => {
+        if (!n || hit) return;
+        if (ts.isBinaryExpression(n) && n.operatorToken && ts.isAssignmentOperator(n.operatorToken.kind)
+            && ts.isIdentifier(n.left) && names.has(n.left.text)) { hit = true; return; }
+        if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n))
+            && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)
+            && ts.isIdentifier(n.operand) && names.has(n.operand.text)) { hit = true; return; }
+        ts.forEachChild(n, walk);
+    };
+    walk(body);
+    return hit;
+}
+
+/**
+ * 把循环体内只做静态属性读取的局部对象字面量替换成字段表达式。
+ * 这消除每轮对象分配和 property_get，让 qzc 选择数值 wasm 路径。
+ * 保守条件：字段初值纯标量表达式、字段只读且每个字段只出现一次、初值变量
+ * 不在同一 block 内被写。字符串字段的 .length 直接折叠成数字。
+ */
+function scalarizeLocalObjects(fns, fnSf) {
+    let scalarized = 0;
+    for (let k = 0; k < fns.length; k++) {
+        const fn = fns[k];
+        if (!fn.body || !fn.name) continue;
+        const sf = fnSf.get(fn);
+        if (!sf) continue;
+        if (fn.name.text === "__module_init") continue;
+        if (containsClassLike(fn)) continue;
+        if (hasShadowedDeclNames(fn)) continue;
+        ts.setParentRecursive(fn, false);
+        const candidates = [];
+        const visit = (n) => {
+            if (!n) return;
+            if (ts.isVariableStatement(n) && (n.declarationList.flags & ts.NodeFlags.Const)
+                && n.declarationList.declarations.length === 1) {
+                const d = n.declarationList.declarations[0];
+                if (ts.isIdentifier(d.name) && d.initializer && ts.isObjectLiteralExpression(d.initializer)) {
+                    candidates.push({ st: n, d });
+                }
+            }
+            ts.forEachChild(n, visit);
+        };
+        visit(fn.body);
+
+        const replacements = new Map();
+        const removals = new Set();
+        for (const { st, d } of candidates) {
+            if (!st.parent || !ts.isBlock(st.parent)) continue;
+            const name = d.name.text;
+            const obj = d.initializer;
+            const fields = new Map();
+            let ok = true;
+            for (const prop of obj.properties) {
+                if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name)
+                    || !pureScalarExpr(prop.initializer)) { ok = false; break; }
+                fields.set(prop.name.text, prop.initializer);
+            }
+            if (!ok || !fields.size) continue;
+            const free = new Set();
+            for (const init of fields.values()) collectExprNames(init, free);
+            if (blockWrites(st.parent, free)) continue;
+            let unsafe = false;
+            const uses = [];
+            const scan = (n, insideNested) => {
+                if (!n || unsafe) return;
+                if (n !== fn.body && ts.isFunctionLike(n)) {
+                    if (insideNested) { unsafe = true; return; }
+                }
+                if (ts.isIdentifier(n) && n.text === name) {
+                    const p = n.parent;
+                    if (p !== d && identifierReferenced(n, p)) {
+                        if (insideNested) { unsafe = true; return; }
+                        uses.push(n);
+                    }
+                }
+                ts.forEachChild(n, (c) => scan(c, insideNested || (n !== fn.body && ts.isFunctionLike(n))));
+            };
+            scan(fn.body, false);
+            const used = new Set();
+            const localRepl = new Map();
+            for (const use of uses) {
+                let leaf = use;
+                const p = leaf.parent;
+                if (!p || !(ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p))
+                    || p.expression !== leaf || p.questionDotToken) { unsafe = true; break; }
+                let key = null;
+                if (ts.isPropertyAccessExpression(p)) key = p.name.text;
+                else {
+                    const a = p.argumentExpression;
+                    if (ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a)) key = a.text;
+                    else if (ts.isNumericLiteral(a)) key = a.text;
+                    else { unsafe = true; break; }
+                }
+                const init = fields.get(key);
+                if (!init || used.has(key)) { unsafe = true; break; }
+                used.add(key);
+                leaf = p;
+                const outer = leaf.parent;
+                if (outer && ts.isPropertyAccessExpression(outer) && outer.expression === leaf
+                    && outer.name.text === "length" && ts.isStringLiteral(init)) {
+                    leaf = outer;
+                }
+                if (!readContext(leaf)) { unsafe = true; break; }
+                let value = init;
+                if (leaf !== p && ts.isStringLiteral(init)) {
+                    value = ts.factory.createNumericLiteral(String(init.text.length));
+                } else {
+                    value = init;
+                }
+                localRepl.set(leaf, value);
+            }
+            if (unsafe || !localRepl.size) continue;
+            for (const [n, v] of localRepl) replacements.set(n, v);
+            removals.add(st);
+            scalarized++;
+        }
+        if (!removals.size) continue;
+        for (const st of removals) {
+            const p = st.parent;
+            if (p && ts.isBlock(p)) {
+                const i = p.statements.indexOf(st);
+                if (i >= 0) p.statements.splice(i, 1);
+            }
+        }
+        let applied = true;
+        for (const [n, v] of replacements) if (!replaceNode(n, v)) { applied = false; break; }
+        if (applied) {
+            removeUnusedConstLiterals(fn);
+            fn.__qzcAstRewritten = true;
+        }
+    }
+    return { scalarized };
+}
+
 /**
  * 把循环里参数为常量的纯内建调用提到循环前，供 interp 路径复用。
  * 结果对象必须只读；内建全局被遮蔽/改写时整体跳过。
@@ -428,4 +889,4 @@ function hoistInvariantBuiltinCalls(fns, fnSf, onlyNames = null) {
     return { hoisted };
 }
 
-module.exports = { hoistPureCalls, hoistInvariantBuiltinCalls, verifyPure };
+module.exports = { hoistPureCalls, hoistInvariantBuiltinCalls, foldConstJsonReads, scalarizeLocalObjects, verifyPure };

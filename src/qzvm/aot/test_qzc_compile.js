@@ -50,15 +50,12 @@ export function main() { return jsonWork(3); }
     const qzc = buildQzc(jsonInput, "main.wasm", "json", null);
     const qzcMeta = JSON.parse(qzc.meta);
     const jsonFn = qzcMeta.funcs.find(f => f.name === "jsonWork");
-    assert(jsonFn && jsonFn.mode === "interp", "allocating JSON loop moves to whole-function bytecode");
-    assert(qzcMeta.interpNames.includes("jsonWork"),
-        "whole-function interp must expose jsonWork to the loader");
-    assert(!qzcMeta.interpNames.some(n => n.startsWith("__qzc_interp_frag_")),
-        "allocating JSON loop must not use per-iteration fragments");
-    assert(String(qzcMeta.interpBoot).includes("__qzc_inv_"),
-        "constant JSON.parse must be hoisted out of the allocating loop");
-    assert((String(qzcMeta.interpBoot).match(/JSON\.parse/g) || []).length === 1,
-        "hoisted constant JSON.parse must run once, not once per iteration");
+    assert(jsonFn && jsonFn.mode !== "interp",
+        "constant JSON reads fold before the interp decision, so the loop stays in wasm");
+    assert(!qzcMeta.interpNames.includes("jsonWork"),
+        "folded constant JSON must not be exposed to the interp loader");
+    assert(!String(qzcMeta.interpBoot).includes("JSON.parse"),
+        "folded constant JSON must not ship a parse call");
     assert(!("interpJs" in qzcMeta), "qzc meta must not carry raw interp JS source");
 
     const mutateInput = path.join(dir, "json-mutate.ts");

@@ -64,7 +64,7 @@ const { SCRATCH, STR_BASE, STR_BUMP, INMOD_HOST_LIMIT, INMOD_STR_BUMP, INMOD_TAB
 const { Emitter } = require("./emitter.js");
 const { __extractFragments: extractFragments } = require("./extract.js");
 const { splitInterpFragments, wholeInterpFunctions } = require("./split.js");
-const { hoistPureCalls, hoistInvariantBuiltinCalls } = require("./pure-hoist.js");
+const { hoistPureCalls, hoistInvariantBuiltinCalls, foldConstJsonReads, scalarizeLocalObjects } = require("./pure-hoist.js");
 require("./tagged.js");   // 副作用：挂上 Emitter.prototype 的 tagged 发射方法
 
 function compileTS(input, outWasm, opts = {}) {
@@ -751,6 +751,11 @@ function compileTS(input, outWasm, opts = {}) {
             }
         }
     }
+    // 常量 JSON 读取折叠：JSON.parse(常量) 后只做静态属性读取时，直接把读取替换为常量。
+    // 必须在 interp 判定前执行：折叠后循环不再分配对象，可走 wasm 数值路径。
+    foldConstJsonReads(fns, fnSf);
+    // 局部对象字面量只做静态字段读取时，标量替换掉每轮分配。
+    scalarizeLocalObjects(fns, fnSf);
     // ── interp 回退：opts.interp 列出的函数不编 wasm，退到 JS 跑在宿主解释器里。
     // 理由：字符串操作在 wasm 里每轮循环都跨 qz.add 调宿主 → 跨界开销吃掉 AOT 收益。
     // 不再是传递闭包：wasm 侧直调 interp 函数走 interp_fn_value + call_value 宿主通道
@@ -1062,7 +1067,7 @@ function compileTS(input, outWasm, opts = {}) {
         for (const name of interpSet) {
             const fn = fnByName.get(name);
             const sf0 = fn.getSourceFile();
-            let src = (fn.__qzcJsonHoisted
+            let src = (fn.__qzcAstRewritten || fn.__qzcJsonHoisted
                 ? ts.createPrinter({ newLine: ts.NewLineKind.LineFeed }).printNode(ts.EmitHint.Unspecified, fn, sf0)
                 : stripTsTypes(fn, sf0)).replace(/^\s*export\s+(?:default\s+)?/, "");
             const js = ts.transpileModule(src, {
