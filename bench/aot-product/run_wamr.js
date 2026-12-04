@@ -37,8 +37,8 @@ const LOADS = [
 
 // 1. compile product + merge
 const { compileTS } = require(ROOT + 'src/qzvm/aot/emitter.js');
-// jsonWork / validationWork wasm 负优化 → 回退 interp（与产品 glue 同口径）。
-const info = compileTS(SRC, PROD, { inModuleLink: true, interp: ['jsonWork'] });
+// 不手工标注热点：interpSplit 的成本模型自动把分配型热循环移入 interp。
+const info = compileTS(SRC, PROD, { inModuleLink: true, interpSplit: true });
 const strings = info.strings || [];
 // build mode map from funcMeta
 const modes = {};
