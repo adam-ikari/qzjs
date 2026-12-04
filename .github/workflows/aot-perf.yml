@@ -128,6 +128,16 @@ jobs:
           LIBQZVM: ${{ github.workspace }}/build-inmod/src/qzvm/libqzvm.wasm
         run: node bench/aot-product/run_wamr.js 2>&1 | tee perf-wamr.txt
 
+      # 真实场景：动态 JSON ingest、HPACK 整数、protobuf wire、动态策略。
+      # 与 Tier A 的常量 JSON 微负载分开，避免把编译期折叠当成通用 JSON 加速。
+      - name: Real workloads — dynamic JSON / HPACK / protobuf / policy
+        env:
+          QZJS: ${{ github.workspace }}/build-rel/qzjs
+          QZC: ${{ github.workspace }}/build-qzc/qzc
+          WAMRC: /tmp/wamrc
+          QZC_TRACE_AOT: "1"
+        run: node bench/aot-product/run_real.cjs 2>&1 | tee perf-real.txt
+
       # 复用可行性：M6b 合并单模块（emitter 产品 + libqzvm.wasm）经 wasm2c → C，
       # 验证 qzvm 已有的 qz.* C 宿主能否整体复用，而不是重写一份宿主。
       - name: Tier F — wasm2c of merged qzvm module (reuse feasibility, no perf)
@@ -222,6 +232,8 @@ jobs:
           grep -q 'qzc-wasm-interp' perf-wamr.txt
           grep -q 'qzc-wasm-AOT' perf-wamr.txt
           grep -q 'qzc: using sibling AOT' perf-wamr.txt
+          grep -q 'qzc real workloads' perf-real.txt
+          grep -q 'jsonIngest' perf-real.txt
           if grep -q 'wamrc failed\|no RESULT\|wamrc FAIL\|qzc compile failed\|loader shape changed' perf-wamr.txt perf-jit.txt perf-polyfill.txt; then
             echo 'AOT tier missing — check wamrc'; exit 1
           fi
@@ -245,6 +257,7 @@ jobs:
           path: |
             perf-runner.txt
             perf-wamr.txt
+            perf-real.txt
             perf-jit.txt
             perf-wasm2c.txt
             perf-wasm2c-full.txt

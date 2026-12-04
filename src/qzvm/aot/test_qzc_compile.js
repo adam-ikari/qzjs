@@ -76,6 +76,30 @@ export function main() { return jsonMutate(3); }
     assert(String(qzcMut.interpBoot).includes("JSON.parse"),
         "non-hoisted loop must still parse in place");
 
+    const dynamicInput = path.join(dir, "json-dynamic.ts");
+    fs.writeFileSync(dynamicInput, `function jsonDynamic(n: number): number {
+  const payloads: string[] = [
+    '{"id":101,"status":"ok","value":17}',
+    '{"id":102,"status":"degraded","value":-4}'
+  ];
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    const o = JSON.parse(payloads[i & 1]);
+    t = t + o.id + o.value;
+  }
+  return t;
+}
+export function main() { return jsonDynamic(3); }
+`);
+    const qzcDynamic = JSON.parse(buildQzc(dynamicInput, "dynamic.wasm", "dynamic", null).meta);
+    const dynamicFn = qzcDynamic.funcs.find(f => f.name === "jsonDynamic");
+    assert(dynamicFn && dynamicFn.mode === "interp",
+        "dynamic JSON.parse must run in interp; wasm host-object access corrupts after GC");
+    assert(qzcDynamic.interpNames.includes("jsonDynamic"),
+        "dynamic JSON.parse must be exposed to the interp loader");
+    assert(String(qzcDynamic.interpBoot).includes("JSON.parse"),
+        "dynamic JSON.parse must stay in the interp source");
+
     const builtinInput = path.join(dir, "builtin.ts");
     fs.writeFileSync(builtinInput, `function strWork(n: number): number {
   let t = 0;

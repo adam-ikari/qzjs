@@ -28,6 +28,32 @@ node bench/aot-product/run.js             # 用已有 build/aot/aotp.* 测量
 QZJS=/path/to/qzjs node bench/aot-product/run.js   # 真机二进制
 ```
 
+## 真实场景负载（`run_real.cjs`）
+
+`run.js` / `run_wamr.js` 的 `jsonWork` 是常量 JSON，qzc 会在编译期折叠成数值循环，
+不能代表真实 JSON。真实场景由 `workloads/real.ts` + `run_real.cjs` 覆盖：
+
+- `jsonIngest`：动态选择 IoT/MQTT JSON payload，逐条 `JSON.parse` + 字段校验；
+- `hpackIntDecode`：RFC 7541 §5.1 的 HPACK 前缀 5 整数解码；
+- `protobufDecode`：gRPC/telemetry 形态的 protobuf varint / length-delimited wire；
+- `policyBatch`：每轮变化的设备策略输入。
+
+同一份 JS-valid 源分别用 node、qzjs 解释器和 qzc JS+wasm loader 跑；qzjs 与 qzc
+checksum 必须一致，任一不一致脚本失败。未设置 `WAMRC` 时只有 qzc wasm-interp 档；
+设置后追加 sibling `.aot` 档。
+
+```sh
+QZC=build-qzc/qzc QZJS=build-qzc-release/qzjs \
+  node bench/aot-product/run_real.cjs
+WAMRC=/path/to/wamrc ... # 可选 AOT 档
+```
+
+规模当前为每个负载 1000 轮：qzc 的 `qz_destroy` 在更大分配量下会触发已知的
+`unreachable` trap，因此真实负载先固定在这个可复现规模；扩大规模前必须先修
+guest teardown。`jsonIngest` 会被 qzc 自动回退到 interp（动态 JSON 结果进宿主
+对象表，wasm 热循环访问会在大迭代后静默错值）；这是正确性优先的预期行为，不是
+AOT 热点。
+
 ## 权威 CI 基线
 
 性能/内存基线只取自 CI job `aot-perf-baseline`（`ubuntu-latest`、Release qzjs、Node 22、
