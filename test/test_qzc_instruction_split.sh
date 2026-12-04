@@ -36,7 +36,13 @@ function nestedWork(n: number): number {
     }
     return t;
 }
-export function main(): void { console.log(jsonWork(21) + objectWork(3) + numericWork(5) + nestedWork(3)); }
+function twoLoopWork(n: number): number {
+    let t = 0;
+    for (let i = 0; i < n; i++) { const o = { x: i }; t = t + o.x; }
+    for (let i = 0; i < n; i++) { const o = { x: i }; t = t + o.x; }
+    return t;
+}
+export function main(): void { console.log(jsonWork(21) + objectWork(3) + numericWork(5) + nestedWork(3) + twoLoopWork(2)); }
 TS
 
 "$build/qzc" "$work/main.ts" -o "$work/main" >/dev/null
@@ -76,13 +82,13 @@ assert(meta, 'qzc.meta missing');
 const fn = (meta.funcs || []).find(f => f.name === 'jsonWork');
 assert(fn, 'jsonWork funcMeta missing');
 assert.notStrictEqual(fn.mode, 'interp', 'jsonWork must stay in wasm');
-for (const name of ['objectWork', 'numericWork', 'nestedWork']) {
+for (const name of ['objectWork', 'numericWork', 'nestedWork', 'twoLoopWork']) {
     const f = (meta.funcs || []).find(x => x.name === name);
     assert(f, name + ' funcMeta missing');
     assert.notStrictEqual(f.mode, 'interp', name + ' must stay in wasm');
 }
 const frags = (meta.interpNames || []).filter(n => n.startsWith('__qzc_interp_frag_'));
-assert.strictEqual(frags.length, 2, 'algorithm must split exactly the two boundary-heavy loops');
+assert.strictEqual(frags.length, 4, 'algorithm must split every non-overlapping boundary-heavy loop');
 assert(String(meta.interpJs || '').includes('JSON.parse'), 'JSON fragment source missing');
 assert(/\{\s*a:/.test(String(meta.interpJs || '')), 'object-literal fragment source missing');
 
@@ -94,6 +100,6 @@ for (const name of ['jsonWork', 'objectWork', 'numericWork', 'nestedWork']) {
 NODE
 
 output=$(cd "$work" && "$build/qzjs" main.js 2>/dev/null)
-test "$output" = "284"
+test "$output" = "286"
 
 printf 'PASS: qzc splits wasm body and interp fragment at statement level\n'

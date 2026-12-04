@@ -193,7 +193,7 @@ function analyzeBlock(block, sf, outerNames, knownTop) {
 }
 
 function splitInterpFragments(f, sf, counter, knownTop) {
-    if (!f || !f.name || !f.body || !ts.isBlock(f.body)) return null;
+    if (!f || !f.name || !f.body || !ts.isBlock(f.body)) return [];
     const candidates = [];
     const visit = (n) => {
         if (!n) return;
@@ -206,25 +206,36 @@ function splitInterpFragments(f, sf, counter, knownTop) {
         ts.forEachChild(n, visit);
     };
     visit(f.body);
-    if (!candidates.length) return null;
+    if (!candidates.length) return [];
     candidates.sort((a, b) => b.score - a.score);
-    const best = candidates[0];
-    let name;
-    do { name = "__qzc_interp_frag_" + (counter.n++); } while (knownTop.has(name));
-    const body = best.block.statements.map(st => stripTsTypes(st, sf)).join("\n");
-    const src = `function ${name}(${best.free.join(", ")}) {\n${body}\nreturn ${best.output};\n}\n`;
-    const js = ts.transpileModule(src, {
-        compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None },
-    }).outputText;
-    const call = ts.factory.createCallExpression(
-        ts.factory.createIdentifier(name), undefined,
-        best.free.map(nm => ts.factory.createIdentifier(nm)));
-    const assign = ts.factory.createBinaryExpression(
-        ts.factory.createIdentifier(best.output), ts.SyntaxKind.EqualsToken, call);
-    const stmt = ts.factory.createExpressionStatement(assign);
-    stmt.pos = best.block.pos; stmt.end = best.block.end;
-    best.block.statements.splice(0, best.block.statements.length, stmt);
-    return { name, source: js, block: best.block, free: best.free, output: best.output, score: best.score };
+    const selected = [];
+    for (const c of candidates) {
+        const cs = c.block.getStart(sf), ce = c.block.end;
+        const overlap = selected.some(s => {
+            const ss = s.block.getStart(sf), se = s.block.end;
+            return cs < se && ss < ce;
+        });
+        if (!overlap) selected.push(c);
+    }
+    selected.sort((a, b) => a.block.getStart(sf) - b.block.getStart(sf));
+    return selected.map((best) => {
+        let name;
+        do { name = "__qzc_interp_frag_" + (counter.n++); } while (knownTop.has(name));
+        const body = best.block.statements.map(st => stripTsTypes(st, sf)).join("\n");
+        const src = `function ${name}(${best.free.join(", ")}) {\n${body}\nreturn ${best.output};\n}\n`;
+        const js = ts.transpileModule(src, {
+            compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None },
+        }).outputText;
+        const call = ts.factory.createCallExpression(
+            ts.factory.createIdentifier(name), undefined,
+            best.free.map(nm => ts.factory.createIdentifier(nm)));
+        const assign = ts.factory.createBinaryExpression(
+            ts.factory.createIdentifier(best.output), ts.SyntaxKind.EqualsToken, call);
+        const stmt = ts.factory.createExpressionStatement(assign);
+        stmt.pos = best.block.pos; stmt.end = best.block.end;
+        best.block.statements.splice(0, best.block.statements.length, stmt);
+        return { name, source: js, block: best.block, free: best.free, output: best.output, score: best.score };
+    });
 }
 
 module.exports = { splitInterpFragments };

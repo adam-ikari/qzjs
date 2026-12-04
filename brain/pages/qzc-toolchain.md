@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-04T08:18:55"
+updated: "2026-12-04T08:36:16"
 ---
 
 <!-- compiled_truth -->
@@ -1684,4 +1684,10 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: decision
   summary: "qzc 指令级切分由 opts.interpSplit 显式启用，qzc driver 置 true；单函数当前选一个最高分安全循环体。安全约束：var/嵌套声明/return/break/continue/throw/try/await/yield/this/super/new/function/class/赋值给未知名一律拒绝；自由变量<=4且仅允许一个外层输出。test_qzc_instruction_split 覆盖 JSON、对象字面量两个边界密集循环被切、纯数值循环与嵌套作用域循环不切，输出 284。"
   source: 2026-12-04 qzc split tests
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T08:36:16
+  kind: reversal
+  summary: "修正上一决策：qzc 指令级切分不再限制单函数一个片段；现按成本分排序选取所有互不重叠的安全循环体，同函数可生成多个 __qzc_interp_frag_N。test_qzc_instruction_split 新增 twoLoopWork，断言 4 个片段且输出 286。"
+  source: 2026-12-04 qzc multi-fragment split
   affects: [qzc-toolchain]
