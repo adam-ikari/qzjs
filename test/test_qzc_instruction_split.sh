@@ -24,7 +24,10 @@ function objectWork(n: number): number {
 }
 function numericWork(n: number): number {
     let s = 0;
-    for (let i = 0; i < n; i++) { s = s + i * 2; }
+    for (let i = 0; i < n; i++) {
+        const a = 'abc'.length + 'de'.length;
+        s = s + a + i * 2;
+    }
     return s;
 }
 function nestedWork(n: number): number {
@@ -88,7 +91,7 @@ for (const name of ['objectWork', 'numericWork', 'nestedWork', 'twoLoopWork']) {
     assert.notStrictEqual(f.mode, 'interp', name + ' must stay in wasm');
 }
 const frags = (meta.interpNames || []).filter(n => n.startsWith('__qzc_interp_frag_'));
-assert.strictEqual(frags.length, 4, 'algorithm must split every non-overlapping boundary-heavy loop');
+assert.strictEqual(frags.length, 1, 'only the allocation-free boundary-heavy loop may split');
 assert(meta.interpBc && meta.interpBc.length > 0, 'generated interp bytecode missing');
 assert(!meta.interpJs && !meta.interpBoot, 'qzc.meta must not ship interp JS source');
 
@@ -100,6 +103,6 @@ for (const name of ['jsonWork', 'objectWork', 'numericWork', 'nestedWork']) {
 NODE
 
 output=$(cd "$work" && "$build/qzjs" main.js 2>/dev/null)
-test "$output" = "286"
+test "$output" = "311"
 
 printf 'PASS: qzc splits wasm body and interp fragment at statement level\n'

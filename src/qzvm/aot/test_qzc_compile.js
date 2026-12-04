@@ -51,26 +51,9 @@ export function main() { return jsonWork(3); }
     const qzcMeta = JSON.parse(qzc.meta);
     const jsonFn = qzcMeta.funcs.find(f => f.name === "jsonWork");
     assert(jsonFn && jsonFn.mode !== "interp", "JSON loop stays in wasm");
-    assert(qzcMeta.interpNames.some(n => n.startsWith("__qzc_interp_frag_")),
-        "JSON boundary loop must be extracted as a JS fragment");
-    assert(String(qzcMeta.interpBoot).includes("JSON.parse"), "fragment source must be present in the boot script before bytecode compilation");
+    assert(!qzcMeta.interpNames.some(n => n.startsWith("__qzc_interp_frag_")),
+        "allocating JSON loop must not cross the per-iteration interp bridge");
     assert(!("interpJs" in qzcMeta), "qzc meta must not carry raw interp JS source");
-
-    const stringFreeInput = path.join(dir, "string-free.ts");
-    fs.writeFileSync(stringFreeInput, `function stringWork(n: number): number {
-  const src = '{"x":1}';
-  let t = 0;
-  for (let i = 0; i < n; i++) { const o = JSON.parse(src); t = t + o.x; }
-  return t;
-}
-export function main() { return stringWork(3); }
-`);
-    const stringQzc = buildQzc(stringFreeInput, "string.wasm", "string", null);
-    const stringMeta = JSON.parse(stringQzc.meta);
-    const stringFn = stringMeta.funcs.find(f => f.name === "stringWork");
-    assert(stringFn && stringFn.mode !== "interp", "string-free loop must stay in wasm");
-    assert(!stringMeta.interpNames.some(n => n.startsWith("__qzc_interp_frag_")),
-        "non-numeric free variables must not cross the interp bridge");
 
     console.log("PASS: qzc compileTS memory output");
 } finally {

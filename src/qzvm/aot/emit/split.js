@@ -162,20 +162,32 @@ function analyzeBlock(block, sf, outerNames, knownTop, checker) {
             if (!isMath) boundary++;
         }
         if (ts.isElementAccessExpression(n)) boundary++;
-        if (ts.isObjectLiteralExpression(n)) boundary += 2;
-        if (ts.isArrayLiteralExpression(n)) boundary += 1;
+        if (ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n)) {
+            /* Per-iteration object/array allocation inside a host->JS fragment
+             * eventually hits a QuickJS GC during the nested call and corrupts
+             * the guest realm (qz_destroy OOB). Keep allocating loops in wasm. */
+            unsupported = true;
+            return;
+        }
         if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) boundary++;
         if (ts.isTypeOfExpression(n)) boundary++;
         if (ts.isCallExpression(n)) {
             const callee = n.expression;
             if (ts.isIdentifier(callee)) {
                 if (knownTop.has(callee.text)) topCall = true;
-                else if (BUILTIN_GLOBALS.has(callee.text)) boundary += 2;
-                else topCall = true;   // outer/local function value: not safe across the boundary
+                else if (BUILTIN_GLOBALS.has(callee.text)) {
+                    /* Builtins such as JSON.parse/String allocate result objects or
+                     * strings. A per-iteration re-entrant call eventually GCs inside
+                     * the guest and corrupts the realm; keep the loop in wasm. */
+                    unsupported = true;
+                    return;
+                } else topCall = true;   // outer/local function value: not safe across the boundary
             } else if (ts.isPropertyAccessExpression(callee)) {
                 const base = callee.expression;
-                if (ts.isIdentifier(base) && BUILTIN_GLOBALS.has(base.text)) boundary += 2;
-                else boundary++;
+                if (ts.isIdentifier(base) && BUILTIN_GLOBALS.has(base.text)) {
+                    if (base.text === "Math") boundary += 2;   // numeric, allocation-free
+                    else { unsupported = true; return; }
+                } else boundary++;
             } else if (ts.isElementAccessExpression(callee)) {
                 topCall = true;       // dynamic function value
             }
