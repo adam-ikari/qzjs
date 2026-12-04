@@ -241,4 +241,160 @@ function hoistPureCalls(fns, fnSf, mutableMods = new Set()) {
     return { hoisted };
 }
 
-module.exports = { hoistPureCalls, verifyPure };
+/** 只把「JSON.parse(常量字符串)」从循环体提到循环前。
+ *
+ *  语义边界：循环体对结果只读（不得改写、别名、传给函数或调用其方法），
+ *  且常量 JSON 在编译期已经成功 parse；否则跳过。JSON 标识符被遮蔽/改写时
+ *  也跳过，避免用户替换全局 JSON.parse 后改变行为。 */
+function collectConstStrings(body, out, sf) {
+    const walk = (n) => {
+        if (!n) return;
+        if (ts.isVariableStatement(n) && (n.declarationList.flags & ts.NodeFlags.Const)) {
+            for (const d of n.declarationList.declarations) {
+                if (ts.isIdentifier(d.name) && d.initializer
+                    && (ts.isStringLiteral(d.initializer) || ts.isNoSubstitutionTemplateLiteral(d.initializer))) {
+                    out.set(d.name.text, { text: d.initializer.text, pos: d.getStart(sf) });
+                }
+            }
+        }
+        ts.forEachChild(n, walk);
+    };
+    walk(body);
+}
+
+function collectShadowedJson(n, out) {
+    if (n === undefined) return;
+    const add = (name) => { if (name && ts.isIdentifier(name) && name.text === "JSON") out.add(true); };
+    if (ts.isParameter(n)) add(n.name);
+    if (ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) add(n.name);
+    if (ts.isBinaryExpression(n) && n.operatorToken && ts.isAssignmentOperator(n.operatorToken.kind)) {
+        if (ts.isIdentifier(n.left) && n.left.text === "JSON") out.add(true);
+        if (ts.isPropertyAccessExpression(n.left) && ts.isIdentifier(n.left.expression)
+            && n.left.expression.text === "JSON" && n.left.name.text === "parse") out.add(true);
+    }
+    ts.forEachChild(n, (c) => collectShadowedJson(c, out));
+}
+
+function callRoot(n, name) {
+    while (n && (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n))) n = n.expression;
+    return ts.isIdentifier(n) && n.text === name;
+}
+
+/** 结果对象只允许作为属性读取的基名出现，且整条写链不能以它为根。 */
+function resultEscapesOrMutated(root, name) {
+    let bad = false;
+    const walk = (n, parent, write) => {
+        if (!n || bad) return;
+        if (ts.isBinaryExpression(n) && n.operatorToken && ts.isAssignmentOperator(n.operatorToken.kind)) {
+            walk(n.left, n, true); walk(n.right, n, false); return;
+        }
+        if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n))
+            && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) {
+            walk(n.operand, n, true); return;
+        }
+        if (ts.isDeleteExpression(n)) { walk(n.expression, n, true); return; }
+        if (ts.isCallExpression(n) && callRoot(n.expression, name)) { bad = true; return; }
+        if (ts.isIdentifier(n) && n.text === name) {
+            if (parent && ((ts.isVariableDeclaration(parent) && parent.name === n)
+                || (ts.isParameter(parent) && parent.name === n))) return;
+            const readBase = parent && ((ts.isPropertyAccessExpression(parent) && parent.expression === n)
+                || (ts.isElementAccessExpression(parent) && parent.expression === n));
+            if (!readBase || write) bad = true;
+            return;
+        }
+        ts.forEachChild(n, (c) => walk(c, n, write));
+    };
+    walk(root, null, false);
+    return bad;
+}
+
+/**
+ * 把循环体里对同一常量字符串的 JSON.parse 提到循环前，供 interp 路径复用。
+ * 只在结果对象只读、常量 JSON 编译期可解析、JSON 未被遮蔽/改写时执行。
+ */
+function hoistConstJsonParse(fns, fnSf, onlyNames = null) {
+    let counter = 0, hoisted = 0;
+    for (let k = 0; k < fns.length; k++) {
+        const fn = fns[k];
+        if (!fn.body || !fn.name) continue;
+        if (onlyNames && !onlyNames.has(fn.name.text)) continue;
+        const sf = fnSf.get(fn);
+        if (!sf) continue;
+        // 整个源文件里任何 JSON 遮蔽/改写都放弃：否则用户替换的 JSON.parse
+        // 可能每轮有副作用，外提会改变调用次数。
+        const shadow = new Set();
+        collectShadowedJson(sf, shadow);
+        if (shadow.size) continue;
+        const constStrings = new Map();
+        collectConstStrings(fn.body, constStrings, sf);
+
+        const rewriteBlock = (block) => {
+            const out = [];
+            for (const st of block.statements) {
+                if (isLoop(st)) {
+                    const hoists = [];
+                    const mapping = new Map();
+                    const body = st.statement;
+                    if (body && ts.isBlock(body)) {
+                        for (const s of body.statements) {
+                            if (!ts.isVariableStatement(s) || !(s.declarationList.flags & ts.NodeFlags.Const)) continue;
+                            for (const d of s.declarationList.declarations) {
+                                if (!ts.isIdentifier(d.name) || !d.initializer || !ts.isCallExpression(d.initializer)) continue;
+                                const call = d.initializer;
+                                const callee = call.expression;
+                                if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "parse"
+                                    || !ts.isIdentifier(callee.expression) || callee.expression.text !== "JSON"
+                                    || call.arguments.length !== 1) continue;
+                                const arg = call.arguments[0];
+                                let jsonText;
+                                if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
+                                    jsonText = arg.text;
+                                } else if (ts.isIdentifier(arg) && constStrings.has(arg.text)
+                                    && constStrings.get(arg.text).pos < st.getStart(sf)) {
+                                    jsonText = constStrings.get(arg.text).text;
+                                } else continue;
+                                // 编译期证明这段常量 JSON 可解析：运行时不会新增 throw。
+                                try { JSON.parse(jsonText); } catch (_) { continue; }
+                                if (resultEscapesOrMutated(st.statement, d.name.text)) continue;
+                                const name = "__qzc_json_" + (counter++);
+                                mapping.set(call.getStart(sf), name);
+                                hoists.push(withPos(ts.factory.createVariableStatement(undefined,
+                                    ts.factory.createVariableDeclarationList([
+                                        withPos(ts.factory.createVariableDeclaration(
+                                            withPos(ts.factory.createIdentifier(name), call), undefined, undefined, call), call)
+                                    ], ts.NodeFlags.Const)), st));
+                                hoisted++;
+                            }
+                        }
+                    }
+                    if (hoists.length) {
+                        const tr = (ctx) => (node) => {
+                            if (ts.isCallExpression(node) && mapping.has(node.getStart(sf))) {
+                                return withPos(ts.factory.createIdentifier(mapping.get(node.getStart(sf))), node);
+                            }
+                            return ts.visitEachChild(node, tr(ctx), ctx);
+                        };
+                        out.push(...hoists, ts.transform(st, [tr]).transformed[0]);
+                    } else {
+                        out.push(st);
+                    }
+                    continue;
+                }
+                if (ts.isBlock(st)) { out.push(rewriteBlock(st)); continue; }
+                out.push(st);
+            }
+            return withPos(ts.factory.updateBlock(block, out), block);
+        };
+        const updated = withPos(ts.factory.updateFunctionDeclaration(fn, fn.modifiers, fn.asteriskToken, fn.name,
+            fn.typeParameters, fn.parameters, fn.type, rewriteBlock(fn.body)), fn);
+        // interpJs 的 stripTsTypes 用 getSourceFile() 取源码文本；合成节点需继承原父链。
+        if (fn.parent) updated.parent = fn.parent;
+        // getText 仍会返回原函数文本区间；interpJs 用 printer 重建该函数。
+        updated.__qzcJsonHoisted = true;
+        fns[k] = updated;
+        fnSf.set(updated, sf);
+    }
+    return { hoisted };
+}
+
+module.exports = { hoistPureCalls, hoistConstJsonParse, verifyPure };

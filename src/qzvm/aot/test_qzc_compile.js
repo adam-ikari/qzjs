@@ -55,9 +55,29 @@ export function main() { return jsonWork(3); }
         "whole-function interp must expose jsonWork to the loader");
     assert(!qzcMeta.interpNames.some(n => n.startsWith("__qzc_interp_frag_")),
         "allocating JSON loop must not use per-iteration fragments");
-    assert(String(qzcMeta.interpBoot).includes("JSON.parse"),
-        "interp boot must carry the function body for bytecode compilation");
+    assert(String(qzcMeta.interpBoot).includes("__qzc_json_"),
+        "constant JSON.parse must be hoisted out of the allocating loop");
+    assert((String(qzcMeta.interpBoot).match(/JSON\.parse/g) || []).length === 1,
+        "hoisted constant JSON.parse must run once, not once per iteration");
     assert(!("interpJs" in qzcMeta), "qzc meta must not carry raw interp JS source");
+
+    const mutateInput = path.join(dir, "json-mutate.ts");
+    fs.writeFileSync(mutateInput, `function jsonMutate(n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    const o = JSON.parse('{"x":1}');
+    o.x = i;
+    t = t + o.x;
+  }
+  return t;
+}
+export function main() { return jsonMutate(3); }
+`);
+    const qzcMut = JSON.parse(buildQzc(mutateInput, "mutate.wasm", "mutate", null).meta);
+    assert(!String(qzcMut.interpBoot).includes("__qzc_json_"),
+        "mutating the parsed object must block JSON hoisting");
+    assert(String(qzcMut.interpBoot).includes("JSON.parse"),
+        "non-hoisted loop must still parse in place");
 
     console.log("PASS: qzc compileTS memory output");
 } finally {
