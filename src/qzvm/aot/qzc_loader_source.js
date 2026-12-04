@@ -288,13 +288,27 @@ module.exports = String.raw`(async function () {
         ex.__set_lamsynth(base, rows.length);
     }
 
-    function evalGuest(source) {
-        const data = utf8.encode(source);
-        const ptr = alloc(data.length + 1);
+    function decodeBase64(text) {
+        const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const clean = text.replace(/[\s=]/g, "");
+        const out = new Uint8Array((clean.length * 3) >> 2);
+        let at = 0, bits = 0, acc = 0;
+        for (let i = 0; i < clean.length; i++) {
+            const v = alphabet.indexOf(clean[i]);
+            if (v < 0) throw new Error("invalid qzc bytecode");
+            acc = (acc << 6) | v;
+            bits += 6;
+            if (bits >= 8) { bits -= 8; out[at++] = (acc >> bits) & 0xff; }
+        }
+        return out.subarray(0, at);
+    }
+
+    function evalGuestBytecode(encoded) {
+        const data = decodeBase64(encoded);
+        const ptr = alloc(data.length);
         new Uint8Array(memory.buffer, ptr, data.length).set(data);
-        new Uint8Array(memory.buffer)[ptr + data.length] = 0;
-        const rc = ex.qz_eval(rt, ptr, data.length);
-        if (rc !== 0) throw new Error("guest evaluation failed");
+        const rc = ex.qz_eval_bytecode(rt, ptr, data.length);
+        if (rc !== 0) throw new Error("guest bytecode evaluation failed");
     }
 
     try {
@@ -302,16 +316,8 @@ module.exports = String.raw`(async function () {
         setFields(meta.fields);
         setClasses(meta.classes);
         setLambdaSynth(meta.lambdas, meta.trampSlots);
-        if (meta.interpJs) {
-            const bindings = new Set(meta.interpBindings || []);
-            const entries = (meta.interpNames || []).map(name => {
-                const value = bindings.has(name)
-                    ? "typeof " + name + " !== \"undefined\" ? " + name + " : (typeof " + name + "$local !== \"undefined\" ? " + name + "$local : undefined)"
-                    : "typeof " + name + " === \"function\" ? " + name + " : undefined";
-                return JSON.stringify(name) + ": " + value;
-            });
-            evalGuest("globalThis.__qzc_interp = (function () {\n" + meta.interpJs + "\nreturn {" + entries.join(",") + "};\n})();");
-        }
+        if (meta.interpBc) evalGuestBytecode(meta.interpBc);
+        else if ((meta.interpNames || []).length) throw new Error("qzc.meta has interp names but no interpBc");
         if (typeof ex.__module_init === "function") {
             ex.__module_init();
             if (typeof ex.__take_err === "function" && BigInt(ex.__take_err()) !== 0n)
@@ -320,8 +326,10 @@ module.exports = String.raw`(async function () {
         if (ex.__bump_reset) ex.__bump_reset();
         const entryMeta = (meta.funcs || []).find(f => f.name === meta.entry);
         if (!entryMeta) throw new Error("entry metadata is missing");
-        if (entryMeta.mode === "interp") evalGuest("globalThis.__qzc_interp." + meta.entry + "();");
-        else ex[meta.entry]();
+        if (entryMeta.mode === "interp") {
+            if (!meta.entryBc) throw new Error("qzc.meta has an interp entry but no entryBc");
+            evalGuestBytecode(meta.entryBc);
+        } else ex[meta.entry]();
 
         let quiet = 0;
         while (quiet < 4) {

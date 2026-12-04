@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-04T08:36:16"
+updated: "2026-12-04T12:25:46"
 ---
 
 <!-- compiled_truth -->
@@ -1690,4 +1690,16 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: reversal
   summary: "修正上一决策：qzc 指令级切分不再限制单函数一个片段；现按成本分排序选取所有互不重叠的安全循环体，同函数可生成多个 __qzc_interp_frag_N。test_qzc_instruction_split 新增 twoLoopWork，断言 4 个片段且输出 286。"
   source: 2026-12-04 qzc multi-fragment split
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T12:25:37
+  kind: decision
+  summary: "qzc TS 产物中的 interp 绑定、切分片段和入口脚本改为 qzc 编译期用 qz_compile 生成 QuickJS 字节码，写入 qzc.meta 的 interpBc/entryBc；loader 调 guest qz_eval_bytecode，wasm 不再携带可执行 JS 源文本。"
+  source: feat/qzc-toolchain
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T12:25:46
+  kind: decision
+  summary: "interp 片段切分只允许数值自由变量：字符串/对象/数组跨 wasm/JS 边界会在每次循环分配 tagged 值，几十万次后耗尽 guest 64MiB；非数值自由变量保持原函数形态。"
+  source: feat/qzc-toolchain
   affects: [qzc-toolchain]

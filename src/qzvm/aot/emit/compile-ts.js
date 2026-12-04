@@ -809,7 +809,7 @@ function compileTS(input, outWasm, opts = {}) {
         for (const f of fns) {
             if (!f.name || !f.body || interpSet.has(f.name.text)) continue;
             const sf0 = fnSf.get(f) || sf;
-            const frags = splitInterpFragments(f, sf0, fragCounter, knownTop);
+            const frags = splitInterpFragments(f, sf0, fragCounter, knownTop, checker);
             for (const frag of frags) {
                 interpFragments.push(frag);
                 interpFragNames.add(frag.name);

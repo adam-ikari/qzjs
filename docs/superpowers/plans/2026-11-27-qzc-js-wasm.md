@@ -55,7 +55,7 @@
 1. 先写驱动测试：给定 TS 输入，产生 emitter wasm、`qzc.meta` 和含 wasm 文件名占位符的 loader。
 2. 驱动调用 `compileTS(..., null, { inModuleLink: true, compilerOptions: { noLib: true } })`。
 3. 生成版本化 meta：module/entry/target/imports/strings/fields/classes/functions/lambdas/interp。
-4. loader 从 sibling wasm 读取 `qzc.meta`，实现 qz_host imports、元数据注入、`qz_eval`、模块初始化、无参入口和销毁。
+4. qzc 编译期把 interp 绑定/片段/入口脚本用 `qz_compile` 生成字节码；loader 从 sibling wasm 读取 `qzc.meta`，实现 qz_host imports、元数据注入、`qz_eval_bytecode`、模块初始化、无参入口和销毁。
 5. bundler 将 TypeScript、emitter、driver 与 CommonJS shim 打成一个 qzjs 可执行资源。
 
 **Acceptance**
@@ -104,7 +104,7 @@
 
 **Change**
 1. 基础 TS：数值、字符串、对象、类、闭包、无参 `main`。
-2. async/generator：经 meta.interpJs 与 guest `qz_eval` 真实执行。
+2. async/generator：经 meta.interpBc/entryBc 与 guest `qz_eval_bytecode` 真实执行。
 3. qzjs 运行 loader，断言输出与退出码。
 4. 验证无 WASI imports、无 `qzvm.js`、无额外产物。
 

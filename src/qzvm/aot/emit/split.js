@@ -66,18 +66,20 @@ function isTypeNode(n) {
 }
 
 /* Return {boundary, native, topCall, free, output, score} or null. */
-function analyzeBlock(block, sf, outerNames, knownTop) {
+function analyzeBlock(block, sf, outerNames, knownTop, checker) {
     const inner = new Set();
     collectInner(block, inner);
     const free = [];
     const freeSet = new Set();
+    const freeNodes = new Map();
     const assigned = new Set();
     let boundary = 0, native = 0, topCall = false, unsupported = false;
 
-    const addFree = (name) => {
+    const addFree = (name, node) => {
         if (freeSet.has(name)) return;
         freeSet.add(name);
         free.push(name);
+        if (node) freeNodes.set(name, node);
     };
     const walk = (n) => {
         if (!n || unsupported) return;
@@ -119,7 +121,7 @@ function analyzeBlock(block, sf, outerNames, knownTop) {
             if (!skip) {
                 const name = n.text;
                 if (inner.has(name)) return;
-                if (outerNames.has(name)) addFree(name);
+                if (outerNames.has(name)) addFree(name, n);
                 else if (name === "globalThis") unsupported = true;
                 else if (BUILTIN_GLOBALS.has(name)) return;
                 else if (name === "undefined" || name === "NaN" || name === "Infinity") return;
@@ -133,7 +135,7 @@ function analyzeBlock(block, sf, outerNames, knownTop) {
                 if (ts.isIdentifier(n.left)) {
                     const name = n.left.text;
                     if (inner.has(name)) { /* local */ }
-                    else if (outerNames.has(name)) assigned.add(name);
+                    else if (outerNames.has(name)) { assigned.add(name); if (!freeNodes.has(name)) freeNodes.set(name, n.left); }
                     else unsupported = true;
                 } else if (!ts.isPropertyAccessExpression(n.left) && !ts.isElementAccessExpression(n.left)) {
                     unsupported = true;   // destructuring would write multiple outer slots
@@ -186,13 +188,23 @@ function analyzeBlock(block, sf, outerNames, knownTop) {
     const output = [...assigned][0];
     addFree(output);
     if (free.length > 4) return null;
+    /* The interp_fn_value bridge passes every free variable on every call. Non-numeric
+     * values (strings/objects/arrays) cross the wasm/JS boundary as tagged allocations
+     * and exhaust the 64 MiB guest after a few hundred thousand iterations. Keep the
+     * splitter's contract to scalar numbers; anything else stays in the wasm function. */
+    if (checker) {
+        for (const [name, node] of freeNodes) {
+            const t = checker.getTypeAtLocation(node);
+            if (!t || !(t.flags & ts.TypeFlags.NumberLike)) return null;
+        }
+    }
     const total = boundary + native;
     const ratio = total > 0 ? boundary / total : 0;
     if (boundary < 3 || native < 1 || ratio < 0.4) return null;
     return { boundary, native, free, output, score: ratio * total };
 }
 
-function splitInterpFragments(f, sf, counter, knownTop) {
+function splitInterpFragments(f, sf, counter, knownTop, checker) {
     if (!f || !f.name || !f.body || !ts.isBlock(f.body)) return [];
     const candidates = [];
     const visit = (n) => {
@@ -200,7 +212,7 @@ function splitInterpFragments(f, sf, counter, knownTop) {
         if (isLoop(n) && ts.isBlock(n.statement)) {
             const outer = new Set();
             collectOuter(f, n.statement, sf, outer);
-            const a = analyzeBlock(n.statement, sf, outer, knownTop);
+            const a = analyzeBlock(n.statement, sf, outer, knownTop, checker);
             if (a) candidates.push({ block: n.statement, ...a });
         }
         ts.forEachChild(n, visit);

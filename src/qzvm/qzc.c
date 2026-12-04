@@ -184,6 +184,26 @@ static int base64_decode(const char *text, uint8_t **out, size_t *out_len) {
     return 0;
 }
 
+static char *base64_encode(const uint8_t *data, size_t len) {
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t cap = (len + 2) / 3 * 4;
+    char *out = malloc(cap + 1);
+    if (!out) return NULL;
+    size_t at = 0;
+    for (size_t i = 0; i < len; i += 3) {
+        uint32_t a = data[i];
+        uint32_t b = i + 1 < len ? data[i + 1] : 0;
+        uint32_t c = i + 2 < len ? data[i + 2] : 0;
+        uint32_t n = (a << 16) | (b << 8) | c;
+        out[at++] = alphabet[(n >> 18) & 63];
+        out[at++] = alphabet[(n >> 12) & 63];
+        out[at++] = i + 1 < len ? alphabet[(n >> 6) & 63] : '=';
+        out[at++] = i + 2 < len ? alphabet[n & 63] : '=';
+    }
+    out[at] = 0;
+    return out;
+}
+
 static uint32_t rotr32(uint32_t x, unsigned n) { return (x >> n) | (x << (32 - n)); }
 
 static void sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
@@ -634,6 +654,47 @@ fail:
     return -1;
 }
 
+/* Compile one JS boot script from qzc.meta into QuickJS bytecode and replace
+ * the source field with a base64 bytecode field. The generated wasm must not
+ * carry JS source that the loader would eval at run time. */
+static int compile_meta_script(cJSON *meta, const char *src_field,
+                               const char *out_field, const char *label) {
+    cJSON *src = cJSON_GetObjectItemCaseSensitive(meta, src_field);
+    if (!src) return 0;
+    if (!cJSON_IsString(src) || !src->valuestring || !src->valuestring[0]) {
+        cJSON_DeleteItemFromObjectCaseSensitive(meta, src_field);
+        return 0;
+    }
+    uint8_t *bc = NULL;
+    size_t bc_len = 0;
+    char *err = NULL;
+    int rc = qz_compile(src->valuestring, strlen(src->valuestring), label,
+                        &bc, &bc_len, &err);
+    if (rc != 0) {
+        fprintf(stderr, "qzc: cannot compile %s: %s\n",
+                src_field, err ? err : "unknown error");
+        free(bc);
+        free(err);
+        return -1;
+    }
+    char *encoded = base64_encode(bc, bc_len);
+    free(bc);
+    free(err);
+    if (!encoded) {
+        fprintf(stderr, "qzc: out of memory\n");
+        return -1;
+    }
+    cJSON *added = cJSON_CreateString(encoded);
+    free(encoded);
+    if (!added) {
+        fprintf(stderr, "qzc: out of memory\n");
+        return -1;
+    }
+    cJSON_AddItemToObject(meta, out_field, added);
+    cJSON_DeleteItemFromObjectCaseSensitive(meta, src_field);
+    return 0;
+}
+
 static int compile_ts(const char *input, const char *output,
                       const char *module_name, const char *module_version) {
     char *prefix = output_prefix(input, output);
@@ -700,6 +761,11 @@ static int compile_ts(const char *input, const char *output,
     for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", digest[i]);
     cJSON *meta = cJSON_Parse(result.meta);
     if (!meta) { fprintf(stderr, "qzc: invalid qzc.meta\n"); goto cleanup; }
+    if (compile_meta_script(meta, "interpBoot", "interpBc", "<qzc-interp>") != 0 ||
+        compile_meta_script(meta, "entryBoot", "entryBc", "<qzc-entry>") != 0) {
+        cJSON_Delete(meta);
+        goto cleanup;
+    }
     cJSON *hash = cJSON_GetObjectItemCaseSensitive(meta, "contentHash");
     if (hash) cJSON_SetValuestring(hash, hex);
     else cJSON_AddStringToObject(meta, "contentHash", hex);

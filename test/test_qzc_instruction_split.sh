@@ -89,8 +89,8 @@ for (const name of ['objectWork', 'numericWork', 'nestedWork', 'twoLoopWork']) {
 }
 const frags = (meta.interpNames || []).filter(n => n.startsWith('__qzc_interp_frag_'));
 assert.strictEqual(frags.length, 4, 'algorithm must split every non-overlapping boundary-heavy loop');
-assert(String(meta.interpJs || '').includes('JSON.parse'), 'JSON fragment source missing');
-assert(/\{\s*a:/.test(String(meta.interpJs || '')), 'object-literal fragment source missing');
+assert(meta.interpBc && meta.interpBc.length > 0, 'generated interp bytecode missing');
+assert(!meta.interpJs && !meta.interpBoot, 'qzc.meta must not ship interp JS source');
 
 const mod = new WebAssembly.Module(bytes);
 const exports = new Set(WebAssembly.Module.exports(mod).map(e => e.name));
