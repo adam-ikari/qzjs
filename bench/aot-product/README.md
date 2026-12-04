@@ -42,6 +42,11 @@ QZJS=/path/to/qzjs node bench/aot-product/run.js   # 真机二进制
 checksum 必须一致，任一不一致脚本失败。CI 只跑 wasm-interp 档；设置 `WAMRC` 会
 追加 sibling `.aot`，但当前真实负载在 `qz_destroy` 会触发 OOB，AOT 档尚不可用。
 
+这一档是**运行时对比，不是 qzc 编译质量对比**：qzc wasm 跑在 qzjs 的 WAMR
+fast-interp 上，而 qzjs 基线是原生 QuickJS。仓库已有结论“wasm 解释模式无意义，
+必须 AOT/JIT”；因此真实负载的 wasm-interp 数字只能说明当前无原生执行路径时
+不能与 qzjs 原生解释器比速度。
+
 ```sh
 QZC=build-qzc/qzc QZJS=build-qzc-release/qzjs \
   node bench/aot-product/run_real.cjs
