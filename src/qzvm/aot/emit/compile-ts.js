@@ -63,8 +63,8 @@ const { registerQz, stripTsTypes, usesArguments, ctorName, symbolNameOf, methNam
 const { SCRATCH, STR_BASE, STR_BUMP, INMOD_HOST_LIMIT, INMOD_STR_BUMP, INMOD_TABLE_CAP, INMOD_STR_BASE, INMOD_PAGES, memLayout, emitBumpAlloc, emitMemHelpers, emitStringHelpers, emitNumArrHelpers, numArrNames, funcMode, aotWorthiness } = require("./layout.js");
 const { Emitter } = require("./emitter.js");
 const { __extractFragments: extractFragments } = require("./extract.js");
-const { splitInterpFragments } = require("./split.js");
-const { hoistPureCalls } = require("./pure-hoist.js");
+const { splitInterpFragments, wholeInterpFunctions } = require("./split.js");
+const { hoistPureCalls, hoistInvariantBuiltinCalls, foldConstJsonReads, scalarizeLocalObjects } = require("./pure-hoist.js");
 require("./tagged.js");   // 副作用：挂上 Emitter.prototype 的 tagged 发射方法
 
 function compileTS(input, outWasm, opts = {}) {
@@ -751,6 +751,11 @@ function compileTS(input, outWasm, opts = {}) {
             }
         }
     }
+    // 常量 JSON 读取折叠：JSON.parse(常量) 后只做静态属性读取时，直接把读取替换为常量。
+    // 必须在 interp 判定前执行：折叠后循环不再分配对象，可走 wasm 数值路径。
+    foldConstJsonReads(fns, fnSf);
+    // 局部对象字面量只做静态字段读取时，标量替换掉每轮分配。
+    scalarizeLocalObjects(fns, fnSf);
     // ── interp 回退：opts.interp 列出的函数不编 wasm，退到 JS 跑在宿主解释器里。
     // 理由：字符串操作在 wasm 里每轮循环都跨 qz.add 调宿主 → 跨界开销吃掉 AOT 收益。
     // 不再是传递闭包：wasm 侧直调 interp 函数走 interp_fn_value + call_value 宿主通道
@@ -806,16 +811,27 @@ function compileTS(input, outWasm, opts = {}) {
     const fragCounter = { n: 0 };
     if (opts.interpSplit) {
         const knownTop = new Set(fns.map(f => f.name && f.name.text).filter(Boolean));
+        const sfFor = f => fnSf.get(f) || sf;
+        /* Allocating hot loops cannot use the per-iteration bridge safely.
+         * Moving the whole function to bytecode keeps one call per invocation
+         * and avoids a GC during a re-entrant wasm->JS call. */
+        const wholeInterp = wholeInterpFunctions(
+            fns.filter(f => f.name && f.body && !interpSet.has(f.name.text)),
+            sfFor, checker, knownTop);
+        for (const name of wholeInterp) markI(name, "allocating-loop");
         for (const f of fns) {
             if (!f.name || !f.body || interpSet.has(f.name.text)) continue;
-            const sf0 = fnSf.get(f) || sf;
-            const frags = splitInterpFragments(f, sf0, fragCounter, knownTop);
+            const frags = splitInterpFragments(f, sfFor(f), fragCounter, knownTop, checker);
             for (const frag of frags) {
                 interpFragments.push(frag);
                 interpFragNames.add(frag.name);
             }
         }
     }
+    // 常量 JSON.parse 外提：分配型循环每轮 parse 同一常量是常见模式，
+    // 提到循环外后 interp 路径不再承担 N 次解析（实测 5x）。必须在整函数判定之后
+    // ——判定依赖循环体里能看到分配；只改已判定为 interp 的函数。
+    hoistInvariantBuiltinCalls(fns, fnSf, interpSet);
     // 整模块退 interp 后 wasm 侧不承载任何函数 → 也不能发射类（类方法体属 wasm 侧发射单元）。
     // 类方法直调 interp 顶层函数由 call_value 通道承载（见上方 tagged.js 分支）。
     const emitClassesToWasm = hasClasses && !fns.every(f => interpSet.has(f.name.text));
@@ -1051,7 +1067,9 @@ function compileTS(input, outWasm, opts = {}) {
         for (const name of interpSet) {
             const fn = fnByName.get(name);
             const sf0 = fn.getSourceFile();
-            let src = stripTsTypes(fn, sf0).replace(/^\s*export\s+(?:default\s+)?/, "");
+            let src = (fn.__qzcAstRewritten || fn.__qzcJsonHoisted
+                ? ts.createPrinter({ newLine: ts.NewLineKind.LineFeed }).printNode(ts.EmitHint.Unspecified, fn, sf0)
+                : stripTsTypes(fn, sf0)).replace(/^\s*export\s+(?:default\s+)?/, "");
             const js = ts.transpileModule(src, {
                 compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None },
             }).outputText;

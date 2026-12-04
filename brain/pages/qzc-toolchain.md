@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-04T08:36:16"
+updated: "2026-12-04T18:18:06"
 ---
 
 <!-- compiled_truth -->
@@ -1690,4 +1690,40 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: reversal
   summary: "修正上一决策：qzc 指令级切分不再限制单函数一个片段；现按成本分排序选取所有互不重叠的安全循环体，同函数可生成多个 __qzc_interp_frag_N。test_qzc_instruction_split 新增 twoLoopWork，断言 4 个片段且输出 286。"
   source: 2026-12-04 qzc multi-fragment split
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T12:25:37
+  kind: decision
+  summary: "qzc TS 产物中的 interp 绑定、切分片段和入口脚本改为 qzc 编译期用 qz_compile 生成 QuickJS 字节码，写入 qzc.meta 的 interpBc/entryBc；loader 调 guest qz_eval_bytecode，wasm 不再携带可执行 JS 源文本。"
+  source: feat/qzc-toolchain
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T12:25:46
+  kind: decision
+  summary: "interp 片段切分只允许数值自由变量：字符串/对象/数组跨 wasm/JS 边界会在每次循环分配 tagged 值，几十万次后耗尽 guest 64MiB；非数值自由变量保持原函数形态。"
+  source: feat/qzc-toolchain
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T18:03:05
+  kind: decision
+  summary: "qzc 热点选择由 interpSplit 成本模型自动完成：分配型热循环整函数退 interp，边界密集循环生成 interp 片段；bench 不再手工传 jsonWork interp 名单。"
+  source: "feat/qzc-toolchain 自动热点"
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T18:03:05
+  kind: evidence
+  summary: "本地 qzcBench 自动模式：jsonWork/tagLoop 自动为 interp；jsonWork qzc 812-953ms（qzjs ~100ms），比 hoist 前 4.2s 快约 5x，check 1251075000 一致。"
+  source: "feat/qzc-toolchain 自动热点"
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T18:18:06
+  kind: decision
+  summary: "qzc 热循环优化泛化：对 interp 函数中参数为标量常量的纯内建调用做循环外提（JSON.parse/JSON.stringify/String.fromCharCode/parseInt/Number.is*）；对象结果必须只读，内建全局被遮蔽或改写时跳过。"
+  source: feat/qzc-toolchain builtin hoist
+  affects: [qzc-toolchain]
+
+- time: 2026-12-04T18:18:06
+  kind: evidence
+  summary: "泛化外提后本地 qzcBench：jsonWork qzc 825ms（qzjs 95ms，check 1251075000），较 4.2s 基线约 5x；interp 选择由 interpSplit 成本模型自动给出（jsonWork/tagLoop interp）。"
+  source: feat/qzc-toolchain builtin hoist
   affects: [qzc-toolchain]

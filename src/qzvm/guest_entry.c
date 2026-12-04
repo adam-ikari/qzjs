@@ -196,6 +196,24 @@ int qz_guest_eval(uint32_t h, const char *src, int len)
     return rc;
 }
 
+/* qz_eval_bytecode: execute QuickJS bytecode produced by qz_compile at qzc
+ * build time. The qzc loader uses this for interpJs instead of evaluating
+ * generated JS source at run time. */
+__attribute__((export_name("qz_eval_bytecode")))
+int qz_guest_eval_bytecode(uint32_t h, const uint8_t *code, int len)
+{
+    qz_t *rt = rt_from(h);
+    if (!rt || rt->magic != QZ_MAGIC) return -1;
+    if (!code || len <= 0) return -1;
+    char *err = NULL;
+    qz_t *prev = g_current_rt;
+    g_current_rt = rt;
+    int rc = qz_eval_bytecode_internal(rt, code, (size_t)len, &err);
+    g_current_rt = prev;
+    free(err);
+    return rc;
+}
+
 /* qz_tick：§5.4/§10.4 tick 拉模型——先拉 host 完成队列并 dispatch resolve，
  * 再排空 JS 微任务（resolve 的 JS_Call 把 .then reaction 入 job 队列，由后续
  * qz_tick 跑）。**去自旋**：drain 一批后 return，宿主下轮再调。 */

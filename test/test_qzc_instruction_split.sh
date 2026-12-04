@@ -14,6 +14,16 @@ function jsonWork(n: number): number {
     }
     return t;
 }
+function scalarWork(n: number): number {
+    const src = '{"id":7,"name":"alice","vals":[1,2]}';
+    let t = 0;
+    for (let i = 0; i < n; i++) {
+        const o = JSON.parse(src);
+        const m = { id: o.id + i, name: o.name, total: o.vals[0] + o.vals[1] };
+        t = t + m.id + m.total + m.name.length;
+    }
+    return t;
+}
 function objectWork(n: number): number {
     let t = 0;
     for (let i = 0; i < n; i++) {
@@ -24,7 +34,10 @@ function objectWork(n: number): number {
 }
 function numericWork(n: number): number {
     let s = 0;
-    for (let i = 0; i < n; i++) { s = s + i * 2; }
+    for (let i = 0; i < n; i++) {
+        const a = 'abc'.length + 'de'.length;
+        s = s + a + i * 2;
+    }
     return s;
 }
 function nestedWork(n: number): number {
@@ -42,7 +55,7 @@ function twoLoopWork(n: number): number {
     for (let i = 0; i < n; i++) { const o = { x: i }; t = t + o.x; }
     return t;
 }
-export function main(): void { console.log(jsonWork(21) + objectWork(3) + numericWork(5) + nestedWork(3) + twoLoopWork(2)); }
+export function main(): void { console.log(jsonWork(21) + scalarWork(3) + objectWork(3) + numericWork(5) + nestedWork(3) + twoLoopWork(2)); }
 TS
 
 "$build/qzc" "$work/main.ts" -o "$work/main" >/dev/null
@@ -81,25 +94,36 @@ while (at < bytes.length) {
 assert(meta, 'qzc.meta missing');
 const fn = (meta.funcs || []).find(f => f.name === 'jsonWork');
 assert(fn, 'jsonWork funcMeta missing');
-assert.notStrictEqual(fn.mode, 'interp', 'jsonWork must stay in wasm');
-for (const name of ['objectWork', 'numericWork', 'nestedWork', 'twoLoopWork']) {
+assert.notStrictEqual(fn.mode, 'interp', 'constant JSON reads must fold before interp selection');
+const scalar = (meta.funcs || []).find(f => f.name === 'scalarWork');
+assert(scalar, 'scalarWork funcMeta missing');
+assert.strictEqual(scalar.mode, 'num', 'JSON object reads must scalarize before mode selection');
+for (const name of ['objectWork']) {
     const f = (meta.funcs || []).find(x => x.name === name);
     assert(f, name + ' funcMeta missing');
-    assert.notStrictEqual(f.mode, 'interp', name + ' must stay in wasm');
+    assert.strictEqual(f.mode, 'num', name + ' scalarized object loop must stay numeric');
 }
+{
+    const f = (meta.funcs || []).find(x => x.name === 'twoLoopWork');
+    assert(f, 'twoLoopWork funcMeta missing');
+    assert.strictEqual(f.mode, 'interp', 'non-scalarizable allocating loop must use whole-function bytecode');
+}
+const numeric = (meta.funcs || []).find(x => x.name === 'numericWork');
+assert(numeric && numeric.mode !== 'interp', 'allocation-free numericWork must stay in wasm');
 const frags = (meta.interpNames || []).filter(n => n.startsWith('__qzc_interp_frag_'));
-assert.strictEqual(frags.length, 4, 'algorithm must split every non-overlapping boundary-heavy loop');
-assert(String(meta.interpJs || '').includes('JSON.parse'), 'JSON fragment source missing');
-assert(/\{\s*a:/.test(String(meta.interpJs || '')), 'object-literal fragment source missing');
+assert.strictEqual(frags.length, 1, 'only the allocation-free boundary-heavy loop may split');
+assert(meta.interpBc && meta.interpBc.length > 0, 'generated interp bytecode missing');
+assert(!meta.interpJs && !meta.interpBoot, 'qzc.meta must not ship interp JS source');
 
 const mod = new WebAssembly.Module(bytes);
 const exports = new Set(WebAssembly.Module.exports(mod).map(e => e.name));
-for (const name of ['jsonWork', 'objectWork', 'numericWork', 'nestedWork']) {
-    assert(exports.has(name), name + ' wasm export missing');
-}
+assert(exports.has('numericWork'), 'numericWork wasm export missing');
+assert(exports.has('jsonWork'), 'folded jsonWork wasm export missing');
+assert(exports.has('objectWork'), 'scalarized objectWork wasm export missing');
+assert(!exports.has('twoLoopWork'), 'twoLoopWork must not be a wasm export after whole-function interp');
 NODE
 
 output=$(cd "$work" && "$build/qzjs" main.js 2>/dev/null)
-test "$output" = "286"
+test "$output" = "359"
 
 printf 'PASS: qzc splits wasm body and interp fragment at statement level\n'

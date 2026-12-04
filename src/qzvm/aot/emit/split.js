@@ -65,19 +65,25 @@ function isTypeNode(n) {
     return typeof ts.isTypeNode === "function" && ts.isTypeNode(n);
 }
 
-/* Return {boundary, native, topCall, free, output, score} or null. */
-function analyzeBlock(block, sf, outerNames, knownTop) {
+/* Return {boundary, native, topCall, free, output, alloc, score} or null.
+ * allowAlloc scores allocating loops for whole-function interp instead of
+ * rejecting them (the per-iteration bridge cannot safely run those). */
+function analyzeBlock(block, sf, outerNames, knownTop, checker, opts = {}) {
+    const allowAlloc = !!opts.allowAlloc;
+    const numericFreeOnly = opts.numericFreeOnly !== false;
     const inner = new Set();
     collectInner(block, inner);
     const free = [];
     const freeSet = new Set();
+    const freeNodes = new Map();
     const assigned = new Set();
-    let boundary = 0, native = 0, topCall = false, unsupported = false;
+    let boundary = 0, native = 0, topCall = false, unsupported = false, alloc = false;
 
-    const addFree = (name) => {
+    const addFree = (name, node) => {
         if (freeSet.has(name)) return;
         freeSet.add(name);
         free.push(name);
+        if (node) freeNodes.set(name, node);
     };
     const walk = (n) => {
         if (!n || unsupported) return;
@@ -93,7 +99,10 @@ function analyzeBlock(block, sf, outerNames, knownTop) {
             || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) {
             unsupported = true; return;
         }
-        if (ts.isNewExpression(n)) { unsupported = true; return; }
+        if (ts.isNewExpression(n)) {
+            if (!allowAlloc) { unsupported = true; return; }
+            alloc = true; boundary += 2;
+        }
         if (ts.isVariableStatement(n) && !(n.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) {
             unsupported = true; return;   // var would escape the fragment scope
         }
@@ -119,7 +128,7 @@ function analyzeBlock(block, sf, outerNames, knownTop) {
             if (!skip) {
                 const name = n.text;
                 if (inner.has(name)) return;
-                if (outerNames.has(name)) addFree(name);
+                if (outerNames.has(name)) addFree(name, n);
                 else if (name === "globalThis") unsupported = true;
                 else if (BUILTIN_GLOBALS.has(name)) return;
                 else if (name === "undefined" || name === "NaN" || name === "Infinity") return;
@@ -133,7 +142,7 @@ function analyzeBlock(block, sf, outerNames, knownTop) {
                 if (ts.isIdentifier(n.left)) {
                     const name = n.left.text;
                     if (inner.has(name)) { /* local */ }
-                    else if (outerNames.has(name)) assigned.add(name);
+                    else if (outerNames.has(name)) { assigned.add(name); if (!freeNodes.has(name)) freeNodes.set(name, n.left); }
                     else unsupported = true;
                 } else if (!ts.isPropertyAccessExpression(n.left) && !ts.isElementAccessExpression(n.left)) {
                     unsupported = true;   // destructuring would write multiple outer slots
@@ -160,20 +169,36 @@ function analyzeBlock(block, sf, outerNames, knownTop) {
             if (!isMath) boundary++;
         }
         if (ts.isElementAccessExpression(n)) boundary++;
-        if (ts.isObjectLiteralExpression(n)) boundary += 2;
-        if (ts.isArrayLiteralExpression(n)) boundary += 1;
+        if (ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n)) {
+            /* Per-iteration object/array allocation inside a host->JS fragment
+             * eventually hits a QuickJS GC during the nested call and corrupts
+             * the guest realm (qz_destroy OOB). Strict split rejects it; the
+             * whole-function path may still move the entire loop to interp. */
+            if (!allowAlloc) { unsupported = true; return; }
+            alloc = true;
+            boundary += ts.isObjectLiteralExpression(n) ? 2 : 1;
+        }
         if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) boundary++;
         if (ts.isTypeOfExpression(n)) boundary++;
         if (ts.isCallExpression(n)) {
             const callee = n.expression;
             if (ts.isIdentifier(callee)) {
                 if (knownTop.has(callee.text)) topCall = true;
-                else if (BUILTIN_GLOBALS.has(callee.text)) boundary += 2;
-                else topCall = true;   // outer/local function value: not safe across the boundary
+                else if (BUILTIN_GLOBALS.has(callee.text)) {
+                    /* Builtins such as JSON.parse/String allocate result objects or
+                     * strings. A per-iteration re-entrant call eventually GCs inside
+                     * the guest and corrupts the realm; strict split keeps the loop
+                     * in wasm, while whole-function interp remains safe. */
+                    if (!allowAlloc) { unsupported = true; return; }
+                    alloc = true; boundary += 2;
+                } else topCall = true;   // outer/local function value: not safe across the boundary
             } else if (ts.isPropertyAccessExpression(callee)) {
                 const base = callee.expression;
-                if (ts.isIdentifier(base) && BUILTIN_GLOBALS.has(base.text)) boundary += 2;
-                else boundary++;
+                if (ts.isIdentifier(base) && BUILTIN_GLOBALS.has(base.text)) {
+                    if (base.text === "Math") boundary += 2;   // numeric, allocation-free
+                    else if (!allowAlloc) { unsupported = true; return; }
+                    else { alloc = true; boundary += 2; }
+                } else boundary++;
             } else if (ts.isElementAccessExpression(callee)) {
                 topCall = true;       // dynamic function value
             }
@@ -186,13 +211,23 @@ function analyzeBlock(block, sf, outerNames, knownTop) {
     const output = [...assigned][0];
     addFree(output);
     if (free.length > 4) return null;
+    /* The interp_fn_value bridge passes every free variable on every call. Non-numeric
+     * values (strings/objects/arrays) cross the wasm/JS boundary as tagged allocations
+     * and exhaust the 64 MiB guest after a few hundred thousand iterations. Keep the
+     * splitter's contract to scalar numbers; anything else stays in the wasm function. */
+    if (numericFreeOnly && checker) {
+        for (const [name, node] of freeNodes) {
+            const t = checker.getTypeAtLocation(node);
+            if (!t || !(t.flags & ts.TypeFlags.NumberLike)) return null;
+        }
+    }
     const total = boundary + native;
     const ratio = total > 0 ? boundary / total : 0;
     if (boundary < 3 || native < 1 || ratio < 0.4) return null;
-    return { boundary, native, free, output, score: ratio * total };
+    return { boundary, native, free, output, alloc, score: ratio * total };
 }
 
-function splitInterpFragments(f, sf, counter, knownTop) {
+function splitInterpFragments(f, sf, counter, knownTop, checker) {
     if (!f || !f.name || !f.body || !ts.isBlock(f.body)) return [];
     const candidates = [];
     const visit = (n) => {
@@ -200,7 +235,7 @@ function splitInterpFragments(f, sf, counter, knownTop) {
         if (isLoop(n) && ts.isBlock(n.statement)) {
             const outer = new Set();
             collectOuter(f, n.statement, sf, outer);
-            const a = analyzeBlock(n.statement, sf, outer, knownTop);
+            const a = analyzeBlock(n.statement, sf, outer, knownTop, checker);
             if (a) candidates.push({ block: n.statement, ...a });
         }
         ts.forEachChild(n, visit);
@@ -238,4 +273,31 @@ function splitInterpFragments(f, sf, counter, knownTop) {
     });
 }
 
-module.exports = { splitInterpFragments };
+/* A loop that allocates objects/strings cannot use the per-iteration fragment
+ * bridge safely: GC during the re-entrant call corrupts the guest realm. If the
+ * loop is boundary-heavy, move the whole function to bytecode instead of
+ * leaving it in wasm, so the loop runs once per call rather than per iteration. */
+function wholeInterpFunctions(fns, sfFor, checker, knownTop) {
+    const out = [];
+    for (const f of fns) {
+        if (!f.name || !f.body || !ts.isBlock(f.body)) continue;
+        const sf = sfFor(f);
+        let hit = false;
+        const visit = (n) => {
+            if (!n || hit) return;
+            if (isLoop(n) && ts.isBlock(n.statement)) {
+                const outer = new Set();
+                collectOuter(f, n.statement, sf, outer);
+                const a = analyzeBlock(n.statement, sf, outer, knownTop, checker,
+                    { allowAlloc: true, numericFreeOnly: false });
+                if (a && a.alloc) hit = true;
+            }
+            ts.forEachChild(n, visit);
+        };
+        visit(f.body);
+        if (hit) out.push(f.name.text);
+    }
+    return out;
+}
+
+module.exports = { splitInterpFragments, wholeInterpFunctions };

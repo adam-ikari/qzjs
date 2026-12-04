@@ -143,8 +143,10 @@ qzc main.ts -o dist/main
 - module name、可选 version、entry、target。
 - imports：module、name、签名。
 - strings、fields、classes、funcs、lambdas。
-- 可选 `interpJs`。
+- 可选 `interpBc` / `entryBc`：qzc 编译期用 `qz_compile` 生成的 QuickJS 字节码（base64）。
 - 生命周期 ABI 版本。
+
+wasm 不携带可执行的 JS 源文本。cycle 产生的 interp 绑定、片段和入口脚本在 qzc 内编译为字节码；loader 只调用 guest 的 `qz_eval_bytecode`，运行期不执行 `qz_eval` 的来源文本。
 
 元数据由 qzc 写入，由 loader 或外部宿主读取。JS+wasm 不依赖旁路 JSON 文件。下游 AOT 工具如需保留该段，必须显式保留 `qzc.meta` custom section。
 
@@ -156,9 +158,9 @@ loader 仅负责生命周期：
 2. 读取 wasm bytes。
 3. 实例化 wasm 与 qzvm。
 4. 写入 strings/classes/fields 等元数据。
-5. 有 `interpJs` 时执行 `qz_eval`。
+5. 有 `interpBc` 时执行 `qz_eval_bytecode`。
 6. 调用 `__module_init`。
-7. 调用入口。
+7. 调用入口；`entryBc` 存在时同样执行字节码。
 8. 必要时执行 `qz_tick`。
 9. 完成或失败时调用 `qz_destroy`。
 
@@ -241,7 +243,7 @@ ELF 由下游宿主选择 WAMR AOT 或 wasm2c，并内嵌对应 runtime、native
 - 缺少 `wasm-merge`、qzjs guest 产物或内部 qzvm 编译资源时，构建阶段失败并指出缺失项。
 - `QZ_QZC_TS=ON` 构建要求 `wamrc`（`PATH` 或 `WAMRC`）；运行期不要求。qzc 运行时不要求 wasm2c、Node 或 ELF C 编译器。
 - emitter 不支持的语法必须 fail-closed，不静默生成错模块。
-- async/generator 等解释回退源码进入 `qzc.meta`，由内嵌 qzvm 的 `qz_eval` 执行。
+- async/generator 等解释回退源码在 qzc 编译期转为字节码进入 `qzc.meta`，由内嵌 qzvm 的 `qz_eval_bytecode` 执行。
 - 合并后不得存在 `qz.*` imports。
 - qzjs guest 不得存在 WASI imports；imports 必须与 `qzc.meta` 清单一致。
 - 元数据版本、ABI 或哈希不匹配时拒绝加载。

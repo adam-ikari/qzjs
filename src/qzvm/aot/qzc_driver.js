@@ -51,6 +51,23 @@ function buildQzc(input, wasmName, moduleName, moduleVersion) {
     ])];
     const imports = ["fs_read", "drain", "clock_time_get", "fd_close", "fd_write", "fd_seek", "fd_fdstat_get"]
         .map(name => ({ module: "qz_host", name, kind: "function" }));
+    /* The loader must execute bytecode, not generated JS source. Wrap the interp
+     * bindings here; qzc compiles this wrapper with qz_compile and stores only the
+     * resulting bytecode in qzc.meta. */
+    const entries = interpNames.map(name => {
+        if ((result.modInterpBindings || []).includes(name)) {
+            const local = name.replace(/\$/g, "$local");
+            return `${JSON.stringify(name)}: typeof ${name} !== "undefined" ? ${name} : (typeof ${local} !== "undefined" ? ${local} : undefined)`;
+        }
+        return `${JSON.stringify(name)}: typeof ${name} === "function" ? ${name} : undefined`;
+    });
+    const interpBoot = result.interpJs
+        ? `globalThis.__qzc_interp = (function () {\n${result.interpJs}\nreturn {${entries.join(",")}};\n})();`
+        : "";
+    const entryInfo = funcs.find(f => f.name === "main");
+    const entryBoot = entryInfo && entryInfo.mode === "interp" && result.interpJs
+        ? `globalThis.__qzc_interp.main();`
+        : "";
     const meta = {
         format: "qzc.meta",
         version: 1,
@@ -66,7 +83,8 @@ function buildQzc(input, wasmName, moduleName, moduleVersion) {
         funcs,
         lambdas: result.lamMeta || {},
         trampSlots: [...(result.trampSlots || new Map()).entries()],
-        interpJs: result.interpJs || "",
+        interpBoot,
+        entryBoot,
         interpNames,
         interpBindings: result.modInterpBindings || [],
         arenaEnd: result.arenaEnd,

@@ -22,7 +22,7 @@ for (const item of imports) {
     assert.strictEqual(item.module, 'qz_host', `${item.name} must not import WASI`);
 }
 const exports = new Set(WebAssembly.Module.exports(module).map(x => x.name));
-for (const name of ['qz_create', 'qz_eval', 'qz_tick', 'qz_destroy', 'interp_fn_value', '__set_strtab', '__set_fields', '__set_lamsynth', '__set_clsmeta']) {
+for (const name of ['qz_create', 'qz_eval', 'qz_eval_bytecode', 'qz_tick', 'qz_destroy', 'interp_fn_value', '__set_strtab', '__set_fields', '__set_lamsynth', '__set_clsmeta']) {
     assert(exports.has(name), `missing export ${name}`);
 }
 for (const name of ['fs_read', 'drain', 'clock_time_get', 'fd_close', 'fd_write', 'fd_seek', 'fd_fdstat_get', 'fs_read_sync', 'post_message']) {

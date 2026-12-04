@@ -50,10 +50,47 @@ export function main() { return jsonWork(3); }
     const qzc = buildQzc(jsonInput, "main.wasm", "json", null);
     const qzcMeta = JSON.parse(qzc.meta);
     const jsonFn = qzcMeta.funcs.find(f => f.name === "jsonWork");
-    assert(jsonFn && jsonFn.mode !== "interp", "JSON loop stays in wasm");
-    assert(qzcMeta.interpNames.some(n => n.startsWith("__qzc_interp_frag_")),
-        "JSON boundary loop must be extracted as a JS fragment");
-    assert(String(qzcMeta.interpJs).includes("JSON.parse"), "fragment source must contain JSON.parse");
+    assert(jsonFn && jsonFn.mode !== "interp",
+        "constant JSON reads fold before the interp decision, so the loop stays in wasm");
+    assert(!qzcMeta.interpNames.includes("jsonWork"),
+        "folded constant JSON must not be exposed to the interp loader");
+    assert(!String(qzcMeta.interpBoot).includes("JSON.parse"),
+        "folded constant JSON must not ship a parse call");
+    assert(!("interpJs" in qzcMeta), "qzc meta must not carry raw interp JS source");
+
+    const mutateInput = path.join(dir, "json-mutate.ts");
+    fs.writeFileSync(mutateInput, `function jsonMutate(n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    const o = JSON.parse('{"x":1}');
+    o.x = i;
+    t = t + o.x;
+  }
+  return t;
+}
+export function main() { return jsonMutate(3); }
+`);
+    const qzcMut = JSON.parse(buildQzc(mutateInput, "mutate.wasm", "mutate", null).meta);
+    assert(!String(qzcMut.interpBoot).includes("__qzc_inv_"),
+        "mutating the parsed object must block JSON hoisting");
+    assert(String(qzcMut.interpBoot).includes("JSON.parse"),
+        "non-hoisted loop must still parse in place");
+
+    const builtinInput = path.join(dir, "builtin.ts");
+    fs.writeFileSync(builtinInput, `function strWork(n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    const s = String.fromCharCode(65);
+    const o = { x: i };
+    t = t + s.length + o.x;
+  }
+  return t;
+}
+export function main() { return strWork(3); }
+`);
+    const qzcBuiltin = JSON.parse(buildQzc(builtinInput, "builtin.wasm", "builtin", null).meta);
+    assert(String(qzcBuiltin.interpBoot).includes("__qzc_inv_"),
+        "constant pure builtin calls must be hoisted without a JSON-only rule");
 
     console.log("PASS: qzc compileTS memory output");
 } finally {

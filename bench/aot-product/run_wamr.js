@@ -9,7 +9,7 @@
 // qzjs/node 两个 JS 对照；wasm-JIT 档（node WebAssembly / V8 TurboFan）由
 // run_inmod.mjs 单独提供，不混为一档。
 // Usage: QZC=/path/to/qzjs/.worktrees/qzc-toolchain/build-qzc/qzc node bench/aot-product/run_wamr.js
-const { readFileSync, writeFileSync, statSync, mkdirSync, rmSync } = require('fs');
+const { readFileSync, writeFileSync, statSync, mkdirSync, rmSync, existsSync } = require('fs');
 const { spawnSync } = require('child_process');
 const { fileURLToPath } = require('url');
 
@@ -37,8 +37,8 @@ const LOADS = [
 
 // 1. compile product + merge
 const { compileTS } = require(ROOT + 'src/qzvm/aot/emitter.js');
-// jsonWork / validationWork wasm 负优化 → 回退 interp（与产品 glue 同口径）。
-const info = compileTS(SRC, PROD, { inModuleLink: true, interp: ['jsonWork'] });
+// 不手工标注热点：interpSplit 的成本模型自动把分配型热循环移入 interp。
+const info = compileTS(SRC, PROD, { inModuleLink: true, interpSplit: true });
 const strings = info.strings || [];
 // build mode map from funcMeta
 const modes = {};
@@ -52,6 +52,7 @@ if (!statSync(MERGED).size) { console.error('merge failed'); process.exit(1); }
 console.error('merged:', statSync(MERGED).size, 'bytes');
 
 // 2. wamrc AOT
+rmSync(AOT, { force: true });   // 上一次运行的 .aot 不能掩盖本次 wamrc 失败
 const wamrcR = spawnSync(WAMRC, ['-o', AOT, MERGED], { encoding: 'utf8', timeout: 120000, stdio: 'pipe' });
 if (wamrcR.status !== 0) {
   console.error('wamrc failed:', (wamrcR.stderr || '').slice(0, 200));
@@ -264,7 +265,7 @@ const tscInterpRes = runQzjs(genHarness(MERGED, 'tsc-wasm-interp'), 'tsc-wasm-in
 
 console.error('=== running tsc-wasm AOT (wamrc) ===');
 let tscAotRes = [];
-if (statSync(AOT).size) {
+if (existsSync(AOT) && statSync(AOT).size) {
   tscAotRes = runQzjs(genHarness(AOT, 'tsc-wasm-AOT'), 'tsc-wasm-AOT');
 } else {
   tscAotRes = [{tag:'tsc-wasm-AOT', error:'wamrc failed — no .aot'}];
