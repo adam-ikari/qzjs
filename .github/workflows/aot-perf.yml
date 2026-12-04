@@ -134,8 +134,6 @@ jobs:
         env:
           QZJS: ${{ github.workspace }}/build-rel/qzjs
           QZC: ${{ github.workspace }}/build-qzc/qzc
-          WAMRC: /tmp/wamrc
-          QZC_TRACE_AOT: "1"
         run: node bench/aot-product/run_real.cjs 2>&1 | tee perf-real.txt
 
       # 复用可行性：M6b 合并单模块（emitter 产品 + libqzvm.wasm）经 wasm2c → C，
