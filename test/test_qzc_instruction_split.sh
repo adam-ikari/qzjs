@@ -84,12 +84,14 @@ while (at < bytes.length) {
 assert(meta, 'qzc.meta missing');
 const fn = (meta.funcs || []).find(f => f.name === 'jsonWork');
 assert(fn, 'jsonWork funcMeta missing');
-assert.notStrictEqual(fn.mode, 'interp', 'jsonWork must stay in wasm');
-for (const name of ['objectWork', 'numericWork', 'nestedWork', 'twoLoopWork']) {
+assert.strictEqual(fn.mode, 'interp', 'allocating jsonWork must move to whole-function bytecode');
+for (const name of ['objectWork', 'twoLoopWork']) {
     const f = (meta.funcs || []).find(x => x.name === name);
     assert(f, name + ' funcMeta missing');
-    assert.notStrictEqual(f.mode, 'interp', name + ' must stay in wasm');
+    assert.strictEqual(f.mode, 'interp', name + ' allocating loop must use whole-function bytecode');
 }
+const numeric = (meta.funcs || []).find(x => x.name === 'numericWork');
+assert(numeric && numeric.mode !== 'interp', 'allocation-free numericWork must stay in wasm');
 const frags = (meta.interpNames || []).filter(n => n.startsWith('__qzc_interp_frag_'));
 assert.strictEqual(frags.length, 1, 'only the allocation-free boundary-heavy loop may split');
 assert(meta.interpBc && meta.interpBc.length > 0, 'generated interp bytecode missing');
@@ -97,8 +99,9 @@ assert(!meta.interpJs && !meta.interpBoot, 'qzc.meta must not ship interp JS sou
 
 const mod = new WebAssembly.Module(bytes);
 const exports = new Set(WebAssembly.Module.exports(mod).map(e => e.name));
-for (const name of ['jsonWork', 'objectWork', 'numericWork', 'nestedWork']) {
-    assert(exports.has(name), name + ' wasm export missing');
+assert(exports.has('numericWork'), 'numericWork wasm export missing');
+for (const name of ['jsonWork', 'objectWork', 'twoLoopWork']) {
+    assert(!exports.has(name), name + ' must not be a wasm export after whole-function interp');
 }
 NODE
 

@@ -63,7 +63,7 @@ const { registerQz, stripTsTypes, usesArguments, ctorName, symbolNameOf, methNam
 const { SCRATCH, STR_BASE, STR_BUMP, INMOD_HOST_LIMIT, INMOD_STR_BUMP, INMOD_TABLE_CAP, INMOD_STR_BASE, INMOD_PAGES, memLayout, emitBumpAlloc, emitMemHelpers, emitStringHelpers, emitNumArrHelpers, numArrNames, funcMode, aotWorthiness } = require("./layout.js");
 const { Emitter } = require("./emitter.js");
 const { __extractFragments: extractFragments } = require("./extract.js");
-const { splitInterpFragments } = require("./split.js");
+const { splitInterpFragments, wholeInterpFunctions } = require("./split.js");
 const { hoistPureCalls } = require("./pure-hoist.js");
 require("./tagged.js");   // 副作用：挂上 Emitter.prototype 的 tagged 发射方法
 
@@ -806,10 +806,17 @@ function compileTS(input, outWasm, opts = {}) {
     const fragCounter = { n: 0 };
     if (opts.interpSplit) {
         const knownTop = new Set(fns.map(f => f.name && f.name.text).filter(Boolean));
+        const sfFor = f => fnSf.get(f) || sf;
+        /* Allocating hot loops cannot use the per-iteration bridge safely.
+         * Moving the whole function to bytecode keeps one call per invocation
+         * and avoids a GC during a re-entrant wasm->JS call. */
+        const wholeInterp = wholeInterpFunctions(
+            fns.filter(f => f.name && f.body && !interpSet.has(f.name.text)),
+            sfFor, checker, knownTop);
+        for (const name of wholeInterp) markI(name, "allocating-loop");
         for (const f of fns) {
             if (!f.name || !f.body || interpSet.has(f.name.text)) continue;
-            const sf0 = fnSf.get(f) || sf;
-            const frags = splitInterpFragments(f, sf0, fragCounter, knownTop, checker);
+            const frags = splitInterpFragments(f, sfFor(f), fragCounter, knownTop, checker);
             for (const frag of frags) {
                 interpFragments.push(frag);
                 interpFragNames.add(frag.name);

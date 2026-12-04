@@ -50,9 +50,13 @@ export function main() { return jsonWork(3); }
     const qzc = buildQzc(jsonInput, "main.wasm", "json", null);
     const qzcMeta = JSON.parse(qzc.meta);
     const jsonFn = qzcMeta.funcs.find(f => f.name === "jsonWork");
-    assert(jsonFn && jsonFn.mode !== "interp", "JSON loop stays in wasm");
+    assert(jsonFn && jsonFn.mode === "interp", "allocating JSON loop moves to whole-function bytecode");
+    assert(qzcMeta.interpNames.includes("jsonWork"),
+        "whole-function interp must expose jsonWork to the loader");
     assert(!qzcMeta.interpNames.some(n => n.startsWith("__qzc_interp_frag_")),
-        "allocating JSON loop must not cross the per-iteration interp bridge");
+        "allocating JSON loop must not use per-iteration fragments");
+    assert(String(qzcMeta.interpBoot).includes("JSON.parse"),
+        "interp boot must carry the function body for bytecode compilation");
     assert(!("interpJs" in qzcMeta), "qzc meta must not carry raw interp JS source");
 
     console.log("PASS: qzc compileTS memory output");
