@@ -241,19 +241,16 @@ function hoistPureCalls(fns, fnSf, mutableMods = new Set()) {
     return { hoisted };
 }
 
-/** 只把「JSON.parse(常量字符串)」从循环体提到循环前。
- *
- *  语义边界：循环体对结果只读（不得改写、别名、传给函数或调用其方法），
- *  且常量 JSON 在编译期已经成功 parse；否则跳过。JSON 标识符被遮蔽/改写时
- *  也跳过，避免用户替换全局 JSON.parse 后改变行为。 */
-function collectConstStrings(body, out, sf) {
+/** 收集函数体内可作循环不变实参的 const 标量字面量。 */
+function collectScalarConsts(body, out, sf) {
     const walk = (n) => {
         if (!n) return;
         if (ts.isVariableStatement(n) && (n.declarationList.flags & ts.NodeFlags.Const)) {
             for (const d of n.declarationList.declarations) {
                 if (ts.isIdentifier(d.name) && d.initializer
-                    && (ts.isStringLiteral(d.initializer) || ts.isNoSubstitutionTemplateLiteral(d.initializer))) {
-                    out.set(d.name.text, { text: d.initializer.text, pos: d.getStart(sf) });
+                    && (ts.isStringLiteral(d.initializer) || ts.isNoSubstitutionTemplateLiteral(d.initializer)
+                        || ts.isNumericLiteral(d.initializer))) {
+                    out.set(d.name.text, { init: d.initializer, pos: d.getStart(sf) });
                 }
             }
         }
@@ -262,17 +259,63 @@ function collectConstStrings(body, out, sf) {
     walk(body);
 }
 
-function collectShadowedJson(n, out) {
+const BUILTIN_GLOBALS_SHADOW = new Set(["JSON", "Object", "String", "Number", "parseInt", "parseFloat"]);
+/* 纯内建调用表：值表示返回值是否为新对象/数组（需要只读逃逸检查）。 */
+const PURE_BUILTIN_CALLS = new Map([
+    ["JSON.parse", true],
+    ["JSON.stringify", false],
+    ["String.fromCharCode", false],
+    ["Number.isFinite", false],
+    ["Number.isInteger", false],
+    ["Number.isNaN", false],
+    ["parseInt", false],
+    ["parseFloat", false],
+]);
+
+function collectShadowedGlobals(n, out, names) {
     if (n === undefined) return;
-    const add = (name) => { if (name && ts.isIdentifier(name) && name.text === "JSON") out.add(true); };
+    const add = (name) => { if (name && ts.isIdentifier(name) && names.has(name.text)) out.add(name.text); };
     if (ts.isParameter(n)) add(n.name);
     if (ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) add(n.name);
     if (ts.isBinaryExpression(n) && n.operatorToken && ts.isAssignmentOperator(n.operatorToken.kind)) {
-        if (ts.isIdentifier(n.left) && n.left.text === "JSON") out.add(true);
+        if (ts.isIdentifier(n.left) && names.has(n.left.text)) out.add(n.left.text);
         if (ts.isPropertyAccessExpression(n.left) && ts.isIdentifier(n.left.expression)
-            && n.left.expression.text === "JSON" && n.left.name.text === "parse") out.add(true);
+            && names.has(n.left.expression.text)) out.add(n.left.expression.text);
     }
-    ts.forEachChild(n, (c) => collectShadowedJson(c, out));
+    ts.forEachChild(n, (c) => collectShadowedGlobals(c, out, names));
+}
+
+function pureBuiltinCall(call, constLits, loopStart, sf) {
+    if (!ts.isCallExpression(call)) return null;
+    const callee = call.expression;
+    let key = null;
+    if (ts.isIdentifier(callee) && (callee.text === "parseInt" || callee.text === "parseFloat")) {
+        key = callee.text;
+    } else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)) {
+        key = callee.expression.text + "." + callee.name.text;
+    }
+    if (!key || !PURE_BUILTIN_CALLS.has(key)) return null;
+    // JSON.parse 必须是编译期可解析的字符串；其余调用只接受标量常量参数，
+    // 避免把带 getter/副作用的 const 对象外提。
+    const argValues = [];
+    for (const a of call.arguments) {
+        if (ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a)) argValues.push({ kind: "string", text: a.text });
+        else if (ts.isNumericLiteral(a)) argValues.push({ kind: "number", text: a.text });
+        else if (a.kind === ts.SyntaxKind.TrueKeyword || a.kind === ts.SyntaxKind.FalseKeyword) argValues.push({ kind: "bool" });
+        else if (a.kind === ts.SyntaxKind.NullKeyword) argValues.push({ kind: "null" });
+        else if (ts.isIdentifier(a) && constLits.has(a.text)
+            && constLits.get(a.text).pos < loopStart) {
+            const init = constLits.get(a.text).init;
+            if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) argValues.push({ kind: "string", text: init.text });
+            else if (ts.isNumericLiteral(init)) argValues.push({ kind: "number", text: init.text });
+            else return null;
+        } else return null;
+    }
+    if (key === "JSON.parse") {
+        if (argValues.length !== 1 || argValues[0].kind !== "string") return null;
+        try { JSON.parse(argValues[0].text); } catch (_) { return null; }
+    }
+    return { key, objectResult: PURE_BUILTIN_CALLS.get(key) };
 }
 
 function callRoot(n, name) {
@@ -309,10 +352,10 @@ function resultEscapesOrMutated(root, name) {
 }
 
 /**
- * 把循环体里对同一常量字符串的 JSON.parse 提到循环前，供 interp 路径复用。
- * 只在结果对象只读、常量 JSON 编译期可解析、JSON 未被遮蔽/改写时执行。
+ * 把循环里参数为常量的纯内建调用提到循环前，供 interp 路径复用。
+ * 结果对象必须只读；内建全局被遮蔽/改写时整体跳过。
  */
-function hoistConstJsonParse(fns, fnSf, onlyNames = null) {
+function hoistInvariantBuiltinCalls(fns, fnSf, onlyNames = null) {
     let counter = 0, hoisted = 0;
     for (let k = 0; k < fns.length; k++) {
         const fn = fns[k];
@@ -320,13 +363,13 @@ function hoistConstJsonParse(fns, fnSf, onlyNames = null) {
         if (onlyNames && !onlyNames.has(fn.name.text)) continue;
         const sf = fnSf.get(fn);
         if (!sf) continue;
-        // 整个源文件里任何 JSON 遮蔽/改写都放弃：否则用户替换的 JSON.parse
-        // 可能每轮有副作用，外提会改变调用次数。
+        // 整个源文件里任何相关内建全局的遮蔽/改写都放弃：否则用户替换的
+        // JSON.parse 等可能每轮有副作用，外提会改变调用次数。
         const shadow = new Set();
-        collectShadowedJson(sf, shadow);
+        collectShadowedGlobals(sf, shadow, BUILTIN_GLOBALS_SHADOW);
         if (shadow.size) continue;
-        const constStrings = new Map();
-        collectConstStrings(fn.body, constStrings, sf);
+        const constLits = new Map();
+        collectScalarConsts(fn.body, constLits, sf);
 
         const rewriteBlock = (block) => {
             const out = [];
@@ -341,22 +384,10 @@ function hoistConstJsonParse(fns, fnSf, onlyNames = null) {
                             for (const d of s.declarationList.declarations) {
                                 if (!ts.isIdentifier(d.name) || !d.initializer || !ts.isCallExpression(d.initializer)) continue;
                                 const call = d.initializer;
-                                const callee = call.expression;
-                                if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "parse"
-                                    || !ts.isIdentifier(callee.expression) || callee.expression.text !== "JSON"
-                                    || call.arguments.length !== 1) continue;
-                                const arg = call.arguments[0];
-                                let jsonText;
-                                if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
-                                    jsonText = arg.text;
-                                } else if (ts.isIdentifier(arg) && constStrings.has(arg.text)
-                                    && constStrings.get(arg.text).pos < st.getStart(sf)) {
-                                    jsonText = constStrings.get(arg.text).text;
-                                } else continue;
-                                // 编译期证明这段常量 JSON 可解析：运行时不会新增 throw。
-                                try { JSON.parse(jsonText); } catch (_) { continue; }
-                                if (resultEscapesOrMutated(st.statement, d.name.text)) continue;
-                                const name = "__qzc_json_" + (counter++);
+                                const builtin = pureBuiltinCall(call, constLits, st.getStart(sf), sf);
+                                if (!builtin) continue;
+                                if (builtin.objectResult && resultEscapesOrMutated(st.statement, d.name.text)) continue;
+                                const name = "__qzc_inv_" + (counter++);
                                 mapping.set(call.getStart(sf), name);
                                 hoists.push(withPos(ts.factory.createVariableStatement(undefined,
                                     ts.factory.createVariableDeclarationList([
@@ -397,4 +428,4 @@ function hoistConstJsonParse(fns, fnSf, onlyNames = null) {
     return { hoisted };
 }
 
-module.exports = { hoistPureCalls, hoistConstJsonParse, verifyPure };
+module.exports = { hoistPureCalls, hoistInvariantBuiltinCalls, verifyPure };
