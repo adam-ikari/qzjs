@@ -586,6 +586,9 @@ function foldConstJsonReads(fns, fnSf) {
             folded++;
         }
         if (!removals.size) continue;
+        let applied = true;
+        for (const [n, v] of replacements) if (!replaceNode(n, v)) { applied = false; break; }
+        if (!applied) continue;
         for (const st of removals) {
             const p = st.parent;
             if (p && ts.isBlock(p)) {
@@ -593,9 +596,6 @@ function foldConstJsonReads(fns, fnSf) {
                 if (i >= 0) p.statements.splice(i, 1);
             }
         }
-        let applied = true;
-        for (const [n, v] of replacements) if (!replaceNode(n, v)) { applied = false; break; }
-        if (!applied) continue;
         removeUnusedConstLiterals(fn);
         fn.__qzcAstRewritten = true;
     }
@@ -610,11 +610,12 @@ function replaceNode(top, lit) {
         else if (p.right === top) p.right = lit;
         else return false;
     } else if ((ts.isVariableDeclaration(p) && p.initializer === top)
-        || (ts.isPropertyAssignment(p) && p.initializer === top)
-        || (ts.isParenthesizedExpression(p) && p.expression === top)
-        || (ts.isExpressionStatement(p) && p.expression === top)) {
-        if (ts.isExpressionStatement(p)) p.expression = lit;
-        else p.initializer = lit;
+        || (ts.isPropertyAssignment(p) && p.initializer === top)) {
+        p.initializer = lit;
+    } else if (ts.isParenthesizedExpression(p) && p.expression === top) {
+        p.expression = lit;
+    } else if (ts.isExpressionStatement(p) && p.expression === top) {
+        p.expression = lit;
     } else if ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === top) {
         p.expression = lit;
     } else if (ts.isReturnStatement(p) && p.expression === top) {
@@ -691,6 +692,17 @@ function blockWrites(body, names) {
     return hit;
 }
 
+function blockHasCall(body) {
+    let hit = false;
+    const walk = (n) => {
+        if (!n || hit) return;
+        if (ts.isCallExpression(n) || ts.isNewExpression(n)) { hit = true; return; }
+        ts.forEachChild(n, walk);
+    };
+    walk(body);
+    return hit;
+}
+
 /**
  * 把循环体内只做静态属性读取的局部对象字面量替换成字段表达式。
  * 这消除每轮对象分配和 property_get，让 qzc 选择数值 wasm 路径。
@@ -739,6 +751,9 @@ function scalarizeLocalObjects(fns, fnSf) {
             const free = new Set();
             for (const init of fields.values()) collectExprNames(init, free);
             if (blockWrites(st.parent, free)) continue;
+            /* A call can mutate a captured object/let behind our back.  The
+             * field values are snapshots; do not scalarize across calls. */
+            if (free.size && blockHasCall(st.parent)) continue;
             let unsafe = false;
             const uses = [];
             const scan = (n, insideNested) => {
@@ -795,16 +810,16 @@ function scalarizeLocalObjects(fns, fnSf) {
             scalarized++;
         }
         if (!removals.size) continue;
-        for (const st of removals) {
-            const p = st.parent;
-            if (p && ts.isBlock(p)) {
-                const i = p.statements.indexOf(st);
-                if (i >= 0) p.statements.splice(i, 1);
-            }
-        }
         let applied = true;
         for (const [n, v] of replacements) if (!replaceNode(n, v)) { applied = false; break; }
         if (applied) {
+            for (const st of removals) {
+                const p = st.parent;
+                if (p && ts.isBlock(p)) {
+                    const i = p.statements.indexOf(st);
+                    if (i >= 0) p.statements.splice(i, 1);
+                }
+            }
             removeUnusedConstLiterals(fn);
             fn.__qzcAstRewritten = true;
         }
@@ -975,7 +990,22 @@ function collectCallDecls(loopBody, out) {
     walk(loopBody);
 }
 
-function finiteJsonParse(call, arrays, loopVar, loopStart, sf, fnMutated) {
+function arrayEscapesLoop(body, name) {
+    let bad = false;
+    const walk = (n) => {
+        if (!n || bad) return;
+        if (ts.isIdentifier(n) && n.text === name) {
+            const p = n.parent;
+            if (!(p && ts.isElementAccessExpression(p) && p.expression === n)) bad = true;
+            return;
+        }
+        ts.forEachChild(n, walk);
+    };
+    walk(body);
+    return bad;
+}
+
+function finiteJsonParse(call, arrays, loopVar, loopStart, sf, fnMutated, loopBody) {
     const callee = call.expression;
     if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)
         || callee.expression.text !== "JSON" || callee.name.text !== "parse") return null;
@@ -984,6 +1014,7 @@ function finiteJsonParse(call, arrays, loopVar, loopStart, sf, fnMutated) {
     if (!ts.isElementAccessExpression(arg) || !ts.isIdentifier(arg.expression)) return null;
     const arr = arrays.get(arg.expression.text);
     if (!arr || arr.pos >= loopStart || fnMutated.has(arg.expression.text)) return null;
+    if (loopBody && arrayEscapesLoop(loopBody, arg.expression.text)) return null;
     const idx = finiteIndex(arg.argumentExpression, loopVar);
     if (!idx || arr.elements.length < idx.size) return null;
     const payloads = [];
@@ -1047,7 +1078,7 @@ function memoizeFiniteDomainCalls(fns, fnSf, onlyNames = null) {
                     collectMutated(body, loopMutated);
                     if (!loopMutated.has(loopVar)) {
                         for (const { decl, call } of decls) {
-                            const info = finiteJsonParse(call, arrays, loopVar, st.getStart(sf), sf, fnMutated);
+                            const info = finiteJsonParse(call, arrays, loopVar, st.getStart(sf), sf, fnMutated, body);
                             if (!info) continue;
                             if (resultEscapesOrMutated(st.statement, decl.name.text)) continue;
                             const name = "__qzc_memo_" + (counter++);
