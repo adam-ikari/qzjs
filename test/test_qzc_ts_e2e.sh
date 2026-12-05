@@ -199,6 +199,20 @@ TS
 pow_output=$(cd "$work" && "$build/qzjs" pow.js)
 test "$pow_output" = "NaN"
 
+cat > "$work/pow-side-effect.ts" <<'TS'
+let n = 0;
+function bump(): void { n = n + 1; }
+export function main(): void {
+    let x = 0;
+    for (let i = 0; i < 2; i++) x = x + Math.pow(bump());
+    console.log(x);
+    console.log(n);
+}
+TS
+"$build/qzc" "$work/pow-side-effect.ts" -o "$work/pow-side-effect" >/dev/null
+pow_side_output=$(cd "$work" && "$build/qzjs" pow-side-effect.js)
+test "$pow_side_output" = $'NaN\n2'
+
 node - "$work/large.ts" <<'NODE'
 const fs = require('fs');
 const size = 17 * 1024 * 1024;

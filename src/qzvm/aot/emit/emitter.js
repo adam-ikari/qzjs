@@ -2840,8 +2840,13 @@ class Emitter {
                 const mathName = e.expression.name.text;
                 if (mathName === "pow") {
                     // Math.pow → 宿主 f64×2 import（与 ** 同一条路径）。
-                    // JS allows missing args; Math.pow(2) is NaN, not a compile error.
-                    if (e.arguments.length < 2) { this.m.f64Const(NaN); return; }
+                    // JS allows missing args; Math.pow(2) is NaN, not a compile
+                    // error, but any supplied argument still has side effects.
+                    if (e.arguments.length < 2) {
+                        if (e.arguments.length === 1) { this.emitExpr(e.arguments[0]); this.m.drop(); }
+                        this.m.f64Const(NaN);
+                        return;
+                    }
                     this.emitExpr(e.arguments[0]); this.emitExpr(e.arguments[1]);
                     this.m.call("qz.math_pow"); return;
                 }
