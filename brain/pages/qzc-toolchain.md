@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-05T13:32:29"
+updated: "2026-12-05T20:07:05"
 ---
 
 <!-- compiled_truth -->
@@ -1792,4 +1792,10 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "取模快路径后 8 负载矩阵：hashBatch qzc AOT 4→2ms、wasm-interp 27→16ms，tsc AOT 3.6→1.89ms；checksum 9149957 一致。全矩阵 checksum 一致，qzc AOT 综合仍快于 qzjs。"
   source: feat/qzc-toolchain pow2 remainder bench
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T20:07:05
+  kind: decision
+  summary: "Review hardening: contentHash now covers the complete wasm including qzc.meta (64-zero placeholder avoids self-reference); two-file commit backs up old outputs and restores on failure; generated files honor umask; TS build/test entry points are explicit (build-qzc/test-qzc); qzc loader fdstat is 24 bytes; startup IPC writes use poll+deadline; compiler parenthesized replacement/scalarization/finite memoization/Math.pow arity fixed."
+  source: review-fixes 2026-12-05
   affects: [qzc-toolchain]

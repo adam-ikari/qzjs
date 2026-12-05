@@ -14,7 +14,8 @@ that runs the full WinterTC Web API surface directly — no Node.js APIs
 The CLI is part of the default build:
 
 ```bash
-make build   # → build/qzjs build/qzc build/qzjs-rt
+make build      # → build/qzjs build/qzc build/qzjs-rt
+make build-qzc  # optional TypeScript qzc
 ```
 
 ## Usage
@@ -78,13 +79,15 @@ that reads its sibling wasm from the current directory; the wasm contains the
 application, qzvm, and a `qzc.meta` custom section. TypeScript compilation runs
 inside qzc's embedded qzvm, so the compiler does not need Node at runtime.
 `wasm-merge` from Binaryen or the Emscripten SDK is required to build the
-combined wasm. The TypeScript-capable `qzc` build also requires `wamrc` on
-`PATH` or via `WAMRC` to AOT-compile its internal encoder kernel at build time;
-the runtime never calls `wamrc`.
+combined wasm. The TypeScript-capable `qzc` build also requires `wamrc`, `clang` with a WASI
+sysroot, and Node/npm dependencies; use `make build-qzc` or pass
+`-DQZ_QZC_TS=ON` explicitly. `wamrc` may be on `PATH` or via `WAMRC`; it
+AOT-compiles the internal encoder kernel at build time, while the runtime never
+calls `wamrc`.
 
 The entry point is an exported, zero-argument `main()`. `--module-name` and
 `--module-version` set `qzc.meta` fields without changing the output prefix.
-Raw CMake builds require `-DQZ_QZC_TS=ON`; `make build` enables it. For large
+Raw CMake builds require `-DQZ_QZC_TS=ON`; `make build-qzc` enables it. For large
 modules, `QZC_TIMEOUT_MS` raises the compiler timeout (milliseconds, default
 300000, maximum 3600000).
 

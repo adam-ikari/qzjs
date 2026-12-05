@@ -21,6 +21,7 @@ io_uring_setup 会破坏 futex/pthread_cond 唤醒，导致 `cond_wait` 永不�
 
 ```bash
 make build          # 配置 + 编译 Release（含 examples）→ build/qzjs qzc qzjs-rt
+make build-qzc      # 可选 TypeScript qzc；需 Node/npm、wamrc、wasm-merge、clang+wasi-libc
 make qzjs ARGS='-e "console.log(1)"'   # 运行 CLI
 make qzc SRC=app.js [OUT=app.bc]       # JS 编译为字节码
 make bc SRC=app.js [ARGS='a b']        # 编译 + 运行字节码

@@ -1181,11 +1181,16 @@ if(QZ_BUILD_CLI)
             ${QZC_AOT_JS}
         COMMENT "Bundling qzc compiler driver for embedded qzvm"
         VERBATIM)
+    set(QZC_GUEST_SYSROOT_ARG)
+    if(WASI_SYSROOT)
+        list(APPEND QZC_GUEST_SYSROOT_ARG "-DWASI_SYSROOT=${WASI_SYSROOT}")
+    endif()
     add_custom_command(OUTPUT "${QZC_GUEST_WASM}"
         COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_SOURCE_DIR}" -B "${QZC_GUEST_BUILD}"
             -G "${CMAKE_GENERATOR}"
             "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_SOURCE_DIR}/cmake/wasm32.cmake"
             -DCMAKE_BUILD_TYPE=Release
+            ${QZC_GUEST_SYSROOT_ARG}
             -DQZ_IN_MODULE=ON -DQZ_QZJS_GUEST=ON -DQZ_PROFILE=in-module
             -DQZ_BUILD_CLI=OFF -DQZ_BUILD_TESTS=OFF -DQZ_BUILD_DEBUGGER=OFF
             -DQZ_BUILD_EXAMPLES=OFF -DQZ_WITH_WAMR=OFF -DQZ_WITH_WASM3=OFF

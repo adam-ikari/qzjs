@@ -31,8 +31,14 @@ module.exports = String.raw`(async function () {
             const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
             const id = nextOp++;
             pending.set(id, globalThis.qzjs.fs.readFileBinary(path).then(
-                data => completed.push({ id, status: 0, data: new Uint8Array(data) }),
-                error => completed.push({ id, status: 1, data: utf8.encode(String(error && error.message || error)) })
+                data => {
+                    pending.delete(id);
+                    completed.push({ id, status: 0, data: new Uint8Array(data) });
+                },
+                error => {
+                    pending.delete(id);
+                    completed.push({ id, status: 1, data: utf8.encode(String(error && error.message || error)) });
+                }
             ));
             return id;
         },
@@ -80,7 +86,9 @@ module.exports = String.raw`(async function () {
             return 0;
         },
         fd_fdstat_get(fd, out) {
-            const bytes = new Uint8Array(memory.buffer, out, 64);
+            // __wasi_fdstat_t is 24 bytes (1 + 2 + 8 + 8, aligned to 8).
+            // Writing 64 bytes here silently corrupts guest memory.
+            const bytes = new Uint8Array(memory.buffer, out, 24);
             bytes.fill(0);
             const view = new DataView(memory.buffer);
             view.setUint8(out, fd <= 2 ? 2 : 4, true);
@@ -105,7 +113,6 @@ module.exports = String.raw`(async function () {
     function readMeta(bytes) {
         const state = { at: 8 };
         while (state.at < bytes.length) {
-            const sectionStart = state.at;
             const id = bytes[state.at++];
             const size = uleb(bytes, state);
             const end = state.at + size;
@@ -114,7 +121,8 @@ module.exports = String.raw`(async function () {
                 const name = decoder.decode(bytes.subarray(state.at, state.at + nameLen));
                 state.at += nameLen;
                 if (name === "qzc.meta")
-                    return { meta: JSON.parse(decoder.decode(bytes.subarray(state.at, end))), start: sectionStart };
+                    return { meta: JSON.parse(decoder.decode(bytes.subarray(state.at, end))),
+                             metaStart: state.at, metaEnd: end };
             }
             state.at = end;
         }
@@ -131,7 +139,22 @@ module.exports = String.raw`(async function () {
     if (meta.contentHash) {
         if (!globalThis.crypto || !globalThis.crypto.subtle)
             throw new Error("qzc.meta content hash verification requires Web Crypto");
-        const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes.subarray(0, parsed.start)));
+        // qzc hashes the complete wasm with contentHash set to 64 zeros;
+        // reconstruct that exact byte sequence from the emitted section.
+        const verify = new Uint8Array(bytes);
+        const marker = utf8.encode('"contentHash":"');
+        let at = parsed.metaStart;
+        let found = false;
+        for (; at + marker.length + 64 <= parsed.metaEnd; at++) {
+            let match = true;
+            for (let i = 0; i < marker.length; i++) {
+                if (verify[at + i] !== marker[i]) { match = false; break; }
+            }
+            if (match) { found = true; break; }
+        }
+        if (!found) throw new Error("qzc.meta contentHash field is malformed");
+        for (let i = 0; i < 64; i++) verify[at + marker.length + i] = 0x30;
+        const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", verify));
         const actual = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
         const expected = String(meta.contentHash).replace(/^sha256:/, "");
         if (actual !== expected) throw new Error("qzc.meta content hash mismatch");

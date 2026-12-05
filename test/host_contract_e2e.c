@@ -247,6 +247,35 @@ int main(int argc, char **argv) {
         qz_destroy(rt);
     }
 
+    /* ── Path 5: expired positive timeout must not become poll(-1). ── */
+    {
+        qz_config_t cfg;
+        qz_config_init(&cfg);
+        cfg.initial_script = "postMessage({n:5}); setInterval(function(){}, 50);";
+        qz_t *rt = qz_create(&cfg);
+        if (!rt) { fprintf(stderr, "FAIL: qz_create 失败（路径 5）\n"); return 1; }
+        char *json = NULL;
+        size_t len = 0;
+        int rc = qz_recv_message(rt, &json, &len, 1000);
+        if (rc != 0) {
+            fail("qz_recv_message(1000)", "未收到预热消息");
+        }
+        qz_free_message(json);
+        /* The first receive leaves eventfd signaled but the mailbox empty.
+         * A 1ms receive must return 1, not poll indefinitely with -1. */
+        json = NULL;
+        rc = qz_recv_message(rt, &json, &len, 1);
+        if (rc != 1) {
+            char detail[64];
+            snprintf(detail, sizeof detail, "rc=%d", rc);
+            fail("qz_recv_message(1) 超时", detail);
+        } else {
+            printf("  ok  路径5 正超时耗尽后返回超时\n");
+        }
+        qz_free_message(json);
+        qz_destroy(rt);
+    }
+
     free(got);
     if (g_fail) { fprintf(stderr, "host_contract_e2e: 有 %d 项不符\n", g_fail); return 1; }
     printf("PASS: 宿主消费契约（文档循环 / eventfd 交接 / wait_idle 后排干）全部成立\n");

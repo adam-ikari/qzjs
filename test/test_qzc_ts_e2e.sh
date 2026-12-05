@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 build=${1:-"$root/build-qzc"}
 work=$(mktemp -d)
@@ -18,6 +19,8 @@ TS
 "$build/qzc" "$work/main.ts" -o "$work/main"
 test -f "$work/main.js"
 test -f "$work/main.wasm"
+test "$(stat -c %a "$work/main.js")" -eq 644
+test "$(stat -c %a "$work/main.wasm")" -eq 644
 test "$(find "$work" -maxdepth 1 -type f | wc -l)" -eq 3
 "$build/qzc" "$work/main.ts" -o "$work/nested/dist/main" >/dev/null
 test -f "$work/nested/dist/main.js"
@@ -84,6 +87,22 @@ NODE
 grep -q 'content hash mismatch' "$work/tampered.err"
 test ! -s "$work/tampered.out"
 
+mkdir "$work/tampered-meta"
+cp "$work/main.js" "$work/main.wasm" "$work/tampered-meta/"
+node - "$work/tampered-meta/main.wasm" <<'NODE'
+const fs = require('fs');
+const path = process.argv[2];
+const bytes = fs.readFileSync(path);
+const marker = Buffer.from('"module":"main"');
+const at = bytes.indexOf(marker);
+if (at < 0) throw new Error('module marker missing');
+bytes[at + marker.length - 2] = 'x'.charCodeAt(0);
+fs.writeFileSync(path, bytes);
+NODE
+(cd "$work/tampered-meta" && "$build/qzjs" main.js) >"$work/tampered-meta.out" 2>"$work/tampered-meta.err" || true
+grep -q 'content hash mismatch' "$work/tampered-meta.err"
+test ! -s "$work/tampered-meta.out"
+
 cat > "$work/interp.ts" <<'TS'
 function* values(): Generator<number> {
     yield 1;
@@ -144,6 +163,42 @@ TS
 multi_output=$(cd "$work/multi" && "$build/qzjs" main.js)
 test "$multi_output" = "42"
 
+cat > "$work/paren.ts" <<'TS'
+export function main(): void {
+    const o = JSON.parse('{"x":1}');
+    let t = 0;
+    t = t + (o.x);
+    console.log(t);
+}
+TS
+"$build/qzc" "$work/paren.ts" -o "$work/paren" >/dev/null
+paren_output=$(cd "$work" && "$build/qzjs" paren.js)
+test "$paren_output" = "1"
+
+cat > "$work/capture.ts" <<'TS'
+let n = 0;
+function bump(): void { n = n + 1; }
+export function main(): void {
+    const o = { v: n };
+    bump();
+    console.log(o.v);
+}
+TS
+"$build/qzc" "$work/capture.ts" -o "$work/capture" >/dev/null
+capture_output=$(cd "$work" && "$build/qzjs" capture.js)
+test "$capture_output" = "0"
+
+cat > "$work/pow.ts" <<'TS'
+export function main(): void {
+    let x = 0;
+    for (let i = 0; i < 2; i++) x = x + Math.pow(2);
+    console.log(x);
+}
+TS
+"$build/qzc" "$work/pow.ts" -o "$work/pow" >/dev/null
+pow_output=$(cd "$work" && "$build/qzjs" pow.js)
+test "$pow_output" = "NaN"
+
 node - "$work/large.ts" <<'NODE'
 const fs = require('fs');
 const size = 17 * 1024 * 1024;
@@ -163,6 +218,18 @@ if [[ -n "${WAMRC:-}" && -x "$WAMRC" ]]; then
   wasm_output=$(cd "$work" && "$build/qzjs" main.js)
   test "$wasm_output" = "42"
 fi
+
+old_wasm_hash=$(sha256sum "$work/main.wasm" | cut -d' ' -f1)
+rm "$work/main.js"
+mkdir "$work/main.js"
+if "$build/qzc" "$work/main.ts" -o "$work/main" >"$work/rollback.out" 2>"$work/rollback.err"; then
+    echo "qzc unexpectedly committed over a directory" >&2
+    exit 1
+fi
+test "$(sha256sum "$work/main.wasm" | cut -d' ' -f1)" = "$old_wasm_hash"
+rmdir "$work/main.js"
+"$build/qzc" "$work/main.ts" -o "$work/main" >/dev/null
+test -f "$work/main.js"
 
 ! grep -q 'qzvm.js' "$work/main.js"
 printf 'PASS: qzc emits loader JS and self-contained wasm\n'

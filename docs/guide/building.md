@@ -5,7 +5,10 @@ description: CMake build options for qzjs — feature toggles, C99 toolchain, an
 
 # Building
 
-qzjs uses CMake with feature toggles. All dependencies are built from source — no system packages required.
+qzjs uses CMake with feature toggles. Core runtime dependencies are built from
+source. The optional TypeScript-capable `qzc` additionally needs Node/npm,
+`wamrc`, Binaryen `wasm-merge`, and `clang` with a WASI sysroot; see
+`make build-qzc` below.
 
 ::: warning Platform support
 **qzjs supports Linux only.** macOS, Windows, and the BSDs are out of scope —
@@ -22,6 +25,7 @@ unsupported and will fail in ways that are not documented here.
 
 ```bash
 make build          # configure + build Release with examples → build/qzjs qzc qzjs-rt
+make build-qzc      # optional TypeScript qzc; needs Node/npm, wamrc, wasm-merge, clang+wasi-libc
 make qzjs ARGS='-e "console.log(1)"'   # run the CLI
 make qzc SRC=app.js [OUT=app.bc]       # compile JS to bytecode
 make bc SRC=app.js [ARGS='a b']        # compile + run bytecode

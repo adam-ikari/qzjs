@@ -1360,7 +1360,8 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build binaryen
+          sudo apt-get install -y build-essential cmake ninja-build binaryen \
+            clang lld wasi-libc curl
 
       - uses: actions/setup-node@v4
         with:
@@ -1371,13 +1372,41 @@ jobs:
           npm ci --prefix src/polyfill
           npm ci --prefix src/qzvm/aot
 
+      - name: Install wamrc 2.4.5 (prebuilt)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/wamrc-2.4.5
+          curl -fsSL --retry 3 --connect-timeout 20 \
+            -o /tmp/wamrc-2.4.5.tar.gz \
+            https://github.com/wasm-micro-runtime/wasm-micro-runtime/releases/download/WAMR-2.4.5/wamrc-2.4.5-x86_64-ubuntu-22.04.tar.gz
+          tar -xzf /tmp/wamrc-2.4.5.tar.gz -C /tmp/wamrc-2.4.5
+          WAMRC=$(find /tmp/wamrc-2.4.5 -type f -name wamrc -print -quit)
+          test -n "$WAMRC"
+          chmod +x "$WAMRC"
+          cp "$WAMRC" /tmp/wamrc
+          /tmp/wamrc --version
+
+      - name: Install wasm-merge (binaryen release)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/binaryen
+          curl -fsSL --retry 3 --connect-timeout 20 \
+            -o /tmp/binaryen.tar.gz \
+            https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          tar -xzf /tmp/binaryen.tar.gz -C /tmp/binaryen --strip-components=1
+          M=$(find /tmp/binaryen -type f -name wasm-merge -print -quit)
+          test -n "$M"
+          chmod +x "$M"
+          echo "WASM_MERGE=$M" >> "$GITHUB_ENV"
+
       - name: Configure qzc
+        env:
+          WAMRC: /tmp/wamrc
         run: |
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DQZ_BUILD_TESTS=ON \
-            -DQZ_QZC_TS=ON \
-            -DWASM_MERGE=/usr/bin/wasm-merge
+            -DQZ_QZC_TS=ON
 
       - name: Build qzc and qzjs
         run: cmake --build build --target qz_qzc qz_cli --parallel
@@ -1386,7 +1415,7 @@ jobs:
         run: |
           node src/qzvm/aot/test_qzc_compile.js
           node src/qzvm/aot/test_qzc_driver.js
-          ctest --test-dir build -R '^test_qzc_' --output-on-failure
+          ctest --test-dir build -R '^(test_qzc_|test_encoder_kernel_)' --output-on-failure
 
   # ============================================================================
   # WAMR debug-interp（GDB RSP）+ DWARF 地址约定。源码级调试通道此前仅 /tmp 手验，

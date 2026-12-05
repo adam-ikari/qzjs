@@ -359,8 +359,10 @@ static int qz_recv_message_inner(qz_t *rt, char **json, size_t *len,
         int wait = timeout_ms > 0
                        ? (int)(deadline - qz_now_ms())
                        : -1;              /* -1 = 无限等待 */
-        /* Only an exhausted positive budget needs a final short poll. */
-        if (wait == 0) wait = 1;
+        /* Only an exhausted positive budget needs a final short poll.  A
+         * negative value here means the deadline has passed; passing it to
+         * poll() would wait forever (poll treats -1 as unlimited). */
+        if (timeout_ms > 0 && wait <= 0) wait = 1;
         int rc = poll(&pfd, 1, wait);
         if (rc > 0) {
             /* 清 eventfd 计数（非阻塞读到 EAGAIN；eventfd 单次 8B 即清空）。 */

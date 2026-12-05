@@ -29,6 +29,7 @@
 
 /* ── Helpers ── */
 
+#define QZ_IPC_STARTUP_TIMEOUT_MS 30000
 
 /* All fds written here are socketpair(AF_UNIX) sockets. Use send() with
  * MSG_NOSIGNAL so a write to a dead peer returns EPIPE instead of raising
@@ -47,6 +48,42 @@ static int write_all(int fd, const void *buf, size_t len)
         }
         off += (size_t)n;
     }
+    return 0;
+}
+
+static int write_all_deadline(int fd, const void *buf, size_t len,
+                              int64_t deadline_ms)
+{
+    const char *p = (const char *)buf;
+    size_t off = 0;
+    while (off < len) {
+        int64_t remaining = deadline_ms - qz_now_ms();
+        if (remaining <= 0) return -1;
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT };
+        int pr = poll(&pfd, 1, (int)remaining);
+        if (pr <= 0) return -1;
+        if (pfd.revents & (POLLERR | POLLNVAL | POLLHUP)) return -1;
+        if (!(pfd.revents & POLLOUT)) return -1;
+        ssize_t n = send(fd, p + off, len - off, MSG_NOSIGNAL);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+                continue;
+            return -1;
+        }
+        if (n == 0) return -1;
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+static int qz_ipc_write_frame_deadline(int fd, const uint8_t *data, size_t len,
+                                       int64_t deadline_ms)
+{
+    if (len > 0xFFFFFFFFu) return -1;
+    uint8_t hdr[4];
+    qz_wr32(hdr, (uint32_t)len);
+    if (write_all_deadline(fd, hdr, sizeof hdr, deadline_ms) < 0) return -1;
+    if (len > 0 && write_all_deadline(fd, data, len, deadline_ms) < 0) return -1;
     return 0;
 }
 
@@ -345,27 +382,25 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
      * for the loop, but the numeric descriptor stays valid until close. */
     /* uv_pipe_open sets the socket nonblocking. Startup frames can be much
      * larger than the socket buffer (the embedded qzc driver is ~10 MB), so
-     * send them while the descriptor is blocking, then restore libuv's mode. */
-    int startup_flags = fcntl(sv[0], F_GETFL, 0);
-    if (startup_flags >= 0 && fcntl(sv[0], F_SETFL, startup_flags & ~O_NONBLOCK) < 0)
-        startup_flags = -1;
+     * use poll(POLLOUT) + a deadline instead of turning the descriptor
+     * blocking. A peer that never drains stdin must not pin the host loop. */
+    int64_t startup_deadline = qz_now_ms() + QZ_IPC_STARTUP_TIMEOUT_MS;
     if (script_src && script_len > 0) {
-        if (qz_ipc_write_frame(sv[0], (const uint8_t *)script_src, script_len) < 0) {
-            kill_err = QZ_ERR_IO;
+        if (qz_ipc_write_frame_deadline(sv[0], (const uint8_t *)script_src,
+                                        script_len, startup_deadline) < 0) {
+            kill_err = QZ_ERR_TIMEOUT;
             goto kill_fail;
         }
     }
     /* 启动字节码（二进制）：紧跟源码帧之后写。child 端按 --script-stdin /
      * --bytecode-stdin 两个 flag 各读一帧，顺序固定为「源码 → 字节码」。 */
     if (bytecode_src && bytecode_len > 0) {
-        if (qz_ipc_write_frame(sv[0], (const uint8_t *)bytecode_src,
-                               bytecode_len) < 0) {
-            kill_err = QZ_ERR_IO;
+        if (qz_ipc_write_frame_deadline(sv[0], (const uint8_t *)bytecode_src,
+                                        bytecode_len, startup_deadline) < 0) {
+            kill_err = QZ_ERR_TIMEOUT;
             goto kill_fail;
         }
     }
-    if (startup_flags >= 0)
-        fcntl(sv[0], F_SETFL, startup_flags);
 
     /* ── Handshake (§3.3): child sends first, parent validates, replies ack.
      * 仅当 require_handshake 且 role>=0（调用方要求 qzjs 信封协议握手）；

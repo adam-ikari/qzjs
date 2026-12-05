@@ -14,7 +14,8 @@ qzjs 附带一个独立运行时可执行文件（默认随 `QZ_BUILD_CLI=ON` �
 CLI 属于默认构建：
 
 ```bash
-make build   # 产物：build/qzjs build/qzc build/qzjs-rt
+make build      # 产物：build/qzjs build/qzc build/qzjs-rt
+make build-qzc  # 可选：TypeScript qzc
 ```
 
 ## 用法
@@ -79,8 +80,9 @@ sibling wasm；wasm 内嵌应用、qzvm 和 `qzc.meta` custom section。TypeScri
 Binaryen 或 Emscripten SDK 提供的 `wasm-merge`。
 
 入口是导出的无参 `main()`。`--module-name` 和 `--module-version` 只写
-`qzc.meta`，不改输出前缀。直接使用 CMake 时需加 `-DQZ_QZC_TS=ON`；`make build`
-会默认开启。大模块可用 `QZC_TIMEOUT_MS` 放宽编译器超时（毫秒，默认 300000，
+`qzc.meta`，不改输出前缀。直接使用 CMake 时需加 `-DQZ_QZC_TS=ON`；`make build-qzc`
+会开启。TypeScript 版还需要 Node/npm、`wamrc`、`wasm-merge` 和带 WASI sysroot 的
+`clang`。大模块可用 `QZC_TIMEOUT_MS` 放宽编译器超时（毫秒，默认 300000，
 最大 3600000）。
 
 `qzc` 不生成 AOT、C、ELF、共享库、目录包或元数据 sidecar。下游工具直接消费

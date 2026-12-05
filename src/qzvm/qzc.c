@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -149,11 +150,47 @@ static int temp_output(const char *path, const void *data, size_t len, char tmp[
     snprintf(tmp, PATH_MAX, "%s.tmp.XXXXXX", path);
     int fd = mkstemp(tmp);
     if (fd < 0) return -1;
-    int rc = write_all(fd, data, len);
+    /* mkstemp creates 0600; generated source/artifacts should honor umask
+     * like a normal compiler output. */
+    mode_t mask = umask(0);
+    umask(mask);
+    int rc = 0;
+    if (fchmod(fd, 0666 & ~mask) != 0) rc = -1;
     int saved = errno;
+    if (rc == 0) {
+        rc = write_all(fd, data, len);
+        saved = errno;
+    }
     if (close(fd) != 0 && rc == 0) { rc = -1; saved = errno; }
+    if (rc != 0) unlink(tmp);
     errno = saved;
     return rc;
+}
+
+/* Reserve a same-directory backup for an existing regular output file.
+ * Returns 1 when a backup was created, 0 when there is nothing to back up,
+ * and -1 on failure. */
+static int backup_output(const char *path, char backup[PATH_MAX]) {
+    struct stat st;
+    backup[0] = 0;
+    if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : -1;
+    if (S_ISDIR(st.st_mode)) return 0;
+    snprintf(backup, PATH_MAX, "%s.bak.XXXXXX", path);
+    int fd = mkstemp(backup);
+    if (fd < 0) return -1;
+    close(fd);
+    if (unlink(backup) != 0) return -1;
+    if (rename(path, backup) != 0) { backup[0] = 0; return -1; }
+    return 1;
+}
+
+static void restore_output(const char *path, char backup[PATH_MAX]) {
+    if (!backup[0]) return;
+    unlink(path);
+    if (rename(backup, path) != 0) {
+        fprintf(stderr, "qzc: cannot restore '%s': %s\n", path, strerror(errno));
+    }
+    backup[0] = 0;
 }
 
 static int base64_value(char c) {
@@ -310,8 +347,16 @@ static int is_executable(const char *path) { return path && access(path, X_OK) =
 static char *find_wasm_merge(void) {
     const char *configured = getenv("WASM_MERGE");
     if (!configured) configured = QZC_WASM_MERGE;
-    if (strchr(configured, '/')) return is_executable(configured) ? strdup(configured) : NULL;
-    if (is_executable(configured)) return strdup(configured);
+    const char *name = configured;
+    if (strchr(configured, '/')) {
+        if (is_executable(configured)) return strdup(configured);
+        /* A build-time absolute path may not exist after copying qzc to
+         * another machine.  Fall back to the basename on PATH. */
+        name = strrchr(configured, '/') + 1;
+        if (!*name) return NULL;
+    } else if (is_executable(configured)) {
+        return strdup(configured);
+    }
     const char *path = getenv("PATH");
     if (!path) return NULL;
     char *copy = strdup(path);
@@ -319,7 +364,7 @@ static char *find_wasm_merge(void) {
     char *save = NULL;
     for (char *dir = strtok_r(copy, ":", &save); dir; dir = strtok_r(NULL, ":", &save)) {
         char candidate[PATH_MAX];
-        snprintf(candidate, sizeof candidate, "%s/%s", dir, configured);
+        snprintf(candidate, sizeof candidate, "%s/%s", dir, name);
         if (is_executable(candidate)) { free(copy); return strdup(candidate); }
     }
     free(copy);
@@ -340,7 +385,27 @@ static int run_wasm_merge(const char *tool, const char *guest, const char *emitt
         _exit(127);
     }
     int status;
-    while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) return -1;
+    long long timeout_ms = 300000;
+    const char *timeout_env = getenv("QZC_MERGE_TIMEOUT_MS");
+    if (timeout_env && *timeout_env) {
+        char *end = NULL;
+        long long parsed = strtoll(timeout_env, &end, 10);
+        if (end && *end == '\0' && parsed > 0) timeout_ms = parsed;
+    }
+    long long deadline = qzc_now_ms() + timeout_ms;
+    for (;;) {
+        pid_t done = waitpid(pid, &status, WNOHANG);
+        if (done == pid) break;
+        if (done < 0 && errno != EINTR) return -1;
+        if (qzc_now_ms() >= deadline) {
+            fprintf(stderr, "qzc: wasm-merge timed out after %lldms\n", timeout_ms);
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            return -1;
+        }
+        struct timespec pause = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
+        nanosleep(&pause, NULL);
+    }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
 }
 
@@ -717,9 +782,10 @@ static int compile_ts(const char *input, const char *output,
     driver_result result = {0};
     char emitter_path[PATH_MAX] = {0}, guest_path[PATH_MAX] = {0}, merged_path[PATH_MAX] = {0};
     char js_tmp[PATH_MAX] = {0}, wasm_tmp[PATH_MAX] = {0};
-    char *merge = NULL, *meta_json = NULL;
-    uint8_t *merged = NULL, *final_wasm = NULL;
-    size_t merged_len = 0, final_len = 0;
+    char js_backup[PATH_MAX] = {0}, wasm_backup[PATH_MAX] = {0};
+    char *merge = NULL, *meta_json = NULL, *meta_placeholder = NULL;
+    uint8_t *merged = NULL, *hash_wasm = NULL, *final_wasm = NULL;
+    size_t merged_len = 0, hash_len = 0, final_len = 0;
     int rc = 1, wasm_committed = 0;
     const int trace_timing = getenv("QZC_TRACE_TIMING") != NULL;
     const long long t_start = qzc_now_ms();
@@ -755,10 +821,6 @@ static int compile_ts(const char *input, const char *output,
         fprintf(stderr, "qzc: cannot read merged wasm: %s\n", strerror(errno));
         goto cleanup;
     }
-    uint8_t digest[32];
-    sha256(merged, merged_len, digest);
-    char hex[65];
-    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", digest[i]);
     cJSON *meta = cJSON_Parse(result.meta);
     if (!meta) { fprintf(stderr, "qzc: invalid qzc.meta\n"); goto cleanup; }
     if (compile_meta_script(meta, "interpBoot", "interpBc", "<qzc-interp>") != 0 ||
@@ -767,6 +829,33 @@ static int compile_ts(const char *input, const char *output,
         goto cleanup;
     }
     cJSON *hash = cJSON_GetObjectItemCaseSensitive(meta, "contentHash");
+    if (hash && !cJSON_IsString(hash)) {
+        cJSON_DeleteItemFromObjectCaseSensitive(meta, "contentHash");
+        hash = NULL;
+    }
+    char zero_hash[65];
+    memset(zero_hash, '0', 64);
+    zero_hash[64] = 0;
+    if (hash) cJSON_SetValuestring(hash, zero_hash);
+    else cJSON_AddStringToObject(meta, "contentHash", zero_hash);
+    meta_placeholder = cJSON_PrintUnformatted(meta);
+    if (!meta_placeholder) {
+        cJSON_Delete(meta);
+        fprintf(stderr, "qzc: cannot serialize qzc.meta\n");
+        goto cleanup;
+    }
+    hash_wasm = append_meta(merged, merged_len, meta_placeholder, &hash_len);
+    free(meta_placeholder);
+    meta_placeholder = NULL;
+    if (!hash_wasm) {
+        cJSON_Delete(meta);
+        fprintf(stderr, "qzc: out of memory\n");
+        goto cleanup;
+    }
+    uint8_t digest[32];
+    sha256(hash_wasm, hash_len, digest);
+    char hex[65];
+    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", digest[i]);
     if (hash) cJSON_SetValuestring(hash, hex);
     else cJSON_AddStringToObject(meta, "contentHash", hex);
     meta_json = cJSON_PrintUnformatted(meta);
@@ -774,6 +863,8 @@ static int compile_ts(const char *input, const char *output,
     if (!meta_json) { fprintf(stderr, "qzc: cannot serialize qzc.meta\n"); goto cleanup; }
     final_wasm = append_meta(merged, merged_len, meta_json, &final_len);
     if (!final_wasm) { fprintf(stderr, "qzc: out of memory\n"); goto cleanup; }
+    free(hash_wasm);
+    hash_wasm = NULL;
 
     if (temp_output(js_path, result.loader, strlen(result.loader), js_tmp) != 0) {
         fprintf(stderr, "qzc: cannot write output: %s\n", strerror(errno));
@@ -783,6 +874,11 @@ static int compile_ts(const char *input, const char *output,
         fprintf(stderr, "qzc: cannot write output: %s\n", strerror(errno));
         goto cleanup;
     }
+    if (backup_output(js_path, js_backup) < 0 ||
+        backup_output(wasm_path, wasm_backup) < 0) {
+        fprintf(stderr, "qzc: cannot back up output: %s\n", strerror(errno));
+        goto cleanup;
+    }
     if (rename(wasm_tmp, wasm_path) != 0) {
         fprintf(stderr, "qzc: cannot commit output: %s\n", strerror(errno));
         goto cleanup;
@@ -790,23 +886,33 @@ static int compile_ts(const char *input, const char *output,
     wasm_committed = 1;
     if (rename(js_tmp, js_path) != 0) {
         fprintf(stderr, "qzc: cannot commit output: %s\n", strerror(errno));
-        unlink(wasm_path);
-        wasm_committed = 0;
         goto cleanup;
     }
+    /* Both renames succeeded.  The pair is still not atomic across a crash,
+     * but a failure in this function no longer destroys the previous pair. */
+    unlink(js_backup); js_backup[0] = 0;
+    unlink(wasm_backup); wasm_backup[0] = 0;
     printf("%s\n%s\n", js_path, wasm_path);
     if (trace_timing) fprintf(stderr, "qzc timing: package=%lldms total=%lldms\n",
                               qzc_now_ms() - t_merge, qzc_now_ms() - t_start);
     rc = 0;
 
 cleanup:
-    if (rc != 0 && wasm_committed) unlink(wasm_path);
+    if (rc != 0) {
+        if (wasm_committed) { unlink(wasm_path); wasm_committed = 0; }
+        restore_output(js_path, js_backup);
+        restore_output(wasm_path, wasm_backup);
+    } else {
+        unlink(js_backup);
+        unlink(wasm_backup);
+    }
     if (emitter_path[0]) unlink(emitter_path);
     if (guest_path[0]) unlink(guest_path);
     if (merged_path[0]) unlink(merged_path);
     if (js_tmp[0]) unlink(js_tmp);
     if (wasm_tmp[0]) unlink(wasm_tmp);
-    free(merge); free(meta_json); free(merged); free(final_wasm);
+    free(merge); free(meta_json); free(meta_placeholder); free(merged);
+    free(hash_wasm); free(final_wasm);
     free(result.wasm); free(result.meta); free(result.loader);
     free(prefix); free(wasm_name); free(js_path); free(wasm_path);
     return rc;

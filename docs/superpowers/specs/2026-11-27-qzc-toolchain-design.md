@@ -87,10 +87,12 @@ flowchart LR
 2. 在 qzvm 中执行 JS 编译驱动。
 3. 调用 `compileTS`，在临时目录生成 emitter wasm 与元数据。
 4. 用 `wasm-merge` 合并 emitter wasm 与无 WASI 的 `libqzvm` qzjs guest。
-5. 嵌入版本化 `qzc.meta`，生成模块身份、import 清单和内容哈希。
+5. 嵌入版本化 `qzc.meta`，生成模块身份、import 清单和内容哈希。哈希覆盖
+   完整 wasm（含 meta），计算前把 `contentHash` 置为 64 个零字符，避免自引用。
 6. 生成薄 loader JS，内嵌启动所需的元数据与 wasm 文件名。
 7. 校验 wasm 结构、imports、exports、元数据和哈希。
-8. 原子写出 `<module>.js` 与 `<module>.wasm`，清理临时文件，返回明确退出码。
+8. 先用临时文件写完两个产物，提交前备份旧文件；任一步失败时恢复旧产物。
+   两个独立的 rename 无法跨进程崩溃保证原子性，但正常失败路径不会破坏旧对。
 
 `emitter.js` / `compileTS` 是 qzc 内部编译库，不再是用户工具入口。现有 `build.js` 在 bench、测试和文档迁移到 qzc 后删除。
 

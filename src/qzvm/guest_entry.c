@@ -318,7 +318,10 @@ static JSValue js_qzc_read_file_sync(JSContext *ctx, JSValueConst this_val,
     if (!data) { JS_FreeCString(ctx, path); return JS_ThrowOutOfMemory(ctx); }
     int32_t got = qz_host_fs_read_sync(path, (int32_t)path_len, data, size);
     JS_FreeCString(ctx, path);
-    if (got < 0) { free(data); return JS_ThrowTypeError(ctx, "__qzcReadFileSync: host read failed"); }
+    if (got < 0 || (uint32_t)got > (uint32_t)size) {
+        free(data);
+        return JS_ThrowTypeError(ctx, "__qzcReadFileSync: file changed while reading");
+    }
     JSValue value = JS_NewStringLen(ctx, (const char *)data, (size_t)got);
     free(data);
     return value;

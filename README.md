@@ -41,7 +41,9 @@ never touches JS directly.
 ```bash
 git clone --recursive https://github.com/adam-ikari/qzjs.git
 cd qzjs
-make build          # → build/qzjs build/qzc build/qzjs-rt
+make build          # → build/qzjs build/qzc build/qzjs-rt (JS/qzc bytecode)
+# Optional TypeScript-capable qzc; prerequisites listed below:
+make build-qzc
 ```
 
 ### Compile TypeScript
@@ -58,13 +60,17 @@ The loader reads the sibling wasm from the current directory, so run it from the
 output directory. TypeScript compilation runs inside qzc's embedded qzvm and
 does not require Node at runtime. Merging requires Binaryen `wasm-merge` on
 `PATH`, `WASM_MERGE`, or the Emscripten SDK default location. Building the
-TypeScript-capable qzc also requires `wamrc` on `PATH` or via `WAMRC`; it
+TypeScript-capable qzc also requires `wamrc`, `clang` with a WASI sysroot
+(`clang lld wasi-libc`), and the Node dependencies
+`npm ci --prefix src/polyfill && npm ci --prefix src/qzvm/aot`; `wamrc` may be
+on `PATH` or via `WAMRC`; it
 AOT-compiles the internal encoder kernel at build time. This is build-only:
 `qzc` never invokes `wamrc` at runtime.
 
 The entry point is an exported, zero-argument `main()`. `--module-name` and
 `--module-version` set metadata without changing the output prefix. Raw CMake
-builds must pass `-DQZ_QZC_TS=ON`; `make build` and `make test` set it automatically.
+builds must pass `-DQZ_QZC_TS=ON`; `make build-qzc`, `make test-qzc`, and
+`make qzc SRC=app.ts` enable it automatically.
 `qzc` does not emit AOT,
 C, ELF, shared libraries, directory packages, or metadata sidecars. The existing
 JS-to-QuickJS-bytecode mode is unchanged:
@@ -88,9 +94,9 @@ git submodule update --init --recursive
 See [issue #27](https://github.com/adam-ikari/qzjs/issues/27) for background.
 
 `make` is the command entry point (`make help`-style target list lives in the
-`Makefile` header): `make build` / `make qzjs ARGS='...'` / `make qzc SRC=...`
-/ `make bc SRC=...` / `make example NAME=fs` / `make test-offline` /
-`make docs`. Under the hood these drive CMake/Ninja; raw CMake still works
+`Makefile` header): `make build` / `make build-qzc` / `make qzjs ARGS='...'` /
+`make qzc SRC=...` / `make bc SRC=...` / `make example NAME=fs` /
+`make test-offline` / `make test-qzc` / `make docs`. Under the hood these drive CMake/Ninja; raw CMake still works
 (see [Building](docs/guide/building.md) for every option).
 The WinterTC polyfill ships as precompiled bytecode with the JavaScript source
 stripped (`qjsc -s`), shrinking the embedded polyfill bytecode by ~87%.
