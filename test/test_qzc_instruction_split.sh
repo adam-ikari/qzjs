@@ -104,10 +104,18 @@ function remEdgeWork(): number {
     t = t + (1e10 % 3);
     return t;
 }
+function modSmallWork(n: number): number {
+    let s = 0;
+    for (let i = 0; i < n; i++) {
+        s = (s + ((i * 7919) % 1000003)) % 1000003;
+    }
+    return s;
+}
 export function main(): void {
     console.log(jsonWork(21) + scalarWork(3) + objectWork(3) + numericWork(5) + nestedWork(3) + twoLoopWork(2) + taggedLoopWork(3) + literalArrayWork(3) + finiteJsonWork(4));
     console.log(modWork(200000));
     console.log(remEdgeWork());
+    console.log(modSmallWork(200000));
 }
 TS
 
@@ -191,6 +199,7 @@ NODE
 output=$(cd "$work" && "$build/qzjs" main.js 2>/dev/null)
 test "$output" = "482
 9149957
-1.5"
+1.5
+963804"
 
 printf 'PASS: qzc splits wasm body and interp fragment at statement level\n'

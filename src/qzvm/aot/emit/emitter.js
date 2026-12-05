@@ -3110,15 +3110,21 @@ class Emitter {
         return Number.isInteger(k) ? k : -1;
     }
 
-    emitRemPow2(k) {
+    // 栈上留下 i32 条件：a 是 [0, 2^31) 内整数。a 已存 scratchA。
+    _emitRemI32Guard() {
         const M = this.m;
-        M.localSet(this.scratchB);             // 弹 b（常量，快路径不用）
-        M.localSet(this.scratchA);             // 弹 a
         M.localGet(this.scratchA); M.f64Const(0); M.f64Ge();
         M.localGet(this.scratchA); M.f64Const(2147483647); M.f64Le();
         M.i32And();
         M.localGet(this.scratchA); M.f64Trunc(); M.localGet(this.scratchA); M.f64Eq();
         M.i32And();
+    }
+
+    emitRemPow2(k) {
+        const M = this.m;
+        M.localSet(this.scratchB);             // 弹 b（常量，快路径不用）
+        M.localSet(this.scratchA);             // 弹 a
+        this._emitRemI32Guard();
         M.ifBlock("f64");
         M.localGet(this.scratchA); M.f64Const(0); M.f64Eq();
         M.ifBlock("f64");
