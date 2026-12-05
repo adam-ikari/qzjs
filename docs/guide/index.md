@@ -32,7 +32,7 @@ The Guide follows the order a host developer works in:
 5. **[Multi-Context](/guide/multi-context)** — multiple isolated contexts in one runtime
 6. **[Extensions](/guide/extensions)** — register your own C functions as JS globals
 7. **[Bytecode](/guide/bytecode)** — precompile JS to bytecode (faster startup, no source shipped)
-8. **[TypeScript to Wasm](/guide/qzc)** — compile a TypeScript entry into a thin JS loader plus a self-contained wasm module
+8. **[TypeScript to Wasm](/guide/qzc)** — compile a TypeScript entry point to a JavaScript loader and a wasm module
 
 ## When to Use qzjs
 

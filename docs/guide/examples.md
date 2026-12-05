@@ -52,8 +52,7 @@ runtime path automatically, so they run as-is.
 
 ## TypeScript to Wasm
 
-There is no checked-in TypeScript example directory yet; compile a small
-entry with the optional qzc build:
+Compile a small TypeScript entry with the optional qzc build:
 
 ```bash
 make build-qzc
@@ -66,8 +65,8 @@ build/qzc hello.ts -o dist/hello
 (cd dist && ../build/qzjs hello.js)
 ```
 
-The output is exactly `hello.js` and `hello.wasm`; the loader runs from the
-directory containing both. See [TypeScript to Wasm](/guide/qzc).
+`qzc` writes `hello.js` and `hello.wasm`. Run the loader from the directory that
+contains both files. See [TypeScript to Wasm](/guide/qzc).
 
 ## C extension
 

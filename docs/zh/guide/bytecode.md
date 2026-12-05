@@ -12,8 +12,8 @@ worker 启动脚本）**预编译为字节码**。加载字节码完全
 宿主可以用同一套机制处理自己的程序。
 
 ::: tip qzc 有两种输出模式
-本页讲 JavaScript → QuickJS 字节码。TypeScript → JS loader + 自包含 wasm
-见 [TypeScript 编译](/zh/guide/qzc)。
+本页讲 JavaScript → QuickJS 字节码。TypeScript 模式下，qzc 写 JavaScript
+loader 和 wasm 模块，见 [TypeScript 编译](/zh/guide/qzc)。
 :::
 
 ## 编译字节码

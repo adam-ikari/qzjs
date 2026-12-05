@@ -104,9 +104,10 @@ export PKG_CONFIG_PATH="$PWD/build"
 
 ## Compile TypeScript to Wasm
 
-The optional TypeScript mode compiles an exported `main()` into a thin JS
-loader plus a self-contained wasm module. It needs a build-time toolchain
-(Node/npm, `wamrc`, Binaryen `wasm-merge`, and clang with WASI libc):
+TypeScript mode is optional. It compiles an exported `main()` into a JavaScript
+loader and a wasm module. Building qzc for TypeScript needs Node/npm, `wamrc`,
+and clang with WASI libc. The compiler also runs Binaryen `wasm-merge` when it
+compiles an entry, so keep that tool available:
 
 ```bash
 make build-qzc
@@ -122,10 +123,10 @@ cd dist
 ../build/qzjs hello.js
 ```
 
-The output is exactly `hello.js` and `hello.wasm`; run the loader from the
-directory containing both. The generated application does not need Node.js at
-runtime. See [TypeScript to Wasm](/guide/qzc) for prerequisites, entry-point
-rules, metadata, and the full output contract.
+`qzc` writes `hello.js` and `hello.wasm`. Run the loader from the directory that
+contains both files. The generated application needs only qzjs. See
+[TypeScript to Wasm](/guide/qzc) for build prerequisites, entry-point rules,
+metadata, and deployment details.
 
 ## Build with Tests
 

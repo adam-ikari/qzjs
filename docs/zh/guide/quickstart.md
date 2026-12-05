@@ -101,9 +101,9 @@ export PKG_CONFIG_PATH="$PWD/build"
 
 ## TypeScript 编译为 Wasm
 
-可选的 TypeScript 模式把导出的 `main()` 编译成薄 JS loader 加自包含 wasm
-模块。它需要构建期工具链（Node/npm、`wamrc`、Binaryen `wasm-merge`，以及带
-WASI libc 的 clang）：
+TypeScript 模式是可选功能。它把导出的 `main()` 编译成 JavaScript loader 和
+wasm 模块。构建支持 TypeScript 的 qzc 需要 Node/npm、`wamrc` 和带 WASI libc
+的 clang。qzc 编译入口时还会调用 Binaryen `wasm-merge`，请确保该程序可用：
 
 ```bash
 make build-qzc
@@ -119,8 +119,8 @@ cd dist
 ../build/qzjs hello.js
 ```
 
-产物恰好是 `hello.js` 与 `hello.wasm`；从包含两者的目录运行 loader。生成的
-应用在运行时不需要 Node.js。依赖、入口规则、元数据与完整输出契约见
+`qzc` 写出 `hello.js` 与 `hello.wasm`。请从包含这两个文件的目录运行 loader。
+生成的应用只需要 qzjs。构建依赖、入口规则、元数据与部署方式见
 [TypeScript 编译](/zh/guide/qzc)。
 
 ## 带测试构建

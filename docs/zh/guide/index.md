@@ -36,7 +36,7 @@ Guide 按宿主开发者的工作顺序组织：
 5. **[多上下文](/zh/guide/multi-context)** — 单个运行时内多个隔离上下文
 6. **[扩展](/zh/guide/extensions)** — 把你自己的 C 函数注册为 JS 全局
 7. **[字节码](/zh/guide/bytecode)** — 把 JS 预编译为字节码（启动更快、不携带源码）
-8. **[TypeScript 编译](/zh/guide/qzc)** — 把 TypeScript 入口编译成薄 JS loader 加自包含 wasm 模块
+8. **[TypeScript 编译](/zh/guide/qzc)** — 把 TypeScript 入口编译成 JavaScript loader 和 wasm 模块
 
 ## 何时使用 qzjs
 

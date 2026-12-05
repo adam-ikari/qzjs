@@ -13,8 +13,8 @@ shipped payload.
 Hosts can use the same machinery for their own programs.
 
 ::: tip qzc has two output modes
-This page covers JavaScript → QuickJS bytecode. For TypeScript → JS loader +
-self-contained wasm, see [TypeScript to Wasm](/guide/qzc).
+This page covers JavaScript → QuickJS bytecode. For TypeScript, `qzc` writes a
+JavaScript loader and a wasm module; see [TypeScript to Wasm](/guide/qzc).
 :::
 
 ## Compile Bytecode

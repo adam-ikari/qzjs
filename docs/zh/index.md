@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "Qz.js"
   text: "可嵌入 WinterTC 运行时"
-  tagline: 严格 C99 · 低开销 · TypeScript 编译为 Wasm
+  tagline: 严格 C99 · JavaScript 与 TypeScript
   image:
     light: /logo.svg
     dark: /logo-dark.svg
@@ -23,7 +23,7 @@ hero:
 features:
   - icon: 🧩
     title: TypeScript 编译为 Wasm
-    details: 可选 qzc 把导出的 main() 编译成恰好两个文件——薄 JS loader 与内嵌 qzjs 运行时的自包含 wasm。运行时不需要 Node.js，也没有 sidecar。
+    details: qzc 把 TypeScript 入口编译成 JavaScript loader 和 wasm 模块，wasm 内含 qzjs 运行时。生成的应用运行时不需要 Node.js。
   - icon: 🔌
     title: 邮箱式宿主边界
     details: 库从不执行宿主代码——没有回调可装，也没有 loop 可注入。所有发往宿主的消息（JS `postMessage`、崩溃上报、控制回执）都进入每运行时的 FIFO 邮箱，宿主在自己的线程上用 `qz_recv_message` / `qz_free_message` 消费（唤醒 fd `qz_message_fd`）。入站经 `qz_post_message` 保持线程安全。没有 eval，也没有 tick。

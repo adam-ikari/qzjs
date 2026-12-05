@@ -62,7 +62,7 @@ build directory when mixing presets with explicit overrides.
 | `QZ_BUILD_EXAMPLES` | OFF | Build the examples in `examples/` (httpserver, grpc-hello, stream-pipeline, worker orchestration). |
 | `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI (`build/qzjs`, `build/qzjs-ctl`, `build/qzjs-rt`) and `qzc`. |
 | `QZ_BUILD_DEBUGGER` | OFF | Build the DAP step-debugger (adds `src/debugger.c` + `src/debugger_dap.c` to `libqzjs`). |
-| `QZ_QZC_TS` | OFF | Add TypeScript-to-wasm mode to `qzc`. Requires Node/npm, `wamrc`, Binaryen `wasm-merge`, and clang with a WASI sysroot; see [TypeScript to Wasm](/guide/qzc). |
+| `QZ_QZC_TS` | OFF | Add TypeScript-to-wasm mode to `qzc`. Building it needs Node/npm, `wamrc`, and clang with a WASI sysroot; `qzc` runs Binaryen `wasm-merge` when compiling TypeScript. See [TypeScript to Wasm](/guide/qzc). |
 
 > **Note:** `QZ_BUILD_DEBUGGER` and `QZ_WITH_NONUTF_ENCODINGS` are gate-checked
 > by the `QZ_WITH_*` feature matrix in CI — see `.github/workflows/ci.yml`.
@@ -70,7 +70,7 @@ build directory when mixing presets with explicit overrides.
 ## qzc TypeScript Mode (`QZ_QZC_TS`)
 
 `QZ_QZC_TS=ON` builds the optional TypeScript path into `qzc`: an exported
-`main()` becomes a thin JS loader plus a self-contained wasm. The default
+`main()` becomes a JavaScript loader and a wasm module. The default
 `QZ_QZC_TS=OFF` still builds `qzc` with JS-to-bytecode support.
 
 ```bash
@@ -80,8 +80,9 @@ cmake -B build-qzc -G Ninja -DCMAKE_BUILD_TYPE=Release -DQZ_QZC_TS=ON
 cmake --build build-qzc --target qz_qzc --parallel
 ```
 
-Build-time prerequisites (not runtime): Node/npm, `wamrc`, `wasm-merge`, and
-clang with WASI libc. See [TypeScript to Wasm](/guide/qzc) for installation,
+Build prerequisites are Node/npm, `wamrc`, and clang with WASI libc. qzc runs
+`wasm-merge` when it compiles a TypeScript entry; the generated application
+needs only qzjs. See [TypeScript to Wasm](/guide/qzc) for installation,
 environment variables, and the output contract.
 
 ## Common Configurations

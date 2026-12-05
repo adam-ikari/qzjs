@@ -47,11 +47,11 @@ Code written against standard Web APIs runs as-is:
 
 ## Shipping TypeScript Applications
 
-The optional `qzc` compiler turns an exported `main()` into a thin JS loader
-plus a self-contained wasm module. Deploy the pair together and run it with
-`qzjs`; the generated application does not need Node.js at runtime. This is a
-good fit for edge services whose logic is easier to maintain in TypeScript
-while the host stays C. See [TypeScript to Wasm](/guide/qzc).
+The optional `qzc` compiler turns an exported `main()` into a JavaScript loader
+and a wasm module. Ship both files and run the loader with `qzjs`; the
+application does not need Node.js at runtime. This fits edge services where
+application logic is easier to maintain in TypeScript and the host remains C.
+See [TypeScript to Wasm](/guide/qzc).
 
 ## Parallelism at the Edge
 

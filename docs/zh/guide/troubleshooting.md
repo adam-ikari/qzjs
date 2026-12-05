@@ -252,8 +252,8 @@ QZC_MERGE_TIMEOUT_MS=900000 qzc main.ts -o dist/main
 ### `qzc: compiler driver timed out or failed`
 
 内嵌编译器超过 `QZC_TIMEOUT_MS`（默认 300000 ms，最大 3600000）或驱动崩溃。
-用更大的预算重试：`QZC_TIMEOUT_MS=900000 qzc main.ts -o dist/main`。若是
-`compile failed: ...`，修复前缀后引用的 TypeScript 错误。
+调大超时后重试：`QZC_TIMEOUT_MS=900000 qzc main.ts -o dist/main`。若是
+`compile failed: ...`，修复后面给出的 TypeScript 错误。
 
 ### `TS entry function 'main' was not emitted`
 
@@ -266,7 +266,7 @@ export function main(): void { /* ... */ }
 ### `content hash mismatch`
 
 生成的 wasm 与 `qzc.meta` 中的哈希不再匹配：文件被手工修改或损坏。用 `qzc`
-重新编译；不要 patch wasm 或其元数据。
+重新编译；不要修改 wasm 或其元数据。
 
 ### `unsupported qzc.meta version`
 
@@ -288,7 +288,7 @@ make build-qzc
 `QZ_QZC_TS=ON` 构建期需要 `wamrc`。把它放进 `PATH`，或给 CMake 传
 `WAMRC=/path/to/wamrc`；运行时不需要。
 
-完整构建与输出契约见 [TypeScript 编译](/zh/guide/qzc)。
+构建与输出细节见 [TypeScript 编译](/zh/guide/qzc)。
 
 ## 字节码
 

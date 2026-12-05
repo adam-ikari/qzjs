@@ -75,21 +75,22 @@ cd dist
 qzjs main.js
 ```
 
-The output is exactly `main.js` and `main.wasm`. The JS file is a thin loader
-that reads its sibling wasm from the current directory; the wasm contains the
-application, the qzjs runtime, and a `qzc.meta` custom section. TypeScript
-compilation runs inside qzc's embedded qzjs realm, so the compiler does not
-need Node at runtime. The generated application is not a WASI module.
+`qzc` writes `main.js` and `main.wasm`. The loader reads `main.wasm` from the
+current directory; the wasm contains the application, the qzjs runtime, and a
+`qzc.meta` custom section. TypeScript compiles inside qzc's embedded qzjs
+runtime, so the compiler needs no Node at runtime. Run the loader with qzjs; the
+wasm imports `qz_host.*` and is not a WASI module.
 
 `--module-name` and `--module-version` set `qzc.meta` fields without changing
 the output prefix. `QZC_TIMEOUT_MS` raises the compiler timeout (milliseconds,
 default 300000, maximum 3600000).
 
 Building TypeScript mode (`make build-qzc` or `-DQZ_QZC_TS=ON`) requires
-Node/npm, `wamrc`, `wasm-merge`, and clang with a WASI sysroot. See
-[TypeScript to Wasm](/guide/qzc) for prerequisites, entry-point rules, metadata,
-deployment, and troubleshooting. `qzc` does not emit AOT, C, ELF, shared
-libraries, directory packages, or metadata sidecars.
+Node/npm, `wamrc`, and clang with a WASI sysroot. qzc runs `wasm-merge` when it
+compiles a TypeScript entry. See [TypeScript to Wasm](/guide/qzc) for
+prerequisites, entry-point rules, metadata, deployment, and troubleshooting.
+`qzc` output is limited to the loader and wasm; AOT, C, ELF, shared libraries,
+directory packages, and metadata sidecars come from other toolchains.
 
 ### Bytecode mode
 
@@ -164,7 +165,7 @@ timers, URL, TextEncoder, …).
 
 ## Next Steps
 
-- [TypeScript to Wasm](/guide/qzc) — compile TypeScript into a loader + wasm pair
+- [TypeScript to Wasm](/guide/qzc) — compile TypeScript to a loader and wasm module
 - [Event Loop](/guide/event-loop) — how the library-owned loop (ISOLATED: the
   `qzjs-rt` process plus the library's host-side thread; THREAD: the
   internal qzjs thread) drives execution — the host drives nothing

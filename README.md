@@ -32,7 +32,7 @@ never touches JS directly.
 - **Streaming HTTP + TLS** — mbedTLS for HTTPS, chunked transfer decoding, certificate verification
 - **Native extensions** — compression (miniz), crypto (mbedTLS), text codec (UTF-8/Base64), WebAssembly (WAMR default, wasm3 alternative)
 - **Multi-context + Web Workers** — spawn isolated contexts (soft suspend/resume to disk); `new Worker(url)` runs real parallel threads, or dedicated processes when built with `-DQZ_PROCESS_MODEL=ISOLATED` (the default since the multi-process M-P2 milestone)
-- **TypeScript compiler (`qzc`)** — optional TypeScript-to-wasm mode emits a thin JS loader plus a self-contained wasm module; `qzc` also remains the JS-to-bytecode compiler
+- **TypeScript compiler (`qzc`)** — optional TypeScript mode writes a JavaScript loader and a wasm module that contains the qzjs runtime; the same binary also compiles JavaScript to bytecode
 - **Host ↔ runtime mailbox** — thread-safe inbound JSON via `qz_post_message`; every outbound message (JS `postMessage`, crash reports, control receipts) queues in a per-runtime FIFO mailbox the host consumes on its own thread via `qz_recv_message` / `qz_free_message` (wake fd `qz_message_fd`); `postMessage` / `onmessage` on the JS side
 
 ## Quick Start
@@ -55,29 +55,30 @@ cd dist
 ../build/qzjs main.js
 ```
 
-`qzc` writes exactly `dist/main.js` and `dist/main.wasm`. The JS file is a thin
-loader; the wasm contains the application, the qzjs runtime, and a `qzc.meta`
-custom section. The loader reads the sibling wasm from the current directory,
-so run it from the output directory. TypeScript compilation runs inside qzc's
-embedded qzjs runtime and does not require Node at runtime. Merging requires
-Binaryen `wasm-merge` on `PATH`, `WASM_MERGE`, or the Emscripten SDK default
-location. Building the TypeScript-capable qzc also requires `wamrc`, `clang`
-with a WASI sysroot
-(`clang lld wasi-libc`), and the Node dependencies
-`npm ci --prefix src/polyfill && npm ci --prefix src/qzvm/aot`; `wamrc` may be
-on `PATH` or via `WAMRC`; it
-AOT-compiles the internal encoder kernel at build time. This is build-only:
-`qzc` never invokes `wamrc` at runtime.
+`qzc` writes `dist/main.js` and `dist/main.wasm`. The wasm contains the
+application, the qzjs runtime, and a `qzc.meta` custom section. The loader reads
+`main.wasm` from the current directory, so run it from `dist`. TypeScript
+compiles inside qzc's embedded qzjs runtime; neither qzc nor the generated
+application needs Node at runtime.
+
+Building qzc with TypeScript support needs Node/npm, `wamrc`, clang with a WASI
+sysroot (`clang lld wasi-libc`), and the Node dependencies
+`npm ci --prefix src/polyfill && npm ci --prefix src/qzvm/aot`. Set `WAMRC` when
+`wamrc` is not on `PATH`; it AOT-compiles the internal encoder kernel during the
+build, and qzc does not call it at runtime.
+
+When qzc compiles a TypeScript entry, it runs Binaryen `wasm-merge`. Keep the
+tool on `PATH`, set `WASM_MERGE`, or use the copy in the Emscripten SDK. The
+generated application needs only qzjs.
 
 The entry point is an exported, zero-argument `main()`. `--module-name` and
 `--module-version` set metadata without changing the output prefix. Raw CMake
-builds must pass `-DQZ_QZC_TS=ON`; `make build-qzc`, `make test-qzc`, and
-`make qzc SRC=app.ts` enable it automatically.
-`qzc` does not emit AOT, C, ELF, shared libraries, directory packages, or
-metadata sidecars. The application wasm imports the qzjs host surface; run it
-through the generated loader with `qzjs`. For C or native integration, consume
-the wasm with your own wasm toolchain or use the qzjs C API. The existing
-JS-to-QuickJS-bytecode mode is unchanged:
+builds need `-DQZ_QZC_TS=ON`; `make build-qzc`, `make test-qzc`, and
+`make qzc SRC=app.ts` set it automatically.
+qzc does not emit AOT, C, ELF, shared libraries, directory packages, or metadata
+sidecars. Run the generated wasm through the loader with qzjs. For C or native
+integration, consume the wasm with another toolchain or use the qzjs C API.
+JavaScript input still compiles to QuickJS bytecode:
 
 ```bash
 build/qzc input.js -o output.bc

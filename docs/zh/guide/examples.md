@@ -49,7 +49,7 @@ C 示例会派生 `qzjs-rt`（ISOLATED 进程模型）；构建时自动注入�
 
 ## TypeScript 编译为 Wasm
 
-仓库还没有单独的 TypeScript 示例目录；用可选的 qzc 构建编译一个小入口：
+用可选的 qzc 构建编译一个小入口：
 
 ```bash
 make build-qzc
@@ -62,7 +62,7 @@ build/qzc hello.ts -o dist/hello
 (cd dist && ../build/qzjs hello.js)
 ```
 
-产物恰好是 `hello.js` 与 `hello.wasm`；从包含两者的目录运行 loader。
+`qzc` 写出 `hello.js` 与 `hello.wasm`。请从包含这两个文件的目录运行 loader。
 见 [TypeScript 编译](/zh/guide/qzc)。
 
 ## C 扩展

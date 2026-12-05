@@ -1,59 +1,60 @@
 ---
 title: TypeScript to Wasm
-description: Use qzc to compile TypeScript into a thin JavaScript loader plus a self-contained WebAssembly module for qzjs — no Node.js at runtime.
+description: Use qzc to compile a TypeScript entry point into a JavaScript loader and a WebAssembly module that runs on qzjs without Node.js.
 ---
 
 # TypeScript to Wasm
 
-`qzc` is qzjs's standalone compiler. It has two modes:
+`qzc` compiles JavaScript to QuickJS bytecode and TypeScript to a loader plus a wasm module:
 
 | Input | Output | Run with |
 |-------|--------|----------|
 | JavaScript (`app.js`) | one QuickJS bytecode file (`app.bc`) | `qzjs --bytecode app.bc` |
-| TypeScript (`app.ts`) | exactly `<prefix>.js` + `<prefix>.wasm` | `qzjs app.js` from the output directory |
+| TypeScript (`app.ts`) | `<prefix>.js` and `<prefix>.wasm` | `qzjs app.js` from the output directory |
 
-This page covers the TypeScript mode. The JavaScript bytecode mode is documented
-in [Bytecode Compilation](/guide/bytecode).
+This page covers the TypeScript mode. The bytecode mode is described in
+[Bytecode Compilation](/guide/bytecode).
 
 ## What qzc Produces
 
-For a TypeScript entry point, `qzc` emits:
+For a TypeScript entry point, `qzc` writes two files:
 
 ```text
 dist/
-├── hello.js      # thin loader; reads sibling wasm
-└── hello.wasm    # app + qzjs VM + qzc.meta
+├── hello.js      # loader; reads sibling wasm
+└── hello.wasm    # application + qzjs runtime + qzc.meta
 ```
 
-There is **no** directory package, JSON sidecar, AOT file, C file, ELF, or
-shared library. The wasm embeds the qzjs runtime, so the generated payload is
-self-contained: the loader only supplies the `qz_host.*` imports and starts the
-module.
+`hello.js` reads `hello.wasm` from the directory where the loader runs. The
+wasm contains the compiled application, the qzjs runtime, and the `qzc.meta`
+custom section.
+
+If you need AOT, C, ELF, or shared-library output, use a downstream toolchain.
 
 ::: warning Runtime contract
-The wasm is not a WASI module and is not intended to be launched by an
-arbitrary wasm host. It imports the qzjs host surface and is run by the `qzjs`
-loader. `qzc` does not generate native code, C, or ELF artifacts.
+The wasm imports `qz_host.*` and is not a WASI module. Run it with the generated
+`qzjs` loader, which supplies those imports.
 :::
 
 ## Build qzc with TypeScript Support
 
-The default build includes the bytecode compiler. TypeScript mode is optional
-because it needs a compiler toolchain at **build time**:
+Bytecode compilation is included in the default build. TypeScript mode is
+optional because it needs additional tools:
 
 ```bash
 make build-qzc
 ```
 
-This configures with `-DQZ_QZC_TS=ON`. The prerequisites are build-time only;
-the resulting `qzc` and the generated applications do not need Node.js,
-`wamrc`, or `wasm-merge` at runtime.
+This configures qzc with `-DQZ_QZC_TS=ON`. Node.js and `wamrc` are used only
+while building qzc. qzc runs `wasm-merge` when it compiles a TypeScript entry,
+so that binary must be available at compile time. The generated application
+needs only qzjs.
 
 | Requirement | Used for | Override |
 |-------------|----------|----------|
-| Node.js + npm | Bundling the compiler driver and polyfill sources | — |
-| `wamrc` | AOT-compiling qzc's internal encoder kernel | `WAMRC=/path/to/wamrc` |
-| Binaryen `wasm-merge` | Merging the application wasm with the qzjs guest | `WASM_MERGE=/path/to/wasm-merge`; CMake also checks `$EMSDK/upstream/bin` |
+| Node.js + npm | Bundling the compiler driver and polyfill sources | None |
+| `wamrc` | AOT-compiling qzc's internal encoder kernel at build time | `WAMRC=/path/to/wamrc` |
+| Binaryen `wasm-merge` | Merging the application wasm with the qzjs guest when qzc compiles an entry | `WASM_MERGE=/path/to/wasm-merge`; CMake also checks `$EMSDK/upstream/bin` |
 | `clang`, `lld`, WASI libc | Building the no-WASI qzjs guest | `WASI_SYSROOT=/path/to/wasi-sysroot` |
 
 Install the JavaScript dependencies first:
@@ -72,9 +73,8 @@ cmake -B build-qzc -G Ninja \
 cmake --build build-qzc --target qz_qzc --parallel
 ```
 
-`make build-qzc` also links the full runtime and CLI. A plain `make build` keeps
-working without any of these prerequisites; it produces the bytecode-only
-`qzc`.
+`make build-qzc` also builds the full runtime and CLI. A plain `make build`
+still produces the bytecode-only `qzc`.
 
 ## Compile and Run
 
@@ -92,7 +92,7 @@ Compile it:
 build/qzc hello.ts -o dist/hello
 ```
 
-Run the loader **from the output directory**:
+Run the loader from the output directory:
 
 ```bash
 cd dist
@@ -105,15 +105,15 @@ Expected output:
 Hello from TypeScript
 ```
 
-The loader reads the sibling wasm by filename, so keep the emitted `.js` and
-`.wasm` together and run the loader from the directory containing both. The
-filename of the wasm is compiled into the loader; renaming only one file breaks
-the pair.
+The loader looks for `<name>.wasm` in the current directory. Keep the emitted
+`.js` and `.wasm` files together and run `qzjs` from that directory. The wasm
+filename is compiled into the loader, so renaming one file without the other
+causes the load to fail.
 
 ## Entry Point
 
-The entry is an exported `main` function. It must take no arguments; it may
-return `void` or a `Promise`:
+The entry is an exported `main` function with no arguments. It may return
+`void` or a `Promise`:
 
 ```ts
 export async function main(): Promise<void> {
@@ -122,8 +122,8 @@ export async function main(): Promise<void> {
 }
 ```
 
-Only `main` is invoked automatically. Other exported declarations are available
-to the application but are not separate command-line entry points.
+Only `main` is called automatically. Other exports are available to the
+compiled application but are not command-line entry points.
 
 Relative imports are resolved from the entry file and included in the compiled
 graph:
@@ -137,9 +137,9 @@ export function main(): void {
 }
 ```
 
-The runtime is qzjs, not Node.js: `require`, `process`, `Buffer`, and Node
-built-ins are not available. Use the WinterTC globals documented in the
-[JS API reference](/js-api/).
+The runtime is qzjs and provides the WinterTC globals documented in the
+[JS API reference](/js-api/). `require`, `process`, `Buffer`, and Node built-ins
+are not available.
 
 ## Options and Metadata
 
@@ -150,16 +150,15 @@ qzc <in.ts> [-o <prefix>] [--module-name <name>] [--module-version <version>]
 | Option | Meaning |
 |--------|---------|
 | `-o <prefix>` | Output prefix. `-o dist/hello` writes `dist/hello.js` and `dist/hello.wasm`; a trailing `.js` or `.wasm` is stripped. |
-| `--module-name <name>` | Write a module identity into `qzc.meta`; does not change the output prefix. |
-| `--module-version <version>` | Write a module version into `qzc.meta`; does not change the output prefix. |
+| `--module-name <name>` | Write a module identity into `qzc.meta`; the output prefix does not change. |
+| `--module-version <version>` | Write a module version into `qzc.meta`; the output prefix does not change. |
 
-Without `-o`, the entry path minus `.ts` is used (`main.ts` → `main.js` /
-`main.wasm`). Parent directories are created as needed.
+Without `-o`, `qzc` uses the entry path with `.ts` removed (`main.ts` becomes
+`main.js` and `main.wasm`). It creates missing parent directories.
 
-The generated wasm carries a `qzc.meta` custom section with the entry name,
-module identity, import list, and a SHA-256 content hash. The loader verifies the
-hash before instantiating the module. Do not edit or patch the generated wasm;
-rebuild it with `qzc` instead.
+The wasm has a `qzc.meta` custom section with the entry name, module identity,
+import list, and a SHA-256 content hash. The loader checks the hash before
+instantiating the module. Rebuild with `qzc` instead of editing the wasm.
 
 ### Environment variables
 
@@ -167,10 +166,10 @@ rebuild it with `qzc` instead.
 |----------|---------|--------|
 | `QZC_TIMEOUT_MS` | `300000` | Compiler-driver timeout in milliseconds (maximum `3600000`). |
 | `QZC_MERGE_TIMEOUT_MS` | `300000` | `wasm-merge` timeout in milliseconds. |
-| `WASM_MERGE` | build-time detection | `wasm-merge` executable used by qzc. |
-| `QZC_TRACE_TIMING` | unset | Print compiler phase timings to stderr. |
+| `WASM_MERGE` | Detected at build time | `wasm-merge` executable used by qzc. |
+| `QZC_TRACE_TIMING` | Unset | Print compiler phase timings to stderr. |
 
-For unusually large entry points, raise the compiler timeout:
+Raise the compiler timeout for very large entry points:
 
 ```bash
 QZC_TIMEOUT_MS=900000 build/qzc large.ts -o dist/large
@@ -178,29 +177,28 @@ QZC_TIMEOUT_MS=900000 build/qzc large.ts -o dist/large
 
 ## AOT, C, and Native Outputs
 
-`qzc` deliberately does **not** produce AOT (`wamrc`), C, ELF, shared-library,
-or native launcher artifacts. Those belong to separate downstream toolchains.
+`qzc` does not produce AOT (`wamrc`), C, ELF, shared-library, or native-launcher
+artifacts. Those belong to downstream toolchains.
 
-If you create a sibling `<name>.aot` yourself with `wamrc`, the generated loader
-recognizes it and lets the qzjs runtime use the AOT payload; `qzc` never creates
-that file. Without it, the same loader runs the wasm directly.
+If a sibling `<name>.aot` already exists, the generated loader lets the qzjs
+runtime use it. `qzc` does not create that file; without it, the loader runs the
+wasm directly.
 
-For C or native integration, consume the wasm with your own wasm toolchain
-(for example `wasm2c`) or embed the qzjs C API. `qzc`'s supported runner is the
-qzjs runtime.
+For C or native integration, consume the wasm with a tool such as `wasm2c`, or
+embed the qzjs C API. The supported runner for qzc output is qzjs.
 
 ## Troubleshooting
 
 Build and compile failures are covered in
-[Troubleshooting](/guide/troubleshooting). The common cases are:
+[Troubleshooting](/guide/troubleshooting). Common cases:
 
-- `qzc: wasm-merge not found` — install Binaryen or set `WASM_MERGE`.
-- `TS entry function 'main' was not emitted` — export a zero-argument `main`.
-- `content hash mismatch` — the wasm was modified after compilation; rebuild it.
-- `qzc: compiler driver timed out` — raise `QZC_TIMEOUT_MS`.
+- `qzc: wasm-merge not found`: install Binaryen or set `WASM_MERGE`.
+- `TS entry function 'main' was not emitted`: export a zero-argument `main`.
+- `content hash mismatch`: the wasm was modified after compilation; rebuild it.
+- `qzc: compiler driver timed out`: raise `QZC_TIMEOUT_MS`.
 
 ## See Also
 
-- [Standalone CLI](/guide/cli) — run JavaScript, bytecode, and generated loaders
-- [Bytecode Compilation](/guide/bytecode) — the JavaScript bytecode mode
-- [Building](/guide/building) — full build options and toolchain prerequisites
+- [Standalone CLI](/guide/cli): run JavaScript, bytecode, and generated loaders
+- [Bytecode Compilation](/guide/bytecode): the JavaScript bytecode mode
+- [Building](/guide/building): build options and toolchain prerequisites

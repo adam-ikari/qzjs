@@ -6,8 +6,9 @@ description: CMake build options for qzjs — feature toggles, C99 toolchain, an
 # Building
 
 qzjs uses CMake with feature toggles. Core runtime dependencies are built from
-source. The optional TypeScript-capable `qzc` additionally needs Node/npm,
-`wamrc`, Binaryen `wasm-merge`, and `clang` with a WASI sysroot; see
+source. Building the optional TypeScript-capable `qzc` additionally needs
+Node/npm, `wamrc`, and `clang` with a WASI sysroot; `qzc` also runs Binaryen
+`wasm-merge` when it compiles a TypeScript entry. See
 [TypeScript to Wasm](/guide/qzc) and `make build-qzc` below.
 
 ::: warning Platform support
@@ -25,7 +26,7 @@ unsupported and will fail in ways that are not documented here.
 
 ```bash
 make build          # configure + build Release with examples → build/qzjs qzc qzjs-rt
-make build-qzc      # optional TypeScript qzc; needs Node/npm, wamrc, wasm-merge, clang+wasi-libc
+make build-qzc      # optional TypeScript qzc; needs Node/npm, wamrc, clang+wasi-libc
 make qzjs ARGS='-e "console.log(1)"'   # run the CLI
 make qzc SRC=app.js [OUT=app.bc]       # compile JS to bytecode
 make bc SRC=app.js [ARGS='a b']        # compile + run bytecode
@@ -67,7 +68,7 @@ Build types: `Release` (optimized), `Debug` (with symbols and assertions), `RelW
 | `QZ_BUILD_TESTS` | OFF | Build test suite (C/JS and gtest targets) |
 | `QZ_BUILD_EXAMPLES` | OFF | Build examples in `examples/` |
 | `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI plus the `qzjs-rt` worker and `qzjs-ctl` control-plane binaries |
-| `QZ_QZC_TS` | OFF | Add TypeScript-to-wasm mode to `qzc`; requires Node/npm, `wamrc`, `wasm-merge`, and clang with WASI libc (see [TypeScript to Wasm](/guide/qzc)) |
+| `QZ_QZC_TS` | OFF | Add TypeScript-to-wasm mode to `qzc`; building it needs Node/npm, `wamrc`, and clang with WASI libc. qzc also runs `wasm-merge` when compiling TypeScript (see [TypeScript to Wasm](/guide/qzc)) |
 | `QZ_PROCESS_MODEL` | ISOLATED | `THREAD` (single-process multi-thread) or `ISOLATED` (dedicated child processes, default) |
 
 ## Example Configurations

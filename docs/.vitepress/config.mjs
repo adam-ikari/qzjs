@@ -38,7 +38,7 @@ const SCHEMA_LD = JSON.stringify({
   '@type': 'SoftwareApplication',
   name: 'Qz.js',
   applicationCategory: 'DeveloperApplication',
-  description: 'Embeddable WinterTC runtime in C99 — run JavaScript, or compile TypeScript into a loader plus wasm for edge and embedded targets',
+  description: 'Embeddable WinterTC runtime in C99 with optional TypeScript-to-wasm compilation.',
   url: SITE_URL,
   license: 'https://opensource.org/licenses/MIT',
   operatingSystem: 'Linux, macOS',
@@ -291,7 +291,7 @@ const zhNav = [
 export default withMermaid(
 defineConfig({
   title: 'Qz.js',
-  description: 'Embeddable WinterTC runtime in C99 — run JavaScript, or compile TypeScript into a loader plus wasm for edge and embedded targets',
+  description: 'Embeddable WinterTC runtime in C99 with optional TypeScript-to-wasm compilation.',
   base: '/qzjs/',
   lastUpdated: true,
   // Internal process docs never ship to the public site: CI handoff notes,
@@ -318,7 +318,7 @@ defineConfig({
     // Open Graph
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:title', content: 'Qz.js — Embeddable WinterTC Runtime' }],
-    ['meta', { property: 'og:description', content: 'Embeddable WinterTC runtime in C99 — run JavaScript, or compile TypeScript into a loader plus wasm for edge and embedded targets' }],
+    ['meta', { property: 'og:description', content: 'Embeddable WinterTC runtime in C99 with optional TypeScript-to-wasm compilation.' }],
     ['meta', { property: 'og:url', content: SITE_URL }],
     ['meta', { property: 'og:image', content: `${SITE_URL}/og-image.png` }],
     ['meta', { property: 'og:image:width', content: '1200' }],
@@ -329,7 +329,7 @@ defineConfig({
     // Twitter Card
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'Qz.js — Embeddable WinterTC Runtime' }],
-    ['meta', { name: 'twitter:description', content: 'Embeddable WinterTC runtime in C99 — run JavaScript, or compile TypeScript into a loader plus wasm for edge and embedded targets' }],
+    ['meta', { name: 'twitter:description', content: 'Embeddable WinterTC runtime in C99 with optional TypeScript-to-wasm compilation.' }],
     ['meta', { name: 'twitter:image', content: `${SITE_URL}/og-image.png` }],
   ],
 
