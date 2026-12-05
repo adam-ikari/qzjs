@@ -2,13 +2,14 @@
 //
 // These are deliberately not constant-foldable: the JSON payload is selected
 // from an array at runtime, HPACK/protobuf input is a byte array, and policy
-// inputs are read from dynamic arrays.  The file is valid JavaScript so the
-// same source can run under node and qzjs as the interp baseline.
+// inputs are read from dynamic arrays.  The file is TypeScript: qzc consumes
+// the source directly; the JS baseline is produced by the standard TypeScript
+// transpiler from the same source.
 
 // 1) Dynamic JSON ingest (Azure IoT / MQTT bridge payloads, observed shape).
 //    The payload varies per record; JSON.parse cannot be folded or hoisted.
-function jsonIngest(iterations) {
-  const payloads = [
+function jsonIngest(iterations: number): number {
+  const payloads: string[] = [
     '{"id":101,"status":"ok","value":17,"sensor":{"temp":21.5,"hum":48}}',
     '{"id":102,"status":"degraded","value":-4,"sensor":{"temp":31.0,"hum":62}}',
     '{"id":103,"status":"ok","value":42,"sensor":{"temp":19.5,"hum":44}}',
@@ -29,8 +30,8 @@ function jsonIngest(iterations) {
 // 2) HPACK integer codec (RFC 7541 §5.1), same algorithm as
 //    src/polyfill/src/hpack.js decodeInt.  The bytes are the RFC 7541
 //    §5.1 example for 1337 with a 5-bit prefix: 0x1f 0x9a 0x0a.
-function hpackIntDecode(iterations) {
-  const wire = [0x1f, 0x9a, 0x0a, 0x1f, 0x9a, 0x0a];
+function hpackIntDecode(iterations: number): number {
+  const wire: number[] = [0x1f, 0x9a, 0x0a, 0x1f, 0x9a, 0x0a];
   let checksum = 0;
   for (let r = 0; r < iterations; r++) {
     let pos = 0;
@@ -54,8 +55,8 @@ function hpackIntDecode(iterations) {
 
 // 3) Protobuf wire decode (grpc HelloReply-shaped telemetry payload), same
 //    varint/length-delimited parsing as src/polyfill/src/protobuf.js.
-function protobufDecode(iterations) {
-  const wire = [
+function protobufDecode(iterations: number): number {
+  const wire: number[] = [
     0x08, 0x96, 0x01, 0x10, 0x2a, 0x18, 0x03, 0x22, 0x04,
     0x74, 0x65, 0x73, 0x74, 0x08, 0xac, 0x02, 0x10, 0x7f,
     0x18, 0x05, 0x22, 0x03, 0x61, 0x62, 0x63
@@ -99,10 +100,10 @@ function protobufDecode(iterations) {
 
 // 4) Device policy evaluation over a heterogeneous policy batch.  The inputs
 //    vary per iteration, so no branch is loop-invariant.
-function policyBatch(iterations) {
-  const retries = [0, 1, 2, 5, 9];
-  const timeouts = [100, 900, 2000, 7000, 12000];
-  const names = ['edge-a', 'gw', 'strict-mode', 'x', 'device-007'];
+function policyBatch(iterations: number): number {
+  const retries: number[] = [0, 1, 2, 5, 9];
+  const timeouts: number[] = [100, 900, 2000, 7000, 12000];
+  const names: string[] = ['edge-a', 'gw', 'strict-mode', 'x', 'device-007'];
   let score = 0;
   for (let i = 0; i < iterations; i++) {
     const retry = retries[i % 5];
@@ -117,7 +118,7 @@ function policyBatch(iterations) {
   return score;
 }
 
-function runLoad(name, arg) {
+function runLoad(name: string, arg: number): number {
   if (name === 'jsonIngest') return jsonIngest(arg);
   if (name === 'hpackIntDecode') return hpackIntDecode(arg);
   if (name === 'protobufDecode') return protobufDecode(arg);
@@ -125,8 +126,8 @@ function runLoad(name, arg) {
   return -1;
 }
 
-export function main() {
-  const loads = [
+export function main(): void {
+  const loads: [string, number][] = [
     ['jsonIngest', 1000],
     ['hpackIntDecode', 1000],
     ['protobufDecode', 1000],

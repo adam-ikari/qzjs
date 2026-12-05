@@ -26,6 +26,9 @@ const QZC = path.resolve(process.env.QZC || path.join(ROOT, "build-qzc", "qzc"))
 const QZJS = path.resolve(process.env.QZJS || path.join(ROOT, "build-qzc-release", "qzjs"));
 const WAMRC = process.env.WAMRC || "";
 const TIMEOUT = 180000;
+// The workload is TypeScript.  qzc consumes it directly; the node/qzjs
+// baseline is the same source through the standard TypeScript transpiler.
+const ts = require(path.join(ROOT, "src/qzvm/aot/node_modules/typescript"));
 
 function run(cmd, args, cwd) {
     const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: TIMEOUT });
@@ -43,7 +46,10 @@ function resultOf(stdout, label) {
 }
 
 function sourceForBaseline(src) {
-    return src.replace(/^export\s+/gm, "") + "\nmain();\n";
+    const js = ts.transpileModule(src.replace(/^export\s+/gm, ""), {
+        compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None },
+    }).outputText;
+    return js + "\nmain();\n";
 }
 
 function main() {

@@ -38,19 +38,17 @@ QZJS=/path/to/qzjs node bench/aot-product/run.js   # 真机二进制
 - `protobufDecode`：gRPC/telemetry 形态的 protobuf varint / length-delimited wire；
 - `policyBatch`：每轮变化的设备策略输入。
 
-同一份 JS-valid 源分别用 node、qzjs 解释器和 qzc JS+wasm loader 跑；qzjs 与 qzc
-checksum 必须一致，任一不一致脚本失败。CI 的 real-workload 步骤当前只跑
-wasm-interp 档；本地设置 `WAMRC` 会追加 sibling `.aot`。2026-12-05 用 wamrc 2.4.5
-实测 AOT 档可运行，先前的 `qz_destroy` OOB 未复现。qzc 本身仍只输出 JS+wasm；
-AOT 是 qzjs 加载 sibling `.aot` 的可选档，不是 qzc 产物契约的一部分。
+同一份 TypeScript 源：qzc 直接编译 `.ts`；node/qzjs 基线用标准 TypeScript
+transpiler 转成等价 JS。qzjs 与 qzc checksum 必须一致，任一不一致脚本失败。
+CI 的 real-workload 步骤同时跑 qzc wasm AOT。qzc 本身仍只输出 JS+wasm；
+AOT 是宿主/部署阶段对 wasm 的正常处理。
 
-这一档是**运行时对比，不是 qzc 编译质量对比**：qzc wasm 跑在 qzjs 的 WAMR
-fast-interp 上，而 qzjs 基线是原生 QuickJS。仓库已有结论“wasm 解释模式无意义，
-必须 AOT/JIT”；因此真实负载的 wasm-interp 数字只能说明当前无原生执行路径时
-不能与 qzjs 原生解释器比速度。
+**wasm 的主性能档是 AOT/JIT，不是 fast-interp。** 本档以 qzc AOT 对 qzjs 原生
+为主表；fast-interp 只用于回退/诊断，不能作为 qzc 性能结论。2026-12-05 用
+wamrc 2.4.5 实测 AOT 档可运行，先前的 `qz_destroy` OOB 未复现。
 
 ```sh
-QZC=build-qzc/qzc QZJS=build-qzc-release/qzjs \
+QZC=build-qzc/qzc QZJS=build-qzc-release/qzjs WAMRC=/path/to/wamrc \
   node bench/aot-product/run_real.cjs
 ```
 
@@ -62,24 +60,24 @@ AOT 热点。
 
 分派成本模型现在也把**边界密集且自由值非数值**的循环整函数退到 bytecode：
 `splitInterpFragments` 的 per-iteration bridge 只能携带标量，这类循环原先把每次
-数组/属性访问都留在 tagged wasm。本地 1000 轮实测 `hpackIntDecode` 82→26 ms，
-`protobufDecode` 约 39 ms，`jsonIngest` 约 75 ms。
+数组/属性访问都留在 tagged wasm。TypeScript 源本地 1000 轮 fast-interp 为
+json 77 / hpack 1.35 / protobuf 1.75 / policy 1.4 ms；这些只作回退诊断。
 
-第二条更关键：**无类型标注的数值字面量数组**（`const wire = [0x1f, ...]`）现在
-也进入 num 快路径，`Math.pow` 直接发射 `qz.math_pow`；`wholeInterpFunctions`
-不再把已证明为 num 的函数整函数退 bytecode。给 `real.ts` 的四个参数补上
-`: number` 后，本地 1000 轮 `hpackIntDecode` 从 26 ms 降到约 **1.4 ms**，
-`protobufDecode` 从 39 ms 降到约 **1.85 ms**；checksum 与 qzjs 一致。无类型 JS
-仍因形参无法证明为 number 留在 tagged/interp，所以未加标注的基准数字不变。
-`jsonIngest`（动态 JSON 对象）和 `policyBatch`（字符串/异构对象）仍受 guest
-解释器限制，差距不是分派能消除的。
+数值字面量数组（`const wire: number[] = [...]`）与 `Math.pow` 现在进入 num
+快路径；`wholeInterpFunctions` 不再把已证明为 num 的函数整函数退 bytecode。
+标准 TypeScript 源因此让 HPACK/protobuf 留在 wasm f64 路径。
 
-本地 2026-12-05 用 wamrc 2.4.5 跑 AOT 档（1000 轮，`qzjs` 原生基线）：
-未加类型标注的 `real.ts` 为 json 1.7 / hpack 0.85 / protobuf 2.2 / policy 0.05 ms
-（qzjs 1.6 / 0.65 / 1.5 / 0.15）；给四个参数补 `: number` 后为
-json 2.0 / hpack 0.05 / protobuf 0.05 / policy 0.05 ms。AOT + 数值数组快路径
-让 HPACK/protobuf/policy 超过原生 qzjs；`jsonIngest` 仍由 guest 内的动态
-`JSON.parse`/对象访问主导，未达标。CI 的 real-workload 步骤尚未传 `WAMRC`。
+AOT 主表（1000 轮，`qzjs` 原生基线）：
+
+| 负载 | qzjs | qzc AOT |
+|---|---:|---:|
+| `jsonIngest` | 1.65 ms | 1.95 ms |
+| `hpackIntDecode` | 0.70 ms | **0.05 ms** |
+| `protobufDecode` | 1.55 ms | **0.05 ms** |
+| `policyBatch` | 0.10 ms | **0.05 ms** |
+
+AOT + 数值数组快路径让 HPACK/protobuf/policy 超过原生 qzjs；`jsonIngest` 仍由
+guest 内的动态 `JSON.parse`/对象访问主导，是当前唯一未达标的负载。
 
 ## 权威 CI 基线
 

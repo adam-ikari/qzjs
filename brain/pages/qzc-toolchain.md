@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-05T09:47:37"
+updated: "2026-12-05T10:02:40"
 ---
 
 <!-- compiled_truth -->
@@ -1762,4 +1762,10 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: decision
   summary: "性能口径修正：wasm 的典型执行档是 JIT/AOT，fast-interp 只作为回退/诊断。qzc 性能主表应报 qzc wasm AOT（或启用 JIT 的运行时）对 qzjs 原生；wasm-interp 数字不得作为产品性能结论。AOT 是宿主/部署档，qzc 产物仍只要求 JS+wasm。qzjs 当前 WAMR_BUILD_JIT=0，故本地只能跑 AOT。"
   source: qzc perf methodology correction
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T10:02:40
+  kind: decision
+  summary: "真实负载基准统一为 TypeScript 原生语法：real.ts 带参数/返回/数组类型，qzc 直接编译；node/qzjs 基线由标准 TypeScript transpiler 生成等价 JS。删除 untyped/typed 双基准轴，AOT 为主档。CI real-workload 传 WAMRC。标准 TS + AOT 本地结果：json 1.95ms vs qzjs 1.65ms，hpack 0.05 vs 0.70，protobuf 0.05 vs 1.55，policy 0.05 vs 0.10。"
+  source: feat/qzc-toolchain TS-native bench
   affects: [qzc-toolchain]
