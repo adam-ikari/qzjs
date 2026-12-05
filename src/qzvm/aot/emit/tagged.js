@@ -1374,7 +1374,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                 this.emitTaggedExpr(litI);
                 this._emitUndefined();                                    // 第 7 参（recv）
                 M2.call("qz.call_value");
-            } else { this._emitUndefined(); M2.call("qz.closure_call"); }   // recv（普通调用 = undefined）
+            } else { this._emitUndefined(); this._emitUndefined(); M2.call("qz.closure_call"); }   // ovf + recv（普通调用 = undefined）
             this._emitErrCheck();
             this._expLeave();
             return;

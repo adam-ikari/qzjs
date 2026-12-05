@@ -44,6 +44,38 @@ cd qzjs
 make build          # → build/qzjs build/qzc build/qzjs-rt
 ```
 
+### Compile TypeScript
+
+```bash
+build/qzc main.ts -o dist/main
+cd dist
+../build/qzjs main.js
+```
+
+`qzc` writes exactly `dist/main.js` and `dist/main.wasm`. The JS file is a thin
+loader; the wasm contains the application, qzvm, and a `qzc.meta` custom section.
+The loader reads the sibling wasm from the current directory, so run it from the
+output directory. TypeScript compilation runs inside qzc's embedded qzvm and
+does not require Node at runtime. Merging requires Binaryen `wasm-merge` on
+`PATH`, `WASM_MERGE`, or the Emscripten SDK default location. Building the
+TypeScript-capable qzc also requires `wamrc` on `PATH` or via `WAMRC`; it
+AOT-compiles the internal encoder kernel at build time. This is build-only:
+`qzc` never invokes `wamrc` at runtime.
+
+The entry point is an exported, zero-argument `main()`. `--module-name` and
+`--module-version` set metadata without changing the output prefix. Raw CMake
+builds must pass `-DQZ_QZC_TS=ON`; `make build` and `make test` set it automatically.
+`qzc` does not emit AOT,
+C, ELF, shared libraries, directory packages, or metadata sidecars. The existing
+JS-to-QuickJS-bytecode mode is unchanged:
+
+```bash
+build/qzc input.js -o output.bc
+```
+
+See the [qzc toolchain design](docs/superpowers/specs/2026-11-27-qzc-toolchain-design.md)
+for the artifact and host ABI contracts.
+
 ### Upgrading from older clones
 
 If you cloned before `19cff6fc` (which switched `deps/quickjs-ng` to the upstream `quickjs-ng/quickjs` URL), `git pull` + `git submodule update --init --recursive` will fail with `remote error: upload-pack: not our ref <sha>`: an already-initialized submodule's `origin` does not follow `.gitmodules` automatically. Run once:

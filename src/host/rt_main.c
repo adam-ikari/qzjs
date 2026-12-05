@@ -275,7 +275,7 @@ static void process_rx(qz_t *rt)
             g_rx.len -= 4;
             if (g_rx.len > 0)
                 memmove(g_rx.buf, g_rx.buf + 4, g_rx.len);
-            if (g_rx.frame_len > 16u * 1024 * 1024) {
+            if (g_rx.frame_len > 256u * 1024 * 1024) {
                 /* Oversized frame — protocol error, self-terminate. Wake the
                  * loop: uv_run(ONCE) may be blocked in pipe poll (I2). */
                 __atomic_store_n(&rt->shutting_down, 1, __ATOMIC_RELEASE);

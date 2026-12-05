@@ -1,18 +1,21 @@
 #!/usr/bin/env node
-// bench/aot-product/run_wamr.js — WAMR 侧档位：qzjs-interp / wasm-interp / wasm-AOT / node-JS
-// WAMR 经 qzjs ext_wamr（fast-interp + AOT）。合并单 wasm（wasm-merge 终态）。
+// bench/aot-product/run_wamr.js — 同负载六档：qzjs-interp / node-JS / tsc-wasm-interp /
+// tsc-wasm-AOT / qzc-wasm-interp / qzc-wasm-AOT。
+// WAMR 经 qzjs ext_wamr（fast-interp + AOT）。tsc 档是 emitter 产品 + libqzvm.wasm
+// 经 wasm-merge 合并；qzc 档是 qzc 自己产出的 JS+wasm（已内嵌 qzc.meta）。
 //
 // 测量协议（brain aot-roadmap, 2026-11-25）：wasm JIT 与 AOT 必须分别测，每档都要同时
-// 与 qzjs 纯解释和 node 比较。本脚本覆盖 WAMR 三档 + node-JS 对照；
-// wasm-JIT 档（node WebAssembly / V8 TurboFan）由 run_inmod.mjs 单独提供，
-// 两脚本各自输出按同一负载矩阵对照，不混为一档。
-// Usage: node bench/aot-product/run_wamr.js
-const { readFileSync, writeFileSync, statSync } = require('fs');
+// 与 qzjs 纯解释和 node 比较。本脚本覆盖 tsc-wasm 与 qzc-wasm 的 interp/AOT 四档 +
+// qzjs/node 两个 JS 对照；wasm-JIT 档（node WebAssembly / V8 TurboFan）由
+// run_inmod.mjs 单独提供，不混为一档。
+// Usage: QZC=/path/to/qzjs/.worktrees/qzc-toolchain/build-qzc/qzc node bench/aot-product/run_wamr.js
+const { readFileSync, writeFileSync, statSync, mkdirSync, rmSync, existsSync } = require('fs');
 const { spawnSync } = require('child_process');
 const { fileURLToPath } = require('url');
 
 const ROOT = process.env.QZJS_ROOT || __dirname + '/../../';
 const QZJS = process.env.QZJS || ROOT + 'build-master/qzjs';
+const QZC = process.env.QZC || '';   // 空值时跳过 qzc 两档，保持旧调用兼容
 const WAMRC = process.env.WAMRC || ROOT + 'deps/wamr/wamr-compiler/build/wamrc';
 const MERGE_BIN = process.env.WASM_MERGE || '/home/gem/emsdk/upstream/bin/wasm-merge';
 const SRC = __dirname + '/workloads/aotp.ts';
@@ -34,8 +37,8 @@ const LOADS = [
 
 // 1. compile product + merge
 const { compileTS } = require(ROOT + 'src/qzvm/aot/emitter.js');
-// jsonWork / validationWork wasm 负优化 → 回退 interp（与产品 glue 同口径）。
-const info = compileTS(SRC, PROD, { inModuleLink: true, interp: ['jsonWork'] });
+// 不手工标注热点：interpSplit 的成本模型自动把分配型热循环移入 interp。
+const info = compileTS(SRC, PROD, { inModuleLink: true, interpSplit: true });
 const strings = info.strings || [];
 // build mode map from funcMeta
 const modes = {};
@@ -49,6 +52,7 @@ if (!statSync(MERGED).size) { console.error('merge failed'); process.exit(1); }
 console.error('merged:', statSync(MERGED).size, 'bytes');
 
 // 2. wamrc AOT
+rmSync(AOT, { force: true });   // 上一次运行的 .aot 不能掩盖本次 wamrc 失败
 const wamrcR = spawnSync(WAMRC, ['-o', AOT, MERGED], { encoding: 'utf8', timeout: 120000, stdio: 'pipe' });
 if (wamrcR.status !== 0) {
   console.error('wamrc failed:', (wamrcR.stderr || '').slice(0, 200));
@@ -130,10 +134,12 @@ globalThis.qzjs.fs.readFileBinary(${JSON.stringify(wasmPath)}).then(function(byt
 `;
 }
 
-function runQzjs(jsCode, tag) {
+function runQzjs(jsCode, tag, cwd) {
   const f = '/tmp/aotp_' + tag + '.js';
   writeFileSync(f, jsCode);
-  const r = spawnSync(QZJS, [f], { encoding: 'utf8', timeout: 300000 });
+  const r = spawnSync(QZJS, [f], { encoding: 'utf8', timeout: 300000, cwd: cwd || undefined });
+  if ((r.stderr || '').includes('qzc: using sibling AOT'))
+    console.error('qzc: using sibling AOT');
   const m = (r.stdout || '').match(/RESULT (\[.*\]|\{.*\})/);
   if (!m) { console.error(tag, 'no RESULT. stderr:', (r.stderr||'').slice(0,200)); return []; }
   return JSON.parse(m[1]);
@@ -147,6 +153,75 @@ function runNode(jsCode, tag) {
   const m = (r.stdout || '').match(/RESULT (\[.*\]|\{.*\})/);
   if (!m) { console.error(tag, 'no RESULT. stderr:', (r.stderr||'').slice(0,200)); return []; }
   return JSON.parse(m[1]);
+}
+
+// qzc 档：同一份负载追加 main() 计时驱动，由 qzc 编成 JS+wasm；AOT 档只把 loader
+// 的 WebAssembly.instantiate 补上第三参数，业务 wasm 字节与 interp 档完全相同。
+// guest 内无 performance.now（qzvm 不注入 polyfill），故用 Date.now 毫秒计时。
+function qzcBenchSource() {
+  // emitter 不支持把函数值赋给局部变量（fn = computeWork 静默得 0 句柄），
+  // 所以按 workload 名展开成直接调用分支；语义与 JS 档完全一致。
+  const branches = LOADS.map(([name], i) => `    ${i ? 'else if' : 'if'} (name === "${name}") {
+      var t0 = Date.now();
+      check = ${name}(arg);
+      var unit = Date.now() - t0;
+      var reps = 1;
+      if (unit <= 0) reps = 100;
+      else if (unit < 5) reps = (5 / unit) | 0;
+      if (reps > 100) reps = 100;
+      if (reps < 1) reps = 1;
+      for (var r = 0; r < 5; r++) {
+        var start = Date.now();
+        for (var k = 0; k < reps; k++) ${name}(arg);
+        ts.push((Date.now() - start) / reps);
+      }
+    }`).join('\n');
+  return readFileSync(SRC, 'utf8') + `
+export function main(): void {
+  var loads = ${JSON.stringify(LOADS.map(([n, a]) => [n, a]))};
+  var out = [];
+  for (var li = 0; li < loads.length; li++) {
+    var name = loads[li][0];
+    var arg = loads[li][1];
+    var check = 0;
+    var ts = [];
+${branches}
+    ts.sort(function (a, b) { return a - b; });
+    out.push({ tag: "qzc", load: name, N: arg, p50_ms: ts[2], p95_ms: ts[4], check: check });
+  }
+  console.log("RESULT " + JSON.stringify(out));
+}
+`;
+}
+
+function runQzcTiers() {
+  const out = { interp: [], aot: [] };
+  if (!QZC) return out;
+  const dir = '/tmp/aotp_qzc';
+  mkdirSync(dir, { recursive: true });
+  const src = dir + '/main.ts';
+  const prefix = dir + '/main';
+  writeFileSync(src, qzcBenchSource());
+  const compiled = spawnSync(QZC, [src, '-o', prefix], { encoding: 'utf8', timeout: 600000 });
+  if (compiled.status !== 0 || !statSync(prefix + '.wasm', { throwIfNoEntry: false })) {
+    console.error('qzc compile failed:', (compiled.stderr || compiled.stdout || '').slice(-500));
+    return { interp: [{ tag: 'qzc-interp', error: 'qzc compile failed' }], aot: [{ tag: 'qzc-AOT', error: 'qzc compile failed' }] };
+  }
+  rmSync(prefix + '.aot', { force: true });   // 防止上一轮 .aot 让 interp 档偷偷走原生码
+  out.interp = runQzjs(readFileSync(prefix + '.js', 'utf8'), 'qzc-interp', dir)
+    .map(row => ({ ...row, tag: 'qzc-interp' }));
+
+  const aotPath = prefix + '.aot';
+  const wamrcR = spawnSync(WAMRC, ['-o', aotPath, prefix + '.wasm'], { encoding: 'utf8', timeout: 600000 });
+  if (wamrcR.status !== 0 || !statSync(aotPath, { throwIfNoEntry: false })) {
+    console.error('qzc wamrc failed:', (wamrcR.stderr || wamrcR.stdout || '').slice(-300));
+    out.aot = [{ tag: 'qzc-AOT', error: 'wamrc failed — no .aot' }];
+    return out;
+  }
+  // qzc loader 会自动消费同目录 sibling .aot；基准不再 patch loader。
+  out.aot = runQzjs(readFileSync(prefix + '.js', 'utf8'), 'qzc-AOT', dir)
+    .map(row => ({ ...row, tag: 'qzc-AOT' }));
+  return out;
 }
 
 // 4. qzjs interp baseline
@@ -178,37 +253,44 @@ console.log("RESULT " + JSON.stringify(out));
 `;
 }
 
-// Run all 3 tiers
+// Run all six tiers (QZC 为空时退化为原四档)
 console.error('\n=== running qzjs interp ===');
 const interpRes = runQzjs(interpSrc(LOADS), 'interp');
 
 console.error('=== running node-JS (V8 JS reference) ===');
 const nodeRes = runNode(interpSrc(LOADS), 'node-js');
 
-console.error('=== running WAMR interp (fast-interp) ===');
-const wamrInterpRes = runQzjs(genHarness(MERGED, 'WAMR-interp'), 'wamr-interp');
+console.error('=== running tsc-wasm interp (WAMR fast-interp) ===');
+const tscInterpRes = runQzjs(genHarness(MERGED, 'tsc-wasm-interp'), 'tsc-wasm-interp');
 
-console.error('=== running WAMR AOT ===');
-let wamrAotRes = [];
-if (statSync(AOT).size) {
-  wamrAotRes = runQzjs(genHarness(AOT, 'WAMR-AOT'), 'wamr-aot');
+console.error('=== running tsc-wasm AOT (wamrc) ===');
+let tscAotRes = [];
+if (existsSync(AOT) && statSync(AOT).size) {
+  tscAotRes = runQzjs(genHarness(AOT, 'tsc-wasm-AOT'), 'tsc-wasm-AOT');
 } else {
-  wamrAotRes = [{tag:'WAMR-AOT', error:'wamrc failed — no .aot'}];
+  tscAotRes = [{tag:'tsc-wasm-AOT', error:'wamrc failed — no .aot'}];
 }
+
+console.error('=== running qzc-wasm interp / AOT ===');
+const qzcTiers = runQzcTiers();
 
 // 5. build table
 const tiers = [
   { tag: 'qzjs-interp', data: interpRes },
   { tag: 'node-JS', data: nodeRes },
-  { tag: 'WAMR-interp', data: wamrInterpRes },
-  { tag: 'WAMR-AOT', data: wamrAotRes },
+  { tag: 'tsc-wasm-interp', data: tscInterpRes },
+  { tag: 'tsc-wasm-AOT', data: tscAotRes },
+  { tag: 'qzc-wasm-interp', data: qzcTiers.interp },
+  { tag: 'qzc-wasm-AOT', data: qzcTiers.aot },
 ];
 const loads = LOADS.map(([n]) => n);
-console.log('\n=== 3 负载 × 3 档 (WAMR fast-interp + AOT, qzjs ext_wamr) ===');
+console.log('\n=== 8 负载 × 6 档 (qzjs / node / tsc-wasm / qzc-wasm, interp + AOT) ===');
 const rows = [];
 for (const load of loads) {
   for (const tier of tiers) {
-    const d = tier.data.find(x => x.load === load) || { error: 'no data' };
+    // A failed tier may return a single RESULT object instead of an array.
+    const data = Array.isArray(tier.data) ? tier.data : [tier.data];
+    const d = data.find(x => x.load === load) || { error: 'no data' };
     const N = LOADS.find(([n]) => n === load)[1];
     rows.push({
       load, tier: tier.tag, N,
@@ -220,14 +302,23 @@ for (const load of loads) {
 }
 console.table(rows);
 
-// ratios (WAMR / qzjs-interp — interp faster = ratio >1 means interp wins)
-console.log('\n=== 比值 (qzjs-interp p50 / WAMR p50, >1 = WAMR 快) ===');
+// ratios (相对 qzjs-interp p50；>1 = 该档更快)
+console.log('\n=== 比值 (qzjs-interp p50 / 该档 p50, >1 = 该档快) ===');
 for (const load of loads) {
-  const interp = interpRes.find(x => x.load === load);
-  const wi = wamrInterpRes.find(x => x.load === load);
-  const ao = wamrAotRes.find(x => x.load === load);
-  const nd = nodeRes.find(x => x.load === load);
-  const ip = interp?.p50_ms, wp = wi?.p50_ms, ap = ao?.p50_ms, np = nd?.p50_ms;
-  console.log(`${load}: qzjs-interp/node-JS ${ip&&np?(ip/np).toFixed(2):'—'}×  WAMR-interp ${ip&&wp?(ip/wp).toFixed(2):'—'}×  WAMR-AOT ${ip&&ap?(ip/ap).toFixed(2):'—'}×`);
-  console.log(`  (相对 node-JS: WAMR-interp ${np&&wp?(np/wp).toFixed(2):'—'}×  WAMR-AOT ${np&&ap?(np/ap).toFixed(2):'—'}×)`);
+  const find = (tag) => {
+    const tier = tiers.find(t => t.tag === tag);
+    return tier ? tier.data.find(x => x.load === load) : undefined;
+  };
+  const ip = interpRes.find(x => x.load === load)?.p50_ms;
+  const np = nodeRes.find(x => x.load === load)?.p50_ms;
+  const names = ['node-JS', 'tsc-wasm-interp', 'tsc-wasm-AOT', 'qzc-wasm-interp', 'qzc-wasm-AOT'];
+  const parts = names.map(name => {
+    const v = find(name)?.p50_ms;
+    return `${name} ${ip&&v?(ip/v).toFixed(2):'—'}×`;
+  });
+  console.log(`${load}: ${parts.join('  ')}`);
+  console.log(`  (相对 node-JS: ${names.slice(2).map(name => {
+    const v = find(name)?.p50_ms;
+    return `${name} ${np&&v?(np/v).toFixed(2):'—'}×`;
+  }).join('  ')})`);
 }

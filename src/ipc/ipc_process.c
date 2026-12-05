@@ -91,7 +91,7 @@ int qz_ipc_read_frame(int fd, uint8_t **out_frame, size_t *out_len,
     uint8_t hdrbuf[4];
     if (read_all_deadline(fd, hdrbuf, 4, deadline_ms) < 0) return -1;
     uint32_t flen = qz_rd32(hdrbuf);
-    if (flen > 16u * 1024 * 1024) return -1;
+    if (flen > 256u * 1024 * 1024) return -1;
     uint8_t *frame = (uint8_t *)malloc(flen ? flen : 1);
     if (!frame) return -1;
     if (flen > 0 && read_all_deadline(fd, frame, flen, deadline_ms) < 0) {
@@ -343,6 +343,12 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
      * socketpair is full-duplex, so parent-writes-then-reads is deadlock-free.
      * Uses the raw sv[0] fd: uv_pipe_open above already took ownership of it
      * for the loop, but the numeric descriptor stays valid until close. */
+    /* uv_pipe_open sets the socket nonblocking. Startup frames can be much
+     * larger than the socket buffer (the embedded qzc driver is ~10 MB), so
+     * send them while the descriptor is blocking, then restore libuv's mode. */
+    int startup_flags = fcntl(sv[0], F_GETFL, 0);
+    if (startup_flags >= 0 && fcntl(sv[0], F_SETFL, startup_flags & ~O_NONBLOCK) < 0)
+        startup_flags = -1;
     if (script_src && script_len > 0) {
         if (qz_ipc_write_frame(sv[0], (const uint8_t *)script_src, script_len) < 0) {
             kill_err = QZ_ERR_IO;
@@ -358,6 +364,8 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
             goto kill_fail;
         }
     }
+    if (startup_flags >= 0)
+        fcntl(sv[0], F_SETFL, startup_flags);
 
     /* ── Handshake (§3.3): child sends first, parent validates, replies ack.
      * 仅当 require_handshake 且 role>=0（调用方要求 qzjs 信封协议握手）；
@@ -898,7 +906,7 @@ static void proc_process_rx(qz_proc_t *proc)
             proc->rbuf_len -= 4;
             if (proc->rbuf_len > 0)
                 memmove(proc->rbuf, proc->rbuf + 4, proc->rbuf_len);
-            if (proc->frame_len > 16u * 1024 * 1024) {
+            if (proc->frame_len > 256u * 1024 * 1024) {
                 /* protocol error → treat as peer death (reap + release slot) */
                 proc_peer_dead(proc);
                 return;
@@ -1193,7 +1201,7 @@ int qz_proc_ping(qz_proc_t *proc, int32_t timeout_ms)
                     proc->rbuf_len -= 4;
                     if (proc->rbuf_len > 0)
                         memmove(proc->rbuf, proc->rbuf + 4, proc->rbuf_len);
-                    if (proc->frame_len > 16u * 1024 * 1024) {
+                    if (proc->frame_len > 256u * 1024 * 1024) {
                         /* 与 proc_process_rx 一致：协议错误按对端死亡处理
                          * （收尸 + 释放槽位），不留垃圾 frame_len 卡死通道。 */
                         proc_peer_dead(proc);

@@ -63,6 +63,34 @@ qzjs 0.2.0 (WinterTC runtime) — type JS, Ctrl-D to exit
 3
 ```
 
+### TypeScript mode
+
+`qzc` compiles an exported zero-argument `main()` into two files:
+
+```bash
+qzc main.ts -o dist/main
+cd dist
+qzjs main.js
+```
+
+The output is exactly `main.js` and `main.wasm`. The JS file is a thin loader
+that reads its sibling wasm from the current directory; the wasm contains the
+application, qzvm, and a `qzc.meta` custom section. TypeScript compilation runs
+inside qzc's embedded qzvm, so the compiler does not need Node at runtime.
+`wasm-merge` from Binaryen or the Emscripten SDK is required to build the
+combined wasm. The TypeScript-capable `qzc` build also requires `wamrc` on
+`PATH` or via `WAMRC` to AOT-compile its internal encoder kernel at build time;
+the runtime never calls `wamrc`.
+
+The entry point is an exported, zero-argument `main()`. `--module-name` and
+`--module-version` set `qzc.meta` fields without changing the output prefix.
+Raw CMake builds require `-DQZ_QZC_TS=ON`; `make build` enables it. For large
+modules, `QZC_TIMEOUT_MS` raises the compiler timeout (milliseconds, default
+300000, maximum 3600000).
+
+`qzc` does not emit AOT, C, ELF, shared libraries, directory packages, or
+metadata sidecars. Downstream tools consume `main.wasm` directly.
+
 ### Bytecode mode
 
 Compile once, run many — bytecode skips parsing at startup. Compilation is

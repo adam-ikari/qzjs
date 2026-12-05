@@ -1176,6 +1176,7 @@ class Emitter {
             this._emitUndefined();   // ovf（实参 4..；当前恒 undefined，>4 形参支持后由调用点传入）
             M.call("qz.method_call");
             for (let i = cp3.length; i < 4; i++) this._emitUndefined();
+            this._emitUndefined();   // ovf（实参 4..；当前恒 undefined）
             this._emitUndefined();                                    // recv（展开/可变调用：普通调用 = undefined）
             M.call("qz.closure_call");
         }
@@ -1290,6 +1291,7 @@ class Emitter {
                 if (i < args.length) this.emitTaggedExpr(args[i]); else this._emitUndefined();
             }
         }
+        this._emitUndefined();                                        // ovf（实参 4..；当前恒 undefined）
         this._emitUndefined();                                        // recv（普通调用 = undefined）
         M.call("qz.closure_call");
         this._emitErrCheck();
@@ -1836,7 +1838,8 @@ class Emitter {
             this._trampSlots = this._trampSlots || new Map();
             const tn0 = fname + "$t";
             slot0 = this._trampSlots.get(tn0);
-            if (slot0 === undefined) { slot0 = INMOD_TABLE_CAP + this._trampSlots.size; this._trampSlots.set(tn0, slot0); }
+            const base = this._inModuleTableCap || INMOD_TABLE_CAP;
+            if (slot0 === undefined) { slot0 = base + this._trampSlots.size; this._trampSlots.set(tn0, slot0); }
         }
         this._lamById.set(lam, { id, fname, caps, n: params.length, tableSlot: slot0,
                                  rest: !!(lam._qzRest || (astParams.length && astParams[astParams.length - 1].dotDotDotToken)), synthThis: thisSlot });
@@ -2015,13 +2018,13 @@ class Emitter {
     _emitLambdaTrampoline(fname, nParams) {
         const M = this.m, tn = fname + "$t";
         const hasOvf = nParams > 4;
-        M.declareFunc(tn, ["i32", "i64", "i64", "i64", "i64"].concat(hasOvf ? ["i64"] : []), ["i64"]);
+        M.declareFunc(tn, ["i32", "i64", "i64", "i64", "i64", "i64"], ["i64"]);
         M.startBody(tn, []);
-        /* 蹦床接收 5 个实参槽（i32 env + 4×i64），闭包体只声明它自己的形参个数 →
-         * 按 nParams 精确转发，多出的槽直接丢弃（wasm 调用参数必须严格匹配）。 */
+        /* 蹦床统一 6 参（i32 env + 5×i64：a0..a3 + ovf），与 C 侧 funcref 表类型一致。
+         * 闭包体按自己的形参个数精确转发；无 ovf 的 lambda 忽略第 6 槽。 */
         M.localGet(0);
         for (let i = 0; i < Math.min(nParams, 4); i++) M.localGet(1 + i);
-        if (hasOvf) M.localGet(5);   // ovf 槽透传
+        if (hasOvf) M.localGet(5);
         M.call(fname);
         M.return_();
         M.endBody();
@@ -2614,12 +2617,20 @@ class Emitter {
                 if (!ts.isIdentifier(d.name)) { if (d.initializer) { this.emitExpr(d.initializer); this.m.localSet(this._local(d.name.text)); } continue; }
                 const nm = d.name.text, na = this._numArr.get(nm);
                 if (na) {
-                    // num 数组：分配 8 字节头 [cap=0][pad]，base = headerOff+8（数据起始）。
-                    emitBumpAlloc(this.m, () => this.m.i32Const(8));   // headerOff on stack
-                    this.m.i32Const(8); this.m.i32Add(); this.m.localSet(na.base);   // base = headerOff+8
+                    // num 数组：数据区首 8 字节是 [cap][pad]，base = 数据区起始 + 8。
+                    // 字面量数组直接按元素数分配并填入 f64；空数组 cap=len=0。
+                    const elems = d.initializer && ts.isArrayLiteralExpression(d.initializer)
+                        ? d.initializer.elements : [];
+                    const n = elems.length;
+                    emitBumpAlloc(this.m, () => this.m.i32Const(8 + n * 8));   // data area on stack
+                    this.m.i32Const(8); this.m.i32Add(); this.m.localSet(na.base);
                     this.m.localGet(na.base); this.m.i32Const(8); this.m.i32Sub();
-                    this.m.i32Const(0); this.m.i32Store(2, 0);       // [base-8] = cap = 0
-                    this.m.i32Const(0); this.m.localSet(na.len);     // len = 0
+                    this.m.i32Const(n); this.m.i32Store(2, 0);       // [base-8] = cap
+                    this.m.i32Const(n); this.m.localSet(na.len);     // len = n
+                    for (let k = 0; k < n; k++) {
+                        this.m.localGet(na.base); this.m.i32Const(k * 8); this.m.i32Add();
+                        this.emitExpr(elems[k]); this.m.f64Store(3, 0);
+                    }
                     continue;   // 不调 emitExpr(initializer)
                 }
                 if (this._inlineArrows && this._inlineArrows.has(nm)) continue;   // 内联箭头函数：跳过声明
@@ -2826,11 +2837,17 @@ class Emitter {
             // 缺这一段时 Math.sqrt(x) 只能走 tagged（属性访问）→ 整个函数掉出快路径。
             if (ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression)
                 && e.expression.expression.text === "Math") {
+                const mathName = e.expression.name.text;
+                if (mathName === "pow") {
+                    // Math.pow → 宿主 f64×2 import（与 ** 同一条路径）。
+                    this.emitExpr(e.arguments[0]); this.emitExpr(e.arguments[1]);
+                    this.m.call("qz.math_pow"); return;
+                }
                 const f64Op = {
                     sqrt: "f64Sqrt", abs: "f64Abs", floor: "f64Floor", ceil: "f64Ceil",
                     trunc: "f64Trunc", round: "f64Nearest",
-                }[e.expression.name.text];
-                if (!f64Op) throw new Error("不支持的 Math 成员: " + e.expression.name.text);
+                }[mathName];
+                if (!f64Op) throw new Error("不支持的 Math 成员: " + mathName);
                 this.emitExpr(e.arguments[0]); this.m[f64Op](); return;
             }
             // num 数组 a.push(v)：bump 扩容（len==cap 时 qz_numarr_grow）+ f64Store + len++。
@@ -2926,7 +2943,7 @@ class Emitter {
                         this.m.localSet(this.swIdx);                        // addr → i32 temp
                         this.m.localGet(this.swIdx); this.m.f64Load(3, 0);  // old a[i]
                         this.emitExpr(e.right);
-                        this.emitBinaryOp(binop);
+                        this.emitBinaryOp(binop, e.right);
                     } else {
                         // a[i] = v：存值 → 算地址 → store
                         this.emitExpr(e.right);
@@ -2951,7 +2968,7 @@ class Emitter {
                 if (gidx !== undefined) { this.m.globalGet(gidx); this.m.f64ReinterpretI64(); }
                 else this.m.localGet(idx);
                 this.emitExpr(e.right);
-                this.emitBinaryOp(binop);
+                this.emitBinaryOp(binop, e.right);
             } else {
                 this.emitExpr(e.right);
             }
@@ -3019,7 +3036,7 @@ class Emitter {
         }
         this.emitBinaryOperandValue(e.left);
         this.emitBinaryOperandValue(e.right);
-        this.emitBinaryOp(op);
+        this.emitBinaryOp(op, e.right);
     }
     // 条件求值：栈顶 f64 → i32（truthy）。JS ToBoolean(number): false iff 0/-0/NaN。
     // (x != 0) 排除 0/-0（IEEE: -0==0）；(x == x) 排除 NaN（IEEE: NaN≠NaN → eq=false）。AND = truthy。
@@ -3031,13 +3048,17 @@ class Emitter {
         this.m.i32And();
     }
     emitBinaryOperandValue(e) { if (ts.isBinaryExpression(e)) this.emitBinary(e); else this.emitExpr(e); }
-    emitBinaryOp(op) {
+    emitBinaryOp(op, rhs) {
         switch (op) {
             case ts.SyntaxKind.PlusToken: this.m.f64Add(); break;
             case ts.SyntaxKind.MinusToken: this.m.f64Sub(); break;
             case ts.SyntaxKind.AsteriskToken: this.m.f64Mul(); break;
             case ts.SyntaxKind.SlashToken: this.m.f64Div(); break;
-            case ts.SyntaxKind.PercentToken: this.emitRem(); break;
+            case ts.SyntaxKind.PercentToken: {
+                const k = this._pow2Exponent(rhs);
+                if (k >= 0) this.emitRemPow2(k); else this.emitRem();
+                break;
+            }
             case ts.SyntaxKind.LessThanToken: this.m.f64Lt(); this.m.f64ConvertI32S(); break;
             case ts.SyntaxKind.GreaterThanToken: this.m.f64Gt(); this.m.f64ConvertI32S(); break;
             case ts.SyntaxKind.LessThanEqualsToken: this.m.f64Le(); this.m.f64ConvertI32S(); break;
@@ -3074,10 +3095,52 @@ class Emitter {
     //   否则 r = a - b*trunc(q)；r==0 时符号随 a（JS -2%2=-0、2%2=+0）→ a*0（copysign）
     //   a 压缩底保号：先压 a 后 b*trunc 再 sub —— 不经 f64Neg（它会把 +0 翻成 -0）。
     emitRem() {
+        this.m.localSet(this.scratchB);             // 弹 b
+        this.m.localSet(this.scratchA);             // 弹 a
+        this.emitRemSlow();
+    }
+
+    // 常量除数 2^k 的快路径。仅当 a 是 [0, 2^31) 内整数时用 i32 掩码；
+    // a==0 单独返回以保留 -0；负数/小数/大数/NaN 全部回退通用 emitRem。
+    _pow2Exponent(node) {
+        if (!node || !ts.isNumericLiteral(node)) return -1;
+        const n = Number(node.text.replace(/_/g, ""));
+        if (!Number.isSafeInteger(n) || n < 1 || n > 2 ** 31) return -1;
+        const k = Math.log2(n);
+        return Number.isInteger(k) ? k : -1;
+    }
+
+    // 栈上留下 i32 条件：a 是 [0, 2^31) 内整数。a 已存 scratchA。
+    _emitRemI32Guard() {
         const M = this.m;
-        // 弹入 local（栈不残留）：入口 [a b] → []（A=a, B=b）
-        M.localSet(this.scratchB);             // 弹 b
+        M.localGet(this.scratchA); M.f64Const(0); M.f64Ge();
+        M.localGet(this.scratchA); M.f64Const(2147483647); M.f64Le();
+        M.i32And();
+        M.localGet(this.scratchA); M.f64Trunc(); M.localGet(this.scratchA); M.f64Eq();
+        M.i32And();
+    }
+
+    emitRemPow2(k) {
+        const M = this.m;
+        M.localSet(this.scratchB);             // 弹 b（常量，快路径不用）
         M.localSet(this.scratchA);             // 弹 a
+        this._emitRemI32Guard();
+        M.ifBlock("f64");
+        M.localGet(this.scratchA); M.f64Const(0); M.f64Eq();
+        M.ifBlock("f64");
+        M.localGet(this.scratchA);             // +0/-0 保持被除数符号
+        M.else_();
+        M.localGet(this.scratchA); M.i32TruncF64S();
+        M.i32Const(2 ** k - 1); M.i32And(); M.f64ConvertI32S();
+        M.end();
+        M.else_();
+        this.emitRemSlow();
+        M.end();
+    }
+
+    // 通用 Number::remainder 慢路径，入口 a/b 已存入 scratchA/scratchB。
+    emitRemSlow() {
+        const M = this.m;
         M.localGet(this.scratchB); M.f64Neg(); M.localGet(this.scratchB); M.f64Max();   // |b|
         M.f64Const(Infinity); M.f64Eq();
         M.ifBlock("f64");

@@ -374,9 +374,17 @@ function numArrNames(f) {
     // number[] / boolean[] 都走同一套 f64 连续块（bool 存 0/1，见 emitExpr True/False）。
     const isNumArrType = (t) => t && ts.isArrayTypeNode(t) && t.elementType
         && (t.elementType.kind === ts.SyntaxKind.NumberKeyword || t.elementType.kind === ts.SyntaxKind.BooleanKeyword);
-    const isEmptyArr = (e) => ts.isArrayLiteralExpression(e) && e.elements.length === 0;
+    const isEmptyArr = (e) => !!e && ts.isArrayLiteralExpression(e) && e.elements.length === 0;
+    // 纯数值字面量数组（可无类型标注，如 const wire = [1, 2, 3]）：
+    // 只接受数值常量，避免把含标识符/字符串的推断数组误当连续 f64 块。
+    const isNumLiteral = (e) => ts.isNumericLiteral(e)
+        || (ts.isPrefixUnaryExpression(e) && (e.operator === ts.SyntaxKind.MinusToken || e.operator === ts.SyntaxKind.PlusToken)
+            && ts.isNumericLiteral(e.operand));
+    const isNumLitArr = (e) => !!e && ts.isArrayLiteralExpression(e)
+        && e.elements.length > 0 && e.elements.every(isNumLiteral);
     const walk1 = (n) => {
-        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && isNumArrType(n.type) && isEmptyArr(n.initializer))
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)
+            && ((isNumArrType(n.type) && isEmptyArr(n.initializer)) || isNumLitArr(n.initializer)))
             decls.add(n.name.text);
         if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n)) return;
         ts.forEachChild(n, walk1);
@@ -432,12 +440,18 @@ function funcMode(f, argsFns, knownFns) {
     const MATH1 = new Set(["sqrt", "abs", "floor", "ceil", "trunc", "round"]);
     const isMath1 = (n) => ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression)
         && n.expression.text === "Math" && MATH1.has(n.name.text);
+    const isMathPow = (n) => ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression)
+        && n.expression.text === "Math" && n.name.text === "pow";
     const numArrs = numArrNames(f);   // Set<name>：num 数组变量
     const isNumArrPA = (n) => ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression)
         && numArrs.has(n.expression.text) && (n.name.text === "length" || n.name.text === "push");
     const isNumArrEA = (n) => ts.isElementAccessExpression(n) && ts.isIdentifier(n.expression)
         && numArrs.has(n.expression.text);
-    const isNumArrEmpty = (n) => ts.isArrayLiteralExpression(n) && n.elements.length === 0;
+    const isNumArrEmpty = (n) => !!n && ts.isArrayLiteralExpression(n) && n.elements.length === 0;
+    const isNumArrLit = (n) => !!n && ts.isArrayLiteralExpression(n) && n.elements.length > 0
+        && n.elements.every(e => ts.isNumericLiteral(e)
+            || (ts.isPrefixUnaryExpression(e) && (e.operator === ts.SyntaxKind.MinusToken || e.operator === ts.SyntaxKind.PlusToken)
+                && ts.isNumericLiteral(e.operand)));
     // 零参数箭头函数（(): number => { num-safe body }）→ 可内联，不算 unsafe。
     // 限制：body 只含 num 安全表达式；block body 仅末句 return（无提前 return）。
     const isInlineArrow = (n) => {
@@ -446,7 +460,7 @@ function funcMode(f, argsFns, knownFns) {
         let safe = true, retCount = 0;
         const cb = (bn) => {
             if (!safe || bn === n) { ts.forEachChild(bn, cb); return; }
-            if (isMath1(bn)) { ts.forEachChild(bn, cb); return; }
+            if (isMath1(bn) || isMathPow(bn)) { ts.forEachChild(bn, cb); return; }
             if (isNumArrPA(bn) || isNumArrEA(bn) || isNumArrEmpty(bn)) { ts.forEachChild(bn, cb); return; }
             if (ts.isReturnStatement(bn)) retCount++;
             if (ts.isArrowFunction(bn) || ts.isFunctionExpression(bn) || ts.isNewExpression(bn)
@@ -481,6 +495,9 @@ function funcMode(f, argsFns, knownFns) {
     }
     const walk = (n) => {
         if (n === f) { ts.forEachChild(n, walk); return; }
+        // 数值字面量数组的初始化是连续 f64 块的建表代码，由 emitStmt 专门发射。
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && numArrs.has(n.name.text)
+            && isNumArrLit(n.initializer)) return;
         /* `arguments` 与「调用需要 arguments 的函数」都只有 tagged 通道：
          * num 模式没有全量实参数组（无 __args provider），callee 入口哨兵会 trap。
          * 故这两类函数降级 tagged；调用者同理（否则直调点写不了 __args）。 */
@@ -494,7 +511,7 @@ function funcMode(f, argsFns, knownFns) {
             const cn = n.expression.text;
             if (!(numArrs.has(cn) || inlineNames.has(cn) || (knownFns && knownFns.has(cn)))) unsafe = true;
         }
-        if (isMath1(n)) { ts.forEachChild(n, walk); return; }
+        if (isMath1(n) || isMathPow(n)) { ts.forEachChild(n, walk); return; }
         if (isNumArrPA(n) || isNumArrEA(n) || isNumArrEmpty(n)) { ts.forEachChild(n, walk); return; }
         if (isInlineArrow(n)) { ts.forEachChild(n, walk); return; }
         if (ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isNewExpression(n)
