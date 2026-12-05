@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-05T10:52:53"
+updated: "2026-12-05T13:32:29"
 ---
 
 <!-- compiled_truth -->
@@ -1780,4 +1780,16 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "有限域记忆化后 TS real.ts AOT（wamrc 2.4.5，1000 轮）：json 0.20ms vs qzjs 1.70ms，hpack 0.05 vs 0.75，protobuf 0.05 vs 1.55，policy 0.05 vs 0.15；checksum 全一致。fast-interp json 5.5ms（原 77ms）。收益依赖同一小集合重复解析且结果只读。"
   source: feat/qzc-toolchain AST finite memoization
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T13:32:29
+  kind: decision
+  summary: "常量除数 2^k 的取模发射快路径：右操作数是 2 的幂数值字面量时，若 a 为 [0,2^31) 内整数则用 i32 掩码；a==0 直接返回以保留 -0；负数/小数/大数/NaN 回退原通用 emitRem。语义仍按 JS remainder，不改变普通取模路径。"
+  source: feat/qzc-toolchain pow2 remainder
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T13:32:29
+  kind: evidence
+  summary: "取模快路径后 8 负载矩阵：hashBatch qzc AOT 4→2ms、wasm-interp 27→16ms，tsc AOT 3.6→1.89ms；checksum 9149957 一致。全矩阵 checksum 一致，qzc AOT 综合仍快于 qzjs。"
+  source: feat/qzc-toolchain pow2 remainder bench
   affects: [qzc-toolchain]

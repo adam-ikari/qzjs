@@ -2943,7 +2943,7 @@ class Emitter {
                         this.m.localSet(this.swIdx);                        // addr → i32 temp
                         this.m.localGet(this.swIdx); this.m.f64Load(3, 0);  // old a[i]
                         this.emitExpr(e.right);
-                        this.emitBinaryOp(binop);
+                        this.emitBinaryOp(binop, e.right);
                     } else {
                         // a[i] = v：存值 → 算地址 → store
                         this.emitExpr(e.right);
@@ -2968,7 +2968,7 @@ class Emitter {
                 if (gidx !== undefined) { this.m.globalGet(gidx); this.m.f64ReinterpretI64(); }
                 else this.m.localGet(idx);
                 this.emitExpr(e.right);
-                this.emitBinaryOp(binop);
+                this.emitBinaryOp(binop, e.right);
             } else {
                 this.emitExpr(e.right);
             }
@@ -3036,7 +3036,7 @@ class Emitter {
         }
         this.emitBinaryOperandValue(e.left);
         this.emitBinaryOperandValue(e.right);
-        this.emitBinaryOp(op);
+        this.emitBinaryOp(op, e.right);
     }
     // 条件求值：栈顶 f64 → i32（truthy）。JS ToBoolean(number): false iff 0/-0/NaN。
     // (x != 0) 排除 0/-0（IEEE: -0==0）；(x == x) 排除 NaN（IEEE: NaN≠NaN → eq=false）。AND = truthy。
@@ -3048,13 +3048,17 @@ class Emitter {
         this.m.i32And();
     }
     emitBinaryOperandValue(e) { if (ts.isBinaryExpression(e)) this.emitBinary(e); else this.emitExpr(e); }
-    emitBinaryOp(op) {
+    emitBinaryOp(op, rhs) {
         switch (op) {
             case ts.SyntaxKind.PlusToken: this.m.f64Add(); break;
             case ts.SyntaxKind.MinusToken: this.m.f64Sub(); break;
             case ts.SyntaxKind.AsteriskToken: this.m.f64Mul(); break;
             case ts.SyntaxKind.SlashToken: this.m.f64Div(); break;
-            case ts.SyntaxKind.PercentToken: this.emitRem(); break;
+            case ts.SyntaxKind.PercentToken: {
+                const k = this._pow2Exponent(rhs);
+                if (k >= 0) this.emitRemPow2(k); else this.emitRem();
+                break;
+            }
             case ts.SyntaxKind.LessThanToken: this.m.f64Lt(); this.m.f64ConvertI32S(); break;
             case ts.SyntaxKind.GreaterThanToken: this.m.f64Gt(); this.m.f64ConvertI32S(); break;
             case ts.SyntaxKind.LessThanEqualsToken: this.m.f64Le(); this.m.f64ConvertI32S(); break;
@@ -3091,10 +3095,46 @@ class Emitter {
     //   否则 r = a - b*trunc(q)；r==0 时符号随 a（JS -2%2=-0、2%2=+0）→ a*0（copysign）
     //   a 压缩底保号：先压 a 后 b*trunc 再 sub —— 不经 f64Neg（它会把 +0 翻成 -0）。
     emitRem() {
+        this.m.localSet(this.scratchB);             // 弹 b
+        this.m.localSet(this.scratchA);             // 弹 a
+        this.emitRemSlow();
+    }
+
+    // 常量除数 2^k 的快路径。仅当 a 是 [0, 2^31) 内整数时用 i32 掩码；
+    // a==0 单独返回以保留 -0；负数/小数/大数/NaN 全部回退通用 emitRem。
+    _pow2Exponent(node) {
+        if (!node || !ts.isNumericLiteral(node)) return -1;
+        const n = Number(node.text.replace(/_/g, ""));
+        if (!Number.isSafeInteger(n) || n < 1 || n > 2 ** 31) return -1;
+        const k = Math.log2(n);
+        return Number.isInteger(k) ? k : -1;
+    }
+
+    emitRemPow2(k) {
         const M = this.m;
-        // 弹入 local（栈不残留）：入口 [a b] → []（A=a, B=b）
-        M.localSet(this.scratchB);             // 弹 b
+        M.localSet(this.scratchB);             // 弹 b（常量，快路径不用）
         M.localSet(this.scratchA);             // 弹 a
+        M.localGet(this.scratchA); M.f64Const(0); M.f64Ge();
+        M.localGet(this.scratchA); M.f64Const(2147483647); M.f64Le();
+        M.i32And();
+        M.localGet(this.scratchA); M.f64Trunc(); M.localGet(this.scratchA); M.f64Eq();
+        M.i32And();
+        M.ifBlock("f64");
+        M.localGet(this.scratchA); M.f64Const(0); M.f64Eq();
+        M.ifBlock("f64");
+        M.localGet(this.scratchA);             // +0/-0 保持被除数符号
+        M.else_();
+        M.localGet(this.scratchA); M.i32TruncF64S();
+        M.i32Const(2 ** k - 1); M.i32And(); M.f64ConvertI32S();
+        M.end();
+        M.else_();
+        this.emitRemSlow();
+        M.end();
+    }
+
+    // 通用 Number::remainder 慢路径，入口 a/b 已存入 scratchA/scratchB。
+    emitRemSlow() {
+        const M = this.m;
         M.localGet(this.scratchB); M.f64Neg(); M.localGet(this.scratchB); M.f64Max();   // |b|
         M.f64Const(Infinity); M.f64Eq();
         M.ifBlock("f64");
