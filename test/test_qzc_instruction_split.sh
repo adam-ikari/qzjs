@@ -79,7 +79,16 @@ function literalArrayWork(n: number): number {
     }
     return t;
 }
-export function main(): void { console.log(jsonWork(21) + scalarWork(3) + objectWork(3) + numericWork(5) + nestedWork(3) + twoLoopWork(2) + taggedLoopWork(3) + literalArrayWork(3)); }
+function finiteJsonWork(n: number): number {
+    const payloads: string[] = ['{"x":1}', '{"x":2}'];
+    let t = 0;
+    for (let i = 0; i < n; i++) {
+        const rec = JSON.parse(payloads[i & 1]);
+        t = t + rec.x;
+    }
+    return t;
+}
+export function main(): void { console.log(jsonWork(21) + scalarWork(3) + objectWork(3) + numericWork(5) + nestedWork(3) + twoLoopWork(2) + taggedLoopWork(3) + literalArrayWork(3) + finiteJsonWork(4)); }
 TS
 
 "$build/qzc" "$work/main.ts" -o "$work/main" >/dev/null
@@ -160,6 +169,6 @@ assert(!exports.has('twoLoopWork'), 'twoLoopWork must not be a wasm export after
 NODE
 
 output=$(cd "$work" && "$build/qzjs" main.js 2>/dev/null)
-test "$output" = "476"
+test "$output" = "482"
 
 printf 'PASS: qzc splits wasm body and interp fragment at statement level\n'

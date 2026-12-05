@@ -889,4 +889,200 @@ function hoistInvariantBuiltinCalls(fns, fnSf, onlyNames = null) {
     return { hoisted };
 }
 
-module.exports = { hoistPureCalls, hoistInvariantBuiltinCalls, foldConstJsonReads, scalarizeLocalObjects, verifyPure };
+/* ── finite-domain pure-call memoization ───────────────────────────────
+ * A loop body often calls a pure builtin with a small, loop-varying key,
+ * e.g. JSON.parse(payloads[i & 3]).  Re-parsing the same small set of
+ * payloads on every iteration is pure allocation/parse work.  Instead of
+ * special-casing JSON or a property schema, this pass proves:
+ *   1. the loop variable is a simple `let i = 0; ...; i++` induction variable;
+ *   2. the key is `i & mask` or `i % k`, hence has a finite value set;
+ *   3. the array is a loop-invariant const array of string literals;
+ *   4. every selected parse is valid at compile time;
+ *   5. the parsed result is only read, never mutated, returned, or passed to
+ *      an unknown call (resultEscapesOrMutated).
+ * It then parses the finite set once before the loop and indexes the cache.
+ * The same shape works for any pure one-argument builtin; JSON.parse is the
+ * first object-producing case.  Analysis failure keeps the original call. */
+function numericValue(n) {
+    if (!n) return null;
+    if (ts.isNumericLiteral(n)) return Number(n.text);
+    if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken
+        && ts.isNumericLiteral(n.operand)) return -Number(n.operand.text);
+    return null;
+}
+
+function simpleLoopVar(loop) {
+    if (!ts.isForStatement(loop)) return null;
+    const init = loop.initializer;
+    if (!init || !ts.isVariableDeclarationList(init) || init.declarations.length !== 1) return null;
+    if (!(init.flags & ts.NodeFlags.Let)) return null;
+    const d = init.declarations[0];
+    if (!ts.isIdentifier(d.name) || numericValue(d.initializer) !== 0) return null;
+    const inc = loop.incrementor;
+    if (!inc) return null;
+    if ((ts.isPostfixUnaryExpression(inc) || ts.isPrefixUnaryExpression(inc))
+        && inc.operator === ts.SyntaxKind.PlusPlusToken
+        && ts.isIdentifier(inc.operand) && inc.operand.text === d.name.text) return d.name.text;
+    if (ts.isBinaryExpression(inc) && inc.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken
+        && ts.isIdentifier(inc.left) && inc.left.text === d.name.text
+        && numericValue(inc.right) === 1) return d.name.text;
+    return null;
+}
+
+function finiteIndex(expr, loopVar) {
+    if (!expr || !ts.isBinaryExpression(expr) || !ts.isIdentifier(expr.left)
+        || expr.left.text !== loopVar) return null;
+    const op = expr.operatorToken.kind;
+    const v = numericValue(expr.right);
+    if (v === null || !Number.isInteger(v) || v < 0 || v > 63) return null;
+    let size;
+    if (op === ts.SyntaxKind.AmpersandToken) size = v + 1;
+    else if (op === ts.SyntaxKind.PercentToken && v > 0) size = v;
+    else return null;
+    if (size < 1 || size > 64) return null;
+    return { size, key: expr };
+}
+
+function collectConstArrays(body, out, sf) {
+    const walk = (n) => {
+        if (!n) return;
+        if (ts.isVariableStatement(n) && (n.declarationList.flags & ts.NodeFlags.Const)) {
+            for (const d of n.declarationList.declarations) {
+                if (ts.isIdentifier(d.name) && d.initializer && ts.isArrayLiteralExpression(d.initializer))
+                    out.set(d.name.text, { elements: d.initializer.elements, pos: d.getStart(sf) });
+            }
+        }
+        if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n)
+            || ts.isClassDeclaration(n) || ts.isClassExpression(n)) return;
+        ts.forEachChild(n, walk);
+    };
+    walk(body);
+}
+
+function collectCallDecls(loopBody, out) {
+    const walk = (n) => {
+        if (!n || isLoop(n)) return;   // nested loop has a different induction domain
+        if (ts.isVariableStatement(n) && (n.declarationList.flags & ts.NodeFlags.Const)) {
+            for (const d of n.declarationList.declarations) {
+                if (ts.isIdentifier(d.name) && d.initializer && ts.isCallExpression(d.initializer))
+                    out.push({ decl: d, call: d.initializer });
+            }
+        }
+        if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n)
+            || ts.isClassDeclaration(n) || ts.isClassExpression(n)) return;
+        ts.forEachChild(n, walk);
+    };
+    walk(loopBody);
+}
+
+function finiteJsonParse(call, arrays, loopVar, loopStart, sf, fnMutated) {
+    const callee = call.expression;
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)
+        || callee.expression.text !== "JSON" || callee.name.text !== "parse") return null;
+    if (call.arguments.length !== 1) return null;
+    const arg = call.arguments[0];
+    if (!ts.isElementAccessExpression(arg) || !ts.isIdentifier(arg.expression)) return null;
+    const arr = arrays.get(arg.expression.text);
+    if (!arr || arr.pos >= loopStart || fnMutated.has(arg.expression.text)) return null;
+    const idx = finiteIndex(arg.argumentExpression, loopVar);
+    if (!idx || arr.elements.length < idx.size) return null;
+    const payloads = [];
+    for (let k = 0; k < idx.size; k++) {
+        const el = arr.elements[k];
+        if (!el || !(ts.isStringLiteral(el) || ts.isNoSubstitutionTemplateLiteral(el))) return null;
+        try { JSON.parse(el.text); } catch (_) { return null; }
+        payloads.push(el);
+    }
+    // The argument array must not be mutated in the loop; otherwise the
+    // finite-domain proof is stale.
+    const mutated = new Set();
+    collectMutated(arg, mutated);
+    if (mutated.size) return null;
+    return { size: idx.size, key: idx.key, arrayName: arg.expression.text, payloads };
+}
+
+function makeMemoCache(name, info, sourceCall, anchor) {
+    const elems = [];
+    for (let k = 0; k < info.size; k++) {
+        const arg = withPos(ts.factory.createElementAccessExpression(
+            withPos(ts.factory.createIdentifier(info.arrayName), info.payloads[k]),
+            withPos(ts.factory.createNumericLiteral(String(k)), info.payloads[k])), info.payloads[k]);
+        elems.push(withPos(ts.factory.createCallExpression(sourceCall.expression, undefined, [arg]), sourceCall));
+    }
+    const init = withPos(ts.factory.createArrayLiteralExpression(elems), sourceCall);
+    const decl = ts.factory.createVariableDeclaration(
+        ts.factory.createIdentifier(name), undefined, undefined, init);
+    return withPos(ts.factory.createVariableStatement(undefined,
+        ts.factory.createVariableDeclarationList([decl], ts.NodeFlags.Const)), anchor);
+}
+
+function memoizeFiniteDomainCalls(fns, fnSf, onlyNames = null) {
+    let counter = 0, memoized = 0;
+    for (let k = 0; k < fns.length; k++) {
+        const fn = fns[k];
+        if (!fn.body || !fn.name) continue;
+        if (onlyNames && !onlyNames.has(fn.name.text)) continue;
+        const sf = fnSf.get(fn);
+        if (!sf) continue;
+        const shadow = new Set();
+        collectShadowedGlobals(sf, shadow, BUILTIN_GLOBALS_SHADOW);
+        if (shadow.size) continue;
+        const arrays = new Map();
+        collectConstArrays(fn.body, arrays, sf);
+        const fnMutated = new Set();
+        collectMutated(fn.body, fnMutated);
+
+        const rewriteBlock = (block) => {
+            const out = [];
+            for (const st of block.statements) {
+                if (isLoop(st)) {
+                    const loopVar = simpleLoopVar(st);
+                    if (!loopVar) { out.push(st); continue; }
+                    const body = st.statement;
+                    const decls = [];
+                    if (body) collectCallDecls(body, decls);
+                    const caches = [];
+                    const replacements = new Map();
+                    const loopMutated = new Set();
+                    collectMutated(body, loopMutated);
+                    if (!loopMutated.has(loopVar)) {
+                        for (const { decl, call } of decls) {
+                            const info = finiteJsonParse(call, arrays, loopVar, st.getStart(sf), sf, fnMutated);
+                            if (!info) continue;
+                            if (resultEscapesOrMutated(st.statement, decl.name.text)) continue;
+                            const name = "__qzc_memo_" + (counter++);
+                            caches.push(makeMemoCache(name, info, call, st));
+                            replacements.set(call.getStart(sf), withPos(
+                                ts.factory.createElementAccessExpression(
+                                    withPos(ts.factory.createIdentifier(name), call), info.key), call));
+                            memoized++;
+                        }
+                    }
+                    if (caches.length) {
+                        const tr = (ctx) => (node) => {
+                            if (ts.isCallExpression(node) && replacements.has(node.getStart(sf)))
+                                return replacements.get(node.getStart(sf));
+                            return ts.visitEachChild(node, tr(ctx), ctx);
+                        };
+                        out.push(...caches, ts.transform(st, [tr]).transformed[0]);
+                    } else out.push(st);
+                    continue;
+                }
+                if (ts.isBlock(st)) { out.push(rewriteBlock(st)); continue; }
+                out.push(st);
+            }
+            return withPos(ts.factory.updateBlock(block, out), block);
+        };
+        if (!arrays.size) continue;
+        const updated = withPos(ts.factory.updateFunctionDeclaration(fn, fn.modifiers, fn.asteriskToken, fn.name,
+            fn.typeParameters, fn.parameters, fn.type, rewriteBlock(fn.body)), fn);
+        if (fn.parent) updated.parent = fn.parent;
+        updated.__qzcFiniteMemo = true;
+        updated.__qzcAstRewritten = true;   // interpJs must reprint the transformed AST
+        fns[k] = updated;
+        fnSf.set(updated, sf);
+    }
+    return { memoized };
+}
+
+module.exports = { hoistPureCalls, hoistInvariantBuiltinCalls, memoizeFiniteDomainCalls, foldConstJsonReads, scalarizeLocalObjects, verifyPure };

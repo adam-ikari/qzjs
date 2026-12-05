@@ -99,6 +99,25 @@ export function main() { return jsonDynamic(3); }
         "dynamic JSON.parse must be exposed to the interp loader");
     assert(String(qzcDynamic.interpBoot).includes("JSON.parse"),
         "dynamic JSON.parse must stay in the interp source");
+    assert(String(qzcDynamic.interpBoot).includes("__qzc_memo"),
+        "finite-domain read-only JSON.parse must be memoized");
+
+    const arrayMutateInput = path.join(dir, "json-array-mutate.ts");
+    fs.writeFileSync(arrayMutateInput, `function jsonArrayMutate(n: number): number {
+  const payloads: string[] = ['{"x":1}', '{"x":2}'];
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    const o = JSON.parse(payloads[i & 1]);
+    payloads[i & 1] = '{"x":9}';
+    t = t + o.x;
+  }
+  return t;
+}
+export function main() { return jsonArrayMutate(3); }
+`);
+    const qzcArrayMut = JSON.parse(buildQzc(arrayMutateInput, "array-mutate.wasm", "array-mutate", null).meta);
+    assert(!String(qzcArrayMut.interpBoot).includes("__qzc_memo"),
+        "mutating the finite-domain payload array must block memoization");
 
     const builtinInput = path.join(dir, "builtin.ts");
     fs.writeFileSync(builtinInput, `function strWork(n: number): number {

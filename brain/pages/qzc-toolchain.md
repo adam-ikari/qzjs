@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-05T10:02:40"
+updated: "2026-12-05T10:52:53"
 ---
 
 <!-- compiled_truth -->
@@ -1768,4 +1768,16 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: decision
   summary: "真实负载基准统一为 TypeScript 原生语法：real.ts 带参数/返回/数组类型，qzc 直接编译；node/qzjs 基线由标准 TypeScript transpiler 生成等价 JS。删除 untyped/typed 双基准轴，AOT 为主档。CI real-workload 传 WAMRC。标准 TS + AOT 本地结果：json 1.95ms vs qzjs 1.65ms，hpack 0.05 vs 0.70，protobuf 0.05 vs 1.55，policy 0.05 vs 0.10。"
   source: feat/qzc-toolchain TS-native bench
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T10:52:53
+  kind: decision
+  summary: "新增 AST 有限域记忆化 pass：识别简单 for 归纳变量上的 i&mask / i%k 有限键域、循环不变 const 字符串数组、JSON.parse 结果只读不逃逸；循环前解析有限集合、循环内按索引取缓存。数组被写、结果被改/返回/传入未知调用、键域无法证明时回退。非 JSON schema 特判，适用于有限域+只读结果的纯内建调用。test_qzc_compile 增加记忆化/数组变异断言。"
+  source: feat/qzc-toolchain AST finite memoization
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T10:52:53
+  kind: evidence
+  summary: "有限域记忆化后 TS real.ts AOT（wamrc 2.4.5，1000 轮）：json 0.20ms vs qzjs 1.70ms，hpack 0.05 vs 0.75，protobuf 0.05 vs 1.55，policy 0.05 vs 0.15；checksum 全一致。fast-interp json 5.5ms（原 77ms）。收益依赖同一小集合重复解析且结果只读。"
+  source: feat/qzc-toolchain AST finite memoization
   affects: [qzc-toolchain]

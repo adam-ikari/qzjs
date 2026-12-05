@@ -64,7 +64,7 @@ const { SCRATCH, STR_BASE, STR_BUMP, INMOD_HOST_LIMIT, INMOD_STR_BUMP, INMOD_TAB
 const { Emitter } = require("./emitter.js");
 const { __extractFragments: extractFragments } = require("./extract.js");
 const { splitInterpFragments, wholeInterpFunctions } = require("./split.js");
-const { hoistPureCalls, hoistInvariantBuiltinCalls, foldConstJsonReads, scalarizeLocalObjects } = require("./pure-hoist.js");
+const { hoistPureCalls, hoistInvariantBuiltinCalls, memoizeFiniteDomainCalls, foldConstJsonReads, scalarizeLocalObjects } = require("./pure-hoist.js");
 require("./tagged.js");   // 副作用：挂上 Emitter.prototype 的 tagged 发射方法
 
 function compileTS(input, outWasm, opts = {}) {
@@ -832,6 +832,9 @@ function compileTS(input, outWasm, opts = {}) {
     // 提到循环外后 interp 路径不再承担 N 次解析（实测 5x）。必须在整函数判定之后
     // ——判定依赖循环体里能看到分配；只改已判定为 interp 的函数。
     hoistInvariantBuiltinCalls(fns, fnSf, interpSet);
+    // 有限域记忆化：把 JSON.parse(payloads[i & 3]) 这类“小键域、只读结果”的
+    // 纯调用按域缓存，避免 interp 每轮重复解析/分配。只在已判定 interp 的函数上做。
+    memoizeFiniteDomainCalls(fns, fnSf, interpSet);
     // 整模块退 interp 后 wasm 侧不承载任何函数 → 也不能发射类（类方法体属 wasm 侧发射单元）。
     // 类方法直调 interp 顶层函数由 call_value 通道承载（见上方 tagged.js 分支）。
     const emitClassesToWasm = hasClasses && !fns.every(f => interpSet.has(f.name.text));

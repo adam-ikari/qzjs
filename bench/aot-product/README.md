@@ -61,23 +61,30 @@ AOT 热点。
 分派成本模型现在也把**边界密集且自由值非数值**的循环整函数退到 bytecode：
 `splitInterpFragments` 的 per-iteration bridge 只能携带标量，这类循环原先把每次
 数组/属性访问都留在 tagged wasm。TypeScript 源本地 1000 轮 fast-interp 为
-json 77 / hpack 1.35 / protobuf 1.75 / policy 1.4 ms；这些只作回退诊断。
+json 5.5 / hpack 1.5 / protobuf 2.05 / policy 1.5 ms；这些只作回退诊断。
 
 数值字面量数组（`const wire: number[] = [...]`）与 `Math.pow` 现在进入 num
 快路径；`wholeInterpFunctions` 不再把已证明为 num 的函数整函数退 bytecode。
 标准 TypeScript 源因此让 HPACK/protobuf 留在 wasm f64 路径。
 
+有限域记忆化 pass（`memoizeFiniteDomainCalls`）用 AST 证明：
+`JSON.parse(payloads[i & 3])` 的键域有限、底层数组是循环不变 const 字符串数组、
+解析结果只读不逃逸；随后在循环前解析有限集合，循环内按索引取缓存。数组被写、
+结果被改/返回/传入未知调用、或键域无法证明时保持原样。它不是 JSON schema
+特判，适用于同类“有限域 + 只读结果”的纯内建调用。
+
 AOT 主表（1000 轮，`qzjs` 原生基线）：
 
 | 负载 | qzjs | qzc AOT |
 |---|---:|---:|
-| `jsonIngest` | 1.65 ms | 1.95 ms |
-| `hpackIntDecode` | 0.70 ms | **0.05 ms** |
+| `jsonIngest` | 1.70 ms | **0.20 ms** |
+| `hpackIntDecode` | 0.75 ms | **0.05 ms** |
 | `protobufDecode` | 1.55 ms | **0.05 ms** |
-| `policyBatch` | 0.10 ms | **0.05 ms** |
+| `policyBatch` | 0.15 ms | **0.05 ms** |
 
-AOT + 数值数组快路径让 HPACK/protobuf/policy 超过原生 qzjs；`jsonIngest` 仍由
-guest 内的动态 `JSON.parse`/对象访问主导，是当前唯一未达标的负载。
+AOT + 数值数组路径 + 有限域记忆化让四个负载都超过原生 qzjs；`jsonIngest`
+的收益依赖同一小集合被重复解析且结果只读——输入集合无界或对象会逃逸时自动
+退回逐次 `JSON.parse`。
 
 ## 权威 CI 基线
 
