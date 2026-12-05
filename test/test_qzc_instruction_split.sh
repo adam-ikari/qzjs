@@ -67,7 +67,19 @@ function taggedLoopWork(n: number): number {
     }
     return t;
 }
-export function main(): void { console.log(jsonWork(21) + scalarWork(3) + objectWork(3) + numericWork(5) + nestedWork(3) + twoLoopWork(2) + taggedLoopWork(3)); }
+function literalArrayWork(n: number): number {
+    const wire = [1, 2, 3];
+    let t = 0;
+    for (let i = 0; i < n; i++) {
+        let pos = 0;
+        while (pos < wire.length) {
+            const b = wire[pos++];
+            t = t + Math.pow(2, b) + wire.length;
+        }
+    }
+    return t;
+}
+export function main(): void { console.log(jsonWork(21) + scalarWork(3) + objectWork(3) + numericWork(5) + nestedWork(3) + twoLoopWork(2) + taggedLoopWork(3) + literalArrayWork(3)); }
 TS
 
 "$build/qzc" "$work/main.ts" -o "$work/main" >/dev/null
@@ -139,9 +151,15 @@ assert(!exports.has('twoLoopWork'), 'twoLoopWork must not be a wasm export after
     assert.strictEqual(f.mode, 'interp', 'boundary-heavy loop with non-numeric free values must use whole-function bytecode');
     assert(!exports.has('taggedLoopWork'), 'taggedLoopWork must not be a wasm export after whole-function interp');
 }
+{
+    const f = (meta.funcs || []).find(x => x.name === 'literalArrayWork');
+    assert(f, 'literalArrayWork funcMeta missing');
+    assert.strictEqual(f.mode, 'num', 'numeric literal arrays and Math.pow must stay on the f64 fast path');
+    assert(exports.has('literalArrayWork'), 'literalArrayWork wasm export missing');
+}
 NODE
 
 output=$(cd "$work" && "$build/qzjs" main.js 2>/dev/null)
-test "$output" = "407"
+test "$output" = "476"
 
 printf 'PASS: qzc splits wasm body and interp fragment at statement level\n'

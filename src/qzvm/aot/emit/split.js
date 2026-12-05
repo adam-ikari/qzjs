@@ -10,6 +10,7 @@
 "use strict";
 const ts = require("typescript");
 const { stripTsTypes, BUILTIN_GLOBALS } = require("./consts.js");
+const { funcMode } = require("./layout.js");
 
 function isLoop(n) {
     return ts.isForStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n)
@@ -298,6 +299,11 @@ function wholeInterpFunctions(fns, sfFor, checker, knownTop) {
     const out = [];
     for (const f of fns) {
         if (!f.name || !f.body || !ts.isBlock(f.body)) continue;
+        // A function already proven numeric (f64 fast path) has no boundary tax
+        // to escape: its numeric literal arrays and Math.pow lower to wasm.
+        // Do not round-trip it through bytecode just because the loop contains
+        // array syntax that the fragment analyzer sees as a host boundary.
+        if (funcMode(f, new Set(), knownTop) === "num") continue;
         const sf = sfFor(f);
         let hit = false;
         const visit = (n) => {

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-05T01:27:38"
+updated: "2026-12-05T08:45:38"
 ---
 
 <!-- compiled_truth -->
@@ -1738,4 +1738,16 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "分派优化（2026-12-05）：wholeInterpFunctions 对“边界密集 + 自由值非数值”的循环把整函数退 bytecode（允许嵌套声明/break/continue、放宽 boundary ratio，但仍只允许 ≤4 个自由值）。本地 1000 轮 hpackIntDecode 82→25ms、protobufDecode 39→40ms、jsonIngest 81→71ms；仍远慢于原生 qzjs。放宽到 5+ 自由值会把 policyBatch 从 1.35ms 退化到 2.8ms，已拒绝。"
   source: feat/qzc-toolchain dispatch optimization
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T08:45:38
+  kind: decision
+  summary: "qzc 分派新增数值字面量数组快路径：const a=[1,2,3]（无类型标注也可）识别为连续 f64 num 数组，初始化直接写入；Math.pow 在 num 模式经 qz.math_pow 发射；wholeInterpFunctions 对 funcMode 已判 num 的函数不再整函数退 bytecode。数值数组 + Math.pow 的边界循环因此留在 wasm f64 路径，而不是 interp/tagged。"
+  source: feat/qzc-toolchain num-array literal
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T08:45:38
+  kind: evidence
+  summary: "本地 1000 轮带类型 real.ts：hpackIntDecode 26→1.4ms、protobufDecode 39→1.85ms，checksum 与 qzjs 一致；未加类型标注的同一基准仍为 interp/tagged，jsonIngest ~72ms、policyBatch ~1.35ms 未改善。剩余差距来自 guest 解释器和动态对象/字符串，不是分派阈值。"
+  source: feat/qzc-toolchain num-array literal
   affects: [qzc-toolchain]

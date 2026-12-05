@@ -60,9 +60,17 @@ AOT 热点。
 
 分派成本模型现在也把**边界密集且自由值非数值**的循环整函数退到 bytecode：
 `splitInterpFragments` 的 per-iteration bridge 只能携带标量，这类循环原先把每次
-数组/属性访问都留在 tagged wasm。本地 1000 轮实测 `hpackIntDecode` 82→25 ms，
-`protobufDecode` 约 40 ms，`jsonIngest` 约 71 ms；仍远低于原生 qzjs，说明分派
-只能减少 wasm 跨界税，不能替代 AOT/JIT。
+数组/属性访问都留在 tagged wasm。本地 1000 轮实测 `hpackIntDecode` 82→26 ms，
+`protobufDecode` 约 39 ms，`jsonIngest` 约 75 ms。
+
+第二条更关键：**无类型标注的数值字面量数组**（`const wire = [0x1f, ...]`）现在
+也进入 num 快路径，`Math.pow` 直接发射 `qz.math_pow`；`wholeInterpFunctions`
+不再把已证明为 num 的函数整函数退 bytecode。给 `real.ts` 的四个参数补上
+`: number` 后，本地 1000 轮 `hpackIntDecode` 从 26 ms 降到约 **1.4 ms**，
+`protobufDecode` 从 39 ms 降到约 **1.85 ms**；checksum 与 qzjs 一致。无类型 JS
+仍因形参无法证明为 number 留在 tagged/interp，所以未加标注的基准数字不变。
+`jsonIngest`（动态 JSON 对象）和 `policyBatch`（字符串/异构对象）仍受 guest
+解释器限制，差距不是分派能消除的。
 
 ## 权威 CI 基线
 

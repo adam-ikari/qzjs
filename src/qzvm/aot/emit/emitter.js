@@ -2617,12 +2617,20 @@ class Emitter {
                 if (!ts.isIdentifier(d.name)) { if (d.initializer) { this.emitExpr(d.initializer); this.m.localSet(this._local(d.name.text)); } continue; }
                 const nm = d.name.text, na = this._numArr.get(nm);
                 if (na) {
-                    // num 数组：分配 8 字节头 [cap=0][pad]，base = headerOff+8（数据起始）。
-                    emitBumpAlloc(this.m, () => this.m.i32Const(8));   // headerOff on stack
-                    this.m.i32Const(8); this.m.i32Add(); this.m.localSet(na.base);   // base = headerOff+8
+                    // num 数组：数据区首 8 字节是 [cap][pad]，base = 数据区起始 + 8。
+                    // 字面量数组直接按元素数分配并填入 f64；空数组 cap=len=0。
+                    const elems = d.initializer && ts.isArrayLiteralExpression(d.initializer)
+                        ? d.initializer.elements : [];
+                    const n = elems.length;
+                    emitBumpAlloc(this.m, () => this.m.i32Const(8 + n * 8));   // data area on stack
+                    this.m.i32Const(8); this.m.i32Add(); this.m.localSet(na.base);
                     this.m.localGet(na.base); this.m.i32Const(8); this.m.i32Sub();
-                    this.m.i32Const(0); this.m.i32Store(2, 0);       // [base-8] = cap = 0
-                    this.m.i32Const(0); this.m.localSet(na.len);     // len = 0
+                    this.m.i32Const(n); this.m.i32Store(2, 0);       // [base-8] = cap
+                    this.m.i32Const(n); this.m.localSet(na.len);     // len = n
+                    for (let k = 0; k < n; k++) {
+                        this.m.localGet(na.base); this.m.i32Const(k * 8); this.m.i32Add();
+                        this.emitExpr(elems[k]); this.m.f64Store(3, 0);
+                    }
                     continue;   // 不调 emitExpr(initializer)
                 }
                 if (this._inlineArrows && this._inlineArrows.has(nm)) continue;   // 内联箭头函数：跳过声明
@@ -2829,11 +2837,17 @@ class Emitter {
             // 缺这一段时 Math.sqrt(x) 只能走 tagged（属性访问）→ 整个函数掉出快路径。
             if (ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression)
                 && e.expression.expression.text === "Math") {
+                const mathName = e.expression.name.text;
+                if (mathName === "pow") {
+                    // Math.pow → 宿主 f64×2 import（与 ** 同一条路径）。
+                    this.emitExpr(e.arguments[0]); this.emitExpr(e.arguments[1]);
+                    this.m.call("qz.math_pow"); return;
+                }
                 const f64Op = {
                     sqrt: "f64Sqrt", abs: "f64Abs", floor: "f64Floor", ceil: "f64Ceil",
                     trunc: "f64Trunc", round: "f64Nearest",
-                }[e.expression.name.text];
-                if (!f64Op) throw new Error("不支持的 Math 成员: " + e.expression.name.text);
+                }[mathName];
+                if (!f64Op) throw new Error("不支持的 Math 成员: " + mathName);
                 this.emitExpr(e.arguments[0]); this.m[f64Op](); return;
             }
             // num 数组 a.push(v)：bump 扩容（len==cap 时 qz_numarr_grow）+ f64Store + len++。
