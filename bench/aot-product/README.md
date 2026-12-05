@@ -39,8 +39,10 @@ QZJS=/path/to/qzjs node bench/aot-product/run.js   # 真机二进制
 - `policyBatch`：每轮变化的设备策略输入。
 
 同一份 JS-valid 源分别用 node、qzjs 解释器和 qzc JS+wasm loader 跑；qzjs 与 qzc
-checksum 必须一致，任一不一致脚本失败。CI 只跑 wasm-interp 档；设置 `WAMRC` 会
-追加 sibling `.aot`，但当前真实负载在 `qz_destroy` 会触发 OOB，AOT 档尚不可用。
+checksum 必须一致，任一不一致脚本失败。CI 的 real-workload 步骤当前只跑
+wasm-interp 档；本地设置 `WAMRC` 会追加 sibling `.aot`。2026-12-05 用 wamrc 2.4.5
+实测 AOT 档可运行，先前的 `qz_destroy` OOB 未复现。qzc 本身仍只输出 JS+wasm；
+AOT 是 qzjs 加载 sibling `.aot` 的可选档，不是 qzc 产物契约的一部分。
 
 这一档是**运行时对比，不是 qzc 编译质量对比**：qzc wasm 跑在 qzjs 的 WAMR
 fast-interp 上，而 qzjs 基线是原生 QuickJS。仓库已有结论“wasm 解释模式无意义，
@@ -71,6 +73,13 @@ AOT 热点。
 仍因形参无法证明为 number 留在 tagged/interp，所以未加标注的基准数字不变。
 `jsonIngest`（动态 JSON 对象）和 `policyBatch`（字符串/异构对象）仍受 guest
 解释器限制，差距不是分派能消除的。
+
+本地 2026-12-05 用 wamrc 2.4.5 跑 AOT 档（1000 轮，`qzjs` 原生基线）：
+未加类型标注的 `real.ts` 为 json 1.7 / hpack 0.85 / protobuf 2.2 / policy 0.05 ms
+（qzjs 1.6 / 0.65 / 1.5 / 0.15）；给四个参数补 `: number` 后为
+json 2.0 / hpack 0.05 / protobuf 0.05 / policy 0.05 ms。AOT + 数值数组快路径
+让 HPACK/protobuf/policy 超过原生 qzjs；`jsonIngest` 仍由 guest 内的动态
+`JSON.parse`/对象访问主导，未达标。CI 的 real-workload 步骤尚未传 `WAMRC`。
 
 ## 权威 CI 基线
 

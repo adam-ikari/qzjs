@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-05T08:45:38"
+updated: "2026-12-05T09:33:51"
 ---
 
 <!-- compiled_truth -->
@@ -1750,4 +1750,10 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "本地 1000 轮带类型 real.ts：hpackIntDecode 26→1.4ms、protobufDecode 39→1.85ms，checksum 与 qzjs 一致；未加类型标注的同一基准仍为 interp/tagged，jsonIngest ~72ms、policyBatch ~1.35ms 未改善。剩余差距来自 guest 解释器和动态对象/字符串，不是分派阈值。"
   source: feat/qzc-toolchain num-array literal
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T09:33:51
+  kind: evidence
+  summary: "2026-12-05 用 wamrc 2.4.5 跑 qzc wasm AOT 档（sibling .aot，qzc 仍只输出 JS+wasm）：未标注 real.ts 1000 轮 json 1.7/hpack .85/protobuf 2.2/policy .05ms（qzjs 1.6/.65/1.5/.15）；给参数补 number 后 json 2.0/hpack .05/protobuf .05/policy .05ms。AOT 未复现先前 qz_destroy OOB；动态 JSON 仍慢于原生。"
+  source: feat/qzc-toolchain AOT real bench
   affects: [qzc-toolchain]
