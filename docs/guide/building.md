@@ -8,7 +8,7 @@ description: CMake build options for qzjs — feature toggles, C99 toolchain, an
 qzjs uses CMake with feature toggles. Core runtime dependencies are built from
 source. The optional TypeScript-capable `qzc` additionally needs Node/npm,
 `wamrc`, Binaryen `wasm-merge`, and `clang` with a WASI sysroot; see
-`make build-qzc` below.
+[TypeScript to Wasm](/guide/qzc) and `make build-qzc` below.
 
 ::: warning Platform support
 **qzjs supports Linux only.** macOS, Windows, and the BSDs are out of scope —
@@ -31,6 +31,7 @@ make qzc SRC=app.js [OUT=app.bc]       # compile JS to bytecode
 make bc SRC=app.js [ARGS='a b']        # compile + run bytecode
 make example NAME=fs                   # run an example
 make test-offline                      # build + run offline tests
+make test-qzc                          # build + run qzc/encoder tests
 make docs                              # build the website
 make clean
 ```
@@ -63,9 +64,10 @@ Build types: `Release` (optimized), `Debug` (with symbols and assertions), `RelW
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `QZ_BUILD_TESTS` | OFF | Build test suite (25 test targets) |
+| `QZ_BUILD_TESTS` | OFF | Build test suite (C/JS and gtest targets) |
 | `QZ_BUILD_EXAMPLES` | OFF | Build examples in `examples/` |
 | `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI plus the `qzjs-rt` worker and `qzjs-ctl` control-plane binaries |
+| `QZ_QZC_TS` | OFF | Add TypeScript-to-wasm mode to `qzc`; requires Node/npm, `wamrc`, `wasm-merge`, and clang with WASI libc (see [TypeScript to Wasm](/guide/qzc)) |
 | `QZ_PROCESS_MODEL` | ISOLATED | `THREAD` (single-process multi-thread) or `ISOLATED` (dedicated child processes, default) |
 
 ## Example Configurations
@@ -114,6 +116,8 @@ qzjs and all its dependencies build under **strict C99** (`-std=c99`).
 | `qzjs.pc` | `build/` (pkg-config — `pkg-config --cflags --libs qzjs` lists every vendored archive) |
 | Test binaries | `build/test/` |
 | `qzjs` | `build/` (CLI — `qzjs -e 'console.log(1)'`) |
-| `qzjs-rt` | `build/` (worker-process binary, worker-process binary) |
+| `qzc` | `build/` (compiler; JS→bytecode, plus TypeScript→JS+wasm when built with `QZ_QZC_TS=ON`) |
+| TypeScript qzc output | `<prefix>.js` + `<prefix>.wasm` at the `-o` prefix |
+| `qzjs-rt` | `build/` (worker-process binary) |
 | `qzjs-ctl` | `build/` (control-plane endpoint client) |
 

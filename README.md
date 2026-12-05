@@ -32,6 +32,7 @@ never touches JS directly.
 - **Streaming HTTP + TLS** — mbedTLS for HTTPS, chunked transfer decoding, certificate verification
 - **Native extensions** — compression (miniz), crypto (mbedTLS), text codec (UTF-8/Base64), WebAssembly (WAMR default, wasm3 alternative)
 - **Multi-context + Web Workers** — spawn isolated contexts (soft suspend/resume to disk); `new Worker(url)` runs real parallel threads, or dedicated processes when built with `-DQZ_PROCESS_MODEL=ISOLATED` (the default since the multi-process M-P2 milestone)
+- **TypeScript compiler (`qzc`)** — optional TypeScript-to-wasm mode emits a thin JS loader plus a self-contained wasm module; `qzc` also remains the JS-to-bytecode compiler
 - **Host ↔ runtime mailbox** — thread-safe inbound JSON via `qz_post_message`; every outbound message (JS `postMessage`, crash reports, control receipts) queues in a per-runtime FIFO mailbox the host consumes on its own thread via `qz_recv_message` / `qz_free_message` (wake fd `qz_message_fd`); `postMessage` / `onmessage` on the JS side
 
 ## Quick Start
@@ -55,12 +56,13 @@ cd dist
 ```
 
 `qzc` writes exactly `dist/main.js` and `dist/main.wasm`. The JS file is a thin
-loader; the wasm contains the application, qzvm, and a `qzc.meta` custom section.
-The loader reads the sibling wasm from the current directory, so run it from the
-output directory. TypeScript compilation runs inside qzc's embedded qzvm and
-does not require Node at runtime. Merging requires Binaryen `wasm-merge` on
-`PATH`, `WASM_MERGE`, or the Emscripten SDK default location. Building the
-TypeScript-capable qzc also requires `wamrc`, `clang` with a WASI sysroot
+loader; the wasm contains the application, the qzjs runtime, and a `qzc.meta`
+custom section. The loader reads the sibling wasm from the current directory,
+so run it from the output directory. TypeScript compilation runs inside qzc's
+embedded qzjs runtime and does not require Node at runtime. Merging requires
+Binaryen `wasm-merge` on `PATH`, `WASM_MERGE`, or the Emscripten SDK default
+location. Building the TypeScript-capable qzc also requires `wamrc`, `clang`
+with a WASI sysroot
 (`clang lld wasi-libc`), and the Node dependencies
 `npm ci --prefix src/polyfill && npm ci --prefix src/qzvm/aot`; `wamrc` may be
 on `PATH` or via `WAMRC`; it
@@ -71,16 +73,20 @@ The entry point is an exported, zero-argument `main()`. `--module-name` and
 `--module-version` set metadata without changing the output prefix. Raw CMake
 builds must pass `-DQZ_QZC_TS=ON`; `make build-qzc`, `make test-qzc`, and
 `make qzc SRC=app.ts` enable it automatically.
-`qzc` does not emit AOT,
-C, ELF, shared libraries, directory packages, or metadata sidecars. The existing
+`qzc` does not emit AOT, C, ELF, shared libraries, directory packages, or
+metadata sidecars. The application wasm imports the qzjs host surface; run it
+through the generated loader with `qzjs`. For C or native integration, consume
+the wasm with your own wasm toolchain or use the qzjs C API. The existing
 JS-to-QuickJS-bytecode mode is unchanged:
 
 ```bash
 build/qzc input.js -o output.bc
 ```
 
-See the [qzc toolchain design](docs/superpowers/specs/2026-11-27-qzc-toolchain-design.md)
-for the artifact and host ABI contracts.
+See the [TypeScript to Wasm guide](https://adam-ikari.github.io/qzjs/guide/qzc)
+for the CLI contract, build prerequisites, metadata, and deployment layout.
+The [qzc toolchain design](docs/superpowers/specs/2026-11-27-qzc-toolchain-design.md)
+records the artifact and host ABI contracts for maintainers.
 
 ### Upgrading from older clones
 

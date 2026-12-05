@@ -232,6 +232,64 @@ WebSocket 客户端支持 `ws://`；`wss://` 抛 `wss:// not supported yet`。�
    槽位）。
 5. `control_plane = OFF`（默认）时，`qz_control` 恒返回 `-1`。
 
+## qzc / TypeScript
+
+### `qzc: wasm-merge not found; set WASM_MERGE or install Binaryen`
+
+TypeScript 模式需要 Binaryen `wasm-merge` 把应用 wasm 与 qzjs guest 合并。
+安装 Binaryen、把 `wasm-merge` 放进 `PATH`，或设置
+`WASM_MERGE=/path/to/wasm-merge`。构建时也会检查 Emscripten SDK 的
+`$EMSDK/upstream/bin`。
+
+### `qzc: wasm-merge timed out after ...`
+
+合并子进程超过时限。检查磁盘空间与 `wasm-merge` 二进制，然后放宽限制：
+
+```bash
+QZC_MERGE_TIMEOUT_MS=900000 qzc main.ts -o dist/main
+```
+
+### `qzc: compiler driver timed out or failed`
+
+内嵌编译器超过 `QZC_TIMEOUT_MS`（默认 300000 ms，最大 3600000）或驱动崩溃。
+用更大的预算重试：`QZC_TIMEOUT_MS=900000 qzc main.ts -o dist/main`。若是
+`compile failed: ...`，修复前缀后引用的 TypeScript 错误。
+
+### `TS entry function 'main' was not emitted`
+
+入口文件必须导出无参 `main`。检查导出与输入路径：
+
+```ts
+export function main(): void { /* ... */ }
+```
+
+### `content hash mismatch`
+
+生成的 wasm 与 `qzc.meta` 中的哈希不再匹配：文件被手工修改或损坏。用 `qzc`
+重新编译；不要 patch wasm 或其元数据。
+
+### `unsupported qzc.meta version`
+
+loader 与编译器/产物来自不兼容的 qzc 版本。用当前运行时配套的 `qzc` 重新
+编译应用。
+
+### `qzc build requires esbuild` / `qzc build requires TypeScript`
+
+缺少可选的 TypeScript 构建依赖。安装后重新 configure：
+
+```bash
+npm ci --prefix src/polyfill
+npm ci --prefix src/qzvm/aot
+make build-qzc
+```
+
+### `qzc encoder kernel AOT requires wamrc`
+
+`QZ_QZC_TS=ON` 构建期需要 `wamrc`。把它放进 `PATH`，或给 CMake 传
+`WAMRC=/path/to/wamrc`；运行时不需要。
+
+完整构建与输出契约见 [TypeScript 编译](/zh/guide/qzc)。
+
 ## 字节码
 
 ### 「怎么把预编译字节码喂给 qzjs？」

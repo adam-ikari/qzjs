@@ -24,6 +24,7 @@ make build-qzc  # optional TypeScript qzc
 qzjs script.js [args...]   # run a script file
 qzjs -e 'code' [args...]   # evaluate an expression / statement
 qzc app.js -o app.bc              # compile JS to bytecode (qzc tool)
+qzc --help                        # qzc usage (JS + TypeScript modes)
 qzjs --bytecode app.bc [args...]  # run precompiled bytecode
 qzjs                       # interactive REPL (Ctrl-D to exit)
 qzjs --help                # usage
@@ -66,7 +67,7 @@ qzjs 0.2.0 (WinterTC runtime) — type JS, Ctrl-D to exit
 
 ### TypeScript mode
 
-`qzc` compiles an exported zero-argument `main()` into two files:
+`qzc` can compile an exported zero-argument `main()` into two files:
 
 ```bash
 qzc main.ts -o dist/main
@@ -76,23 +77,19 @@ qzjs main.js
 
 The output is exactly `main.js` and `main.wasm`. The JS file is a thin loader
 that reads its sibling wasm from the current directory; the wasm contains the
-application, qzvm, and a `qzc.meta` custom section. TypeScript compilation runs
-inside qzc's embedded qzvm, so the compiler does not need Node at runtime.
-`wasm-merge` from Binaryen or the Emscripten SDK is required to build the
-combined wasm. The TypeScript-capable `qzc` build also requires `wamrc`, `clang` with a WASI
-sysroot, and Node/npm dependencies; use `make build-qzc` or pass
-`-DQZ_QZC_TS=ON` explicitly. `wamrc` may be on `PATH` or via `WAMRC`; it
-AOT-compiles the internal encoder kernel at build time, while the runtime never
-calls `wamrc`.
+application, the qzjs runtime, and a `qzc.meta` custom section. TypeScript
+compilation runs inside qzc's embedded qzjs realm, so the compiler does not
+need Node at runtime. The generated application is not a WASI module.
 
-The entry point is an exported, zero-argument `main()`. `--module-name` and
-`--module-version` set `qzc.meta` fields without changing the output prefix.
-Raw CMake builds require `-DQZ_QZC_TS=ON`; `make build-qzc` enables it. For large
-modules, `QZC_TIMEOUT_MS` raises the compiler timeout (milliseconds, default
-300000, maximum 3600000).
+`--module-name` and `--module-version` set `qzc.meta` fields without changing
+the output prefix. `QZC_TIMEOUT_MS` raises the compiler timeout (milliseconds,
+default 300000, maximum 3600000).
 
-`qzc` does not emit AOT, C, ELF, shared libraries, directory packages, or
-metadata sidecars. Downstream tools consume `main.wasm` directly.
+Building TypeScript mode (`make build-qzc` or `-DQZ_QZC_TS=ON`) requires
+Node/npm, `wamrc`, `wasm-merge`, and clang with a WASI sysroot. See
+[TypeScript to Wasm](/guide/qzc) for prerequisites, entry-point rules, metadata,
+deployment, and troubleshooting. `qzc` does not emit AOT, C, ELF, shared
+libraries, directory packages, or metadata sidecars.
 
 ### Bytecode mode
 
@@ -167,6 +164,7 @@ timers, URL, TextEncoder, …).
 
 ## Next Steps
 
+- [TypeScript to Wasm](/guide/qzc) — compile TypeScript into a loader + wasm pair
 - [Event Loop](/guide/event-loop) — how the library-owned loop (ISOLATED: the
   `qzjs-rt` process plus the library's host-side thread; THREAD: the
   internal qzjs thread) drives execution — the host drives nothing

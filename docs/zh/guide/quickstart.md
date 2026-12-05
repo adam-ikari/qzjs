@@ -99,6 +99,30 @@ cc -std=c99 -o hello hello.c $(pkg-config --cflags --libs qzjs)
 export PKG_CONFIG_PATH="$PWD/build"
 ```
 
+## TypeScript 编译为 Wasm
+
+可选的 TypeScript 模式把导出的 `main()` 编译成薄 JS loader 加自包含 wasm
+模块。它需要构建期工具链（Node/npm、`wamrc`、Binaryen `wasm-merge`，以及带
+WASI libc 的 clang）：
+
+```bash
+make build-qzc
+
+cat > hello.ts <<'TS'
+export function main(): void {
+    console.log("Hello from TypeScript");
+}
+TS
+
+build/qzc hello.ts -o dist/hello
+cd dist
+../build/qzjs hello.js
+```
+
+产物恰好是 `hello.js` 与 `hello.wasm`；从包含两者的目录运行 loader。生成的
+应用在运行时不需要 Node.js。依赖、入口规则、元数据与完整输出契约见
+[TypeScript 编译](/zh/guide/qzc)。
+
 ## 带测试构建
 
 ```bash

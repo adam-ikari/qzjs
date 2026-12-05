@@ -17,6 +17,7 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 | `QZ_WITH_COMPRESS` | ON | miniz 压缩扩展。为 JS API 添加 gzip/zlib/deflate。 |
 | `QZ_WITH_CRYPTO_EXT` | ON | `crypto.subtle` 扩展：通过 mbedTLS 提供 SHA-256/384/512、HMAC、PBKDF2、AES-GCM。可在无 TLS 的情况下使用（纯 HTTP）；`QZ_WITH_TLS` 依赖此项。关闭时，`crypto.subtle` 为 `undefined`（无 JS 回退）。 |
 | `QZ_WITH_TEXTCODEC` | ON | UTF-8 和 Base64 的 TextEncoder/TextDecoder。 |
+| `QZ_WITH_NONUTF_ENCODINGS` | OFF | 在 TextDecoder 中启用非 UTF 编码标签（Latin-1、replacement）。 |
 | `QZ_WITH_WAMR` | ON | WAMR WebAssembly 引擎（快速解释器 + AOT）。默认 WASM 引擎。 |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly 解释器（备选，更便携）。 |
 
@@ -44,13 +45,30 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 |------|--------|------|
 | `QZ_WITH_GRPC` | OFF | 把 gRPC/HTTP2 栈（h2 + HPACK + protobuf + grpc，约 3.5k 行 JS）编进 polyfill bundle。依赖 npm + esbuild + qjsc（与 polyfill rebuild 相同前提）；工具链缺失时告警并跳过。手工路径：`QZ_WITH_GRPC=1 node src/polyfill/build.js`。 |
 
-## 构建目标（`QZ_BUILD_*`）
+## 构建目标与工具链
 
 | 选项 | 默认值 | 描述 |
 |--------|---------|-------------|
 | `QZ_BUILD_TESTS` | OFF | 构建测试套件。启用 FetchContent 以获取 GoogleTest。 |
 | `QZ_BUILD_EXAMPLES` | OFF | 构建 `examples/` 中的示例程序。 |
-| `QZ_BUILD_DEBUGGER` | OFF | DAP 步进调试器。打补丁以添加断点/步进原语，并将 `src/debugger.c` + `src/debugger_dap.c` 编译进 `libqzjs.a`。关闭时零开销（不应用补丁，不编译源文件）。运行时通过 `QZ_DEBUG=1` 启用。详见[调试](../dev/debugging.md)。 |
+| `QZ_BUILD_CLI` | ON | 构建 `qzjs` CLI（`build/qzjs`、`build/qzjs-ctl`、`build/qzjs-rt`）与 `qzc`。 |
+| `QZ_BUILD_DEBUGGER` | OFF | DAP 步进调试器。打补丁以添加断点/步进原语，并将 `src/debugger.c` + `src/debugger_dap.c` 编译进 `libqzjs.a`。关闭时零开销（不应用补丁，不编译源文件）。运行时通过 `QZ_DEBUG=1` 启用。详见[调试](/zh/dev/debugging)。 |
+| `QZ_QZC_TS` | OFF | 给 `qzc` 增加 TypeScript 到 wasm 模式。需要 Node/npm、`wamrc`、Binaryen `wasm-merge` 与带 WASI sysroot 的 clang；见 [TypeScript 编译](/zh/guide/qzc)。 |
+
+## qzc TypeScript 模式（`QZ_QZC_TS`）
+
+`QZ_QZC_TS=ON` 把可选 TypeScript 路径编进 `qzc`：导出的 `main()` 变成薄 JS
+loader 加自包含 wasm。默认 `QZ_QZC_TS=OFF` 仍构建支持 JS 到字节码的 `qzc`。
+
+```bash
+make build-qzc
+# 或者：
+cmake -B build-qzc -G Ninja -DCMAKE_BUILD_TYPE=Release -DQZ_QZC_TS=ON
+cmake --build build-qzc --target qz_qzc --parallel
+```
+
+构建期依赖（非运行期）：Node/npm、`wamrc`、`wasm-merge` 与带 WASI libc 的
+clang。安装、环境变量与输出契约见 [TypeScript 编译](/zh/guide/qzc)。
 
 ## 常见配置
 
@@ -106,5 +124,7 @@ static JSValue my_callback(JSContext *ctx, JSValue this_val,
 |------|-------------|
 | `build/libqzjs.a` | 核心运行时库（静态核心 — 刻意不链接 libuv） |
 | `build/libqz_full.a` | CMake 链接接口聚合库（qzjs + libuv + mbedTLS + miniz + WAMR） |
-| `build/lib/pkgconfig/qzjs.pc` | pkg-config 文件（`pkg-config --cflags --libs qzjs` 输出完整静态链接行） |
+| `build/qzjs.pc` | pkg-config 文件（`pkg-config --cflags --libs qzjs` 输出完整静态链接行） |
+| `build/qzjs` | 独立 CLI |
+| `build/qzc` | 编译器；`QZ_QZC_TS=ON` 时支持 TypeScript 模式 |
 | `build/test/test_*` | 测试二进制文件（当 `QZ_BUILD_TESTS=ON` 时） |

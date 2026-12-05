@@ -157,6 +157,28 @@ No. Every dependency — libuv, mbedTLS, miniz, WAMR, cJSON, and the rest — is
 built from source via CMake, from pinned submodules under `deps/`. Check out
 submodules recursively or the configure step fails with a clear message.
 
+### Does qzc need Node.js at runtime?
+
+No. Node/npm, `wamrc`, `wasm-merge`, and clang are **build-time** prerequisites
+for the optional TypeScript-capable `qzc`. The compiled `main.js` + `main.wasm`
+pair runs on qzjs without Node.js. See [TypeScript to Wasm](/guide/qzc).
+
+### Does qzc produce native or AOT binaries?
+
+No. `qzc` emits one bytecode file for JavaScript input, or exactly a JS loader
+plus a wasm for TypeScript input. AOT, C, ELF, shared libraries, and directory
+packages are separate downstream toolchains. A sibling `.aot` created by an
+external tool is recognized by the generated loader, but `qzc` never creates
+one. See [TypeScript to Wasm](/guide/qzc) for AOT, C, and native outputs.
+
+### How do I deploy a TypeScript application?
+
+Ship the generated `<name>.js` and `<name>.wasm` together, and run the loader
+from the directory containing both with `qzjs <name>.js`. The wasm is not a
+WASI module and is not launched directly by an arbitrary wasm host. Do not edit
+the generated wasm: the loader verifies its content hash. See
+[TypeScript to Wasm](/guide/qzc).
+
 ### Why C99?
 
 qzjs is embeddable in C99 host applications — device firmware and edge

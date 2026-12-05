@@ -12,6 +12,11 @@ shipped payload.
 
 Hosts can use the same machinery for their own programs.
 
+::: tip qzc has two output modes
+This page covers JavaScript → QuickJS bytecode. For TypeScript → JS loader +
+self-contained wasm, see [TypeScript to Wasm](/guide/qzc).
+:::
+
 ## Compile Bytecode
 
 From C:
@@ -37,6 +42,9 @@ From the CLI (`qzc` tool):
 ```bash
 qzc app.js -o app.bc
 ```
+
+Without `-o`, JavaScript mode writes `<input>.bc` (for `app.js` that is
+`app.js.bc`).
 
 ## Run Bytecode
 

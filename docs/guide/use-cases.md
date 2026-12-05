@@ -45,6 +45,14 @@ Code written against standard Web APIs runs as-is:
 - `fetch`, `WebSocket`, `EventSource`, streams, timers, `crypto.subtle`,
   `BroadcastChannel`, `serve()` (HTTP/WS/gRPC) — all available as globals.
 
+## Shipping TypeScript Applications
+
+The optional `qzc` compiler turns an exported `main()` into a thin JS loader
+plus a self-contained wasm module. Deploy the pair together and run it with
+`qzjs`; the generated application does not need Node.js at runtime. This is a
+good fit for edge services whose logic is easier to maintain in TypeScript
+while the host stays C. See [TypeScript to Wasm](/guide/qzc).
+
 ## Parallelism at the Edge
 
 - `new Worker(url)` runs isolated contexts — as parallel threads or, under the

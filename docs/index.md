@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "Qz.js"
   text: "Embeddable WinterTC Runtime"
-  tagline: Strict C99 · Low overhead · WinterTC standard runtime
+  tagline: Strict C99 · Low overhead · TypeScript to Wasm
   image:
     light: /logo.svg
     dark: /logo-dark.svg
@@ -14,10 +14,16 @@ hero:
       text: Get Started
       link: /guide/quickstart
     - theme: alt
+      text: TypeScript to Wasm
+      link: /guide/qzc
+    - theme: alt
       text: JS API
       link: /js-api/
 
 features:
+  - icon: 🧩
+    title: TypeScript to Wasm
+    details: Optional qzc compiles an exported main() into exactly two files — a thin JS loader and a self-contained wasm with the qzjs runtime. No Node.js at runtime, no sidecars.
   - icon: 🔌
     title: Mailbox-based host boundary
     details: The library never runs host code — there is no callback to install and no loop to inject. All host-bound output (JS `postMessage`, crash reports, control receipts) queues in a per-runtime FIFO mailbox the host drains on its own thread via `qz_recv_message` / `qz_free_message` (wake fd `qz_message_fd`). Inbound stays thread-safe over `qz_post_message`. No `eval`, no `tick`.

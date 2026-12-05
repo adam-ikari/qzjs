@@ -244,6 +244,68 @@ Five things to check:
    child worker slot).
 5. With `control_plane = OFF` (the default), `qz_control` always returns `-1`.
 
+## qzc / TypeScript
+
+### `qzc: wasm-merge not found; set WASM_MERGE or install Binaryen`
+
+TypeScript mode needs Binaryen `wasm-merge` to merge the application wasm with
+the qzjs guest. Install Binaryen, put `wasm-merge` on `PATH`, or set
+`WASM_MERGE=/path/to/wasm-merge`. The Emscripten SDK's
+`$EMSDK/upstream/bin` is checked at build time.
+
+### `qzc: wasm-merge timed out after ...`
+
+The merge subprocess exceeded its deadline. Check disk space and the
+`wasm-merge` binary, then raise the limit:
+
+```bash
+QZC_MERGE_TIMEOUT_MS=900000 qzc main.ts -o dist/main
+```
+
+### `qzc: compiler driver timed out or failed`
+
+The embedded compiler exceeded `QZC_TIMEOUT_MS` (default 300000 ms, maximum
+3600000) or its driver crashed. Retry with a larger budget:
+`QZC_TIMEOUT_MS=900000 qzc main.ts -o dist/main`. For `compile failed: ...`
+messages, fix the TypeScript error quoted after the prefix.
+
+### `TS entry function 'main' was not emitted`
+
+The entry file must export a zero-argument `main`. Check the export and the
+input path:
+
+```ts
+export function main(): void { /* ... */ }
+```
+
+### `content hash mismatch`
+
+The generated wasm no longer matches the hash in `qzc.meta`. The file was edited
+or corrupted. Rebuild with `qzc`; do not patch the wasm or its metadata.
+
+### `unsupported qzc.meta version`
+
+The loader and the compiler/artifact came from incompatible qzc versions.
+Rebuild the application with the `qzc` shipped for the runtime you are using.
+
+### `qzc build requires esbuild` / `qzc build requires TypeScript`
+
+The optional TypeScript build dependencies are missing. Install them and
+reconfigure:
+
+```bash
+npm ci --prefix src/polyfill
+npm ci --prefix src/qzvm/aot
+make build-qzc
+```
+
+### `qzc encoder kernel AOT requires wamrc`
+
+`QZ_QZC_TS=ON` needs `wamrc` at build time. Put it on `PATH` or pass
+`WAMRC=/path/to/wamrc` to CMake; it is not needed at runtime.
+
+See [TypeScript to Wasm](/guide/qzc) for the full build and output contract.
+
 ## Bytecode
 
 ### "How do I feed qzjs precompiled bytecode?"

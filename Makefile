@@ -49,7 +49,7 @@ qzjs:
 ## 运行 qzjs CLI（alias）
 run: qzjs
 
-## qzc 编译 JS → 字节码（make qzc SRC=app.js [OUT=app.bc]；缺省 <SRC>.bc）
+## qzc 编译 JS → 字节码（make qzc SRC=app.js [OUT=app.bc]；缺省 app.js.bc）
 qzc:
 	@test -n "$(SRC)" || { echo "usage: make qzc SRC=app.js [OUT=app.bc]"; exit 2; }
 	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(QZC_TS_OPT)
@@ -58,7 +58,7 @@ qzc:
 
 ## qzc 编译 + qzjs --bytecode 运行（make bc SRC=app.js [ARGS='a b']）
 bc: qzc
-	./$(BUILD_DIR)/qzjs --bytecode $(if $(OUT),$(OUT),$(SRC:.js=.bc)) $(ARGS)
+	./$(BUILD_DIR)/qzjs --bytecode $(if $(OUT),$(OUT),$(SRC).bc) $(ARGS)
 
 ## 运行某个 JS example（make example NAME=fs；C 示例是独立可执行文件）
 example: build

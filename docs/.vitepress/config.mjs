@@ -38,7 +38,7 @@ const SCHEMA_LD = JSON.stringify({
   '@type': 'SoftwareApplication',
   name: 'Qz.js',
   applicationCategory: 'DeveloperApplication',
-  description: 'Embeddable WinterTC runtime in C99 — WinterCG-compatible, libuv-native',
+  description: 'Embeddable WinterTC runtime in C99 — run JavaScript, or compile TypeScript into a loader plus wasm for edge and embedded targets',
   url: SITE_URL,
   license: 'https://opensource.org/licenses/MIT',
   operatingSystem: 'Linux, macOS',
@@ -57,6 +57,7 @@ const sidebar = {
         { text: 'Building', link: '/guide/building' },
         { text: 'Compatible Packages', link: '/guide/compatible-packages' },
         { text: 'Standalone CLI', link: '/guide/cli' },
+        { text: 'TypeScript to Wasm', link: '/guide/qzc' },
         { text: 'Examples', link: '/guide/examples' },
         { text: 'Use Cases', link: '/guide/use-cases' },
       ],
@@ -177,6 +178,7 @@ const zhSidebar = {
         { text: '快速上手', link: '/zh/guide/quickstart' },
         { text: '构建', link: '/zh/guide/building' },
         { text: '独立 CLI', link: '/zh/guide/cli' },
+        { text: 'TypeScript 编译', link: '/zh/guide/qzc' },
         { text: '兼容包', link: '/zh/guide/compatible-packages' },
         { text: '示例', link: '/zh/guide/examples' },
         { text: '用例', link: '/zh/guide/use-cases' },
@@ -289,7 +291,7 @@ const zhNav = [
 export default withMermaid(
 defineConfig({
   title: 'Qz.js',
-  description: 'Embeddable WinterTC Runtime — C99, WinterCG-compatible, libuv-native',
+  description: 'Embeddable WinterTC runtime in C99 — run JavaScript, or compile TypeScript into a loader plus wasm for edge and embedded targets',
   base: '/qzjs/',
   lastUpdated: true,
   // Internal process docs never ship to the public site: CI handoff notes,
@@ -316,7 +318,7 @@ defineConfig({
     // Open Graph
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:title', content: 'Qz.js — Embeddable WinterTC Runtime' }],
-    ['meta', { property: 'og:description', content: 'Embeddable WinterTC runtime in C99 — WinterCG-compatible, libuv-native' }],
+    ['meta', { property: 'og:description', content: 'Embeddable WinterTC runtime in C99 — run JavaScript, or compile TypeScript into a loader plus wasm for edge and embedded targets' }],
     ['meta', { property: 'og:url', content: SITE_URL }],
     ['meta', { property: 'og:image', content: `${SITE_URL}/og-image.png` }],
     ['meta', { property: 'og:image:width', content: '1200' }],
@@ -327,7 +329,7 @@ defineConfig({
     // Twitter Card
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'Qz.js — Embeddable WinterTC Runtime' }],
-    ['meta', { name: 'twitter:description', content: 'Embeddable WinterTC runtime in C99 — WinterCG-compatible, libuv-native' }],
+    ['meta', { name: 'twitter:description', content: 'Embeddable WinterTC runtime in C99 — run JavaScript, or compile TypeScript into a loader plus wasm for edge and embedded targets' }],
     ['meta', { name: 'twitter:image', content: `${SITE_URL}/og-image.png` }],
   ],
 
