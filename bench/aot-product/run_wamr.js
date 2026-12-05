@@ -288,7 +288,9 @@ console.log('\n=== 8 负载 × 6 档 (qzjs / node / tsc-wasm / qzc-wasm, interp 
 const rows = [];
 for (const load of loads) {
   for (const tier of tiers) {
-    const d = tier.data.find(x => x.load === load) || { error: 'no data' };
+    // A failed tier may return a single RESULT object instead of an array.
+    const data = Array.isArray(tier.data) ? tier.data : [tier.data];
+    const d = data.find(x => x.load === load) || { error: 'no data' };
     const N = LOADS.find(([n]) => n === load)[1];
     rows.push({
       load, tier: tier.tag, N,
