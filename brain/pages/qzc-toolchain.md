@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-05T09:33:51"
+updated: "2026-12-05T09:47:37"
 ---
 
 <!-- compiled_truth -->
@@ -1756,4 +1756,10 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: evidence
   summary: "2026-12-05 用 wamrc 2.4.5 跑 qzc wasm AOT 档（sibling .aot，qzc 仍只输出 JS+wasm）：未标注 real.ts 1000 轮 json 1.7/hpack .85/protobuf 2.2/policy .05ms（qzjs 1.6/.65/1.5/.15）；给参数补 number 后 json 2.0/hpack .05/protobuf .05/policy .05ms。AOT 未复现先前 qz_destroy OOB；动态 JSON 仍慢于原生。"
   source: feat/qzc-toolchain AOT real bench
+  affects: [qzc-toolchain]
+
+- time: 2026-12-05T09:47:37
+  kind: decision
+  summary: "性能口径修正：wasm 的典型执行档是 JIT/AOT，fast-interp 只作为回退/诊断。qzc 性能主表应报 qzc wasm AOT（或启用 JIT 的运行时）对 qzjs 原生；wasm-interp 数字不得作为产品性能结论。AOT 是宿主/部署档，qzc 产物仍只要求 JS+wasm。qzjs 当前 WAMR_BUILD_JIT=0，故本地只能跑 AOT。"
+  source: qzc perf methodology correction
   affects: [qzc-toolchain]
