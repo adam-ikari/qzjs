@@ -373,9 +373,14 @@ static char *find_wasm_merge(void) {
 }
 
 static int run_wasm_merge(const char *tool, const char *guest, const char *emitter, const char *output) {
+    char errpath[] = "/tmp/qzc-wasm-merge-XXXXXX";
+    int errfd = mkstemp(errpath);
+    if (errfd < 0) return -1;
     pid_t pid = fork();
-    if (pid < 0) return -1;
+    if (pid < 0) { close(errfd); unlink(errpath); return -1; }
     if (pid == 0) {
+        if (dup2(errfd, STDERR_FILENO) < 0) _exit(127);
+        close(errfd);
         char *const args[] = {"wasm-merge", (char *)guest, "qz", (char *)emitter, "prod",
                               "--rename-export-conflicts",
                               "--enable-reference-types", "--enable-bulk-memory",
@@ -385,6 +390,7 @@ static int run_wasm_merge(const char *tool, const char *guest, const char *emitt
         execv(tool, args);
         _exit(127);
     }
+    close(errfd);
     int status;
     long long timeout_ms = 300000;
     const char *timeout_env = getenv("QZC_MERGE_TIMEOUT_MS");
@@ -397,17 +403,30 @@ static int run_wasm_merge(const char *tool, const char *guest, const char *emitt
     for (;;) {
         pid_t done = waitpid(pid, &status, WNOHANG);
         if (done == pid) break;
-        if (done < 0 && errno != EINTR) return -1;
+        if (done < 0 && errno != EINTR) { unlink(errpath); return -1; }
         if (qzc_now_ms() >= deadline) {
             fprintf(stderr, "qzc: wasm-merge timed out after %lldms\n", timeout_ms);
             kill(pid, SIGKILL);
             while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            unlink(errpath);
             return -1;
         }
         struct timespec pause = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
         nanosleep(&pause, NULL);
     }
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) { unlink(errpath); return 0; }
+    FILE *ef = fopen(errpath, "rb");
+    if (ef) {
+        char buf[4096];
+        size_t n = fread(buf, 1, sizeof buf - 1, ef);
+        fclose(ef);
+        if (n > 0) {
+            buf[n] = '\0';
+            fprintf(stderr, "qzc: wasm-merge stderr:\n%s\n", buf);
+        }
+    }
+    unlink(errpath);
+    return -1;
 }
 
 typedef struct {
