@@ -39,6 +39,9 @@ features:
   - icon: 🧰
     title: 原生扩展
     details: "压缩、加密、文本编解码、WebAssembly 引擎（默认 WAMR，可选 wasm3）作为编译期开关提供。"
+  - icon: 🛠️
+    title: TypeScript 工具链
+    details: "`qzc` 可以把 JavaScript 编译成 QuickJS 字节码，也可以把 TypeScript 编译成 JS loader 加 wasm 模块，由 qzjs 运行。wasm 还可以交给下游工具链生成原生 AOT 或 C 产物。"
 
 ---
 
@@ -102,6 +105,22 @@ flowchart LR
     RT --> JS["QuickJS-ng + Web API<br/>fetch · crypto · streams · timers · fs · ..."]
     RT --> UV["libuv 事件循环"]
 ```
+
+## 工具链
+
+`qzc` 可以把 TypeScript 编译成在 qzjs 上运行的 loader 和 wasm 模块，也可以把 JavaScript 编译成 QuickJS 字节码。
+
+```bash
+# TypeScript -> loader + wasm
+build/qzc hello.ts -o dist/hello
+cd dist && ../build/qzjs hello.js
+
+# JavaScript -> 字节码
+build/qzc input.js -o output.bc
+build/qzjs --bytecode output.bc
+```
+
+详见 [TypeScript 编译为 Wasm](/zh/guide/qzc) 和 [AOT 编译](/zh/guide/aot)。
 
 ## 下一步
 

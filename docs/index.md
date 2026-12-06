@@ -39,6 +39,9 @@ features:
   - icon: 🧰
     title: Native extensions
     details: "Optional compression, crypto, text codec, and WebAssembly engines (WAMR by default, wasm3 optional) are built as compile-time features."
+  - icon: 🛠️
+    title: TypeScript toolchain
+    details: "`qzc` compiles JavaScript to QuickJS bytecode, or TypeScript to a JS loader plus a WebAssembly module that runs on qzjs. Downstream tools can turn the wasm into native AOT or C output."
 
 ---
 
@@ -105,6 +108,23 @@ flowchart LR
     RT --> JS["QuickJS-ng + Web APIs<br/>fetch · crypto · streams · timers · fs · ..."]
     RT --> UV["libuv event loop"]
 ```
+
+## Toolchain
+
+`qzc` compiles TypeScript to a loader and a wasm module that runs on qzjs.
+JavaScript input can also be compiled to QuickJS bytecode.
+
+```bash
+# TypeScript -> loader + wasm
+build/qzc hello.ts -o dist/hello
+cd dist && ../build/qzjs hello.js
+
+# JavaScript -> bytecode
+build/qzc input.js -o output.bc
+build/qzjs --bytecode output.bc
+```
+
+See [TypeScript to Wasm](/guide/qzc) and [AOT Compilation](/guide/aot).
 
 ## Next Steps
 
