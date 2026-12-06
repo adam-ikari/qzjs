@@ -16,9 +16,24 @@
 
 "use strict";
 
+let encoderKernel = null;
+try { encoderKernel = require("./qzc_encoder_kernel.js"); } catch (_) {}
+function kernelEncoded(name, value) {
+    if (!encoderKernel || typeof encoderKernel.call !== "function") return null;
+    try {
+        let packed = encoderKernel.call(name, [value]);
+        if (packed == null) return null;
+        const out = [];
+        if (packed === 0) packed = 1;
+        while (packed > 0) { out.push(packed % 256); packed = Math.floor(packed / 256); }
+        out.pop(); // sentinel
+        return out;
+    } catch (_) { return null; }
+}
+
 // ---------- LEB128 ----------
-function uleb(n) { const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; }
-function sleb(n) { const out = []; let more = true; while (more) { let b = n & 0x7f; n >>= 7; if ((n === 0 && !(b & 0x40)) || (n === -1 && (b & 0x40))) more = false; else b |= 0x80; out.push(b); } return out; }
+function uleb(n) { const encoded = kernelEncoded("ulebPack", n); if (encoded) return encoded; const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; }
+function sleb(n) { const encoded = kernelEncoded("slebPack", n); if (encoded) return encoded; const out = []; let more = true; while (more) { let b = n & 0x7f; n >>= 7; if ((n === 0 && !(b & 0x40)) || (n === -1 && (b & 0x40))) more = false; else b |= 0x80; out.push(b); } return out; }
 function vec(items) { const out = uleb(items.length); for (const i of items) for (const b of i) out.push(b); return out; }
 // 64 位 LEB（i64 常量、大偏移）：BigInt 版，`>>`/`|` 均为 32 位不可用
 function uleb64(n) { n = BigInt(n) & 0xffffffffffffffffn; const out = []; do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; out.push(b); } while (n); return out; }
@@ -225,7 +240,7 @@ class Module {
     memorySize() { this._emit(OP.memory_size, 0x00); }   // 栈：当前页数(i32)
     memoryGrow() { this._emit(OP.memory_grow, 0x00); }   // 栈：增量页数(i32) → 旧页数(i32)，失败 = -1
     addMemory(pages, maxPages) { this.memory = pages; this.memoryMax = (maxPages === undefined ? null : maxPages); }
-    addData(offset, bytes) { this.data.push({ offset, bytes: Uint8Array.from(bytes) }); }   // 数据段（字符串字面量 UTF-8）
+    addData(offset, bytes) { this.data.push({ offset, bytes: bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes) }); }   // 数据段（字符串字面量 UTF-8）
     /* funcref 表：跨模块共享（import 名 __indirect_function_table），供 C 侧原语
      * 经 call_indirect 回调产物内的闭包体/类方法。函数指针在 C 里就是 i32 索引，
      * 故原语只需拿到表槽号即可分派。
@@ -285,6 +300,8 @@ class Module {
 
     // ---------- 段编码 ----------
     build() {
+        const traceBuild = !!(globalThis.__qzcTraceTiming || (globalThis.env && globalThis.env.QZC_TRACE_TIMING) || (typeof process !== "undefined" && process.env && process.env.QZC_TRACE_TIMING));
+        const tBuild0 = Date.now();
         const out = [];
         // magic + version
         out.push(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
@@ -374,6 +391,7 @@ class Module {
             out.push(9, ...uleb(body.length), ...body);
         }
         let dwarfPayload = null;   // { entries:[{c, low, size}], payloadLen }
+        const tCode = Date.now();
         if (this.codes.length) {
             const hole = this.codes.findIndex(c => !c);
             if (hole >= 0) throw new Error(`[wasm-encoder] 函数体未闭合（codes[${hole}] = ${(this._pending || {})[hole]}）：startBody 后漏了 endBody`);
@@ -407,10 +425,16 @@ class Module {
                 dwarfPayload = { entries, payloadLen: rel };
             }
         }
+        if (traceBuild) console.error(`qzc timing: encoder code=${Date.now() - tCode}ms codes=${this.codes.length}`);
         // data 段（字符串字面量 UTF-8；active，i32.const offset + 字节）—— wasm 段序要求排在 code(10) 之后
         if (this.data.length) {
-            const body = vec(this.data.map(d => [...uleb(0x00), OP.i32_const, ...sleb(d.offset), OP.end, ...uleb(d.bytes.length), ...d.bytes]));
-            out.push(11, ...uleb(body.length), ...body);
+            const parts = this.data.map(d => [[0x00, OP.i32_const, ...sleb(d.offset), OP.end, ...uleb(d.bytes.length)], d.bytes]);
+            let bodyLen = uleb(this.data.length).length; // vec count
+            for (const [head, bytes] of parts) bodyLen += head.length + bytes.length;
+            out.push(11);
+            for (const b of uleb(bodyLen)) out.push(b);
+            for (const b of uleb(this.data.length)) out.push(b);
+            for (const part of parts) out.push(part);
         }
         // name 段（custom section，id 0）：子段 1=函数名、子段 2=局部名。
         // 可选（debug）：wat/wasm 反汇编显示 $名 / $局部名，DAP 友好。不影响执行。
@@ -473,7 +497,25 @@ class Module {
                 out.push(0, ...uleb(sec.length), ...sec);
             }
         }
-        return Buffer.from(out.flat());
+        const chunks = [];
+        const collect = (value) => {
+            if (Array.isArray(value)) { for (const part of value) collect(part); }
+            else chunks.push(value);
+        };
+        collect(out);
+        const buffers = [];
+        let pending = [];
+        for (const chunk of chunks) {
+            if (chunk instanceof Uint8Array) {
+                if (pending.length) { buffers.push(Buffer.from(pending)); pending = []; }
+                buffers.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+            } else {
+                pending.push(chunk);
+            }
+        }
+        if (pending.length) buffers.push(Buffer.from(pending));
+        if (traceBuild) console.error(`qzc timing: encoder total=${Date.now() - tBuild0}ms bytes=${buffers.reduce((n, b) => n + b.length, 0)}`);
+        return Buffer.concat(buffers);
     }
 }
 

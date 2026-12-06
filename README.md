@@ -32,6 +32,7 @@ never touches JS directly.
 - **Streaming HTTP + TLS** — mbedTLS for HTTPS, chunked transfer decoding, certificate verification
 - **Native extensions** — compression (miniz), crypto (mbedTLS), text codec (UTF-8/Base64), WebAssembly (WAMR default, wasm3 alternative)
 - **Multi-context + Web Workers** — spawn isolated contexts (soft suspend/resume to disk); `new Worker(url)` runs real parallel threads, or dedicated processes when built with `-DQZ_PROCESS_MODEL=ISOLATED` (the default since the multi-process M-P2 milestone)
+- **TypeScript compiler (`qzc`)** — optional TypeScript mode writes a JavaScript loader and a wasm module that contains the qzjs runtime; the same binary also compiles JavaScript to bytecode
 - **Host ↔ runtime mailbox** — thread-safe inbound JSON via `qz_post_message`; every outbound message (JS `postMessage`, crash reports, control receipts) queues in a per-runtime FIFO mailbox the host consumes on its own thread via `qz_recv_message` / `qz_free_message` (wake fd `qz_message_fd`); `postMessage` / `onmessage` on the JS side
 
 ## Quick Start
@@ -41,8 +42,52 @@ never touches JS directly.
 ```bash
 git clone --recursive https://github.com/adam-ikari/qzjs.git
 cd qzjs
-make build          # → build/qzjs build/qzc build/qzjs-rt
+make build          # → build/qzjs build/qzc build/qzjs-rt (JS/qzc bytecode)
+# Optional TypeScript-capable qzc; prerequisites listed below:
+make build-qzc
 ```
+
+### Compile TypeScript
+
+```bash
+build/qzc main.ts -o dist/main
+cd dist
+../build/qzjs main.js
+```
+
+`qzc` writes `dist/main.js` and `dist/main.wasm`. The wasm contains the
+application, the qzjs runtime, and a `qzc.meta` custom section. The loader reads
+`main.wasm` from the current directory, so run it from `dist`. TypeScript
+compiles inside qzc's embedded qzjs runtime; neither qzc nor the generated
+application needs Node at runtime.
+
+Building qzc with TypeScript support needs Node/npm, `wamrc`, clang with a WASI
+sysroot (`clang lld wasi-libc`), and the Node dependencies
+`npm ci --prefix src/polyfill && npm ci --prefix src/qzvm/aot`. Set `WAMRC` when
+`wamrc` is not on `PATH`; it AOT-compiles the internal encoder kernel during the
+build, and qzc does not call it at runtime.
+
+When qzc compiles a TypeScript entry, it runs Binaryen `wasm-merge`. Keep the
+tool on `PATH`, set `WASM_MERGE`, or use the copy in the Emscripten SDK. The
+generated application needs only qzjs.
+
+The entry point is an exported, zero-argument `main()`. `--module-name` and
+`--module-version` set metadata without changing the output prefix. Raw CMake
+builds need `-DQZ_QZC_TS=ON`; `make build-qzc`, `make test-qzc`, and
+`make qzc SRC=app.ts` set it automatically.
+qzc does not emit AOT, C, ELF, shared libraries, directory packages, or metadata
+sidecars. Run the generated wasm through the loader with qzjs. For C or native
+integration, consume the wasm with another toolchain or use the qzjs C API.
+JavaScript input still compiles to QuickJS bytecode:
+
+```bash
+build/qzc input.js -o output.bc
+```
+
+See the [TypeScript to Wasm guide](https://adam-ikari.github.io/qzjs/guide/qzc)
+for the CLI contract, build prerequisites, metadata, and deployment layout.
+The [qzc toolchain design](docs/superpowers/specs/2026-11-27-qzc-toolchain-design.md)
+records the artifact and host ABI contracts for maintainers.
 
 ### Upgrading from older clones
 
@@ -56,9 +101,9 @@ git submodule update --init --recursive
 See [issue #27](https://github.com/adam-ikari/qzjs/issues/27) for background.
 
 `make` is the command entry point (`make help`-style target list lives in the
-`Makefile` header): `make build` / `make qzjs ARGS='...'` / `make qzc SRC=...`
-/ `make bc SRC=...` / `make example NAME=fs` / `make test-offline` /
-`make docs`. Under the hood these drive CMake/Ninja; raw CMake still works
+`Makefile` header): `make build` / `make build-qzc` / `make qzjs ARGS='...'` /
+`make qzc SRC=...` / `make bc SRC=...` / `make example NAME=fs` /
+`make test-offline` / `make test-qzc` / `make docs`. Under the hood these drive CMake/Ninja; raw CMake still works
 (see [Building](docs/guide/building.md) for every option).
 The WinterTC polyfill ships as precompiled bytecode with the JavaScript source
 stripped (`qjsc -s`), shrinking the embedded polyfill bytecode by ~87%.

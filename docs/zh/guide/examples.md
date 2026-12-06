@@ -47,6 +47,24 @@ C 示例会派生 `qzjs-rt`（ISOLATED 进程模型）；构建时自动注入�
 | [`grpc-hello`](https://github.com/adam-ikari/qzjs/tree/master/examples/grpc-hello) | gRPC unary 服务器（`-DQZ_WITH_GRPC=ON`） | `./build/qzjs examples/grpc-hello/grpc-hello.js` |
 | [`worker-orchestrate`](https://github.com/adam-ikari/qzjs/tree/master/examples/worker-orchestrate) | 编排多个 worker | `./build/qzjs examples/worker-orchestrate/orchestrate.js` |
 
+## TypeScript 编译为 Wasm
+
+用可选的 qzc 构建编译一个小入口：
+
+```bash
+make build-qzc
+cat > hello.ts <<'TS'
+export function main(): void {
+    console.log("Hello from TypeScript");
+}
+TS
+build/qzc hello.ts -o dist/hello
+(cd dist && ../build/qzjs hello.js)
+```
+
+`qzc` 写出 `hello.js` 与 `hello.wasm`。请从包含这两个文件的目录运行 loader。
+见 [TypeScript 编译](/zh/guide/qzc)。
+
 ## C 扩展
 
 | 示例 | 演示内容 | 运行 |

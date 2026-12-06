@@ -32,6 +32,8 @@ The Guide follows the order a host developer works in:
 5. **[Multi-Context](/guide/multi-context)** — multiple isolated contexts in one runtime
 6. **[Extensions](/guide/extensions)** — register your own C functions as JS globals
 7. **[Bytecode](/guide/bytecode)** — precompile JS to bytecode (faster startup, no source shipped)
+8. **[TypeScript to Wasm](/guide/qzc)** — compile a TypeScript entry point to a JavaScript loader and a wasm module
+9. **[AOT Compilation](/guide/aot)** — compile compute-heavy TypeScript to native AOT with wamrc
 
 ## When to Use qzjs
 
@@ -62,7 +64,8 @@ qzjs/
 │   ├── msgq.c           #   Message queue (host ⇄ runtime)
 │   ├── worker.c         #   Message dispatch (onmessage/postMessage)
 │   ├── bridge.c         #   JS ↔ runtime bridge
-│   └── context.c        #   Multi-context
+│   ├── context.c        #   Multi-context
+│   └── qzvm/aot/        #   qzc compiler toolchain
 ├── src/polyfill/src/        # WinterTC module source
 
 ```

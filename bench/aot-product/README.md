@@ -28,6 +28,64 @@ node bench/aot-product/run.js             # 用已有 build/aot/aotp.* 测量
 QZJS=/path/to/qzjs node bench/aot-product/run.js   # 真机二进制
 ```
 
+## 真实场景负载（`run_real.cjs`）
+
+`run.js` / `run_wamr.js` 的 `jsonWork` 是常量 JSON，qzc 会在编译期折叠成数值循环，
+不能代表真实 JSON。真实场景由 `workloads/real.ts` + `run_real.cjs` 覆盖：
+
+- `jsonIngest`：动态选择 IoT/MQTT JSON payload，逐条 `JSON.parse` + 字段校验；
+- `hpackIntDecode`：RFC 7541 §5.1 的 HPACK 前缀 5 整数解码；
+- `protobufDecode`：gRPC/telemetry 形态的 protobuf varint / length-delimited wire；
+- `policyBatch`：每轮变化的设备策略输入。
+
+同一份 TypeScript 源：qzc 直接编译 `.ts`；node/qzjs 基线用标准 TypeScript
+transpiler 转成等价 JS。qzjs 与 qzc checksum 必须一致，任一不一致脚本失败。
+CI 的 real-workload 步骤同时跑 qzc wasm AOT。qzc 本身仍只输出 JS+wasm；
+AOT 是宿主/部署阶段对 wasm 的正常处理。
+
+**wasm 的主性能档是 AOT/JIT，不是 fast-interp。** 本档以 qzc AOT 对 qzjs 原生
+为主表；fast-interp 只用于回退/诊断，不能作为 qzc 性能结论。2026-12-05 用
+wamrc 2.4.5 实测 AOT 档可运行，先前的 `qz_destroy` OOB 未复现。
+
+```sh
+QZC=build-qzc/qzc QZJS=build-qzc-release/qzjs WAMRC=/path/to/wamrc \
+  node bench/aot-product/run_real.cjs
+```
+
+规模当前为每个负载 1000 轮：qzc 的 `qz_destroy` 在更大分配量下会触发已知的
+`unreachable`/OOB trap，因此真实负载先固定在这个可复现规模；扩大规模前必须先修
+guest teardown。`jsonIngest` 会被 qzc 自动回退到 interp（动态 JSON 结果进宿主
+对象表，wasm 热循环访问会在大迭代后静默错值）；这是正确性优先的预期行为，不是
+AOT 热点。
+
+分派成本模型现在也把**边界密集且自由值非数值**的循环整函数退到 bytecode：
+`splitInterpFragments` 的 per-iteration bridge 只能携带标量，这类循环原先把每次
+数组/属性访问都留在 tagged wasm。TypeScript 源本地 1000 轮 fast-interp 为
+json 5.5 / hpack 1.5 / protobuf 2.05 / policy 1.5 ms；这些只作回退诊断。
+
+数值字面量数组（`const wire: number[] = [...]`）与 `Math.pow` 现在进入 num
+快路径；`wholeInterpFunctions` 不再把已证明为 num 的函数整函数退 bytecode。
+标准 TypeScript 源因此让 HPACK/protobuf 留在 wasm f64 路径。
+
+有限域记忆化 pass（`memoizeFiniteDomainCalls`）用 AST 证明：
+`JSON.parse(payloads[i & 3])` 的键域有限、底层数组是循环不变 const 字符串数组、
+解析结果只读不逃逸；随后在循环前解析有限集合，循环内按索引取缓存。数组被写、
+结果被改/返回/传入未知调用、或键域无法证明时保持原样。它不是 JSON schema
+特判，适用于同类“有限域 + 只读结果”的纯内建调用。
+
+AOT 主表（1000 轮，`qzjs` 原生基线）：
+
+| 负载 | qzjs | qzc AOT |
+|---|---:|---:|
+| `jsonIngest` | 1.70 ms | **0.20 ms** |
+| `hpackIntDecode` | 0.75 ms | **0.05 ms** |
+| `protobufDecode` | 1.55 ms | **0.05 ms** |
+| `policyBatch` | 0.15 ms | **0.05 ms** |
+
+AOT + 数值数组路径 + 有限域记忆化让四个负载都超过原生 qzjs；`jsonIngest`
+的收益依赖同一小集合被重复解析且结果只读——输入集合无界或对象会逃逸时自动
+退回逐次 `JSON.parse`。
+
 ## 权威 CI 基线
 
 性能/内存基线只取自 CI job `aot-perf-baseline`（`ubuntu-latest`、Release qzjs、Node 22、

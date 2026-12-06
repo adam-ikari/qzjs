@@ -18,8 +18,8 @@ const { compileTS } = await import(ROOT + 'src/qzvm/aot/emitter.js');
 const src = fileURLToPath(new URL('./workloads/aotp.ts', import.meta.url));
 const prodPath = fileURLToPath(new URL('./workloads/aotp_inmod.wasm', import.meta.url));
 const mergedPath = '/tmp/aotp_merged.wasm';
-// jsonWork / validationWork wasm 负优化 → 回退 interp（与产品 glue 同口径）。
-const info = compileTS(src, prodPath, { inModuleLink: true, interp: ['jsonWork'] });
+// 不手工标注热点：interpSplit 的成本模型自动把分配型热循环移入 interp。
+const info = compileTS(src, prodPath, { inModuleLink: true, interpSplit: true });
 // strtab 注入：产物 strId → 名字须经宿主写共享内存 + __set_strtab(base)，否则
 // qz_str_by_id 按无表返回 NULL → JSON.parse/属性名/方法名查不到（静默 0）。
 const setStrTab = (names) => {

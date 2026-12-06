@@ -24,15 +24,21 @@ GRPC_DIR    ?= build_grpc
 DOCS_DIR    ?= docs
 CMAKE       ?= cmake
 BUILD_TYPE  ?= Release
+QZC_TS_OPT  = $(if $(filter %.ts,$(SRC)),-DQZ_QZC_TS=ON,)
 
-.PHONY: all build qzjs run qzc bc example grpc test test-offline docs docs-dev \
-        verify asan asan-rt ubsan gates clean
+.PHONY: all build build-qzc qzjs run qzc bc example grpc test test-offline test-qzc \
+        docs docs-dev verify asan asan-rt ubsan gates clean
 
 all: build
 
 ## 配置 + 编译（Release，含 examples）→ build/qzjs qzc qzjs-rt
 build:
 	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_EXAMPLES=ON
+	$(CMAKE) --build $(BUILD_DIR) --parallel
+
+## 配置 + 编译 TypeScript-capable qzc（需要 Node/npm、wamrc、wasm-merge、clang/wasi-libc）
+build-qzc:
+	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_EXAMPLES=ON -DQZ_QZC_TS=ON
 	$(CMAKE) --build $(BUILD_DIR) --parallel
 
 ## 运行 qzjs CLI（make qzjs ARGS='-e "console.log(1)"' 或 make qzjs ARGS='script.js'）
@@ -43,15 +49,16 @@ qzjs:
 ## 运行 qzjs CLI（alias）
 run: qzjs
 
-## qzc 编译 JS → 字节码（make qzc SRC=app.js [OUT=app.bc]；缺省 <SRC>.bc）
+## qzc 编译 JS → 字节码（make qzc SRC=app.js [OUT=app.bc]；缺省 app.js.bc）
 qzc:
 	@test -n "$(SRC)" || { echo "usage: make qzc SRC=app.js [OUT=app.bc]"; exit 2; }
+	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(QZC_TS_OPT)
 	$(CMAKE) --build $(BUILD_DIR) --target qz_qzc --parallel
 	./$(BUILD_DIR)/qzc $(SRC) $(if $(OUT),-o $(OUT))
 
 ## qzc 编译 + qzjs --bytecode 运行（make bc SRC=app.js [ARGS='a b']）
 bc: qzc
-	./$(BUILD_DIR)/qzjs --bytecode $(if $(OUT),$(OUT),$(SRC:.js=.bc)) $(ARGS)
+	./$(BUILD_DIR)/qzjs --bytecode $(if $(OUT),$(OUT),$(SRC).bc) $(ARGS)
 
 ## 运行某个 JS example（make example NAME=fs；C 示例是独立可执行文件）
 example: build
@@ -74,6 +81,12 @@ test-offline:
 	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON
 	$(CMAKE) --build $(BUILD_DIR) --parallel
 	cd $(BUILD_DIR) && ctest -L offline --output-on-failure
+
+## 配置、构建并跑 qzc TypeScript 测试（需要 wamrc/wasm-merge）
+test-qzc:
+	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON -DQZ_QZC_TS=ON
+	$(CMAKE) --build $(BUILD_DIR) --parallel
+	cd $(BUILD_DIR) && ctest -R '^(test_qzc_|test_encoder_kernel_)' --output-on-failure
 
 ## 构建文档站（docs/.vitepress/dist）
 docs:

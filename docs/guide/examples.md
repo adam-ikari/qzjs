@@ -50,6 +50,24 @@ runtime path automatically, so they run as-is.
 | [`grpc-hello`](https://github.com/adam-ikari/qzjs/tree/master/examples/grpc-hello) | gRPC unary server (`-DQZ_WITH_GRPC=ON`) | `./build/qzjs examples/grpc-hello/grpc-hello.js` |
 | [`worker-orchestrate`](https://github.com/adam-ikari/qzjs/tree/master/examples/worker-orchestrate) | Orchestrate multiple workers | `./build/qzjs examples/worker-orchestrate/orchestrate.js` |
 
+## TypeScript to Wasm
+
+Compile a small TypeScript entry with the optional qzc build:
+
+```bash
+make build-qzc
+cat > hello.ts <<'TS'
+export function main(): void {
+    console.log("Hello from TypeScript");
+}
+TS
+build/qzc hello.ts -o dist/hello
+(cd dist && ../build/qzjs hello.js)
+```
+
+`qzc` writes `hello.js` and `hello.wasm`. Run the loader from the directory that
+contains both files. See [TypeScript to Wasm](/guide/qzc).
+
 ## C extension
 
 | Example | What it shows | Run |

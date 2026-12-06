@@ -83,6 +83,20 @@ jobs:
           "$M" --version
           echo "WASM_MERGE=$M" >> "$GITHUB_ENV"
 
+      # qzc 自包含构建：CMake 用 npm 装好的 esbuild/TypeScript 打 driver bundle，
+      # 再嵌套构建无 WASI guest；WASM_MERGE 由上一步写入 GITHUB_ENV，WAMRC 用预编译包。
+      - name: Build qzc Release (TS mode)
+        env:
+          WAMRC: /tmp/wamrc
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-qzc -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQZ_BUILD_TESTS=OFF \
+            -DQZ_QZC_TS=ON
+          cmake --build build-qzc --target qz_qzc --parallel
+          test -x build-qzc/qzc
+
       # wasm2c：系统 wabt 1.0.27 在带 import 的模块上崩溃；用 1.0.42 预编译包。
       - name: Install wabt 1.0.42 (wasm2c for no-wasm-runtime tier)
         run: |
@@ -104,13 +118,24 @@ jobs:
             echo "=== wasm2c ==="; /tmp/wabt142/bin/wasm2c --version 2>&1 || true
           } | tee perf-runner.txt
 
-      - name: Tier A — qzjs-interp / node-JS / wasm-interp / wasm-AOT
+      - name: Tier A — qzjs / node / tsc-wasm / qzc-wasm (interp + AOT)
         env:
           QZJS: ${{ github.workspace }}/build-rel/qzjs
+          QZC: ${{ github.workspace }}/build-qzc/qzc
+          QZC_TRACE_AOT: "1"
           WAMRC: /tmp/wamrc
           WASM_MERGE: ${{ env.WASM_MERGE }}
           LIBQZVM: ${{ github.workspace }}/build-inmod/src/qzvm/libqzvm.wasm
         run: node bench/aot-product/run_wamr.js 2>&1 | tee perf-wamr.txt
+
+      # 真实场景：动态 JSON ingest、HPACK 整数、protobuf wire、动态策略。
+      # 与 Tier A 的常量 JSON 微负载分开，避免把编译期折叠当成通用 JSON 加速。
+      - name: Real workloads — dynamic JSON / HPACK / protobuf / policy
+        env:
+          QZJS: ${{ github.workspace }}/build-rel/qzjs
+          QZC: ${{ github.workspace }}/build-qzc/qzc
+          WAMRC: /tmp/wamrc
+        run: node bench/aot-product/run_real.cjs 2>&1 | tee perf-real.txt
 
       # 复用可行性：M6b 合并单模块（emitter 产品 + libqzvm.wasm）经 wasm2c → C，
       # 验证 qzvm 已有的 qz.* C 宿主能否整体复用，而不是重写一份宿主。
@@ -201,8 +226,14 @@ jobs:
         run: |
           grep -q 'qzjs-interp' perf-wamr.txt
           grep -q 'node-JS' perf-wamr.txt
-          grep -q 'WAMR-AOT' perf-wamr.txt
-          if grep -q 'wamrc failed\|no RESULT\|wamrc FAIL' perf-wamr.txt perf-jit.txt perf-polyfill.txt; then
+          grep -q 'tsc-wasm-interp' perf-wamr.txt
+          grep -q 'tsc-wasm-AOT' perf-wamr.txt
+          grep -q 'qzc-wasm-interp' perf-wamr.txt
+          grep -q 'qzc-wasm-AOT' perf-wamr.txt
+          grep -q 'qzc: using sibling AOT' perf-wamr.txt
+          grep -q 'qzc real workloads' perf-real.txt
+          grep -q 'jsonIngest' perf-real.txt
+          if grep -q 'wamrc failed\|no RESULT\|wamrc FAIL\|qzc compile failed\|loader shape changed' perf-wamr.txt perf-jit.txt perf-polyfill.txt; then
             echo 'AOT tier missing — check wamrc'; exit 1
           fi
           grep -q 'computeWork' perf-jit.txt
@@ -225,6 +256,7 @@ jobs:
           path: |
             perf-runner.txt
             perf-wamr.txt
+            perf-real.txt
             perf-jit.txt
             perf-wasm2c.txt
             perf-wasm2c-full.txt

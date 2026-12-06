@@ -24,7 +24,7 @@ runtime.
 | `QZ_WITH_CRYPTO_EXT` | ON | `crypto.subtle` extension: SHA-256/384/512, HMAC, PBKDF2, AES-GCM via mbedTLS. May be used without TLS (HTTP-only); required by `QZ_WITH_TLS`. When OFF, `crypto.subtle` is `undefined` (no JS fallback). |
 | `QZ_WITH_TEXTCODEC` | ON | UTF-8 and Base64 TextEncoder/TextDecoder. |
 | `QZ_WITH_NONUTF_ENCODINGS` | OFF | Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder. |
-| `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interpreter + AOT). Default WASM engine. |
+| `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interpreter + AOT). Default WASM engine. See [AOT Compilation](/guide/aot) for the TypeScript AOT toolchain. |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly interpreter (alternative, more portable). |
 
 **Note:** `QZ_WITH_WAMR` and `QZ_WITH_WASM3` are mutually exclusive — both register the `WebAssembly` global.
@@ -54,17 +54,36 @@ build directory when mixing presets with explicit overrides.
 |--------|---------|-------------|
 | `QZ_WITH_GRPC` | OFF | Embed the gRPC/HTTP2 stack (h2 + HPACK + protobuf + grpc, ~3.5k lines JS) in the polyfill bundle. Needs npm + esbuild + qjsc (same prerequisites as the polyfill rebuild); warns and skips when the toolchain is missing. Manual path: `QZ_WITH_GRPC=1 node src/polyfill/build.js`. |
 
-## Build Targets (`QZ_BUILD_*`)
+## Build Targets
 
 | Option | Default | Description |
 |--------|---------|-------------|
 | `QZ_BUILD_TESTS` | OFF | Build the test suite. Enables FetchContent for GoogleTest. |
 | `QZ_BUILD_EXAMPLES` | OFF | Build the examples in `examples/` (httpserver, grpc-hello, stream-pipeline, worker orchestration). |
-| `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI (`build/qzjs`, `build/qzjs-ctl`, `build/qzjs-rt`). |
+| `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI (`build/qzjs`, `build/qzjs-ctl`, `build/qzjs-rt`) and `qzc`. |
 | `QZ_BUILD_DEBUGGER` | OFF | Build the DAP step-debugger (adds `src/debugger.c` + `src/debugger_dap.c` to `libqzjs`). |
+| `QZ_QZC_TS` | OFF | Add TypeScript-to-wasm mode to `qzc`. Building it needs Node/npm, `wamrc`, and clang with a WASI sysroot; `qzc` runs Binaryen `wasm-merge` when compiling TypeScript. See [TypeScript to Wasm](/guide/qzc). |
 
 > **Note:** `QZ_BUILD_DEBUGGER` and `QZ_WITH_NONUTF_ENCODINGS` are gate-checked
 > by the `QZ_WITH_*` feature matrix in CI — see `.github/workflows/ci.yml`.
+
+## qzc TypeScript Mode (`QZ_QZC_TS`)
+
+`QZ_QZC_TS=ON` builds the optional TypeScript path into `qzc`: an exported
+`main()` becomes a JavaScript loader and a wasm module. The default
+`QZ_QZC_TS=OFF` still builds `qzc` with JS-to-bytecode support.
+
+```bash
+make build-qzc
+# or:
+cmake -B build-qzc -G Ninja -DCMAKE_BUILD_TYPE=Release -DQZ_QZC_TS=ON
+cmake --build build-qzc --target qz_qzc --parallel
+```
+
+Build prerequisites are Node/npm, `wamrc`, and clang with WASI libc. qzc runs
+`wasm-merge` when it compiles a TypeScript entry; the generated application
+needs only qzjs. See [TypeScript to Wasm](/guide/qzc) for installation,
+environment variables, and the output contract.
 
 ## Common Configurations
 
@@ -118,6 +137,8 @@ static JSValue my_callback(JSContext *ctx, JSValue this_val,
 
 | File | Description |
 |------|-------------|
-| `build/lib/libqzjs.a` | Core runtime library (static, does not link libuv) |
-| `build/lib/libqz_full.a` | Aggregator: qzjs + libuv + mbedTLS + miniz + WAMR + pthread/dl/rt |
+| `build/libqzjs.a` | Core runtime library (static, does not link libuv) |
+| `build/libqz_full.a` | Aggregator: qzjs + libuv + mbedTLS + miniz + WAMR + pthread/dl/rt |
+| `build/qzjs` | Standalone CLI |
+| `build/qzc` | Compiler; TypeScript mode when `QZ_QZC_TS=ON` |
 | `build/test/test_*` | Test binaries (when `QZ_BUILD_TESTS=ON`) |

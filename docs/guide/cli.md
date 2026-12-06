@@ -14,7 +14,8 @@ that runs the full WinterTC Web API surface directly — no Node.js APIs
 The CLI is part of the default build:
 
 ```bash
-make build   # → build/qzjs build/qzc build/qzjs-rt
+make build      # → build/qzjs build/qzc build/qzjs-rt
+make build-qzc  # optional TypeScript qzc
 ```
 
 ## Usage
@@ -23,6 +24,7 @@ make build   # → build/qzjs build/qzc build/qzjs-rt
 qzjs script.js [args...]   # run a script file
 qzjs -e 'code' [args...]   # evaluate an expression / statement
 qzc app.js -o app.bc              # compile JS to bytecode (qzc tool)
+qzc --help                        # qzc usage (JS + TypeScript modes)
 qzjs --bytecode app.bc [args...]  # run precompiled bytecode
 qzjs                       # interactive REPL (Ctrl-D to exit)
 qzjs --help                # usage
@@ -62,6 +64,34 @@ qzjs 0.2.0 (WinterTC runtime) — type JS, Ctrl-D to exit
 1 + 2
 3
 ```
+
+### TypeScript mode
+
+`qzc` can compile an exported zero-argument `main()` into two files:
+
+```bash
+qzc main.ts -o dist/main
+cd dist
+qzjs main.js
+```
+
+`qzc` writes `main.js` and `main.wasm`. The loader reads `main.wasm` from the
+current directory; the wasm contains the application, the qzjs runtime, and a
+`qzc.meta` custom section. TypeScript compiles inside qzc's embedded qzjs
+runtime, so the compiler needs no Node at runtime. Run the loader with qzjs; the
+wasm imports `qz_host.*` and is not a WASI module.
+
+`--module-name` and `--module-version` set `qzc.meta` fields without changing
+the output prefix. `QZC_TIMEOUT_MS` raises the compiler timeout (milliseconds,
+default 300000, maximum 3600000).
+
+Building TypeScript mode (`make build-qzc` or `-DQZ_QZC_TS=ON`) requires
+Node/npm, `wamrc`, and clang with a WASI sysroot. qzc runs `wasm-merge` when it
+compiles a TypeScript entry. See [TypeScript to Wasm](/guide/qzc) for
+prerequisites, entry-point rules, metadata, deployment, and troubleshooting.
+`qzc` output is limited to the loader and wasm; AOT, C, ELF, shared libraries,
+directory packages, and metadata sidecars come from other toolchains. For a
+native AOT build from TypeScript, see [AOT Compilation](/guide/aot).
 
 ### Bytecode mode
 
@@ -136,6 +166,7 @@ timers, URL, TextEncoder, …).
 
 ## Next Steps
 
+- [TypeScript to Wasm](/guide/qzc) — compile TypeScript to a loader and wasm module
 - [Event Loop](/guide/event-loop) — how the library-owned loop (ISOLATED: the
   `qzjs-rt` process plus the library's host-side thread; THREAD: the
   internal qzjs thread) drives execution — the host drives nothing

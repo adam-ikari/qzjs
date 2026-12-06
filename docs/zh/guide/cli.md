@@ -14,7 +14,8 @@ qzjs 附带一个独立运行时可执行文件（默认随 `QZ_BUILD_CLI=ON` �
 CLI 属于默认构建：
 
 ```bash
-make build   # 产物：build/qzjs build/qzc build/qzjs-rt
+make build      # 产物：build/qzjs build/qzc build/qzjs-rt
+make build-qzc  # 可选：TypeScript qzc
 ```
 
 ## 用法
@@ -23,6 +24,7 @@ make build   # 产物：build/qzjs build/qzc build/qzjs-rt
 qzjs script.js [args...]   # 运行脚本文件
 qzjs -e 'code' [args...]   # 求值一个表达式 / 语句
 qzc app.js -o app.bc              # 把 JS 编译为字节码（qzc 工具）
+qzc --help                        # qzc 用法（JS + TypeScript 模式）
 qzjs --bytecode app.bc [args...]  # 运行预编译字节码
 qzjs                       # 交互式 REPL（Ctrl-D 退出）
 qzjs --help                # 用法
@@ -62,6 +64,30 @@ qzjs 0.2.0 (WinterTC runtime) — type JS, Ctrl-D to exit
 1 + 2
 3
 ```
+
+### TypeScript 模式
+
+`qzc` 可以把导出的无参 `main()` 编译成两个文件：
+
+```bash
+qzc main.ts -o dist/main
+cd dist
+qzjs main.js
+```
+
+`qzc` 写出 `main.js` 和 `main.wasm`。loader 从当前目录读取 `main.wasm`；
+wasm 内含应用、qzjs 运行时和 `qzc.meta` custom section。TypeScript 编译在
+qzc 内嵌的 qzjs 运行时中执行，编译器运行时不依赖 Node。用 qzjs 运行 loader；
+wasm 导入 `qz_host.*`，不是 WASI 模块。
+
+`--module-name` 和 `--module-version` 只写 `qzc.meta`，不改输出前缀。
+`QZC_TIMEOUT_MS` 可放宽编译器超时（毫秒，默认 300000，最大 3600000）。
+
+构建 TypeScript 模式（`make build-qzc` 或 `-DQZ_QZC_TS=ON`）需要 Node/npm、
+`wamrc` 和带 WASI sysroot 的 clang。qzc 编译 TypeScript 入口时会调用
+`wasm-merge`。构建依赖、入口规则、元数据、部署与故障排查见
+[TypeScript 编译](/zh/guide/qzc)。`qzc` 的输出只有 loader 和 wasm；AOT、C、
+ELF、共享库、目录包和元数据 sidecar 由其他工具链生成。要从 TypeScript 构建原生 AOT，见 [AOT 编译](/zh/guide/aot)。
 
 ### 字节码模式
 
@@ -128,5 +154,6 @@ CLI 有意**不暴露**任何 Node 风格的全局——没有 `process`，没�
 
 ## 下一步
 
+- [TypeScript 编译](/zh/guide/qzc) — 把 TypeScript 编译成 loader 和 wasm 模块
 - [事件循环](/zh/guide/event-loop) — 库自有 loop（ISOLATED：`qzjs-rt` 进程 + 库的宿主侧线程；THREAD：内部 qzjs 线程）如何驱动执行——宿主不驱动任何事件循环
 - [嵌入](/zh/guide/embedding) — 面向宿主应用的 C API（邮箱消费）

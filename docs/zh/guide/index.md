@@ -36,6 +36,8 @@ Guide 按宿主开发者的工作顺序组织：
 5. **[多上下文](/zh/guide/multi-context)** — 单个运行时内多个隔离上下文
 6. **[扩展](/zh/guide/extensions)** — 把你自己的 C 函数注册为 JS 全局
 7. **[字节码](/zh/guide/bytecode)** — 把 JS 预编译为字节码（启动更快、不携带源码）
+8. **[TypeScript 编译](/zh/guide/qzc)** — 把 TypeScript 入口编译成 JavaScript loader 和 wasm 模块
+9. **[AOT 编译](/zh/guide/aot)** — 用 wamrc 把计算密集的 TypeScript 编译成原生 AOT
 
 ## 何时使用 qzjs
 
@@ -66,7 +68,8 @@ qzjs/
 │   ├── msgq.c           #   消息队列（宿主 ⇄ 运行时）
 │   ├── worker.c         #   消息分发（onmessage/postMessage）
 │   ├── bridge.c         #   JS ↔ 运行时桥接
-│   └── context.c        #   多上下文
+│   ├── context.c        #   多上下文
+│   └── qzvm/aot/        #   qzc 编译工具链
 ├── src/polyfill/src/        # WinterTC 模块源
 ├── test/                # 测试套件（C + gtest + mock_libuv）
 ├── deps/                # Git 子模块（引擎、libuv、mbedTLS……）

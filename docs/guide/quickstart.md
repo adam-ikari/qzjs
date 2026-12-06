@@ -102,6 +102,32 @@ For an in-tree build, point pkg-config at the build directory first:
 export PKG_CONFIG_PATH="$PWD/build"
 ```
 
+## Compile TypeScript to Wasm
+
+TypeScript mode is optional. It compiles an exported `main()` into a JavaScript
+loader and a wasm module. Building qzc for TypeScript needs Node/npm, `wamrc`,
+and clang with WASI libc. The compiler also runs Binaryen `wasm-merge` when it
+compiles an entry, so keep that tool available:
+
+```bash
+make build-qzc
+
+cat > hello.ts <<'TS'
+export function main(): void {
+    console.log("Hello from TypeScript");
+}
+TS
+
+build/qzc hello.ts -o dist/hello
+cd dist
+../build/qzjs hello.js
+```
+
+`qzc` writes `hello.js` and `hello.wasm`. Run the loader from the directory that
+contains both files. The generated application needs only qzjs. See
+[TypeScript to Wasm](/guide/qzc) for build prerequisites, entry-point rules,
+metadata, and deployment details.
+
 ## Build with Tests
 
 ```bash

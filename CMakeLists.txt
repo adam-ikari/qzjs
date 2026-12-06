@@ -72,6 +72,8 @@ option(QZ_BUILD_EXAMPLES "Build example programs" OFF)
 # 测试侧要用 if(QZ_BUILD_CLI) 门控注册 —— 选项若留在文件尾，首次 configure
 # 读到的是未定义变量，测试会被静默漏注册（且只有二次 configure 才补上）。
 option(QZ_BUILD_CLI "Build the qzjs CLI" ON)
+option(QZ_QZC_TS "Build qzc TypeScript-to-wasm support" OFF)
+option(QZ_QZJS_GUEST "Build the no-WASI qzjs guest used by qzc" OFF)
 
 # 应用模型（多进程模型 §2.1，M-P2）：ISOLATED = 宿主与主RT 各跑独立进程（缺省，
 # 目标形态）；THREAD = 单进程多线程（回退档）。宏 QZ_PROCESS_MODEL_ISOLATED 是
@@ -613,6 +615,10 @@ if(QZ_WITH_WAMR)
     # Relax warnings on vmlib (WAMR has some shadow/unused-parameter warnings)
     if(TARGET vmlib)
         target_compile_options(vmlib PRIVATE -Wno-error -Wno-unused-parameter -Wno-shadow)
+        # qzc merges emitter trampolines into the guest table at instantiation via
+        # table.grow. WAMR defaults growable tables without an explicit max to
+        # max(2*init, WASM_TABLE_MAX_SIZE=1024), too small for large apps.
+        target_compile_definitions(vmlib PRIVATE WASM_TABLE_MAX_SIZE=65536)
     endif()
     # WAMR 编译代码流有意用 2/4 字节步长嵌 8 字节指针（x86 硬件支持未对齐，
     # WASM_CPU_SUPPORTS_UNALIGNED_ADDR_ACCESS=1 直接解引用）——UBSan alignment
@@ -1107,7 +1113,157 @@ if(QZ_BUILD_CLI)
     if(QZ_BUILD_TESTS)
         target_link_libraries(qz_qzc PRIVATE qzjs mock_libuv)
     else()
+        target_sources(qz_qzc PRIVATE src/host/rt_main.c)
+        target_compile_definitions(qz_qzc PRIVATE QZ_WITH_RT_MAIN)
+        target_include_directories(qz_qzc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_link_libraries(qz_qzc PRIVATE qz_full)
+    endif()
+
+    add_executable(qz_qzc_bootstrap src/qzvm/qzc.c)
+    set_target_properties(qz_qzc_bootstrap PROPERTIES OUTPUT_NAME qzc-bootstrap)
+    qz_enable_warnings(qz_qzc_bootstrap)
+    if(QZ_BUILD_TESTS)
+        target_link_libraries(qz_qzc_bootstrap PRIVATE qzjs mock_libuv)
+    else()
+        target_sources(qz_qzc_bootstrap PRIVATE src/host/rt_main.c)
+        target_compile_definitions(qz_qzc_bootstrap PRIVATE QZ_WITH_RT_MAIN)
+        target_include_directories(qz_qzc_bootstrap PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_link_libraries(qz_qzc_bootstrap PRIVATE qz_full)
+    endif()
+
+    if(QZ_QZC_TS)
+    target_compile_definitions(qz_qzc PRIVATE QZ_QZC_KERNEL=1)
+    find_program(QZC_NODE_EXECUTABLE NAMES node REQUIRED)
+    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/polyfill/node_modules/esbuild")
+        message(FATAL_ERROR "qzc build requires esbuild; run npm ci --prefix src/polyfill")
+    endif()
+    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/qzvm/aot/node_modules/typescript")
+        message(FATAL_ERROR "qzc build requires TypeScript; run npm ci --prefix src/qzvm/aot")
+    endif()
+    if(DEFINED ENV{WASM_MERGE})
+        set(WASM_MERGE "$ENV{WASM_MERGE}" CACHE FILEPATH "wasm-merge used by qzc")
+    else()
+        find_program(WASM_MERGE NAMES wasm-merge
+            HINTS "$ENV{EMSDK}/upstream/bin")
+    endif()
+    if(WASM_MERGE)
+        target_compile_definitions(qz_qzc PRIVATE QZC_WASM_MERGE="${WASM_MERGE}")
+        target_compile_definitions(qz_qzc_bootstrap PRIVATE QZC_WASM_MERGE="${WASM_MERGE}")
+    endif()
+
+    set(QZC_DRIVER_BUNDLE "${CMAKE_CURRENT_BINARY_DIR}/qzc-driver.js")
+    set(QZC_GUEST_BUILD "${CMAKE_CURRENT_BINARY_DIR}/qzc-guest-build")
+    set(QZC_GUEST_WASM "${QZC_GUEST_BUILD}/src/qzvm/libqzvm-qzjs.wasm")
+    file(GLOB_RECURSE QZC_AOT_JS CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/src/qzvm/aot/emit/*.js")
+    file(GLOB_RECURSE QZC_GUEST_DEPS CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/src/qzvm/*.c"
+        "${CMAKE_SOURCE_DIR}/src/qzvm/*.h"
+        "${CMAKE_SOURCE_DIR}/include/qzjs/*.h"
+        "${CMAKE_SOURCE_DIR}/deps/quickjs-ng/*.c"
+        "${CMAKE_SOURCE_DIR}/deps/quickjs-ng/*.h")
+    add_custom_command(OUTPUT "${QZC_DRIVER_BUNDLE}"
+        COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_bundle.js" "${QZC_DRIVER_BUNDLE}"
+        DEPENDS
+            "${CMAKE_SOURCE_DIR}/scripts/qzc_bundle.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_driver.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_loader_source.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_buffer_shim.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_globals.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_path_shim.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_os_shim.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_fs_shim.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/qzc_encoder_kernel.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/emitter.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/wasm-encoder.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/wasm-dwarf.js"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/node_modules/typescript/lib/typescript.js"
+            ${QZC_AOT_JS}
+        COMMENT "Bundling qzc compiler driver for embedded qzvm"
+        VERBATIM)
+    set(QZC_GUEST_SYSROOT_ARG)
+    if(WASI_SYSROOT)
+        list(APPEND QZC_GUEST_SYSROOT_ARG "-DWASI_SYSROOT=${WASI_SYSROOT}")
+    endif()
+    add_custom_command(OUTPUT "${QZC_GUEST_WASM}"
+        COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_SOURCE_DIR}" -B "${QZC_GUEST_BUILD}"
+            -G "${CMAKE_GENERATOR}"
+            "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_SOURCE_DIR}/cmake/wasm32.cmake"
+            -DCMAKE_BUILD_TYPE=Release
+            ${QZC_GUEST_SYSROOT_ARG}
+            -DQZ_IN_MODULE=ON -DQZ_QZJS_GUEST=ON -DQZ_PROFILE=in-module
+            -DQZ_BUILD_CLI=OFF -DQZ_BUILD_TESTS=OFF -DQZ_BUILD_DEBUGGER=OFF
+            -DQZ_BUILD_EXAMPLES=OFF -DQZ_WITH_WAMR=OFF -DQZ_WITH_WASM3=OFF
+        COMMAND "${CMAKE_COMMAND}" --build "${QZC_GUEST_BUILD}" --target qzvm-qzjs-guest --parallel
+        DEPENDS
+            "${CMAKE_SOURCE_DIR}/CMakeLists.txt"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/CMakeLists.txt"
+            "${CMAKE_SOURCE_DIR}/cmake/wasm32.cmake"
+            ${QZC_GUEST_DEPS}
+        COMMENT "Building no-WASI qzjs guest for qzc"
+        VERBATIM)
+    set(QZC_BOOTSTRAP_RESOURCE_C "${CMAKE_CURRENT_BINARY_DIR}/qzc_bootstrap_resources.c")
+    add_custom_command(OUTPUT "${QZC_BOOTSTRAP_RESOURCE_C}"
+        COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+            "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}" "${QZC_BOOTSTRAP_RESOURCE_C}"
+        DEPENDS "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}"
+            "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+        COMMENT "Embedding bootstrap qzc resources"
+        VERBATIM)
+    target_sources(qz_qzc_bootstrap PRIVATE "${QZC_BOOTSTRAP_RESOURCE_C}")
+
+    set(QZC_DRIVER_BC "${CMAKE_CURRENT_BINARY_DIR}/qzc-driver.bc")
+    add_custom_command(OUTPUT "${QZC_DRIVER_BC}"
+        COMMAND "$<TARGET_FILE:qz_qzc_bootstrap>" "${QZC_DRIVER_BUNDLE}" -o "${QZC_DRIVER_BC}"
+        DEPENDS qz_qzc_bootstrap "${QZC_DRIVER_BUNDLE}"
+        COMMENT "Precompiling qzc driver to QuickJS bytecode"
+        VERBATIM)
+
+    set(QZC_KERNEL_WASM "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.wasm")
+    set(QZC_KERNEL_AOT "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.aot")
+    if(DEFINED ENV{WAMRC})
+        set(WAMRC "$ENV{WAMRC}" CACHE FILEPATH "wamrc used for qzc encoder kernel")
+    else()
+        find_program(WAMRC NAMES wamrc
+            HINTS "${CMAKE_SOURCE_DIR}/deps/wamr/wamr-compiler/build")
+    endif()
+    add_custom_command(OUTPUT "${QZC_KERNEL_WASM}"
+        COMMAND "$<TARGET_FILE:qz_qzc_bootstrap>"
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts" -o "${QZC_KERNEL_WASM}"
+        DEPENDS qz_qzc_bootstrap
+            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts"
+        COMMENT "Compiling encoder kernel with qzc"
+        VERBATIM)
+    if(NOT WAMRC)
+        message(FATAL_ERROR "qzc encoder kernel AOT requires wamrc; set WAMRC or put wamrc on PATH")
+    endif()
+    add_custom_command(OUTPUT "${QZC_KERNEL_AOT}"
+        COMMAND "${WAMRC}" -o "${QZC_KERNEL_AOT}" "${QZC_KERNEL_WASM}"
+        DEPENDS "${QZC_KERNEL_WASM}"
+        COMMENT "AOT-compiling qzc encoder kernel"
+        VERBATIM)
+
+    set(QZC_RESOURCE_C "${CMAKE_CURRENT_BINARY_DIR}/qzc_resources.c")
+    add_custom_command(OUTPUT "${QZC_RESOURCE_C}"
+        COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+            "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}" "${QZC_RESOURCE_C}"
+            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
+        DEPENDS "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}"
+            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
+            "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+        COMMENT "Embedding qzc driver, guest and encoder kernel"
+        VERBATIM)
+    target_sources(qz_qzc PRIVATE "${QZC_RESOURCE_C}")
+    else()
+        set(QZC_RESOURCE_C "${CMAKE_CURRENT_BINARY_DIR}/qzc_resources_disabled.c")
+        file(WRITE "${QZC_RESOURCE_C}"
+            "#include <stdint.h>\n#include <stddef.h>\n"
+            "const uint8_t qzc_driver_js[] = {0};\n"
+            "const size_t qzc_driver_js_len = 0;\n"
+            "const uint8_t qzc_guest_wasm[] = {0};\n"
+            "const size_t qzc_guest_wasm_len = 0;\n")
+        target_sources(qz_qzc PRIVATE "${QZC_RESOURCE_C}")
+        target_sources(qz_qzc_bootstrap PRIVATE "${QZC_RESOURCE_C}")
     endif()
 endif()
 
