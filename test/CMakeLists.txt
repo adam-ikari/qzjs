@@ -117,10 +117,14 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
     add_test(NAME test_encoder_kernel_module
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_encoder_kernel_module.sh
                 $<TARGET_FILE_DIR:qz_qzc>)
+    set(_qzc_test_env "WAMRC=${WAMRC}")
+    if(WASM_MERGE)
+        list(APPEND _qzc_test_env "WASM_MERGE=${WASM_MERGE}")
+    endif()
     set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e test_qzc_instruction_split
         test_encoder_kernel_equivalence test_encoder_kernel_aot test_encoder_kernel_module
         PROPERTIES LABELS "offline" TIMEOUT 600
-        ENVIRONMENT "WAMRC=${WAMRC};WASM_MERGE=${WASM_MERGE}")
+        ENVIRONMENT "${_qzc_test_env}")
 endif()
 
 # IPC Envelope wire-format cross-verification (M-P0): the CLI helper is pure

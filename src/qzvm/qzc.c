@@ -343,11 +343,17 @@ static uint8_t *append_meta(const uint8_t *wasm, size_t wasm_len, const char *me
     return out;
 }
 
-static int is_executable(const char *path) { return path && access(path, X_OK) == 0; }
+static int is_executable(const char *path) {
+    struct stat st;
+    return path && access(path, X_OK) == 0 && stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
 
 static char *find_wasm_merge(void) {
     const char *configured = getenv("WASM_MERGE");
+    if (configured && !*configured) configured = NULL;
     if (!configured) configured = QZC_WASM_MERGE;
+    if (configured && !*configured) configured = NULL;
+    if (!configured) return NULL;
     const char *name = configured;
     if (strchr(configured, '/')) {
         if (is_executable(configured)) return strdup(configured);
