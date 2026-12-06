@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: "Qz.js"
-  text: "Embeddable WinterTC Runtime"
-  tagline: Strict C99 · JavaScript and TypeScript
+  text: "Embed JavaScript in C"
+  tagline: A small C library that runs JavaScript with standard Web APIs, on a runtime it owns.
   image:
     light: /logo.svg
     dark: /logo-dark.svg
@@ -14,36 +14,48 @@ hero:
       text: Get Started
       link: /guide/quickstart
     - theme: alt
-      text: TypeScript to Wasm
-      link: /guide/qzc
+      text: Host Integration
+      link: /guide/host-integration
     - theme: alt
       text: JS API
       link: /js-api/
 
 features:
   - icon: 🧩
-    title: TypeScript to Wasm
-    details: qzc compiles a TypeScript entry point into a JavaScript loader and a wasm module that includes the qzjs runtime. The generated application runs without Node.js.
-  - icon: 🔌
-    title: Mailbox-based host boundary
-    details: The library never runs host code — there is no callback to install and no loop to inject. All host-bound output (JS `postMessage`, crash reports, control receipts) queues in a per-runtime FIFO mailbox the host drains on its own thread via `qz_recv_message` / `qz_free_message` (wake fd `qz_message_fd`). Inbound stays thread-safe over `qz_post_message`. No `eval`, no `tick`.
-  - icon: 🪶
-    title: Low overhead
-    details: ~2.45 MiB stripped, <5 ms startup — fits embedded and edge targets where Node/bun can't.
-  - icon: 📦
-    title: Zero system dependencies
-    details: The runtime and all its dependencies build from source via CMake. About 2.45 MiB stripped in the minimal profile.
-  - icon: ⚡
-    title: Strict C99
-    details: Builds as C99 alongside its dependencies. Release `qzjs -e 'console.log(1)'` starts in under 5 ms; peak RSS stays near 3 MB.
+    title: Embeddable C API
+    details: "Create an opaque runtime (`qz_t`), post JSON in, and drain JSON out. The host never touches JS objects or drives a JS event loop."
   - icon: 🌐
-    title: WinterTC-compatible runtime
-    details: 30 registered modules — fetch, crypto.subtle, streams, WebSocket, BroadcastChannel, EventSource, timers, fs, serve() and more. Precompiled to bytecode, available as globals.
+    title: Standard Web APIs
+    details: "WinterTC-aligned globals such as fetch, crypto.subtle, streams, timers, URL, TextEncoder, WebSocket, fs, and serve(). Modules ship as precompiled bytecode and initialize on first use."
+  - icon: 🔁
+    title: Runtime-owned event loop
+    details: "qzjs owns its libuv loop and worker threads. In the default ISOLATED model JS runs in a separate main-RT process; THREAD keeps it on an internal thread. The library never calls back into host code."
+  - icon: 🪶
+    title: Small, source-built footprint
+    details: "Strict C99. Runtime and dependencies build from source with CMake. The project reports about 2.45 MiB stripped in the minimal profile and sub-5 ms startup for a simple script."
   - icon: 🔒
-    title: No global state
-    details: Per-runtime isolation through an opaque `qz_t`. Multiple independent instances run in one process.
+    title: Isolated runtimes
+    details: "No global runtime state. Multiple independent `qz_t` instances can run in one process, with multi-context and Worker support."
+  - icon: 🧰
+    title: Native extensions
+    details: "Optional compression, crypto, text codec, and WebAssembly engines (WAMR by default, wasm3 optional) are built as compile-time features."
 
 ---
+
+## Why qzjs
+
+If your C application needs to run user scripts, plugins, or business logic in
+JavaScript, you usually end up wiring three things yourself: an engine, an event
+loop, and a usable API surface.
+
+qzjs packages those pieces as a library:
+
+- **Engine + APIs**: QuickJS-ng (ES2023) with WinterTC-aligned Web APIs exposed as globals.
+- **Execution model**: the runtime owns the loop and threads; the host exchanges JSON messages through a mailbox.
+- **Integration boundary**: a small C API (`qz_create`, `qz_post_message`, `qz_recv_message`, `qz_destroy`).
+
+It is not a general-purpose application runtime like Node.js or Bun. It is for
+embedding JavaScript inside a host program.
 
 ## Quick Start
 
@@ -64,44 +76,39 @@ cmake --build build -j$(nproc)
 int main(void) {
     qz_config_t cfg = {0};
     cfg.initial_script = "globalThis.onmessage = function (e) { postMessage(e.data); };";
-    qz_t *rt = qz_create(&cfg);   // no callback, no loop injection
+    qz_t *rt = qz_create(&cfg);   /* no callback, no loop injection */
     if (!rt) return 1;
+
     qz_post_message(rt, "{\"cmd\":\"echo\",\"data\":\"hi\"}", 26);
+
     for (;;) {
-        char *json = NULL; size_t len = 0;
+        char *json = NULL;
+        size_t len = 0;
         int r = qz_recv_message(rt, &json, &len, 5000);
-        if (r < 0) break;   /* -1 = 参数/状态错误，不是「没消息」 */
-        if (r == 1) break;  /* 1 = 超时，窗口内无消息 */
+        if (r != 0) break; /* 1 = timeout, -1 = error */
         printf("received: %.*s\n", (int)len, json);
         qz_free_message(json);
     }
+
     qz_destroy(rt);
     return 0;
 }
 ```
 
-Full walkthrough: [Quick Start](/guide/quickstart).
+Full walkthrough: [Quick Start](/guide/quickstart). For the full C boundary, see [Host Integration](/guide/host-integration).
 
-## Architecture
+## How It Fits
 
 ```mermaid
-flowchart TB
-    subgraph AM["qzjs"]
-        direction TB
-        Core["qzjs.c (core API)"]
-        Thread["runtime-owned libuv loop — ISOLATED: in the qzjs-rt process · THREAD: internal qzjs thread (thread.c)"]
-        Msgq["msgq.c — message queue"]
-        Worker["worker.c — dispatch (onmessage/postMessage)"]
-        UvIO["uv_io.c — libuv I/O"]
-        Core --> Thread
-        Thread --> Msgq
-        Msgq --> Worker
-        Thread --> UvIO
-        JS["WinterTC modules: fetch · console · crypto · streams · timers · …"]
-        ExtList["Extensions: compress · crypto · textcodec · wamr"]
-        Worker -.injects.-> JS
-    end
-    HOST["Host"] -->|"qz_post_message: JSON in"| Msgq
-    Worker -->|"JSON out → mailbox (qz_recv_message / qz_free_message; wake fd qz_message_fd) — the library never runs host code"| HOST
-    UvIO --> LIBUV["libuv"]
+flowchart LR
+    HOST["Host application<br/>your C code"] <-->|"JSON in: qz_post_message<br/>JSON out: qz_recv_message"| RT["qzjs runtime (qz_t)<br/>owns loop + workers"]
+    RT --> JS["QuickJS-ng + Web APIs<br/>fetch · crypto · streams · timers · fs · ..."]
+    RT --> UV["libuv event loop"]
 ```
+
+## Next Steps
+
+- [Host Integration](/guide/host-integration) — wire the runtime into a real application
+- [JS API](/js-api/) — available Web APIs and platform modules
+- [TypeScript to Wasm](/guide/qzc) — compile TypeScript to a loader and wasm module
+- [AOT Compilation](/guide/aot) — compile compute-heavy TypeScript to native AOT
