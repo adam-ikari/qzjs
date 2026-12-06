@@ -389,6 +389,7 @@ static int run_wasm_merge(const char *tool, const char *guest, const char *emitt
                               "--enable-nontrapping-float-to-int",
                               "-o", (char *)output, NULL};
         execv(tool, args);
+        fprintf(stderr, "qzc: execv %s: %s\n", tool, strerror(errno));
         _exit(127);
     }
     close(errfd);
@@ -426,6 +427,10 @@ static int run_wasm_merge(const char *tool, const char *guest, const char *emitt
             fprintf(stderr, "qzc: wasm-merge stderr:\n%s\n", buf);
         }
     }
+    if (WIFEXITED(status))
+        fprintf(stderr, "qzc: wasm-merge exit=%d tool=%s\n", WEXITSTATUS(status), tool);
+    else if (WIFSIGNALED(status))
+        fprintf(stderr, "qzc: wasm-merge signal=%d tool=%s\n", WTERMSIG(status), tool);
     unlink(errpath);
     return -1;
 }
