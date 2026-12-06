@@ -182,7 +182,8 @@ artifacts. Those belong to downstream toolchains.
 
 If a sibling `<name>.aot` already exists, the generated loader lets the qzjs
 runtime use it. `qzc` does not create that file; without it, the loader runs the
-wasm directly.
+wasm directly. To build an AOT file from TypeScript, use the
+[AOT toolchain](/guide/aot).
 
 For C or native integration, consume the wasm with a tool such as `wasm2c`, or
 embed the qzjs C API. The supported runner for qzc output is qzjs.
@@ -201,4 +202,5 @@ Build and compile failures are covered in
 
 - [Standalone CLI](/guide/cli): run JavaScript, bytecode, and generated loaders
 - [Bytecode Compilation](/guide/bytecode): the JavaScript bytecode mode
+- [AOT Compilation](/guide/aot): build a native AOT file from TypeScript
 - [Building](/guide/building): build options and toolchain prerequisites

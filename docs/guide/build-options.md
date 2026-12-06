@@ -24,7 +24,7 @@ runtime.
 | `QZ_WITH_CRYPTO_EXT` | ON | `crypto.subtle` extension: SHA-256/384/512, HMAC, PBKDF2, AES-GCM via mbedTLS. May be used without TLS (HTTP-only); required by `QZ_WITH_TLS`. When OFF, `crypto.subtle` is `undefined` (no JS fallback). |
 | `QZ_WITH_TEXTCODEC` | ON | UTF-8 and Base64 TextEncoder/TextDecoder. |
 | `QZ_WITH_NONUTF_ENCODINGS` | OFF | Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder. |
-| `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interpreter + AOT). Default WASM engine. |
+| `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interpreter + AOT). Default WASM engine. See [AOT Compilation](/guide/aot) for the TypeScript AOT toolchain. |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly interpreter (alternative, more portable). |
 
 **Note:** `QZ_WITH_WAMR` and `QZ_WITH_WASM3` are mutually exclusive — both register the `WebAssembly` global.

@@ -87,7 +87,7 @@ wasm 导入 `qz_host.*`，不是 WASI 模块。
 `wamrc` 和带 WASI sysroot 的 clang。qzc 编译 TypeScript 入口时会调用
 `wasm-merge`。构建依赖、入口规则、元数据、部署与故障排查见
 [TypeScript 编译](/zh/guide/qzc)。`qzc` 的输出只有 loader 和 wasm；AOT、C、
-ELF、共享库、目录包和元数据 sidecar 由其他工具链生成。
+ELF、共享库、目录包和元数据 sidecar 由其他工具链生成。要从 TypeScript 构建原生 AOT，见 [AOT 编译](/zh/guide/aot)。
 
 ### 字节码模式
 

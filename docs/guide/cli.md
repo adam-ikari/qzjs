@@ -90,7 +90,8 @@ Node/npm, `wamrc`, and clang with a WASI sysroot. qzc runs `wasm-merge` when it
 compiles a TypeScript entry. See [TypeScript to Wasm](/guide/qzc) for
 prerequisites, entry-point rules, metadata, deployment, and troubleshooting.
 `qzc` output is limited to the loader and wasm; AOT, C, ELF, shared libraries,
-directory packages, and metadata sidecars come from other toolchains.
+directory packages, and metadata sidecars come from other toolchains. For a
+native AOT build from TypeScript, see [AOT Compilation](/guide/aot).
 
 ### Bytecode mode
 

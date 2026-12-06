@@ -166,7 +166,8 @@ QZC_TIMEOUT_MS=900000 build/qzc large.ts -o dist/large
 `qzc` 不生成 AOT（`wamrc`）、C、ELF、共享库或原生启动器。这些由下游工具链生成。
 
 如果同目录已有 `<name>.aot`，生成的 loader 会交给 qzjs 运行时使用。`qzc`
-不创建该文件；没有它时，loader 直接运行 wasm。
+不创建该文件；没有它时，loader 直接运行 wasm。要从 TypeScript 构建 AOT 文件，请使用
+[AOT 工具链](/zh/guide/aot)。
 
 C 或原生集成可以用 `wasm2c` 等工具消费 wasm，或嵌入 qzjs C API。`qzc` 产物的受支持运行器是 qzjs。
 
@@ -183,4 +184,5 @@ C 或原生集成可以用 `wasm2c` 等工具消费 wasm，或嵌入 qzjs C API�
 
 - [独立 CLI](/zh/guide/cli)：运行 JavaScript、字节码和生成的 loader
 - [字节码编译](/zh/guide/bytecode)：JavaScript 字节码模式
+- [AOT 编译](/zh/guide/aot)：把 TypeScript 编译成原生 AOT 文件
 - [构建](/zh/guide/building)：构建选项与工具链依赖

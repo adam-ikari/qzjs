@@ -37,6 +37,7 @@ Guide 按宿主开发者的工作顺序组织：
 6. **[扩展](/zh/guide/extensions)** — 把你自己的 C 函数注册为 JS 全局
 7. **[字节码](/zh/guide/bytecode)** — 把 JS 预编译为字节码（启动更快、不携带源码）
 8. **[TypeScript 编译](/zh/guide/qzc)** — 把 TypeScript 入口编译成 JavaScript loader 和 wasm 模块
+9. **[AOT 编译](/zh/guide/aot)** — 用 wamrc 把计算密集的 TypeScript 编译成原生 AOT
 
 ## 何时使用 qzjs
 
