@@ -380,6 +380,7 @@ static int run_wasm_merge(const char *tool, const char *guest, const char *emitt
     if (pid < 0) { close(errfd); unlink(errpath); return -1; }
     if (pid == 0) {
         if (dup2(errfd, STDERR_FILENO) < 0) _exit(127);
+        if (dup2(errfd, STDOUT_FILENO) < 0) _exit(127);
         close(errfd);
         char *const args[] = {"wasm-merge", (char *)guest, "qz", (char *)emitter, "prod",
                               "--rename-export-conflicts",
