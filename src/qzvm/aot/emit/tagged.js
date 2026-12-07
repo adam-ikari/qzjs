@@ -1771,6 +1771,16 @@ Emitter.prototype._tryTypeofLitEqI32 = function (e, boxed) {
     if (op !== K.EqualsEqualsEqualsToken && op !== K.ExclamationEqualsEqualsToken
         && op !== K.EqualsEqualsToken && op !== K.ExclamationEqualsToken) return false;
     const neg = op === K.ExclamationEqualsEqualsToken || op === K.ExclamationEqualsToken;
+    const strict = op === K.EqualsEqualsEqualsToken || op === K.ExclamationEqualsEqualsToken;
+    const isNull = (n) => n.kind === K.NullKeyword;
+    const nullCmp = isNull(e.left) || isNull(e.right);
+    if (strict && nullCmp) {
+        if (isNull(e.left)) { this._emitNull(); this.emitTaggedExpr(e.right); }
+        else { this.emitTaggedExpr(e.left); this._emitNull(); }
+        if (op === K.EqualsEqualsEqualsToken) this.m.i64Eq(); else this.m.i64Ne();
+        if (boxed) this.emitBoxBool();
+        return true;
+    }
     let ty = null, lit = null;
     if (ts.isTypeOfExpression(e.left) && ts.isStringLiteral(e.right)) { ty = e.left; lit = e.right; }
     else if (ts.isTypeOfExpression(e.right) && ts.isStringLiteral(e.left)) { ty = e.right; lit = e.left; }
@@ -1784,7 +1794,42 @@ Emitter.prototype._tryTypeofLitEqI32 = function (e, boxed) {
     if (boxed) this.emitBoxBool();
     return true;
 };
+Emitter.prototype._isBoolCmpExpr = function (expr) {
+    if (!ts.isBinaryExpression(expr)) return false;
+    const op = expr.operatorToken.kind;
+    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.AmpersandAmpersandToken)
+        return this._isBoolCmpExpr(expr.left) && this._isBoolCmpExpr(expr.right);
+    if (op !== ts.SyntaxKind.EqualsEqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return false;
+    const isStrLit = (n) => ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n);
+    const isNull = (n) => n.kind === ts.SyntaxKind.NullKeyword;
+    return isNull(expr.left) || isNull(expr.right)
+        || (ts.isTypeOfExpression(expr.left) && isStrLit(expr.right))
+        || (isStrLit(expr.left) && ts.isTypeOfExpression(expr.right));
+};
+// 发出裸 i32 布尔。仅用于 _isBoolCmpExpr 已确认的 strict/null/typeof 比较及其 &&/|| 组合。
+Emitter.prototype.emitBoolI32 = function (expr) {
+    const M = this.m;
+    if (!ts.isBinaryExpression(expr)) throw new Error("[tagged] emitBoolI32: not a binary expression");
+    const op = expr.operatorToken.kind;
+    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.AmpersandAmpersandToken) {
+        M.block("i32"); this.depth++;
+        this.emitBoolI32(expr.left);
+        M.ifBlock("i32");
+        if (op === ts.SyntaxKind.BarBarToken) { M.i32Const(1); M.else_(); this.emitBoolI32(expr.right); }
+        else { this.emitBoolI32(expr.right); M.else_(); M.i32Const(0); }
+        M.end(); this.depth--; M.end();
+        return;
+    }
+    const isNull = (n) => n.kind === ts.SyntaxKind.NullKeyword;
+    if (isNull(expr.left)) { this._emitNull(); this.emitTaggedExpr(expr.right); }
+    else { this.emitTaggedExpr(expr.left); if (isNull(expr.right)) this._emitNull(); else this.emitTaggedExpr(expr.right); }
+    if (op === ts.SyntaxKind.EqualsEqualsEqualsToken) M.i64Eq(); else M.i64Ne();
+};
 Emitter.prototype.emitCondI32 = function (expr) {
+    if (ts.isBinaryExpression(expr) && this._isBoolCmpExpr(expr)) {
+        this.emitBoolI32(expr);
+        return;
+    }
     if (ts.isBinaryExpression(expr) && this._tryTypeofLitEqI32(expr, false)) return;
     if (ts.isBinaryExpression(expr) && CMP_GUARD[expr.operatorToken.kind]) {
         const [qz, f64] = CMP_GUARD[expr.operatorToken.kind];
@@ -1894,14 +1939,13 @@ Emitter.prototype.emitTaggedRem = function () {
     M.localGet(this.scratchFB);
     M.localGet(this.scratch); M.f64ReinterpretI64(); M.f64Trunc();
     M.f64Mul(); M.f64Sub();
-    // 零余数 → qz.rem（宿主保号 -0/+0）
+    // 零余数符号随被除数：r==0 ? a*0 : r（同 num 档 emitRem），无需宿主保号。
     M.i64ReinterpretF64(); M.localSet(this.scratch);
+    M.localGet(this.scratchFA); M.f64Const(0); M.f64Mul();    // a*0：copysign(0, a)
+    M.localGet(this.scratch); M.f64ReinterpretI64();          // r
     M.localGet(this.scratch); M.f64ReinterpretI64(); M.f64Const(0); M.f64Eq();
-    M.ifBlock("i64");
-    M.localGet(this.scratchA); M.localGet(this.scratchB); M.call("qz.rem");
-    M.else_();
-    M.localGet(this.scratch);
-    M.end();
+    M.select();
+    M.i64ReinterpretF64();
     M.end();
     M.end();
     M.end();
@@ -2790,6 +2834,33 @@ Emitter.prototype._emitDynMethod = function (rx, method, args) {
             return;
         }
     }
+    // `s.indexOf("ASCII")`：接收者运行时守卫为 wasm 字符串(0x7FFA) 时在 wasm 扫 UTF-8 字节，
+    // 按 UTF-16 码元返回索引；其它接收者仍走通用 qz.method_call（保留真 JS 语义/异常）。
+    // needle 用 _litOffset 直接读字面量的 [len][utf8]，不跨宿主；仅无 fromIndex 的单参形态。
+    if (method === "indexOf" && args.length === 1 && ts.isStringLiteral(args[0])
+        && /^[\x00-\x7F]*$/.test(args[0].text)) {
+        const Mg = this.m, tg = this._expEnter();
+        this.emitTaggedExpr(rx); Mg.localSet(tg.v);                 // 接收者只求值一次
+        Mg.localGet(tg.v); Mg.i64Const(48n); Mg.i64ShrU();
+        Mg.i64Const(0x7ffan); Mg.i64Eq();
+        Mg.ifBlock("i64");
+        this.depth++;                                              // 分支内含 errCheck 的 br
+        Mg.localGet(tg.v); Mg.i32WrapI64();
+        Mg.i32Const(this._litOffset(args[0].text));
+        Mg.call("qzs_indexof_ascii");
+        Mg.f64ConvertI32S(); Mg.i64ReinterpretF64();
+        Mg.else_();
+        Mg.localGet(tg.v); Mg.i32Const(this._strId("indexOf"));
+        this.emitTaggedExpr(args[0]);
+        for (let k = 0; k < 3; k++) this._emitUndefined();
+        this.emitTaggedExpr(ts.factory.createArrayLiteralExpression([]));
+        Mg.call("qz.method_call");
+        this._emitErrCheck();
+        Mg.end();
+        this.depth--;
+        this._expLeave();
+        return;
+    }
     // 动态：压 recv + mid + 4 参 + ovf 入值栈。同名类方法有用 arguments 者 → 调用点写 __args 全量实参数组
     // （method_call 宿主派发不知实参个数，无法自建；调用点已知 e.arguments）。
     const dynArgsProv = this._methArgsNames().has(method) && !args.some(a => ts.isSpreadElement(a));
@@ -2819,6 +2890,15 @@ Emitter.prototype._emitDynMethod = function (rx, method, args) {
     }
     M.call("qz.method_call");
     this._emitErrCheck();          // 宿主方法可能抛出（如空数组 reduce）→ 转入本函数 catch
+};
+// emitAll 注入的 checker 仅用于静态 number 证明：Any/Unknown/Union/类型参数一律不优化。
+Emitter.prototype._isStaticNumber = function (n) {
+    if (!n || !this.checker) return false;
+    const t = this.checker.getTypeAtLocation(n);
+    if (!t) return false;
+    const F = ts.TypeFlags;
+    const bad = F.Any | F.Unknown | F.Union | F.Intersection | F.TypeParameter | F.Never;
+    return !(t.flags & bad) && !!(t.flags & F.NumberLike);
 };
 Emitter.prototype.emitTaggedBinary = function (e) {
     const op = e.operatorToken.kind;
@@ -2987,8 +3067,17 @@ Emitter.prototype.emitTaggedBinary = function (e) {
         this.emitNullish(e.left, e.right);
         this._emitVarStore(e.left.text, this.scratchB); return;
     }
-    // typeof x === "字面量" / 两字面量比较：见 _tryTypeofLitEqI32（省 qz.seq/qz.sne 跨界）
+    // typeof x === "字面量" / 两字面量比较 / x === null：见 _tryTypeofLitEqI32（省 qz.seq/qz.sne 跨界）
     if (this._tryTypeofLitEqI32(e, true)) return;
+    // 静态 number + number：跳过拼接/BigInt/句柄分派，直接 f64 加法（JS 数值语义由 f64 保证）。
+    if (op === ts.SyntaxKind.PlusToken && this._isStaticNumber(e.left) && this._isStaticNumber(e.right)) {
+        this.emitTaggedExpr(e.left); this.emitTaggedExpr(e.right);
+        this.m.localSet(this.scratchB); this.m.localSet(this.scratchA);
+        this.m.localGet(this.scratchA); this.m.f64ReinterpretI64();
+        this.m.localGet(this.scratchB); this.m.f64ReinterpretI64();
+        this.m.f64Add(); this.m.i64ReinterpretF64();
+        return;
+    }
     // 拼接左操作数来历 → 是否允许原地追加（_emitConcat 内部读 _concatInPlace）
     if (op === ts.SyntaxKind.PlusToken) this._concatInPlace = this._concatSafe(e.left);
     this.emitTaggedExpr(e.left); this.emitTaggedExpr(e.right);
@@ -3008,6 +3097,14 @@ Emitter.prototype._isTaggedBoolExpr = function (n) {
 };
 Emitter.prototype.emitShortCircuit = function (isAnd, left, right) {
     const M = this.m;
+    if (this._isBoolCmpExpr(left) && this._isBoolCmpExpr(right)) {
+        M.block("i64"); this.depth++;
+        this.emitBoolI32(isAnd ? ts.factory.createBinaryExpression(left, ts.SyntaxKind.AmpersandAmpersandToken, right)
+                               : ts.factory.createBinaryExpression(left, ts.SyntaxKind.BarBarToken, right));
+        this.emitBoxBool();
+        this.depth--; M.end();
+        return;
+    }
     M.block("i64"); this.depth++;                    // block (result i64)
     this.emitTaggedExpr(left);                       // [a]
     M.localSet(this.scratch);                        // []
