@@ -1,6 +1,6 @@
 # AOT 实验目录
 
-qzjs 的 AOT（完整 TS → wasm）实验。当前推荐路线是**自研 TS→wasm 编译器**（`emitter.js` + `wasm-encoder.js` + `qzvm.js`），已被评估（`ASSESSMENT.md`）验证：计算密集 ~130x、对象计算 ~50x、字符串 wasm 内原生表示（原地追加，无跨界）。
+qzjs 的 AOT 实验：**自研 TS→wasm 编译器**（`emitter.js` + `wasm-encoder.js` + `qzvm.js`）。性能以 CI 基线为权威口径（brain `aot-perf-memory-baseline`）：纯数值子集相对解释器有数量级加速；tagged/宿主跨界负载当前仍可能慢于解释器，字符串在 wasm 内约与解释器持平（详见下文性能画像与 `aot-performance-model`）。
 
 ## 核心组件（推荐，当前有效）
 
@@ -22,6 +22,9 @@ qzjs 的 AOT（完整 TS → wasm）实验。当前推荐路线是**自研 TS→
 | `emit/tagged-core.js`   | tagged 公共方法（属性名折叠、arena 释放、字符串 id），副作用挂 prototype | layout, emitter |
 | `emit/tagged.js`        | tagged 模式发射：动态值语句/表达式         | 以上全部 |
 | `emit/compile-ts.js`    | 多文件收集/契约分析/两趟发射主流程         | 以上全部 |
+| `emit/extract.js`      | M7 num 片段抽取（纯数值子树抽成 `__aot_frag*`） | consts, layout |
+| `emit/pure-hoist.js`    | AST 自动纯度判定 + 循环不变调用外提       | consts, layout |
+| `emit/split.js`         | interp/wasm 片段拆分与成本模型            | pure-hoist |
 
 依赖单向无环；`tagged.js` 以副作用挂 `Emitter.prototype`，故 `compile-ts.js` 顶部 require 它。
 
@@ -87,7 +90,7 @@ zod 实测 wasm 6053/20945（28.9%）→ 20845/20945（99.5%），整模块 inte
 - **32 位设备交叉编译**：`.aot` 是绑宿主架构的原生 ELF；加 `--target <arch> --target-abi <abi>` 透传 wamrc（`armv7 + gnueabihf` / `riscv32 + ilp32d` / `i386 + gnu`）。表示层不变，f64 语义一致
 - wamrc 查找顺序：`WAMRC` 环境变量 > `PATH` 上的 wamrc > 旧 demo 固定路径；质量门 = wamrc 编译成功（隐含 wasm 有效）
 
-## 性能画像（三方对比：AOT vs 解释器 vs 原生 V8，本机实测 2026-10-15）
+## 性能画像（三方对比：AOT vs 解释器 vs 原生 V8，本机实测 2026-10-15；数字为历史本地测量，CI 基线为准）
 
 基准：`node src/qzvm/aot/bench_mix.js`（AOT 经 wamrc O3 编译，qzjs 宿主跑 wasm；
 解释器 = qzjs 跑纯 JS；原生 V8 = node v24 JIT 跑同语义 JS）。
@@ -96,7 +99,7 @@ zod 实测 wasm 6053/20945（28.9%）→ 20845/20945（99.5%），整模块 inte
 | 负载                      | AOT(qzjs) | 解释器(qzjs) | 原生 V8(node) | AOT 比解释器  | AOT 比 V8    |
 | ------------------------- | --------- | ------------ | ------------- | ------------- | ------------ |
 | numWork(3000) 纯数值递归  | 367ms     | 10.1s        | 748ms         | **快 ~27x**   | **快 ~2.0x** |
-| objWork(30000) 对象循环   | 0.8ms     | 7.0ms        | 0.10ms        | 快 ~9x        | 慢 ~8x       |
+| objWork(30000) 对象循环   | 2.88ms（2026-10-18 修正） | 7.0ms | 0.10ms | 快 ~2.4x | 慢 ~29x |
 | strWork(200000) 字符串拼接 | 26.3ms    | 26.6ms       | 6.7ms         | **~1.0x（无收益）** | 慢 ~3.9x |
 
 - **numWork（数值热点）AOT 超 V8 ~2x**：wamrc LLVM O3 + 零 JIT 预热 + 裸 f64 原生指令。

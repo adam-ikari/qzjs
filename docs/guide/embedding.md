@@ -137,7 +137,7 @@ messages.
 
 ## Per-Request Context Isolation
 
-Contexts are managed **inside** the runtime (`src/context.c`); the host does
+Contexts are managed **inside** the runtime (`src/qzvm/context.c`); the host does
 not manipulate them through the public C API. The host sees one runtime and
 communicates over JSON messages (`qz_post_message` / `qz_recv_message`). For
 request-level isolation, either create a fresh `qz_t` per request (each is

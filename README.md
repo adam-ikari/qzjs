@@ -372,7 +372,7 @@ esbuild + qjsc（polyfill rebuild 本来就依赖，无新增前提）。手工�
 | Option | Default | Description |
 |--------|---------|-------------|
 | `QZ_BUILD_TESTS` | OFF | Build test suite |
-| `QZ_BUILD_DEBUGGER` | OFF | DAP step-debugger (adds `src/debugger.c` + `src/debugger_dap.c`) |
+| `QZ_BUILD_DEBUGGER` | OFF | DAP step-debugger (adds `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c`) |
 
 ### Library Outputs
 

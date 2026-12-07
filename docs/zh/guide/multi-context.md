@@ -46,7 +46,7 @@ DOM 或 `JSRuntime`。这是暴露给 JS 的唯一多上下文接口。
 机制是**内部的** — 没有公开的宿主 API 来派生/挂起/恢复上下文。它用于支撑
 `new Worker` 与扩展生命周期，并通过内部上下文辅助
 （`qz_get_active_ctx`、`qz_get_active_jsctx`、`qz_get_ctx_by_id`，
-位于 `src/context.c`）暴露给编译进 qzjs 的 C 扩展。
+位于 `src/qzvm/context.c`）暴露给编译进 qzjs 的 C 扩展。
 
 扩展的 `init`/`destroy`/`suspend`/`resume` 钩子会在对应的上下文生命周期
 节点触发；见[扩展](/zh/guide/extensions)。

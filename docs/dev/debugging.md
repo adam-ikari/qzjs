@@ -378,37 +378,37 @@ cd vscode/qzjs-debug && npm run compile && npm test
 CI runs both gates: the `debugger` job executes `ctest -L dap` and these
 e2e tests (`QZJS_RUNTIME` points it at that job's `build/qzjs`).
 
-- `test/smoke.mjs` — a breakpoint on the *real* source path fires:
+- `vscode/qzjs-debug/test/smoke.mjs` — a breakpoint on the *real* source path fires:
   entry stop → continue → `stopped` with `reason: breakpoint`, top frame's
   path/line equal the file VS Code broke on, then `terminated`.
-- `test/debugger-stmt.mjs` — `debugger;` stops with **zero** breakpoints
+- `vscode/qzjs-debug/test/debugger-stmt.mjs` — `debugger;` stops with **zero** breakpoints
   registered (`reason: breakpoint`) and its frame reports the statement's own
   file and line.
-- `test/line-coverage.mjs` — 17 breakpoints across every statement kind
+- `vscode/qzjs-debug/test/line-coverage.mjs` — 17 breakpoints across every statement kind
   (if/return, do-while, switch `case`/`default:`, try/catch/finally,
   break/continue) asserting the exact stop sequence — a statement line that
   silently loses its pc→line entry fails the test.
-- `test/breakpoint-scope.mjs` — two real sources (entry script + a helper
+- `vscode/qzjs-debug/test/breakpoint-scope.mjs` — two real sources (entry script + a helper
   file named via `__native__.nativeEvalScript`) plus a third file's set/clear
   requests: both files' breakpoints must fire, and the other file's requests
   must not wipe them.
-- `test/verified.mjs` — `verified:false` semantics: a line past EOF, a
+- `vscode/qzjs-debug/test/verified.mjs` — `verified:false` semantics: a line past EOF, a
   missing file, and cases where the response length doesn't match the
   request (the engine's answer is kept instead).
-- `test/logpoints.mjs` — a logpoint on a loop line logs all three
+- `vscode/qzjs-debug/test/logpoints.mjs` — a logpoint on a loop line logs all three
   iterations without stopping while a real breakpoint on the next line
   still stops twice; program output (`done`) reaches the Debug Console.
-- `test/exception-bp.mjs` — filter `all` armed: a *caught* throw stops with
+- `vscode/qzjs-debug/test/exception-bp.mjs` — filter `all` armed: a *caught* throw stops with
   `reason: exception`, `text` carrying the error message, top frame at the
   throw site, and exactly two stops for the whole session (one throw = one
   stop — no double-fire); disarmed (`filters: []`): the same throw runs
   through untouched.
-- `test/variables-expand.mjs` — a nested object/array local drills from the
+- `vscode/qzjs-debug/test/variables-expand.mjs` — a nested object/array local drills from the
   Locals scope three levels deep (`o` → `nested` → `b` → elements), an
   `evaluate` result expands the same way, the next stop invalidates the
   previous stop's references (children come back empty), and program stdout
   (`r 5`) still reaches the Debug Console.
-- `test/hit-condition.mjs` — a loop line reached 6 times with `hitCondition
+- `vscode/qzjs-debug/test/hit-condition.mjs` — a loop line reached 6 times with `hitCondition
   "%2"` stops exactly on reaches 2, 4 and 6 (the resume dispatches after each
   continue must not inflate the count); a second breakpoint with an
   unparseable hitCondition answers `verified: false` with a message and is
