@@ -76,7 +76,7 @@ WinterTC polyfill 字节码如何内嵌，默认 `rodata`。
 |------|-------------|
 | `rodata` | const `.rodata` 数组（默认）。 |
 | `compressed` | lz4 压缩的 `.rodata`，加载时解压到堆。 |
-| `external` | 外部 `.polyfill` 文件（`QZ_POLYFILL_FILE`）；loader 拒绝 SHA-256 与构建期内嵌哈希不一致的文件。 |
+| `external` | 外部 `.polyfill` 文件，路径来自环境变量 `QZ_POLYFILL_FILE`；loader 拒绝 SHA-256 与构建期内嵌哈希不一致的文件。 |
 | `host` | 宿主钩子 `qz_polyfill_load_custom()`。 |
 
 ## qzc TypeScript 模式（`QZ_QZC_TS`）

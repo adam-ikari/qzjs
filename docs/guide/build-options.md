@@ -88,7 +88,7 @@ How the WinterTC polyfill bytecode is embedded; default `rodata`.
 |------|-------------|
 | `rodata` | const `.rodata` array (default). |
 | `compressed` | lz4-compressed `.rodata`, decompressed to the heap at load. |
-| `external` | external `.polyfill` file (`QZ_POLYFILL_FILE`); the loader rejects any file whose SHA-256 differs from the hash embedded at build time. |
+| `external` | external `.polyfill` file, path from the `QZ_POLYFILL_FILE` environment variable; the loader rejects any file whose SHA-256 differs from the hash embedded at build time. |
 | `host` | host hook `qz_polyfill_load_custom()`. |
 
 ## qzc TypeScript Mode (`QZ_QZC_TS`)
