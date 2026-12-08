@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""文档新鲜度门：路径引用、CMake 选项、zh 镜像、性能数字、brain wiki 链接。
+
+与 test/docs_link_check.py（站内链接/锚点）、test/docs_c_snippet_check.py（C 片段编译）
+互补，守住「文档里写的旧事实」：
+
+- docs-paths   文档引用的仓库相对路径必须存在（排除 deps/ 与旧材料目录）。
+- cmake-options CMakeLists 的用户选项与 docs/guide/build-options.md 双向核对。
+- zh-parity    docs/ 与 docs/zh/ 的文件集合与导航 link id 一致。
+- perf-numbers 性能倍率必须带 CI run id 或指向 brain 基线页。
+- brain-links  brain 里的 [[page-id]] 必须存在。
+
+现有违规进白名单 test/docs_freshness_allowlist.json；白名单只允许删除条目，不允许新增
+（新增即视为引入新的文档腐化）。
+
+用法：python3 test/docs_freshness_check.py
+"""
+
+import glob
+import io
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ALLOWLIST = os.path.join(ROOT, "test", "docs_freshness_allowlist.json")
+
+# 旧材料目录：不属于新的文档体系（迁移后删除），不参与检查。
+LEGACY_DIRS = ("/archive/", "/superpowers/", "/node_modules/", "/.vitepress/")
+
+
+def rel(path):
+    return os.path.relpath(path, ROOT).replace(os.sep, "/")
+
+
+def read(path):
+    return io.open(path, encoding="utf-8", errors="ignore").read()
+
+
+def md_files(*dirs):
+    out = []
+    for d in dirs:
+        out += glob.glob(os.path.join(ROOT, d, "**", "*.md"), recursive=True)
+    return sorted(set(out))
+
+
+def skipped(path):
+    r = "/" + rel(path)
+    return any(s in r for s in LEGACY_DIRS)
+
+
+def frontmatter(text):
+    if not text.startswith("---\n"):
+        return {}
+    end = text.find("\n---", 4)
+    if end < 0:
+        return {}
+    out = {}
+    for line in text[4:end].splitlines():
+        if ":" in line and not line.startswith(" "):
+            k, v = line.split(":", 1)
+            out[k.strip()] = v.strip().strip('"')
+    return out
+
+
+# ---------------------------------------------------------------- docs-paths
+PATH_RE = re.compile(
+    r"(?<![\w./-])((?:src|test|bench|include|examples|scripts|cmake|vscode)/"
+    r"[A-Za-z0-9_./-]+\.(?:cjs|mjs|cpp|cc|cmake|json|patch|yaml|yml|tpl|ts|js|c|h|json|md|sh))"
+    r"(?![\w])"
+)
+
+
+def scan_files_for_paths():
+    files = [f for f in md_files("docs") if not skipped(f) and "/zh/" not in "/" + rel(f)]
+    files.append(os.path.join(ROOT, "README.md"))
+    for pattern in ("src/**/README.md", "bench/**/README.md", "examples/**/README.md", "vscode/**/README.md"):
+        files += glob.glob(os.path.join(ROOT, pattern), recursive=True)
+    return sorted(set(os.path.normpath(f) for f in files if os.path.exists(f)))
+
+
+def check_docs_paths():
+    bad = []
+    for f in scan_files_for_paths():
+        text = read(f)
+        for m in PATH_RE.finditer(text):
+            token = m.group(1)
+            if not os.path.exists(os.path.join(ROOT, token)):
+                bad.append(f"{rel(f)}::{token}")
+    return bad
+
+
+# -------------------------------------------------------------- cmake-options
+CMAKE_OPT_RE = [
+    re.compile(r"\boption\(\s*(QZ_[A-Z0-9_]+)"),
+    re.compile(r"\bcmake_dependent_option\(\s*(QZ_[A-Z0-9_]+)"),
+    re.compile(r"\bset\(\s*(QZ_[A-Z0-9_]+)\s+[^\n]*CACHE\s+(?:STRING|BOOL|PATH|FILEPATH)"),
+]
+# 构建内部变量：不要求写进用户文档。
+CMAKE_INTERNAL = {
+    "QZ_PROFILE_LAST", "QZ_IN_MODULE", "QZ_QZJS_GUEST", "QZ_EXTRA_SOURCES",
+    "QZ_EXTRA_HEADERS", "QZ_EXTRA_CFLAGS", "QZ_LIBUV_C99_PATCH", "QZ_QUICKJS_C99_PATCH",
+    "QZ_POLYFILL_GEN_DIR", "QZ_POLYFILL_FILE",
+}
+
+
+def check_cmake_options():
+    text = read(os.path.join(ROOT, "CMakeLists.txt"))
+    for extra in ("src/qzvm/CMakeLists.txt",):
+        p = os.path.join(ROOT, extra)
+        if os.path.exists(p):
+            text += "\n" + read(p)
+    code = set()
+    for rx in CMAKE_OPT_RE:
+        code |= set(rx.findall(text))
+    code -= CMAKE_INTERNAL
+    docs_text = read(os.path.join(ROOT, "docs", "guide", "build-options.md"))
+    docs = set(re.findall(r"(QZ_[A-Z0-9_]+)", docs_text))
+    docs = {d for d in docs if not d.endswith("_")}   # `QZ_BUILD_*` 之类的通配前缀不是选项名
+    docs -= {"QZ_UNUSED", "QZ_WITH_X"}                # C 宏/占位示例，不是 CMake 选项
+    bad = [f"missing:{o}" for o in sorted(code - docs)]
+    bad += [f"stale:{o}" for o in sorted(docs - code)]
+    return bad
+
+
+# ------------------------------------------------------------------- zh-parity
+def check_zh_parity():
+    en = {rel(f)[len("docs/"):] for f in md_files("docs") if "/zh/" not in "/" + rel(f) and not skipped(f)}
+    zh = {rel(f)[len("docs/zh/"):] for f in md_files("docs/zh") if not skipped(f)}
+    bad = []
+    for p in sorted(en - zh):
+        fm = frontmatter(read(os.path.join(ROOT, "docs", p)))
+        if fm.get("translation") != "pending":
+            bad.append(f"en-only:{p}")
+    bad += [f"zh-only:{p}" for p in sorted(zh - en)]
+    cfg = read(os.path.join(ROOT, "docs", ".vitepress", "config.mjs"))
+    links = re.findall(r"link:\s*'([^']+)'", cfg)
+    links = [l for l in links if not l.startswith("http")]
+    en_nav = {l for l in links if not l.startswith("/zh")}
+    zh_nav = {l[3:] if l.startswith("/zh/") else "/" for l in links if l.startswith("/zh")}
+    bad += [f"nav-en-only:{p}" for p in sorted(en_nav - zh_nav)]
+    bad += [f"nav-zh-only:{p}" for p in sorted(zh_nav - en_nav)]
+    return bad
+
+
+# ---------------------------------------------------------------- perf-numbers
+PERF_SCAN = ("docs/guide", "docs/js-api", "docs/c-api", "docs/architecture")
+RATIO_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(?:x|×)(?![\w.])")
+PERF_OK_RE = re.compile(r"run\s+\d{5,}|run id|baseline|aot-perf-memory-baseline", re.I)
+
+
+def check_perf_numbers():
+    files = [f for d in PERF_SCAN for f in md_files(d) if "/zh/" not in "/" + rel(f)]
+    files.append(os.path.join(ROOT, "README.md"))
+    bad = []
+    for f in sorted(files):
+        if not os.path.exists(f):
+            continue
+        for line in read(f).splitlines():
+            if PERF_OK_RE.search(line):
+                continue
+            for m in RATIO_RE.finditer(line):
+                ratio = m.group(0).strip()
+                if re.match(r"0x[0-9a-fA-F]", ratio):
+                    continue
+                bad.append(f"{rel(f)}::{ratio}")
+    return sorted(set(bad))
+
+
+# ------------------------------------------------------------------ brain-links
+WIKI_RE = re.compile(r"\[\[([^\]|#]+)")
+
+
+def check_brain_links():
+    # 与 brain lint-links 同口径：只查 compiled_truth；timeline 是 append-only 出处记录。
+    bad = []
+    for f in md_files("brain"):
+        text = read(f)
+        if "<!-- compiled_truth -->" not in text:
+            continue
+        truth = text.split("<!-- compiled_truth -->", 1)[1].split("\n## Timeline", 1)[0]
+        for m in WIKI_RE.finditer(truth):
+            target = m.group(1).strip()
+            if not os.path.exists(os.path.join(ROOT, "brain", "pages", target + ".md")):
+                bad.append(f"{rel(f)}::{target}")
+    return bad
+
+
+CHECKS = {
+    "docs-paths": check_docs_paths,
+    "cmake-options": check_cmake_options,
+    "zh-parity": check_zh_parity,
+    "perf-numbers": check_perf_numbers,
+    "brain-links": check_brain_links,
+}
+
+
+def main():
+    allow = json.load(io.open(ALLOWLIST, encoding="utf-8")) if os.path.exists(ALLOWLIST) else {}
+    notes = allow.pop("_notes", {})
+    failed = False
+    for name, fn in CHECKS.items():
+        violations = fn()
+        allowed = set(allow.get(name, []))
+        hard = [v for v in violations if v not in allowed]
+        stale_allow = sorted(allowed - set(violations))
+        status = "OK" if not hard else f"{len(hard)} violation(s)"
+        print(f"{name}: {status} ({len(violations)} found, {len(violations) - len(hard)} allowed)")
+        for v in hard:
+            print(f"  BAD   {v}")
+        for v in sorted(set(violations) & allowed):
+            note = notes.get(f"{name}:{v}")
+            print(f"  allow {v}" + (f"  # {note}" if note else ""))
+        for v in stale_allow:
+            print(f"  STALE-ALLOW {v}  # no longer occurs; remove it from the allowlist")
+            failed = True
+        if hard:
+            failed = True
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

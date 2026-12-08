@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [aot, builtin, quickjs]
 created: "2026-11-04T10:27:39"
-updated: "2026-11-09T19:00:15"
+updated: "2026-12-08T13:07:40"
 ---
 
 <!-- compiled_truth -->
@@ -15,9 +15,9 @@ updated: "2026-11-09T19:00:15"
 
 ## 硬约束
 
-- **`new 内建类` 走独立原语 `qz.new_builtin(nameId, n, a0..a3, ovf)`**（不是 `qz.builtin`）。理由两条：① `Map()` 与 `new Map()` 在 `qz.builtin(name, args.length, …)` 形状上完全相同，两档无从区分，而规范里 Map/Set/WeakMap/WeakSet/Proxy **无 [[Call]]**，普通调用必须 TypeError；② construct 语义需要 `n`（见下条）。
+- **`new 内建类` 走独立原语 `qz.new_builtin(nameId, n, a0..a3, ovf)`**（不是 `qz.builtin`）。理由两条：① `Map()` 与 `new Map()` 在 `qz.builtin(name, args.length, …)` 形状上完全相同，两档无从区分，而规范里 Map/Set/WeakMap/WeakSet/Proxy **无 `Call` 内部方法**，普通调用必须 TypeError；② construct 语义需要 `n`（见下条）。
 - **`qz.builtin` 里 BUILTIN_REQUIRE_NEW 名字一律抛 TypeError，不按实参形状猜测调用形态**。错误必须两档同形：真 TypeError **对象**（有 name/message/原型链，`catch(e)` 后 `e.message`、`e instanceof TypeError` 才可用），文案对齐 oracle(V8) `Constructor X requires 'new'`（裸字符串抛射会让 C 档与宿主档、与真 JS 三方都不同）。
-- **普通调用严格按该内建自己的 `[[Call]]` 语义，不得为「两档一致」归一化成 construct**：`Date(x)` 产**字符串**（不是 Date 对象），`Error`/`TypeError`/`RegExp`/`Array`/TypedArray 的 `[[Call]]` 本就等价 construct。C 档 `JS_Call(fn, undefined, …)`、宿主档 `fn.apply(null, args)`——两侧都是「照规范调」。曾一度把构造器名单内的名字连普通调用也 construct（理由是「与 V8 的 `Date()` 偏差保持一致比规范重要」），该结论已被推翻：与 oracle(V8) 的差异恰恰是偏差源，归一化会让 `typeof Date(0)` 静默错。
+- **普通调用严格按该内建自己的 ``Call` 内部方法` 语义，不得为「两档一致」归一化成 construct**：`Date(x)` 产**字符串**（不是 Date 对象），`Error`/`TypeError`/`RegExp`/`Array`/TypedArray 的 ``Call` 内部方法` 本就等价 construct。C 档 `JS_Call(fn, undefined, …)`、宿主档 `fn.apply(null, args)`——两侧都是「照规范调」。曾一度把构造器名单内的名字连普通调用也 construct（理由是「与 V8 的 `Date()` 偏差保持一致比规范重要」），该结论已被推翻：与 oracle(V8) 的差异恰恰是偏差源，归一化会让 `typeof Date(0)` 静默错。
 - **`n` 是必须的**：4 槽 ABI 的未用槽位也是 undefined 句柄，与「显式传入 undefined」不可分。语义依赖实参个数的内建（`new Array(undefined)` → length 1 vs `new Array()` → 0；`new Date(undefined)` → Invalid Date vs `new Date()` → now）只能按 n 判定。C 档 `qz_collect_args` 会**丢弃 undefined 槽**（压缩），所以任何走它的新路径都会把显式 undefined 变成「未提供」——`new_builtin` 因此自己按 n 逐槽取舍，不经 `qz_collect_args`。
 - **无 n 的动态路径（`builtin_fn` + `new_dynamic`，即别名 new：`const C = Map; new C()`）只能近似**：丢弃 undefined 句柄槽位。显式 undefined 实参与缺省实参在该路径不可分（已登记偏差，c44 `host-array-undef-slot` 用 n 路径已修，动态路径仍是 0）。
 - **内建构造结果登记为 0x7FFD 宿主对象句柄**（C 档 `qz_host_obj_handle` **取所有权**，调用方不得再 free；JS 档 `tagHandle`）：方法调用（`method_call`/`method_spread`）、属性读写、`instanceof` 全走真 JS 对象路径，不走 POJO 内存解释。`builtin_value`/`builtin_member`/`builtin_fn` 同标，否则别名 new 与内建作值在两档分叉。
@@ -101,4 +101,10 @@ updated: "2026-11-09T19:00:15"
   kind: evidence
   summary: "加固发现并修复：class A extends Array { twice(){ return this.map(x=>x*2) } } 结果 length=0/join 空（引擎 Array.prototype.map 的 species new A(len)）——classObjImpl 的 ctor 返回 tagged BigInt，JS new 视原始值丢弃 → 得到带 A.prototype 的 plain object 而非真数组。修：ctor 对各 buildInstance 返回的宿主句柄（HOST_HI 0x7FFD）返回 handles[idx] 真对象；非宿主（0x7FFE POJO 等）原样返 BigInt。修后 map 结果为可用真数组（length/索引/join/instanceof Array 全对）。残留（更深，已登记）：ret 对数组一律扁平成 0x7FFB → map/filter/slice 等返回的子类实例丢 A 身份（instanceof A false）。验证：test_aot「内建子类.Array map（species 结果可用）」=2:2:4:true:2,4；全 46 corpus 0 diff（ctor 改动无回归）。"
   source: src/qzvm/aot/qzvm.js classObjImpl.ctor
+  affects: [aot-host-builtin-carrier]
+
+- time: 2026-12-08T13:07:40
+  kind: decision
+  summary: "把 [[Call]] 写成 `Call` 内部方法：避免被 brain wiki-link 语法误判"
+  source: "docs freshness 检查 2026-12-08"
   affects: [aot-host-builtin-carrier]
