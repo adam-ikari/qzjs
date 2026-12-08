@@ -21,21 +21,23 @@ files.
 
 ## When AOT Helps
 
-The table below is a local measurement from `node src/qzvm/aot/bench_mix.js`:
-AOT was compiled with `wamrc` at O3 and run by qzjs; the interpreter column is
-plain JS on qzjs; the V8 column is Node.js v24 running equivalent JS. Numbers
-were captured on 2026-10-15 and are **not** a CI gate — see
-[Performance Benchmarks](/guide/benchmarking) for the current CI numbers.
+The table below is the CI AOT baseline (run `45139911795`, 2026-11-23,
+ubuntu-latest, Release qzjs, wamrc 2.4.5, p50 ms; lower is better). See
+[Performance Benchmarks](/guide/benchmarking) for how to reproduce it and
+brain `aot-perf-memory-baseline` for the latest run.
 
-| Workload | AOT (qzjs) | Interpreter (qzjs) | V8 (Node.js) | AOT vs interpreter |
-|----------|------------|--------------------|--------------|--------------------|
-| `numWork(3000)`, numeric recursion | 367 ms | 10.1 s | 748 ms | about 27x faster |
-| `objWork(30000)`, object loop | 0.8 ms | 7.0 ms | 0.10 ms | about 9x faster |
-| `strWork(200000)`, string building | 26.3 ms | 26.6 ms | 6.7 ms | no gain |
+| Workload | AOT (qzjs) | Interpreter (qzjs) |
+|----------|------------|--------------------|
+| `numWork(3000)`, numeric recursion | 238 ms | 5155 ms |
+| `objWork(30000)`, object loop | 37.2 ms | 4.11 ms |
+| `strWork(200000)`, string building | 15.3 ms | 16.5 ms |
+| `jsonWork(30000)`, JSON-heavy loop | 652 ms | 38.1 ms |
+| `validationWork(200000)`, type guards | 3627 ms | 44.6 ms |
 
-Numeric hot loops are the main win. Object loops also benefit, but can be
-slower than V8. String building shows no gain, so keep those functions on the
-interpreter (see [`--interp`](#keeping-functions-on-the-interpreter)).
+Numeric hot loops are the main win. Tagged/object-heavy code is currently
+slower than the interpreter, and string building is roughly even, so keep those
+functions on the interpreter when AOT is not a win (see
+[`--interp`](#keeping-functions-on-the-interpreter)).
 
 ## Prerequisites
 

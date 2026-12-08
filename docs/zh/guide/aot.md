@@ -15,15 +15,17 @@ AOT 是针对计算密集 TypeScript 的定向优化，不是解释器的通用�
 
 ## 什么时候用 AOT
 
-下表来自本地实测 `node src/qzvm/aot/bench_mix.js`：AOT 由 `wamrc` 在 O3 下编译、由 qzjs 运行；解释器一列是 qzjs 上跑纯 JS；V8 一列是 Node.js v24 跑等价 JS。数字采集于 2026-10-15，**不是** CI 门禁——当前 CI 数字见 [性能基准](/zh/guide/benchmarking)。
+下表是 CI AOT 基线（run `45139911795`，2026-11-23，ubuntu-latest，Release qzjs，wamrc 2.4.5，p50 毫秒；越小越好）。复现方法见 [性能基准](/zh/guide/benchmarking)，最新结果见 brain `aot-perf-memory-baseline`。
 
-| 负载 | AOT（qzjs） | 解释器（qzjs） | V8（Node.js） | AOT 相对解释器 |
-|------|------------|----------------|---------------|----------------|
-| `numWork(3000)`，数值递归 | 367 ms | 10.1 s | 748 ms | 约快 27 倍 |
-| `objWork(30000)`，对象循环 | 0.8 ms | 7.0 ms | 0.10 ms | 约快 9 倍 |
-| `strWork(200000)`，字符串拼接 | 26.3 ms | 26.6 ms | 6.7 ms | 无收益 |
+| 负载 | AOT（qzjs） | 解释器（qzjs） |
+|------|------------|----------------|
+| `numWork(3000)`，数值递归 | 238 ms | 5155 ms |
+| `objWork(30000)`，对象循环 | 37.2 ms | 4.11 ms |
+| `strWork(200000)`，字符串拼接 | 15.3 ms | 16.5 ms |
+| `jsonWork(30000)`，JSON 密集循环 | 652 ms | 38.1 ms |
+| `validationWork(200000)`，类型守卫 | 3627 ms | 44.6 ms |
 
-数值热点是主要收益来源。对象循环也有收益，但可能慢于 V8。字符串拼接没有收益，这类函数应留在解释器（见 [`--interp`](#让函数留在解释器)）。
+数值热点是主要收益来源。tagged/对象密集的代码目前比解释器慢，字符串拼接基本持平；AOT 不占优时把这类函数留在解释器（见 [`--interp`](#让函数留在解释器)）。
 
 ## 前置条件
 

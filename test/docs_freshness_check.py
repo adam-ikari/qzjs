@@ -118,7 +118,8 @@ def check_cmake_options():
     docs_text = read(os.path.join(ROOT, "docs", "guide", "build-options.md"))
     docs = set(re.findall(r"(QZ_[A-Z0-9_]+)", docs_text))
     docs = {d for d in docs if not d.endswith("_")}   # `QZ_BUILD_*` 之类的通配前缀不是选项名
-    docs -= {"QZ_UNUSED", "QZ_WITH_X"}                # C 宏/占位示例，不是 CMake 选项
+    # C 宏、占位示例、环境变量：不是 CMake 选项。
+    docs -= {"QZ_UNUSED", "QZ_WITH_X", "QZ_POLYFILL_FILE"}
     bad = [f"missing:{o}" for o in sorted(code - docs)]
     bad += [f"stale:{o}" for o in sorted(docs - code)]
     return bad
