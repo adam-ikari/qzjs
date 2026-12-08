@@ -1,0 +1,51 @@
+{
+  "_notes": {
+    "docs-paths:docs/dev/2026-12-08-docs-system-redesign.md::src/debugger.c": "design doc quotes a stale path as an example",
+    "docs-paths:docs/dev/2026-12-08-docs-system-redesign.md::src/context.c": "design doc quotes a stale path as an example",
+    "docs-paths:docs/dev/website-guidelines.md::scripts/generate-sitemap.mjs": "script lives at docs/scripts/generate-sitemap.mjs; fix wording in P3",
+    "docs-paths:docs/guide/qzc.md::src/main.ts": "CLI usage example, not a repo path",
+    "cmake-options:missing:QZ_POLYFILL_MODE": "document in build-options.md (P3)",
+    "cmake-options:missing:QZ_PROCESS_MODEL": "document in build-options.md (P3)",
+    "cmake-options:missing:QZ_WAMR_MULTI_MODULE": "document in build-options.md (P3)",
+    "cmake-options:missing:QZ_WITH_WAMR_DEBUG_INTERP": "document in build-options.md (P3)",
+    "zh-parity:en-only:CI_FIX_BACKLOG.md": "untranslated; translate or mark translation: pending (P3/P5)",
+    "zh-parity:en-only:architecture/c-js-layering.md": "untranslated; translate or mark translation: pending (P3/P5)",
+    "zh-parity:en-only:architecture/qzvm-qzjs-layering.md": "untranslated; translate or mark translation: pending (P3/P5)",
+    "zh-parity:en-only:dev/2026-12-08-docs-system-redesign.md": "untranslated; translate or mark translation: pending (P3/P5)",
+    "zh-parity:en-only:dev/aot-sub1x-analysis.md": "untranslated; translate or mark translation: pending (P3/P5)",
+    "zh-parity:en-only:dev/website-guidelines.md": "untranslated; translate or mark translation: pending (P3/P5)",
+    "zh-parity:en-only:qwrt-architecture-design.md": "untranslated; translate or mark translation: pending (P3/P5)",
+    "zh-parity:nav-en-only:/dev/website-guidelines": "zh sidebar missing the page; add in P5",
+    "perf-numbers:docs/architecture/qzvm-qzjs-layering.md::1.5×": "GC threshold multiplier, not a perf claim",
+    "perf-numbers:docs/guide/aot.md::27x": "local measurement without run id; replace with CI baseline in P3",
+    "perf-numbers:docs/guide/aot.md::9x": "local measurement without run id (stale objWork value); replace with CI baseline in P3"
+  },
+  "docs-paths": [
+    "docs/dev/2026-12-08-docs-system-redesign.md::src/debugger.c",
+    "docs/dev/2026-12-08-docs-system-redesign.md::src/context.c",
+    "docs/dev/website-guidelines.md::scripts/generate-sitemap.mjs",
+    "docs/guide/qzc.md::src/main.ts"
+  ],
+  "cmake-options": [
+    "missing:QZ_POLYFILL_MODE",
+    "missing:QZ_PROCESS_MODEL",
+    "missing:QZ_WAMR_MULTI_MODULE",
+    "missing:QZ_WITH_WAMR_DEBUG_INTERP"
+  ],
+  "zh-parity": [
+    "en-only:CI_FIX_BACKLOG.md",
+    "en-only:architecture/c-js-layering.md",
+    "en-only:architecture/qzvm-qzjs-layering.md",
+    "en-only:dev/2026-12-08-docs-system-redesign.md",
+    "en-only:dev/aot-sub1x-analysis.md",
+    "en-only:dev/website-guidelines.md",
+    "en-only:qwrt-architecture-design.md",
+    "nav-en-only:/dev/website-guidelines"
+  ],
+  "perf-numbers": [
+    "docs/architecture/qzvm-qzjs-layering.md::1.5×",
+    "docs/guide/aot.md::27x",
+    "docs/guide/aot.md::9x"
+  ],
+  "brain-links": []
+}

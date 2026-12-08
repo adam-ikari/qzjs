@@ -171,6 +171,7 @@ The current baseline and per-module verdicts live in
 - [ ] Commit messages follow Conventional Commits
 - [ ] Branch name uses an allowed prefix (`feat/`, `fix/`, `build/`, `docs/`, `refactor/`, `perf/`, `test/`)
 - [ ] PR targets `master`（合并由维护者以 squash 方式执行，见「合并方式」）
+- [ ] Docs impact handled: current docs updated (en + zh under `docs/`) or the decision recorded in `brain/` via the `brain` CLI; `python3 test/docs_freshness_check.py` passes without new allowlist entries
 - [ ] No references to upper-layer applications — qzjs is standalone
 
 ## Release Process
