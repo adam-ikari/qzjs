@@ -151,6 +151,30 @@ different build fails `qz_create` with `SyntaxError: invalid version`.
 Distribute source and compile at deploy time on the target build. See
 [Bytecode Compilation](/guide/bytecode).
 
+## `qz_add_ca_pem`
+
+```c
+int qz_add_ca_pem(qz_t *rt, const char *pem);
+```
+
+Append a PEM CA certificate to this runtime's trust store. The system CAs are
+still loaded; this store is parsed **after** them, so it only adds trust roots
+and never replaces or weakens the system trust. Certificate verification itself
+is unchanged: always `VERIFY_REQUIRED` plus hostname checks, and there is no
+switch to skip verification. Repeatable for multiple certificates; the PEM is
+copied. Returns `0` on success, `-1` on invalid arguments or OOM.
+
+- Call it after `qz_create` and before the startup script runs: the function is
+  lock-free and concurrent calls during in-flight handshakes are not protected.
+- **ISOLATED** (default): host and main runtime are separate processes. Called
+  on the host-side `qz_t`, it writes the *host* process's store while the TLS
+  handshake happens in the `qzjs-rt` child, whose store stays empty - the call
+  silently has no effect and `fetch` fails with `X509 verification failed`.
+  Pass the roots to the child with the `QZ_CA_FILE` environment variable (a PEM
+  file path; `qzjs --ca` is its CLI front end).
+- **THREAD**: takes effect directly, no environment variable needed.
+- With `QZ_WITH_TLS=OFF` the call still succeeds; nothing consumes the store.
+
 ## Messaging
 
 ### `qz_post_message`

@@ -46,7 +46,7 @@ typedef struct qz_config_s {
     int  debug;                      /* 沿用 DAP bit 语义 */
     /* 控制面三档（CTL-0/CTL-2）：OFF（默认，qz_control 恒 -1）/
      * IN_PROC（进程内宿主线程命令）/ LOCAL（IN_PROC + 本机 uv_pipe 端点）。
-     * 见 docs/plans/2026-09-04-control-plane-design.md §4.1。 */
+     * 见 git 历史的 control-plane 设计稿 §4.1。 */
     int control_plane;               /* qz_control_plane_t 值 */
     /* LOCAL 档的端点路径（AF_UNIX）。NULL → 缺省 /tmp/qzjs-<pid>-<n>.ctl。
      * 端点文件权限 0600；连接方以 SO_PEERCRED 校验 uid（§2.3 / §4.2）。 */
@@ -280,7 +280,7 @@ int qz_ping_path_if_available(qz_t *rt, const int32_t *path, int path_len,
  *     原子标志，命令入队只为那份没人会等的回执），所以缺 correl 时**照收**、
  *     返回 0，且不登记回执条目、不入队——否则照样会造出 correl="" 的孤儿回执。
  *     传了 correl 的 interrupt 走常规路径（登记 + 入队 + 回执），随你。
- * 设计：docs/plans/2026-09-04-control-plane-design.md §1-§3。 */
+ * 设计：git 历史的 control-plane 设计稿 §1-§3。 */
 int qz_control(qz_t *rt, const char *bytes, size_t len);
 
 /* ================================================================

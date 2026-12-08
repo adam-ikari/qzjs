@@ -1154,7 +1154,9 @@ jobs:
       # 文档新鲜度：路径引用存在、CMake 用户选项与 build-options 双向一致、
       # en/zh 文件集合与导航 id 一致、性能倍率带出处、brain [[page-id]] 可解析。
       # 现有违规在 test/docs_freshness_allowlist.json（只允许删条目）。
-      - name: Docs freshness (paths / cmake options / zh parity / perf numbers / brain links)
+      - name: Docs freshness (paths / options / zh parity / perf numbers / brain links / API coverage)
+        env:
+          QZJS: ${{ github.workspace }}/build/qzjs
         run: python3 test/docs_freshness_check.py
 
       # fuzz 语料里的 seed-polyfill-head*.bc / seed-workerboot.bc 是「构建产出的

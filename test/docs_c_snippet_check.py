@@ -49,7 +49,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 归档目录与历史设计稿不在维护面内（术语裁决：docs/archive/ 不在范围）。
 # 只列真会命中的：md_files() 只走 docs/ + README.md，deps/ 与 polyfill/ 永远
 # 不在候选里，写进来只会让人以为门扫过它们。
-SKIP_DIRS = ("docs/archive/", "docs/.vitepress/")
+SKIP_DIRS = ("docs/.vitepress/",)
 # qwrt-architecture-design.md 是历史设计稿（内容已被 docs/architecture/ 取代），
 # 它的片段按当初写的样子编译不过，不在维护面内。
 SKIP_FILES = ("docs/qwrt-architecture-design.md",)
