@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-11-25T16:26:13"
+updated: "2026-12-08T09:31:55"
 ---
 
 <!-- compiled_truth -->
@@ -837,3 +837,9 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
   summary: "2026-11-25 真实场景加速效果（CI run 45574723363，ubuntu-latest AMD EPYC 7763 4 vCPU，wamrc 2.4.5，check 值与 JS 逐点一致）。Tier A WAMR-AOT vs qzjs-interp p50：hpackIntBatch（hpack.js RFC7541 varint 长度）0.73 vs 27.691ms=37.93×；varintBatch（protobuf.js varint 长度）2.323 vs 35.071ms=15.10×；policyGate（固定策略 @qz-pure→LICM）0.068 vs 2.361ms=34.72×；hashBatch（滚动哈希）5.73 vs 7.479ms=1.31×（弱：% 走宿主 math_rem）；已有 validationWork 59×、computeWork ~3.4×。vs node-JS：hpack AOT 1.22×、varint 1.21×、policyGate 1.68× 均快过 node；hashBatch 慢 14×。Tier B wasm-JIT vs qzjs-interp：hpack 2.15×、varint 3.34×、hash 1.35×、policyGate 15.19×。结论：真实纯整数/策略负载上 wasm AOT 普遍 15–38× 于 qzjs 解释且可快过 node；含大量 % 的负载收益被宿主 math_rem 吃掉。过程中暴露 G4 缺陷：num 模式 emitBitI32 的 >>> 0 对超 i32 范围直接 i32.trunc_f64_s trap（JS ToUint32 应环绕），varintBatch/hashBatch 原写法触发，已改成范围安全写法；底层缺陷未修，已入结论。"
   source: "CI run 45574723363 artifact aot-perf-matrix: perf-wamr.txt / perf-jit.txt"
   affects: [aot-roadmap, aot-readiness]
+
+- time: 2026-12-08T09:31:55
+  kind: decision
+  summary: "性能约束：AOT/wasm 经原生 qzvm 运行不得慢于 qzjs interp（纯数值与跨界/tagged 均适用）；当前 CI 基线跨界/tagged 未满足"
+  source: "用户裁决 2026-12-07；brain/pages/aot-perf-memory-baseline.md"
+  affects: [aot-performance-model, aot-perf-memory-baseline]

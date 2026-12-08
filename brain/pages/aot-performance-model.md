@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [decision, aot, performance, f64, wasm, numeric]
 created: "2026-10-13T06:22:46"
-updated: "2026-10-29T21:00:22"
+updated: "2026-12-08T09:31:55"
 ---
 
 <!-- compiled_truth -->
@@ -31,6 +31,11 @@ in-module 档关掉 wasm 引擎（`_prof_wamr`/`_prof_wasm3` OFF）⇒ **模块�
 - **性能天花板架构性**：纯数值 ~27x 解释器（numWork(3000)：AOT 367ms vs 解释器 10.1s）/ 快 V8 ~2.0x；对象循环 ~9x 解释器 / 慢 V8 ~8x；字符串**在 wasm 里零收益**（≈解释器），慢 V8 ~3.9x。
 - **「整体实现」收益 = 覆盖率，非峰值**（qzvm.js 现 20–33 符号）。
 - **数值表示裁决：维持 f64 NaN-box；num 快路径已是裸 f64**。原生整数 i32/i64 实测仅快 12–18%，被三约束否决。
+
+## 性能约束（用户裁决，2026-12-07）
+
+- **AOT 或 qzjs 运行 wasm 时，使用原生 qzvm 运行代码不得慢于 qzjs interp。** 该约束覆盖纯数值与跨界/tagged 路径。
+- 当前权威基线（`brain/pages/aot-perf-memory-baseline.md`，commit `23d621f5`，CI run `45139911795`）：纯数值满足（`computeWork` 4.68×、`numWork` 21.7×）；跨界/tagged 不满足（`jsonWork` 0.058×、`validationWork` 0.012×、`objWork` 0.11×、`zodbench` 0.004×）。差距主因是 tagged/宿主跨界税（见本页“跨界税”）。
 
 ## 实测锚点（本机实测，`README.md` 性能画像 + 2026-10-18 复测修正）
 
@@ -187,4 +192,10 @@ num 快路径**已是原生裸 f64**（`emitter.js:4`、`:245`：`mode==="num"` 
 - time: 2026-10-29T21:00:22
   kind: decision
   summary: "科学计算基准扩到 5 运行时（AOT/解释器/V8/CPython/C -O2）：vs 解释器 9-46x、vs CPython 9-65x、vs V8 几何 1.3x、vs C 中位 2.2x；SIMD 假设被 -fno-tree-vectorize 实测否决，真实差距是常量折叠+循环展开+f64→i32 下标截断"
+  affects: [aot-performance-model]
+
+- time: 2026-12-08T09:31:55
+  kind: decision
+  summary: "AOT/wasm 经原生 qzvm 运行不得慢于 qzjs interp（用户约束）"
+  source: "用户裁决 2026-12-07"
   affects: [aot-performance-model]
