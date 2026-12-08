@@ -208,9 +208,8 @@ Two inputs are rejected at the door rather than silently mishandled:
   that *does* carry a `correl` takes the normal path (registered, enqueued,
   receipt written) — ignore the receipt if you don't want it.
 
-Design notes live in `docs/archive/plans/2026-09-04-control-plane-design.md`
-(archived, not part of the site routes). For the four commands and correl
-pairing in practice, see [Control Plane via qzjs-ctl](/guide/cli).
+The control-plane design notes are in git history. For the four commands and
+correl pairing in practice, see [Control Plane via qzjs-ctl](/guide/cli).
 
 ## Liveness
 

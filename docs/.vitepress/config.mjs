@@ -302,10 +302,8 @@ defineConfig({
   // under docs/ (and sitemap them).
   srcExclude: [
     '**/CI_FIX_BACKLOG.md',
-    'archive/**',
     'qwrt-architecture-design.md',
     'architecture/**',
-    'superpowers/**',
     'dev/website-guidelines.md',
   ],
 

@@ -86,8 +86,6 @@ build/qzc input.js -o output.bc
 
 See the [TypeScript to Wasm guide](https://adam-ikari.github.io/qzjs/guide/qzc)
 for the CLI contract, build prerequisites, metadata, and deployment layout.
-The [qzc toolchain design](docs/superpowers/specs/2026-11-27-qzc-toolchain-design.md)
-records the artifact and host ABI contracts for maintainers.
 
 ### Upgrading from older clones
 

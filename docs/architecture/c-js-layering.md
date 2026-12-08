@@ -4,7 +4,7 @@
 > 日期：2026-09-09
 > 范围：qzjs 运行时（QuickJS-ng 嵌入式/边缘）——"这该进 C 还是 JS"的唯一裁决依据，供所有新模块/新能力归类时引用。
 > 背景：用户指令——**C 与 JS 分层需要有原则和标准**。本文从第一性原理 + 现有实现（协议栈先例、spawn 分层化、信封/队列归类）归纳，将 ROADMAP §二.1 的单一表述（"能力原语 vs 协议策略"）展开为可逐条引用的判据、灰区决策流程与全量模块归类清单。
-> 依据：ROADMAP §二.1；`docs/archive/plans/2026-09-03-grpc-http2-design.md` §2.2-2.4；`docs/archive/plans/2026-09-04-multi-process-model.md` §4；commit `606acb81`（spawn 分层化）；`src/polyfill/src/*.js`；`src/msg/msgq.c`、`src/ipc/ipc_envelope.c`；brain `[[oss-library-policy]]`、`[[qzjs-positioning]]`、`[[httpserver-ws-fixes]]`、`[[wpt-runner-removed]]`。
+> 依据：ROADMAP §二.1；commit `606acb81`（spawn 分层化）；`src/polyfill/src/*.js`；`src/msg/msgq.c`、`src/ipc/ipc_envelope.c`；brain `[[oss-library-policy]]`、`[[qzjs-positioning]]`、`[[httpserver-ws-fixes]]`、`[[wpt-runner-removed]]`。
 > 冲突处置：本文件与 brain 决策页冲突时，以 brain 为准修订本文件（ROADMAP §二.9 SSOT 分工同款）。
 
 **核心结论（TL;DR）**
@@ -320,8 +320,6 @@ git 历史中 C 层 HTTP 服务器引入又整体移除——这是本标准的*
 # 8. 引用关系
 
 - ROADMAP §二.1（能力原语 vs 协议策略）——本文是其展开与操作化。
-- `docs/archive/plans/2026-09-03-grpc-http2-design.md` §2.2-2.4——h2 选型、nghttp2 否决、D-HPACK 决策点。
-- `docs/archive/plans/2026-09-04-multi-process-model.md` §4——信封 fb、payload 结构化克隆字节的层界。
 - commit `606acb81`——spawn 分层化范例。
 - brain `[[oss-library-policy]]`——"默认自制 + 单向举证"门槛模式，本文灰区默认归 JS 同构。
 - brain `[[qzjs-positioning]]`——IoT 连接性中枢定位，约束能力面边界。
