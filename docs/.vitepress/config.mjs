@@ -86,9 +86,13 @@ const sidebar = {
         { text: 'Build Options', link: '/guide/build-options' },
         { text: 'Performance Benchmarks', link: '/guide/benchmarking' },
         { text: 'Embedding Patterns', link: '/guide/embedding' },
+      ],
+    },
+    {
+      text: 'Development',
+      items: [
         { text: 'Testing', link: '/dev/testing' },
         { text: 'Debugging', link: '/dev/debugging' },
-        { text: 'Website Guidelines', link: '/dev/website-guidelines' },
       ],
     },
     {
@@ -209,6 +213,11 @@ const zhSidebar = {
         { text: '构建选项', link: '/zh/guide/build-options' },
         { text: '性能基准', link: '/zh/guide/benchmarking' },
         { text: '嵌入模式', link: '/zh/guide/embedding' },
+      ],
+    },
+    {
+      text: '开发',
+      items: [
         { text: '测试', link: '/zh/dev/testing' },
         { text: '调试', link: '/zh/dev/debugging' },
       ],

@@ -8,7 +8,6 @@
     "zh-parity:en-only:dev/aot-sub1x-analysis.md": "untranslated; translate or mark translation: pending (P3/P5)",
     "zh-parity:en-only:dev/website-guidelines.md": "untranslated; translate or mark translation: pending (P3/P5)",
     "zh-parity:en-only:qwrt-architecture-design.md": "untranslated; translate or mark translation: pending (P3/P5)",
-    "zh-parity:nav-en-only:/dev/website-guidelines": "zh sidebar missing the page; add in P5",
     "perf-numbers:docs/architecture/qzvm-qzjs-layering.md::1.5×": "GC threshold multiplier, not a perf claim"
   },
   "docs-paths": [
@@ -22,8 +21,7 @@
     "en-only:dev/2026-12-08-docs-system-redesign.md",
     "en-only:dev/aot-sub1x-analysis.md",
     "en-only:dev/website-guidelines.md",
-    "en-only:qwrt-architecture-design.md",
-    "nav-en-only:/dev/website-guidelines"
+    "en-only:qwrt-architecture-design.md"
   ],
   "perf-numbers": [
     "docs/architecture/qzvm-qzjs-layering.md::1.5×"
