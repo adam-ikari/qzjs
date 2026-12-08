@@ -54,3 +54,16 @@ extensions (built into qzjs) through the internal context helpers
 
 Extension `init`/`destroy`/`suspend`/`resume` hooks fire at the corresponding
 context lifecycle points; see [Extensions](/guide/extensions).
+
+### JS-level entry: `qzContext`
+
+The polyfill also exposes a low-level JS object over the same primitives. It is
+not a user-facing API: parameters are host paths and context ids, and failures
+throw a `TypeError`.
+
+| Member | Signature | Behavior |
+|--------|-----------|----------|
+| `qzContext.spawn` | `spawn(initScript) -> id` | Create a child context running `initScript`; returns its id. |
+| `qzContext.suspend` | `suspend(id, statePath)` | Serialize the context globals to `statePath` and destroy the context. |
+| `qzContext.resume` | `resume(id, scriptRef, statePath)` | Rebuild the context in its original slot and restore state from `statePath`. |
+| `qzContext.destroy` | `destroy(id)` | Destroy a child context (an active one is busy and fails). |

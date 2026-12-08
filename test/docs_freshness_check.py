@@ -21,6 +21,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -256,6 +257,24 @@ def check_api_coverage():
         bad.append("js-runtime-query-failed")
         return bad
     bad += [f"js-missing:{n}" for n in sorted(_documented_globals() - runtime)]
+
+    # reverse direction: a host global that node also has is a standard web API;
+    # anything else is qzjs-specific and must be documented.
+    node = shutil.which("node")
+    if not node:
+        print("api-coverage: reverse JS coverage skipped (no node)")
+        return bad
+    nr = subprocess.run([node, "-e", "console.log(JSON.stringify(Object.getOwnPropertyNames(globalThis)))"],
+                        capture_output=True, text=True, timeout=120)
+    if nr.returncode != 0:
+        bad.append("js-node-query-failed")
+        return bad
+    node_globals = set(json.loads(nr.stdout.strip().splitlines()[-1]))
+    host = {g for g in runtime - node_globals if not g.startswith("__")}
+    js_docs = "".join(read(f) for f in md_files("docs/js-api") + md_files("docs/guide")
+                      if "/zh/" not in "/" + rel(f))
+    bad += [f"js-undocumented:{g}" for g in sorted(host)
+            if not re.search(r"\b" + re.escape(g) + r"\b", js_docs)]
     return bad
 
 

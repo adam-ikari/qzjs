@@ -15,6 +15,9 @@ The WHATWG DOM Events subset (no DOM nodes). `EventTarget` provides a mixin for 
 | `Event` | Base event type |
 | `CustomEvent` | Event with `detail` payload |
 | `ErrorEvent` | Error event with message/file/line/col/error |
+| `PromiseRejectionEvent` | Event with `promise` and `reason` for unhandled rejections |
+| `onunhandledrejection` | Handler for a rejected promise that has no handler |
+| `onrejectionhandled` | Handler for a rejection that gets a handler later |
 
 ## EventTarget
 
@@ -153,6 +156,20 @@ globalThis.addEventListener('error', (event) => {
 
 // This dispatches an ErrorEvent to globalThis
 navigator.reportError(new Error('Test error'));
+```
+
+## PromiseRejectionEvent
+
+When a promise is rejected and nothing handles it, the engine dispatches a
+`PromiseRejectionEvent` on `globalThis`. Assign `onunhandledrejection` (or use
+`addEventListener('unhandledrejection', ...)`) to observe it; if the rejection is
+handled later, `onrejectionhandled` fires. The event carries `promise` (the
+rejected promise) and `reason` (the rejection value).
+
+```js
+globalThis.onunhandledrejection = (event) => {
+    console.error('unhandled rejection:', event.reason);
+};
 ```
 
 ## Event Phases
