@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-05T12:07:05.472Z._
+_Auto-generated. Last updated 2026-12-08T01:31:55.851Z._
 
 - [a2-worker-robustness](pages/a2-worker-robustness.md) — category: decision | tags: [worker, suspend, transferable, robustness, gtest] | - **范围**：ROADMAP A2「多上下文 / Worker 健壮性」= 软挂起恢复边界、transferable 泄漏、worker 错误事件流全覆盖，交付 gtest + 压力。
 - [agent-notify-protocol](pages/agent-notify-protocol.md) — category: concept | tags: [agent-ops, protocol] | 汇报协议（用户裁决 2026-11-13，绑定 agent-ops）：
@@ -22,8 +22,10 @@ _Auto-generated. Last updated 2026-12-05T12:07:05.472Z._
 - [aot-roadmap](pages/aot-roadmap.md) — category: reference | tags: [aot, roadmap, emitter, reference] | ## 验收口径 G1–G5（2026-11-13 主 agent 定）
 - [aot-shared-state-clash-design](pages/aot-shared-state-clash-design.md) — category: decision | tags: [aot, interp, clash, design] | ## 问题
 - [aot-sort-deterministic-merge](pages/aot-sort-deterministic-merge.md) — category: decision | tags: [aot, sort, audit] | ## 结论
+- [aot-sub1x-root-cause](pages/aot-sub1x-root-cause.md) — category: reference | tags: [aot, performance, analysis, cross-boundary] | ## 结论（2026-11-24 路线更正）
 - [aot-wasm-tagged-backend](pages/aot-wasm-tagged-backend.md) — category: decision | tags: [aot, wasm, emitter, qzvm, perf] | # AOT tagged 后端（emitter.js → wasm）
 - [aot-zod-hotspot-measurement](pages/aot-zod-hotspot-measurement.md) — category: reference | tags: [aot, hotspot, benchmark, zod] | # zod 热点度量（按模块耗时/调用数/占比 top-N + 翻转可行性 + async/generator 标注）
+- [ast-fragment-split](pages/ast-fragment-split.md) — category: decision | tags: [aot, ast, interp, decision] | # AST 驱动的 wasm/interp 片段拆分
 - [bc-reader-hardening](pages/bc-reader-hardening.md) — category: decision | tags: [fuzz, quickjs, bytecode, security] | ## 字节码读取器加固（untrusted stream 防御）
 - [branch-management](pages/branch-management.md) — category: decision | tags: [git, workflow, branch, protection] | ## 分支命名（7 前缀）
 - [brand-display-name](pages/brand-display-name.md) — category: decision | tags: [brand, docs] | Qz.js 品牌显示名 = **Qz.js**（内部标识 qzjs）。
@@ -85,6 +87,7 @@ _Auto-generated. Last updated 2026-12-05T12:07:05.472Z._
 - [strict-mode-sandbox](pages/strict-mode-sandbox.md) — category: decision | tags: [security, sandbox, P2] | ## 定位裁决
 - [test262-ctest-fix](pages/test262-ctest-fix.md) — category: decision | tags: [test262, ctest, cmake] | ## 现象
 - [tls-ca-trust-store](pages/tls-ca-trust-store.md) — category: decision | tags: [tls, security, api, mbedtls] | ## 是什么
+- [ts-bytecode-aot-bundle](pages/ts-bytecode-aot-bundle.md) — category: concept | status: draft | tags: [aot, bytecode, ts, experiment] | # 实验方向：TS → 字节码 → AOT wasm + 回落字节码捆绑引擎
 - [urlpattern-modifier-fix](pages/urlpattern-modifier-fix.md) — category: decision | tags: [urlpattern, wintertc, ecma429, polyfill] | ## 问题
 - [wamr-init-lazy](pages/wamr-init-lazy.md) — category: decision | tags: [wamr, startup, lazy-init] | ## 决策
 - [wasm-engine-integration](pages/wasm-engine-integration.md) — category: decision | tags: [wasm, wamr, threading] | # WAMR 线程环境（关键坑）
