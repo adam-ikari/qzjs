@@ -23,6 +23,13 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 
 **注意：** `QZ_WITH_WAMR` 和 `QZ_WITH_WASM3` 互斥——两者都注册 `WebAssembly` 全局对象。
 
+## WAMR 选项
+
+| 选项 | 默认值 | 描述 |
+|--------|---------|-------------|
+| `QZ_WAMR_MULTI_MODULE` | OFF | WAMR 多模块支持（PoC：把 emitter 产物与 `libqzvm.wasm` 链接）。 |
+| `QZ_WITH_WAMR_DEBUG_INTERP` | OFF | WAMR 源码级 debug-interp（TCP 端口上的 GDB RSP）。强制经典解释器并关闭 Fast Interp。 |
+
 ## 构建档位（`QZ_PROFILE`）
 
 `QZ_PROFILE` 是 `QZ_WITH_*` 各项的预设包，**只改未显式指定的项**：
@@ -54,6 +61,23 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 | `QZ_BUILD_CLI` | ON | 构建 `qzjs` CLI（`build/qzjs`、`build/qzjs-ctl`、`build/qzjs-rt`）与 `qzc`。 |
 | `QZ_BUILD_DEBUGGER` | OFF | DAP 步进调试器。打补丁以添加断点/步进原语，并将 `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` 编译进 `libqzjs.a`。关闭时零开销（不应用补丁，不编译源文件）。运行时通过 `QZ_DEBUG=1` 启用。详见[调试](/zh/dev/debugging)。 |
 | `QZ_QZC_TS` | OFF | 给 `qzc` 增加 TypeScript 到 wasm 模式。构建需要 Node/npm、`wamrc` 与带 WASI sysroot 的 clang；qzc 编译 TypeScript 时调用 Binaryen `wasm-merge`。见 [TypeScript 编译](/zh/guide/qzc)。 |
+
+## 应用模型（`QZ_PROCESS_MODEL`）
+
+| 选项 | 默认值 | 描述 |
+|--------|---------|-------------|
+| `QZ_PROCESS_MODEL` | ISOLATED | `ISOLATED`：宿主与主运行时跑在独立进程（默认，目标形态）。`THREAD`：单进程，每个运行时一个内部线程（回退档）。 |
+
+## Polyfill 内嵌方式（`QZ_POLYFILL_MODE`）
+
+WinterTC polyfill 字节码如何内嵌，默认 `rodata`。
+
+| 模式 | 描述 |
+|------|-------------|
+| `rodata` | const `.rodata` 数组（默认）。 |
+| `compressed` | lz4 压缩的 `.rodata`，加载时解压到堆。 |
+| `external` | 外部 `.polyfill` 文件（`QZ_POLYFILL_FILE`）；loader 拒绝 SHA-256 与构建期内嵌哈希不一致的文件。 |
+| `host` | 宿主钩子 `qz_polyfill_load_custom()`。 |
 
 ## qzc TypeScript 模式（`QZ_QZC_TS`）
 

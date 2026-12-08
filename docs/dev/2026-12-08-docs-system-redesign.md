@@ -23,8 +23,8 @@ CHANGELOG、CONTRIBUTING/SECURITY、brain 95 页、组件 README（`src/qzvm/aot
 
 四类问题都有实测证据：
 
-1. **过时**：docs 引用不存在的路径（`src/debugger.c`、`src/context.c`、
-   `test/*.mjs` 等，PR #76 修了一批）；`docs/guide/build-options.md` 缺 4 个真实
+1. **过时**：docs 引用不存在的路径（模块化前的 src/ 旧路径、旧测试脚本路径
+   等，PR #76 修了一批）；`docs/guide/build-options.md` 缺 4 个真实
    CMake 选项（`QZ_PROCESS_MODEL`、`QZ_POLYFILL_MODE`、`QZ_WAMR_MULTI_MODULE`、
    `QZ_WITH_WAMR_DEBUG_INTERP`）；`src/qzvm/aot/README.md` 的 130x/50x/9x 与
    brain 里修正后的数字不一致。

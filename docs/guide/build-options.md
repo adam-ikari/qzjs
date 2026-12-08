@@ -29,6 +29,13 @@ runtime.
 
 **Note:** `QZ_WITH_WAMR` and `QZ_WITH_WASM3` are mutually exclusive — both register the `WebAssembly` global.
 
+## WAMR Options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `QZ_WAMR_MULTI_MODULE` | OFF | WAMR multi-module support (PoC: link the emitter product with `libqzvm.wasm`). |
+| `QZ_WITH_WAMR_DEBUG_INTERP` | OFF | WAMR source-level debug-interp (GDB RSP on a TCP port). Forces the classic interpreter and disables Fast Interp. |
+
 ## Build Profiles (`QZ_PROFILE`)
 
 `QZ_PROFILE` is a preset bundle of the `QZ_WITH_*` feature toggles. It
@@ -66,6 +73,23 @@ build directory when mixing presets with explicit overrides.
 
 > **Note:** `QZ_BUILD_DEBUGGER` and `QZ_WITH_NONUTF_ENCODINGS` are gate-checked
 > by the `QZ_WITH_*` feature matrix in CI — see `.github/workflows/ci.yml`.
+
+## Application Model (`QZ_PROCESS_MODEL`)
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `QZ_PROCESS_MODEL` | ISOLATED | `ISOLATED`: host and main runtime run in separate processes (default, target shape). `THREAD`: single process, one internal thread per runtime (fallback). |
+
+## Polyfill Embedding (`QZ_POLYFILL_MODE`)
+
+How the WinterTC polyfill bytecode is embedded; default `rodata`.
+
+| Mode | Description |
+|------|-------------|
+| `rodata` | const `.rodata` array (default). |
+| `compressed` | lz4-compressed `.rodata`, decompressed to the heap at load. |
+| `external` | external `.polyfill` file (`QZ_POLYFILL_FILE`); the loader rejects any file whose SHA-256 differs from the hash embedded at build time. |
+| `host` | host hook `qz_polyfill_load_custom()`. |
 
 ## qzc TypeScript Mode (`QZ_QZC_TS`)
 
