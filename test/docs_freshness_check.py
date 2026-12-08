@@ -167,7 +167,9 @@ def check_perf_numbers():
         if not os.path.exists(f):
             continue
         for line in read(f).splitlines():
-            if PERF_OK_RE.search(line) or not PERF_CLAIM_RE.search(line):
+            # 表格行一律检查（倍率常只出现在单元格里），其余行须带性能主张。
+            is_table_row = line.lstrip().startswith("|")
+            if PERF_OK_RE.search(line) or (not is_table_row and not PERF_CLAIM_RE.search(line)):
                 continue
             for m in RATIO_RE.finditer(line):
                 ratio = m.group(0).strip()
