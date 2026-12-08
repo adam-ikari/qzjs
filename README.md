@@ -28,7 +28,7 @@ never touches JS directly.
 
 - **ES2023 engine** — full ES2023 support, fast startup (Release `qzjs -e 'console.log(1)'` median 4.82 ms after lazy WAMR init), low memory
 - **WinterTC standard runtime** — WinterCG-compatible Web APIs (fetch, crypto.subtle, streams, timers, fs, serve) as globals, low overhead
-- **WinterTC-compatible runtime** — 30 registered modules: fetch, console, crypto.subtle, ReadableStream, setTimeout, fs, URL, TextEncoder, WebSocket, serve() and more (verified as an ECMA-429 interface matrix + project gtest harness — the WPT runner was removed; this is interface parity, not byte-for-byte browser parity)
+- **WinterTC-compatible runtime** — WinterTC modules including fetch, console, crypto.subtle, ReadableStream, setTimeout, fs, URL, TextEncoder, WebSocket and serve() (verified as an ECMA-429 interface matrix + project gtest harness — the WPT runner was removed; this is interface parity, not byte-for-byte browser parity)
 - **Streaming HTTP + TLS** — mbedTLS for HTTPS, chunked transfer decoding, certificate verification
 - **Native extensions** — compression (miniz), crypto (mbedTLS), text codec (UTF-8/Base64), WebAssembly (WAMR default, wasm3 alternative)
 - **Multi-context + Web Workers** — spawn isolated contexts (soft suspend/resume to disk); `new Worker(url)` runs real parallel threads, or dedicated processes when built with `-DQZ_PROCESS_MODEL=ISOLATED` (the default since the multi-process M-P2 milestone)
@@ -311,96 +311,19 @@ Built-in extensions (compress/crypto/textcodec/wamr) are auto-registered when
 their `QZ_WITH_*` is on. A parent project adds its own extension to the table
 non-invasively via the CMake `QZ_EXTENSIONS` / `QZ_EXTRA_SOURCES` variables.
 
-## CMake Options
+## Build Options
 
-`QZ_WITH_*` toggles optional native extensions layered on the runtime. libuv
-itself is a **hard dependency** (always built from `deps/libuv`) — there is no
-platform-backend option anymore.
-
-### Feature Toggles (`QZ_WITH_*`)
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interp + AOT) |
-| `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly engine (alternative; mutually exclusive with WAMR) |
-| `QZ_WITH_TLS` | ON | mbedTLS HTTPS (forces `QZ_WITH_CRYPTO_EXT=ON`) |
-| `QZ_WITH_COMPRESS` | ON | miniz compression extension |
-| `QZ_WITH_CRYPTO_EXT` | ON | crypto.subtle extension (undefined when OFF) |
-| `QZ_WITH_TEXTCODEC` | ON | UTF-8/Base64 extension |
-| `QZ_WITH_NONUTF_ENCODINGS` | OFF | non-UTF encoding labels (Latin-1, replacement) in TextDecoder |
-
-### Build Profiles (`QZ_PROFILE`)
-
-`QZ_PROFILE` 是 `QZ_WITH_*` 各项的预设包，**只改未显式指定的项**：
-`-DQZ_PROFILE=minimal -DQZ_WITH_TLS=ON` 中显式的 `TLS=ON` 赢。空值
-（默认）时各项行为与历史默认逐位一致。取值 `minimal | standard`，其他值
-configure 报错。所有命名档位均满足 ECMA-429 WinterTC 全量必选集。
-
-| Profile | 宏效果 | qzjs 尺寸（strip 后，实测） | ECMA-429 WinterTC | 适用场景 |
-|---------|--------|---------------------------|-------------------|----------|
-| `standard`（与空 profile 等效） | 与历史默认相同：WAMR/TLS/COMPRESS/CRYPTO_EXT/TEXTCODEC=ON | 同默认构建 | ✅ 全量必选满足 | 通用运行时 |
-| `minimal` | 同 standard 但 **TLS=OFF**（fetch 降级 http-only；ECMA-429 不含 HTTPS） | **2.45 MiB**（Release/-O3）；1.81 MiB（MinSizeRel/-Os） | ✅ 全量必选仍满足：atob/btoa、WebAssembly（WAMR）、crypto.subtle、CompressionStream 全部在 | 嵌入式/尺寸敏感，仍需过 WinterTC 一致性 |
-
-实测命令与行为探测（2026-09-12，x86_64 Linux）：
-
-```bash
-cmake -S . -B build_profile_min -DQZ_PROFILE=minimal -DCMAKE_BUILD_TYPE=Release
-cmake --build build_profile_min -j
-strip build_profile_min/qzjs   # 2,573,536 B
-./build_profile_min/qzjs -e 'console.log(typeof btoa, typeof WebAssembly, typeof crypto?.subtle, typeof CompressionStream)'
-# minimal: function object object function
-```
-
-
-### gRPC Stack (`QZ_WITH_GRPC`)
-
-`QZ_WITH_GRPC`（默认 OFF）现在是 CMake option：ON 时构建系统向
-polyfill rebuild 传 `QZ_WITH_GRPC=1`，把 gRPC/HTTP2 栈（h2 + HPACK +
-protobuf + grpc，~3.5k 行 JS）编进 `build/<bin>/generated/polyfill/polyfill_default.c`（中间产物不落 src/）。依赖 npm +
-esbuild + qjsc（polyfill rebuild 本来就依赖，无新增前提）。手工路径仍是
-`QZ_WITH_GRPC=1 node src/polyfill/build.js`。
-
-> Note: before `QZ_WITH_GRPC` was a CMake option, the stack was gated only
-> inside the polyfill **build** step (`QZ_WITH_GRPC=1 node
-> src/polyfill/build.js`). The CMake option drives the same rebuild
-> automatically; the manual path still works.
-
-### Build Targets (`QZ_BUILD_*`)
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `QZ_BUILD_TESTS` | OFF | Build test suite |
-| `QZ_BUILD_DEBUGGER` | OFF | DAP step-debugger (adds `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c`) |
-
-### Library Outputs
-
-| Target | Description |
-|--------|-------------|
-| `libqzjs.a` | Static core. Deliberately does **not** link libuv — uv symbols resolve at the final executable. |
-| `libqz_full.a` | CMake link-interface aggregator: qzjs + real libuv + mbedTLS + miniz + WAMR + pthread/dl/rt. |
-| `qzjs.pc` | pkg-config. `pkg-config --cflags --libs qzjs` yields the full static link line (all vendored archives). |
+qzjs builds with CMake: `QZ_PROFILE=minimal` cuts TLS, and the `QZ_WITH_*`
+toggles control the optional native extensions (WAMR/wasm3, mbedTLS, miniz,
+text codec). The full reference - feature toggles, profiles,
+`QZ_PROCESS_MODEL`, `QZ_POLYFILL_MODE`, gRPC, qzc TypeScript mode and build
+outputs - lives in [Build Options](docs/guide/build-options.md).
 
 ## WinterTC Modules
 
-| Module | Globals | Backend |
-|--------|---------|---------|
-| fetch | `fetch`, `Headers`, `Request`, `Response` | libuv (uv_io.c) |
-| console | `console` | stdout |
-| crypto | `crypto`, `crypto.subtle` | ext_crypto (mbedTLS) |
-| streams | `ReadableStream`, `WritableStream` | — |
-| timers | `setTimeout`, `setInterval` | libuv timers |
-| fs | `fs.read`, `fs.write` | libuv (uv_io.c) |
-| storage | `storage.get/set/delete` | libuv in-memory map |
-| encoding | `TextEncoder`, `TextDecoder` | ext_textcodec |
-| url | `URL`, `URLSearchParams` | — |
-| abort | `AbortController`, `AbortSignal` | — |
-| performance | `performance.now()` | libuv hrtime |
-| event-target | `EventTarget`, `Event` | — |
-| blob | `Blob`, `File`, `FormData` | — |
-| message-channel | `MessageChannel`, `MessagePort` | — |
-| navigator | `navigator` | — |
-| structured-clone | `structuredClone` | — |
-| error-events | `ErrorEvent` | — |
+The runtime provides the WinterTC / ECMA-429 globals (fetch, console, crypto,
+streams, timers, fs, URL, TextEncoder, WebSocket, serve, and more). The
+per-module reference lives in the [JS API docs](docs/js-api/).
 
 ## Dependencies
 
