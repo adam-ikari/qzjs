@@ -52,7 +52,7 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 | `QZ_BUILD_TESTS` | OFF | 构建测试套件。启用 FetchContent 以获取 GoogleTest。 |
 | `QZ_BUILD_EXAMPLES` | OFF | 构建 `examples/` 中的示例程序。 |
 | `QZ_BUILD_CLI` | ON | 构建 `qzjs` CLI（`build/qzjs`、`build/qzjs-ctl`、`build/qzjs-rt`）与 `qzc`。 |
-| `QZ_BUILD_DEBUGGER` | OFF | DAP 步进调试器。打补丁以添加断点/步进原语，并将 `src/debugger.c` + `src/debugger_dap.c` 编译进 `libqzjs.a`。关闭时零开销（不应用补丁，不编译源文件）。运行时通过 `QZ_DEBUG=1` 启用。详见[调试](/zh/dev/debugging)。 |
+| `QZ_BUILD_DEBUGGER` | OFF | DAP 步进调试器。打补丁以添加断点/步进原语，并将 `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` 编译进 `libqzjs.a`。关闭时零开销（不应用补丁，不编译源文件）。运行时通过 `QZ_DEBUG=1` 启用。详见[调试](/zh/dev/debugging)。 |
 | `QZ_QZC_TS` | OFF | 给 `qzc` 增加 TypeScript 到 wasm 模式。构建需要 Node/npm、`wamrc` 与带 WASI sysroot 的 clang；qzc 编译 TypeScript 时调用 Binaryen `wasm-merge`。见 [TypeScript 编译](/zh/guide/qzc)。 |
 
 ## qzc TypeScript 模式（`QZ_QZC_TS`）

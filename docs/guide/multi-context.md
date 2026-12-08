@@ -50,7 +50,7 @@ extension state, and can be soft-suspended/resumed to disk. This machinery is
 It exists to back `new Worker` and the extension lifecycle, and is exposed to C
 extensions (built into qzjs) through the internal context helpers
 (`qz_get_active_ctx`, `qz_get_active_jsctx`, `qz_get_ctx_by_id` in
-`src/context.c`).
+`src/qzvm/context.c`).
 
 Extension `init`/`destroy`/`suspend`/`resume` hooks fire at the corresponding
 context lifecycle points; see [Extensions](/guide/extensions).

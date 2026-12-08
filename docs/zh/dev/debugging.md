@@ -223,31 +223,31 @@ cd vscode/qzjs-debug && npm run compile && npm test
 CI 两个门都跑：`debugger` job 执行 `ctest -L dap` 与这些 e2e 测试
 （`QZJS_RUNTIME` 指向该 job 的 `build/qzjs`）。
 
-- `test/smoke.mjs` —— 打在**真实源路径**上的断点会命中：入口暂停 →
+- `vscode/qzjs-debug/test/smoke.mjs` —— 打在**真实源路径**上的断点会命中：入口暂停 →
   continue → `reason: breakpoint` 的 `stopped`，栈顶帧的路径/行号等于
   VS Code 打断点的那个文件，随后 `terminated`。
-- `test/debugger-stmt.mjs` —— 一个断点都没设时，`debugger;` 也会暂停
+- `vscode/qzjs-debug/test/debugger-stmt.mjs` —— 一个断点都没设时，`debugger;` 也会暂停
   （`reason: breakpoint`），且栈顶帧报出该语句自己的文件与行号。
-- `test/line-coverage.mjs` —— 覆盖所有语句种类的 17 个断点
+- `vscode/qzjs-debug/test/line-coverage.mjs` —— 覆盖所有语句种类的 17 个断点
   （if/return、do-while、switch `case`/`default:`、try/catch/finally、
   break/continue），并断言精确的停顿序列——任何语句行悄悄丢失 pc→行号
   条目都会让该测试失败。
-- `test/breakpoint-scope.mjs` —— 两个真实源（入口脚本 + 经
+- `vscode/qzjs-debug/test/breakpoint-scope.mjs` —— 两个真实源（入口脚本 + 经
   `__native__.nativeEvalScript` 命名的辅助文件）外加对第三个文件的
   set/clear 请求：两个文件的断点都要命中，且第三个文件的请求不得清掉
   它们。
-- `test/verified.mjs` —— `verified:false` 语义：超出文件末尾的行、缺失的
+- `vscode/qzjs-debug/test/verified.mjs` —— `verified:false` 语义：超出文件末尾的行、缺失的
   文件，以及响应与请求长度不一致的情形（此时保留引擎的回答）。
-- `test/logpoints.mjs` —— 循环行上的日志点三次迭代全部记录且不停顿，相邻
+- `vscode/qzjs-debug/test/logpoints.mjs` —— 循环行上的日志点三次迭代全部记录且不停顿，相邻
   行的真实断点仍正常停两次；程序输出（`done`）能到达 Debug Console。
-- `test/exception-bp.mjs` —— 武装过滤器 `all`：**被 catch 捕获**的
+- `vscode/qzjs-debug/test/exception-bp.mjs` —— 武装过滤器 `all`：**被 catch 捕获**的
   throw 也停，`reason: exception`、`text` 带错误消息、栈顶帧在抛出点，
   整个会话恰好两次停顿（一次抛出 = 一次停顿，不会重复触发）；解除
   （`filters: []`）：同一个 throw 照常跑完不停。
-- `test/variables-expand.mjs` —— 嵌套对象/数组局部变量从 Locals 作用域
+- `vscode/qzjs-debug/test/variables-expand.mjs` —— 嵌套对象/数组局部变量从 Locals 作用域
   下钻三层（`o` → `nested` → `b` → 元素），`evaluate` 结果同样可展开，  下一个停顿使上一停顿的引用失效（子项为空），程序 stdout（`r 5`）仍到达
   Debug Console。
-- `test/hit-condition.mjs` —— 循环行 6 次到达、`hitCondition "%2"` 恰在第
+- `vscode/qzjs-debug/test/hit-condition.mjs` —— 循环行 6 次到达、`hitCondition "%2"` 恰在第
   2/4/6 次停（每次 continue 后的同语句 resume dispatch 不得虚增计数）；另一
   个无法解析的 hitCondition 断点回 `verified: false` 附消息，且不被行号
   on-disk 检查复活；程序 stdout（`s 15`）断言循环跑完。
