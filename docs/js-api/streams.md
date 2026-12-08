@@ -15,6 +15,14 @@ WHATWG Streams API for incremental data processing. `ReadableStream` is used int
 | `ReadableStreamDefaultReader` | class | Reader for consuming a ReadableStream |
 | `WritableStream` | class | Sink for data chunks |
 | `TransformStream` | class | Pipe-through transform |
+| `ReadableStreamDefaultController` | class | Controls a ReadableStream (`enqueue` / `close` / `error`) |
+| `ReadableStreamBYOBReader` | class | Reader for byte streams using caller-provided buffers |
+| `ReadableStreamBYOBRequest` | class | Pending BYOB request (`view` / `respond`) |
+| `WritableStreamDefaultController` | class | Controls a WritableStream (`error`, `signal`) |
+| `WritableStreamDefaultWriter` | class | Writer producing chunks into a WritableStream (`write` / `close` / `ready`) |
+| `TransformStreamDefaultController` | class | Controls a TransformStream (`enqueue` / `terminate` / `error`) |
+| `ByteLengthQueuingStrategy` | class | Backpressure measured in bytes |
+| `CountQueuingStrategy` | class | Backpressure measured in chunks |
 
 ## ReadableStream
 

@@ -18,6 +18,7 @@ WHATWG DOM Events 子集（无 DOM 节点）。`EventTarget` 提供了用于 `ad
 | `PromiseRejectionEvent` | 未处理的 Promise 拒绝事件，带 `promise` 与 `reason` |
 | `onunhandledrejection` | 没有处理者的 Promise 拒绝的处理函数 |
 | `onrejectionhandled` | 之后才被处理的拒绝的处理函数 |
+| `CloseEvent` | WebSocket 关闭事件，带 `code` / `reason` / `wasClean` |
 
 ## EventTarget
 

@@ -18,6 +18,7 @@ The WHATWG DOM Events subset (no DOM nodes). `EventTarget` provides a mixin for 
 | `PromiseRejectionEvent` | Event with `promise` and `reason` for unhandled rejections |
 | `onunhandledrejection` | Handler for a rejected promise that has no handler |
 | `onrejectionhandled` | Handler for a rejection that gets a handler later |
+| `CloseEvent` | WebSocket close event with `code` / `reason` / `wasClean` |
 
 ## EventTarget
 

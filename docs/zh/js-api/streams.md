@@ -14,6 +14,15 @@ WHATWG Streams API，用于增量数据处理。`ReadableStream` 被 `fetch()` �
 | `ReadableStream` | class | 数据块源 |
 | `ReadableStreamDefaultReader` | class | 用于消费 ReadableStream 的读取器 |
 | `WritableStream` | class | 数据块接收器 |
+| `TransformStream` | class | 管道式转换 |
+| `ReadableStreamDefaultController` | class | 控制 ReadableStream（`enqueue` / `close` / `error`） |
+| `ReadableStreamBYOBReader` | class | 用调用方提供的缓冲区读取字节流的读取器 |
+| `ReadableStreamBYOBRequest` | class | 待处理的 BYOB 请求（`view` / `respond`） |
+| `WritableStreamDefaultController` | class | 控制 WritableStream（`error`、`signal`） |
+| `WritableStreamDefaultWriter` | class | 向 WritableStream 写入数据块的写入器（`write` / `close` / `ready`） |
+| `TransformStreamDefaultController` | class | 控制 TransformStream（`enqueue` / `terminate` / `error`） |
+| `ByteLengthQueuingStrategy` | class | 按字节数施加背压 |
+| `CountQueuingStrategy` | class | 按数据块数量施加背压 |
 | `TransformStream` | class | 管道传输转换 |
 
 ## ReadableStream
