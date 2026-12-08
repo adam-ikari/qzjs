@@ -51,8 +51,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 不在候选里，写进来只会让人以为门扫过它们。
 SKIP_DIRS = ("docs/.vitepress/",)
 # qwrt-architecture-design.md 是历史设计稿（内容已被 docs/architecture/ 取代），
-# 它的片段按当初写的样子编译不过，不在维护面内。
-SKIP_FILES = ("docs/qwrt-architecture-design.md",)
+# 它的片段按当初写的样子编译不过，不在维护面内；zh 镜像同源同样跳过。
+SKIP_FILES = ("docs/qwrt-architecture-design.md", "docs/zh/qwrt-architecture-design.md")
 
 # 契约桩：宿主自己拥有的东西，片段里直接用。只桩「宿主侧变量」，
 # 不桩任何 qzjs/uv API —— 那正是这个门要验的。
