@@ -15,7 +15,7 @@ description: qzjs architecture design document — C99 runtime layering, compone
 > `qz_get_runtime_data`/`qz_set_runtime_data`/`qz_free`），宿主与运行时通过
 > JSON 消息通信；`platform/` 树、`qz_pal.h`、`QZ_PAL_*` 选项与
 > `qz_eval`/`qz_tick` 等旧 API 全部删除。当前设计见
-> `docs/archive/superpowers/specs/2026-08-12-qzjs-libuv-native-design.md`，测试用 mock_libuv。
+> 旧的 libuv-native 方案见 git 历史，测试用 mock_libuv。
 > 下文 §3、§4、§7、§8、§9、§12 均为旧架构内容，仅作历史参考。
 
 ## 1. 概述
