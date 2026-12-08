@@ -83,12 +83,17 @@ def scan_files_for_paths():
 
 def check_docs_paths():
     bad = []
+    # 命令行示例里的路径（qzc src/main.ts ...）是用法演示，不是仓库文件。
+    command_line = re.compile(r"^\s*(?:\$\s*)?(?:qzc|qzjs|node|npm|npx|cmake|cc|gcc|clang|make|git|curl|bash|sh|python3?)\b")
+    code_comment = re.compile(r"^\s*(?://|#|/\*|\*|<!--)")
     for f in scan_files_for_paths():
-        text = read(f)
-        for m in PATH_RE.finditer(text):
-            token = m.group(1)
-            if not os.path.exists(os.path.join(ROOT, token)):
-                bad.append(f"{rel(f)}::{token}")
+        for line in read(f).splitlines():
+            if command_line.match(line) or code_comment.match(line):
+                continue
+            for m in PATH_RE.finditer(line):
+                token = m.group(1)
+                if not os.path.exists(os.path.join(ROOT, token)):
+                    bad.append(f"{rel(f)}::{token}")
     return bad
 
 
@@ -150,6 +155,8 @@ def check_zh_parity():
 PERF_SCAN = ("docs/guide", "docs/js-api", "docs/c-api", "docs/architecture")
 RATIO_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(?:x|×)(?![\w.])")
 PERF_OK_RE = re.compile(r"run\s+\d{5,}|run id|baseline|aot-perf-memory-baseline", re.I)
+# 只在“性能主张”的行上要求出处：倍率出现在 GC 阈值、缓冲区倍数等语境时不是性能结论。
+PERF_CLAIM_RE = re.compile(r"faster|slower|speedup|加速|快|慢|倍|vs\.?\s*interp|比解释器", re.I)
 
 
 def check_perf_numbers():
@@ -160,7 +167,9 @@ def check_perf_numbers():
         if not os.path.exists(f):
             continue
         for line in read(f).splitlines():
-            if PERF_OK_RE.search(line):
+            # 表格行一律检查（倍率常只出现在单元格里），其余行须带性能主张。
+            is_table_row = line.lstrip().startswith("|")
+            if PERF_OK_RE.search(line) or (not is_table_row and not PERF_CLAIM_RE.search(line)):
                 continue
             for m in RATIO_RE.finditer(line):
                 ratio = m.group(0).strip()
