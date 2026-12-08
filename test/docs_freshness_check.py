@@ -21,6 +21,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -188,12 +189,74 @@ def check_brain_links():
     return bad
 
 
+# ---------------------------------------------------------------- api-coverage
+def _strip_c_comments(text):
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def _declared_symbols(patterns):
+    syms = set()
+    for pattern in patterns:
+        for f in glob.glob(os.path.join(ROOT, pattern), recursive=True):
+            syms |= set(re.findall(r"\b(qz_[a-z0-9_]+)\s*\(", _strip_c_comments(read(f))))
+    return syms
+
+
+def _runtime_globals(qzjs):
+    script = "console.log(JSON.stringify(Object.getOwnPropertyNames(globalThis)))"
+    r = subprocess.run([qzjs, "-e", script], capture_output=True, text=True, timeout=120)
+    line = [l for l in r.stdout.splitlines() if l.startswith("[")]
+    return set(json.loads(line[-1])) if line else None
+
+
+def _documented_globals():
+    names = set()
+    text = read(os.path.join(ROOT, "docs", "js-api", "index.md"))
+    for line in text.splitlines():
+        if not line.startswith("|") or "](/js-api/" not in line:
+            continue
+        cells = line.split("|")
+        if len(cells) < 3:
+            continue
+        for token in re.findall(r"`([^`]+)`", cells[2]):
+            names.add(re.split(r"[.(\[]", token)[0])
+    return names
+
+
+def check_api_coverage():
+    # Debugger headers are documented in docs/dev/debugging.md, not the C API reference.
+    public = _declared_symbols(["include/qzjs/qzjs.h", "include/qzjs/ext_*.h",
+                                "include/qzjs/qz_ext_registry.h"])
+    internal = _declared_symbols(["src/**/*.h"])
+    docs_text = "".join(read(f) for f in md_files("docs") if "/zh/" not in "/" + rel(f))
+    bad = [f"undocumented:{s}" for s in sorted(public) if s not in docs_text]
+    mentioned = set()
+    for f in md_files("docs/c-api") + md_files("docs/guide"):
+        if "/zh/" in "/" + rel(f):
+            continue
+        mentioned |= set(re.findall(r"\b(qz_[a-z0-9_]+)\s*\(", read(f)))
+    bad += [f"undeclared:{s}" for s in sorted(mentioned - public - internal)]
+
+    qzjs = os.environ.get("QZJS") or os.path.join(ROOT, "build", "qzjs")
+    if not os.path.exists(qzjs):
+        print("api-coverage: JS globals skipped (no qzjs binary; set QZJS)")
+        return bad
+    runtime = _runtime_globals(qzjs)
+    if runtime is None:
+        bad.append("js-runtime-query-failed")
+        return bad
+    bad += [f"js-missing:{n}" for n in sorted(_documented_globals() - runtime)]
+    return bad
+
+
 CHECKS = {
     "docs-paths": check_docs_paths,
     "cmake-options": check_cmake_options,
     "zh-parity": check_zh_parity,
     "perf-numbers": check_perf_numbers,
     "brain-links": check_brain_links,
+    "api-coverage": check_api_coverage,
 }
 
 

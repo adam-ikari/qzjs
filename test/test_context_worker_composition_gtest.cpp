@@ -6,7 +6,7 @@
 //
 // 本套件只测**组合语义**（单轴用例见 test_context_gtest.cpp /
 // test_suspend_gtest.cpp / test_worker_gtest.cpp）。规范 SSOT：
-// docs/archive/plans/2026-09-04-multi-process-model.md
+// git 历史的 2026-09-04 多进程模型设计稿
 //
 //   14.1 两个正交组合原语：context 与 worker 各自挂 rt（不是 worker 挂 ctx）
 //   14.2 正交铁则：worker 归属 rt 不归属 context——同一 rt 的所有 context 共享

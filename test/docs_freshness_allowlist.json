@@ -8,7 +8,8 @@
     "zh-parity:en-only:dev/aot-sub1x-analysis.md": "untranslated; translate or mark translation: pending (P3/P5)",
     "zh-parity:en-only:dev/website-guidelines.md": "untranslated; translate or mark translation: pending (P3/P5)",
     "zh-parity:en-only:qwrt-architecture-design.md": "untranslated; translate or mark translation: pending (P3/P5)",
-    "perf-numbers:docs/architecture/qzvm-qzjs-layering.md::1.5×": "GC threshold multiplier, not a perf claim"
+    "perf-numbers:docs/architecture/qzvm-qzjs-layering.md::1.5×": "GC threshold multiplier, not a perf claim",
+    "api-coverage:js-missing:grpc": "QZ_WITH_GRPC is OFF in the default build; the global exists when the gRPC stack is enabled"
   },
   "docs-paths": [
     "docs/guide/qzc.md::src/main.ts"
@@ -26,5 +27,8 @@
   "perf-numbers": [
     "docs/architecture/qzvm-qzjs-layering.md::1.5×"
   ],
-  "brain-links": []
+  "brain-links": [],
+  "api-coverage": [
+    "js-missing:grpc"
+  ]
 }
