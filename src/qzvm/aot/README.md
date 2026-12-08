@@ -90,23 +90,9 @@ zod 实测 wasm 6053/20945（28.9%）→ 20845/20945（99.5%），整模块 inte
 - **32 位设备交叉编译**：`.aot` 是绑宿主架构的原生 ELF；加 `--target <arch> --target-abi <abi>` 透传 wamrc（`armv7 + gnueabihf` / `riscv32 + ilp32d` / `i386 + gnu`）。表示层不变，f64 语义一致
 - wamrc 查找顺序：`WAMRC` 环境变量 > `PATH` 上的 wamrc > 旧 demo 固定路径；质量门 = wamrc 编译成功（隐含 wasm 有效）
 
-## 性能画像（三方对比：AOT vs 解释器 vs 原生 V8，本机实测 2026-10-15；数字为历史本地测量，CI 基线为准）
+## 性能
 
-基准：`node src/qzvm/aot/bench_mix.js`（AOT 经 wamrc O3 编译，qzjs 宿主跑 wasm；
-解释器 = qzjs 跑纯 JS；原生 V8 = node v24 JIT 跑同语义 JS）。
-**倍速 = 对手耗时 / AOT 耗时**：>1 = AOT 更快，<1 = AOT 更慢。
-
-| 负载                      | AOT(qzjs) | 解释器(qzjs) | 原生 V8(node) | AOT 比解释器  | AOT 比 V8    |
-| ------------------------- | --------- | ------------ | ------------- | ------------- | ------------ |
-| numWork(3000) 纯数值递归  | 367ms     | 10.1s        | 748ms         | **快 ~27x**   | **快 ~2.0x** |
-| objWork(30000) 对象循环   | 2.88ms（2026-10-18 修正） | 7.0ms | 0.10ms | 快 ~2.4x | 慢 ~29x |
-| strWork(200000) 字符串拼接 | 26.3ms    | 26.6ms       | 6.7ms         | **~1.0x（无收益）** | 慢 ~3.9x |
-
-- **numWork（数值热点）AOT 超 V8 ~2x**：wamrc LLVM O3 + 零 JIT 预热 + 裸 f64 原生指令。
-- **objWork/strWork AOT 慢于 V8**：V8 隐藏类（IC）+ rope 惰性拼接碾压 wasm bump 分配/逐字节写。
-- **strWork 在 wasm 里零收益**（独立 A/B 实测 best-of-10 × 6 轮交替：wasm 中位 28.18ms vs
-  interp 回退 26.50ms）——每轮 concat 跨 `qz.string_concat` 边界，跨界税吃掉 AOT 收益。
-  **故 str 放弃 wasm 化**，走 `--interp` 回退（见「使用」段）。
+AOT 的收益高度依赖负载：纯数值热点有数量级加速，tagged/对象密集负载可能慢于解释器，字符串拼接基本持平。权威数字来自 CI 基线（`bench/aot-product/baseline_ci.mjs`），用户向说明见 `docs/guide/aot.md`；本文件不手抄倍率。
 
 ## 已知限制
 - **tagged 数值精确 53 位**（f64 NaN-box），32/64 位一致；无 31 位上限（旧 i32 模型已删，`test_aot.js` bigAcc=3e12 守此）
