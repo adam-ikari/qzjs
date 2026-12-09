@@ -825,10 +825,12 @@ static int same_file_path(const char *existing, const char *candidate) {
         memcpy(dir, candidate, n); dir[n] = 0;
         char resolved[PATH_MAX];
         if (!realpath(dir, resolved)) return 0;
-        size_t rl = strlen(resolved), sl = strlen(slash);
-        if (rl + sl + 1 > sizeof b) return 0;
+        const char *base = slash + 1;
+        size_t rl = strlen(resolved), bl = strlen(base);
+        if (rl + 1 + bl + 1 > sizeof b) return 0;
         memcpy(b, resolved, rl);
-        memcpy(b + rl, slash, sl + 1);
+        if (rl && b[rl - 1] != '/') b[rl++] = '/';
+        memcpy(b + rl, base, bl + 1);
     } else {
         char cwd[PATH_MAX];
         if (!getcwd(cwd, sizeof cwd)) return 0;
