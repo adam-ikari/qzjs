@@ -276,6 +276,12 @@ test "$(cd "$work" && "$build/qzjs" --bytecode modes-types.bc)" = "3"
 printf 'type OnlyAType = number;\n' > "$work/modes-empty.ts"
 "$build/qzc" "$work/modes-empty.ts" --bytecode -o "$work/modes-empty.bc" >/dev/null
 test -f "$work/modes-empty.bc"
+cp "$work/main.ts" "$work/collide.js"
+if "$build/qzc" "$work/collide.js" --wasm -o "$work/collide" >/dev/null 2>&1; then
+    echo "qzc --wasm overwrote its input" >&2
+    exit 1
+fi
+test -f "$work/collide.js"
 printf 'PASS: qzc explicit --wasm/--bytecode modes\n'
 
 printf 'PASS: qzc emits loader JS and self-contained wasm\n'
