@@ -30,8 +30,9 @@ wasm contains the compiled application, the qzjs runtime, and the `qzc.meta`
 custom section.
 
 If you need AOT, C, ELF, or shared-library output, use a downstream toolchain.
-The wasm only imports `qz_host.*`, so any host that supplies those imports can
-run it: `qzjs` is the reference host, and the generated loader targets it.
+The wasm imports at most `qz_host.*`, so any host that supplies those imports
+and drives the lifecycle exports can run it: `qzjs` is the reference host, and
+the generated loader targets it.
 
 ::: warning Runtime contract
 The wasm imports `qz_host.*` and is not a WASI module. Run it with the generated
