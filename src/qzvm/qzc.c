@@ -813,6 +813,28 @@ static int compile_meta_script(cJSON *meta, const char *src_field,
     return 0;
 }
 
+/* 两个路径是否指向同一文件：输入已存在，用 realpath；输出可能尚未创建，
+ * 对其目录取 realpath 再拼回文件名。解析失败时按不同处理（不阻止编译）。 */
+static int same_file_path(const char *existing, const char *candidate) {
+    char a[PATH_MAX], b[PATH_MAX], dir[PATH_MAX];
+    if (!realpath(existing, a)) return 0;
+    const char *slash = strrchr(candidate, '/');
+    if (slash) {
+        size_t n = (size_t)(slash - candidate);
+        if (n == 0 || n >= sizeof dir) return 0;
+        memcpy(dir, candidate, n); dir[n] = 0;
+        char resolved[PATH_MAX];
+        if (!realpath(dir, resolved)) return 0;
+        if (strlen(resolved) + strlen(slash) + 1 > sizeof b) return 0;
+        snprintf(b, sizeof b, "%s%s", resolved, slash);
+    } else {
+        char cwd[PATH_MAX];
+        if (!getcwd(cwd, sizeof cwd)) return 0;
+        if ((size_t)snprintf(b, sizeof b, "%s/%s", cwd, candidate) >= sizeof b) return 0;
+    }
+    return !strcmp(a, b);
+}
+
 static int compile_ts(const char *input, const char *output,
                       const char *module_name, const char *module_version) {
     char *prefix = output_prefix(input, output);
@@ -831,7 +853,7 @@ static int compile_ts(const char *input, const char *output,
     snprintf(wasm_name, name_len, "%s.wasm", base);
     sprintf(js_path, "%s.js", prefix);
     sprintf(wasm_path, "%s.wasm", prefix);
-    if (!strcmp(js_path, input)) {
+    if (same_file_path(input, js_path)) {
         fprintf(stderr, "qzc: output '%s' would overwrite the input; use a different -o prefix\n", js_path);
         free(prefix); free(wasm_name); free(js_path); free(wasm_path);
         return 1;

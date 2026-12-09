@@ -16,8 +16,8 @@ QuickJS 字节码；`--wasm` 与 `--bytecode` 可显式选择：
 | 任意输入 + `--bytecode` | 一个 QuickJS 字节码文件 | `qzjs --bytecode app.bc` |
 
 `--bytecode` 会先擦除 TypeScript 类型（单文件转译）。产物是单个全局脚本，
-因此会去掉 `export` 修饰、并拒绝 `import`——多文件程序请先打包，或改用
-`--wasm`。`--wasm` 也接受普通 JavaScript（按 TypeScript 解析），但没有类型标注
+因此会去掉 `export` 修饰，并拒绝值导入与再导出（`import type` 会被擦除）——
+多文件程序请先打包，或改用 `--wasm`。`--wasm` 也接受普通 JavaScript（按 TypeScript 解析），但没有类型标注
 的代码大多留在 tagged 解释路径，加速有限。
 
 本页讲 TypeScript 模式；字节码模式见[字节码编译](/zh/guide/bytecode)。

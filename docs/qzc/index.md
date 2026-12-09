@@ -17,8 +17,9 @@ plus a wasm module and any other input produces QuickJS bytecode; `--wasm` and
 | any input, `--bytecode` | one QuickJS bytecode file | `qzjs --bytecode app.bc` |
 
 `--bytecode` strips TypeScript types first (single-file transpile). The output
-is one global script, so `export` modifiers are dropped and `import` is
-rejected - bundle first or use `--wasm` for multi-file programs. `--wasm` also
+is one global script, so `export` modifiers are dropped and value `import`s or
+re-exports are rejected (type-only imports are erased) - bundle first or use
+`--wasm` for multi-file programs. `--wasm` also
 accepts plain JavaScript (parsed as TypeScript), but untyped code mostly stays
 on the tagged interpreter path, so the speedup is limited.
 
