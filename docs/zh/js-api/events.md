@@ -15,6 +15,10 @@ WHATWG DOM Events 子集（无 DOM 节点）。`EventTarget` 提供了用于 `ad
 | `Event` | 基础事件类型 |
 | `CustomEvent` | 带有 `detail` 载荷的事件 |
 | `ErrorEvent` | 带有 message/file/line/col/error 的错误事件 |
+| `PromiseRejectionEvent` | 未处理的 Promise 拒绝事件，带 `promise` 与 `reason` |
+| `onunhandledrejection` | 没有处理者的 Promise 拒绝的处理函数 |
+| `onrejectionhandled` | 之后才被处理的拒绝的处理函数 |
+| `CloseEvent` | WebSocket 关闭事件，带 `code` / `reason` / `wasClean` |
 
 ## EventTarget
 
@@ -153,6 +157,20 @@ globalThis.addEventListener('error', (event) => {
 
 // 这会向 globalThis 分发一个 ErrorEvent
 navigator.reportError(new Error('测试错误'));
+```
+
+## PromiseRejectionEvent
+
+Promise 被拒绝且无人处理时，引擎会在 `globalThis` 上派发
+`PromiseRejectionEvent`。给 `onunhandledrejection` 赋值（或
+`addEventListener('unhandledrejection', ...)`）即可观察；如果该拒绝后来被处理，
+会触发 `onrejectionhandled`。事件带 `promise`（被拒绝的 Promise）与 `reason`
+（拒绝值）。
+
+```js
+globalThis.onunhandledrejection = (event) => {
+    console.error('未处理的拒绝:', event.reason);
+};
 ```
 
 ## 事件阶段

@@ -12,6 +12,7 @@ High-resolution time measurement API. Provides `now()`, `timeOrigin`, and `mark(
 | Global | Type | Description |
 |--------|------|-------------|
 | `performance` | `Performance` | Time measurement interface |
+| `PerformanceObserverEntryList` | `object` | Entry list handed to PerformanceObserver callbacks (`getEntries*`) |
 
 ## performance.now()
 

@@ -180,6 +180,19 @@ def check_perf_numbers():
 
 
 # ------------------------------------------------------------------ brain-links
+# ECMAScript 标准全局（含 quickjs-ng 已实现的提案）。新引擎版本多出来的全局会命中
+# 检查，迫使做一次「标准 / qzjs API」的明确分类，而不是悄悄放过。
+ES_GLOBALS = set("""
+AggregateError Array ArrayBuffer AsyncDisposableStack Atomics BigInt BigInt64Array
+BigUint64Array Boolean DataView Date DisposableStack Error EvalError FinalizationRegistry
+Float16Array Float32Array Float64Array Function Infinity Int16Array Int32Array Int8Array
+Iterator JSON Map Math NaN Number Object Promise Proxy RangeError ReferenceError Reflect
+RegExp Set SharedArrayBuffer String SuppressedError Symbol SyntaxError TypeError URIError
+Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap WeakRef WeakSet WebAssembly
+arguments decodeURI decodeURIComponent encodeURI encodeURIComponent escape eval globalThis
+isFinite isNaN parseFloat parseInt undefined unescape
+""".split())
+
 WIKI_RE = re.compile(r"\[\[([^\]|#]+)")
 
 
@@ -256,6 +269,14 @@ def check_api_coverage():
         bad.append("js-runtime-query-failed")
         return bad
     bad += [f"js-missing:{n}" for n in sorted(_documented_globals() - runtime)]
+
+    # reverse direction: subtract the ECMAScript standard globals (including
+    # shipped proposals); whatever remains is provided by qzjs and must be documented.
+    host = {g for g in runtime - ES_GLOBALS if not g.startswith("__")}
+    js_docs = "".join(read(f) for f in md_files("docs/js-api") + md_files("docs/guide")
+                      if "/zh/" not in "/" + rel(f))
+    bad += [f"js-undocumented:{g}" for g in sorted(host)
+            if not re.search(r"\b" + re.escape(g) + r"\b", js_docs)]
     return bad
 
 

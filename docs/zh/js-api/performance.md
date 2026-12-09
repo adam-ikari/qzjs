@@ -12,6 +12,7 @@ description: qzjs 中的 performance API —— performance.now() 用于高精�
 | 全局对象 | 类型 | 描述 |
 |--------|------|-------------|
 | `performance` | `Performance` | 时间测量接口 |
+| `PerformanceObserverEntryList` | `object` | 传给 PerformanceObserver 回调的条目列表（`getEntries*`） |
 
 ## performance.now()
 

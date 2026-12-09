@@ -50,3 +50,15 @@ DOM 或 `JSRuntime`。这是暴露给 JS 的唯一多上下文接口。
 
 扩展的 `init`/`destroy`/`suspend`/`resume` 钩子会在对应的上下文生命周期
 节点触发；见[扩展](/zh/guide/extensions)。
+
+### JS 层入口：`qzContext`
+
+polyfill 也在同一批原语上暴露了一个低层 JS 对象。它不是面向用户的 API：
+参数是宿主路径和 context id，失败时抛 `TypeError`。
+
+| 成员 | 签名 | 行为 |
+|------|------|------|
+| `qzContext.spawn` | `spawn(initScript) -> id` | 新建子 context 并执行 `initScript`，返回其 id。 |
+| `qzContext.suspend` | `suspend(id, statePath)` | 把 context 的全局对象序列化到 `statePath` 并销毁该 context。 |
+| `qzContext.resume` | `resume(id, scriptRef, statePath)` | 在原槽位重建 context，并从 `statePath` 恢复状态。 |
+| `qzContext.destroy` | `destroy(id)` | 销毁子 context（active 时忙，调用失败）。 |
