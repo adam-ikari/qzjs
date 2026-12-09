@@ -516,6 +516,11 @@ module name、version、content hash、target 分离。module name 默认取入�
   source: review-fixes 2026-12-05
   affects: [qzc-toolchain]
 
+- time: 2026-12-09T08:32:06
+  kind: decision
+  summary: "qzc 作为工具链可以独立使用 = 产物可被下游消费：qzc 输出的 JS+wasm 不绑定 qzjs，wasm 只有 qz_host.* import，可交给 AOT(wamrc)、wasm2c 或其它兑现该 import 面的宿主"
+  source: "用户 2026-12-09"
+  affects: [qzc-toolchain, release-artifact-topology]
 - time: 2026-12-09T10:58:26
   kind: decision
   summary: "QZ_QZC_TS 默认改为 ON：工具链不全时警告并降级，不阻塞默认构建"

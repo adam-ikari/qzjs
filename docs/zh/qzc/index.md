@@ -28,7 +28,8 @@ dist/
 `hello.js` 从运行目录读取 `hello.wasm`。wasm 内含编译后的应用、qzjs 运行时和
 `qzc.meta` custom section。
 
-AOT、C、ELF、共享库等产物需要用下游工具链生成。
+AOT、C、ELF、共享库等产物需要用下游工具链生成。wasm 只导入 `qz_host.*`，任何提供这些
+imports 的宿主都能运行它：`qzjs` 是参考宿主，生成的 loader 面向 qzjs。
 
 ::: warning 运行契约
 wasm 导入 `qz_host.*`，不是 WASI 模块。请用生成的 `qzjs` loader 运行，它提供这些 imports。
