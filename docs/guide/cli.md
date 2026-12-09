@@ -14,7 +14,7 @@ that runs the full WinterTC Web API surface directly — no Node.js APIs
 The CLI is part of the default build:
 
 ```bash
-make build      # → build/qzjs build/qzc build/qzjs-rt
+make build      # → build/qzjs build/qzc/ build/qzjs-rt
 make build-qzc  # optional TypeScript qzc
 ```
 
@@ -87,7 +87,7 @@ default 300000, maximum 3600000).
 
 Building TypeScript mode (`make build-qzc` or `-DQZ_QZC_TS=ON`) requires
 Node/npm, `wamrc`, and clang with a WASI sysroot. qzc runs `wasm-merge` when it
-compiles a TypeScript entry. See [TypeScript to Wasm](/guide/qzc) for
+compiles a TypeScript entry. See [TypeScript to Wasm](/qzc/) for
 prerequisites, entry-point rules, metadata, deployment, and troubleshooting.
 `qzc` output is limited to the loader and wasm; AOT, C, ELF, shared libraries,
 directory packages, and metadata sidecars come from other toolchains. For a
@@ -166,7 +166,7 @@ timers, URL, TextEncoder, …).
 
 ## Next Steps
 
-- [TypeScript to Wasm](/guide/qzc) — compile TypeScript to a loader and wasm module
+- [TypeScript to Wasm](/qzc/) — compile TypeScript to a loader and wasm module
 - [Event Loop](/guide/event-loop) — how the library-owned loop (ISOLATED: the
   `qzjs-rt` process plus the library's host-side thread; THREAD: the
   internal qzjs thread) drives execution — the host drives nothing

@@ -11,7 +11,7 @@ AOT 是针对计算密集 TypeScript 的定向优化，不是解释器的通用�
 
 `build.js` 把 TypeScript 入口编译成 WebAssembly，第二步可用 `wamrc` 再把它转成原生 AOT 文件。生成的 `glue.js` loader 在 qzjs 上运行结果。
 
-本页讲独立的 AOT 工具链。如果你只需要 wasm 模块加 loader，见 [TypeScript 编译为 Wasm](/zh/guide/qzc)——`qzc` 不生成 AOT 文件。
+本页讲独立的 AOT 工具链。如果你只需要 wasm 模块加 loader，见 [TypeScript 编译为 Wasm](/zh/qzc/)——`qzc` 不生成 AOT 文件。
 
 ## 什么时候用 AOT
 
@@ -109,6 +109,6 @@ node src/qzvm/aot/build.js build src.ts myapp --interp formatName,buildReport
 
 ## 另见
 
-- [TypeScript 编译为 Wasm](/zh/guide/qzc)：`qzc` 的两文件产物与运行契约
+- [TypeScript 编译为 Wasm](/zh/qzc/)：`qzc` 的两文件产物与运行契约
 - [字节码编译](/zh/guide/bytecode)：JavaScript 字节码模式
 - [性能基准](/zh/guide/benchmarking)：当前 CI 性能数字

@@ -16,7 +16,7 @@ step can turn that wasm into a native AOT file with `wamrc`. The generated
 `glue.js` loader runs the result on qzjs.
 
 This page covers the standalone AOT toolchain. If you only want a wasm module
-plus a loader, see [TypeScript to Wasm](/guide/qzc) — `qzc` does not create AOT
+plus a loader, see [TypeScript to Wasm](/qzc/) — `qzc` does not create AOT
 files.
 
 ## When AOT Helps
@@ -139,6 +139,6 @@ AOT. The `compile` subcommand accepts the same option and also writes
 
 ## See Also
 
-- [TypeScript to Wasm](/guide/qzc): the `qzc` two-file output and its runtime contract
+- [TypeScript to Wasm](/qzc/): the `qzc` two-file output and its runtime contract
 - [Bytecode Compilation](/guide/bytecode): the JavaScript bytecode mode
 - [Performance Benchmarks](/guide/benchmarking): current CI performance numbers

@@ -51,7 +51,7 @@ The optional `qzc` compiler turns an exported `main()` into a JavaScript loader
 and a wasm module. Ship both files and run the loader with `qzjs`; the
 application does not need Node.js at runtime. This fits edge services where
 application logic is easier to maintain in TypeScript and the host remains C.
-See [TypeScript to Wasm](/guide/qzc).
+See [TypeScript to Wasm](/qzc/).
 
 ## Parallelism at the Edge
 

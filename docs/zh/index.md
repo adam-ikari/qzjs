@@ -112,19 +112,19 @@ flowchart LR
 
 ```bash
 # TypeScript -> loader + wasm
-build/qzc hello.ts -o dist/hello
+build/qzc/ hello.ts -o dist/hello
 cd dist && ../build/qzjs hello.js
 
 # JavaScript -> 字节码
-build/qzc input.js -o output.bc
+build/qzc/ input.js -o output.bc
 build/qzjs --bytecode output.bc
 ```
 
-详见 [TypeScript 编译为 Wasm](/zh/guide/qzc) 和 [AOT 编译](/zh/guide/aot)。
+详见 [TypeScript 编译为 Wasm](/zh/qzc/) 和 [AOT 编译](/zh/guide/aot)。
 
 ## 下一步
 
 - [宿主集成](/zh/guide/host-integration) — 把运行时接进真实应用
 - [JS API](/zh/js-api/) — 可用的 Web API 与平台模块
-- [TypeScript 编译为 Wasm](/zh/guide/qzc) — 把 TypeScript 编译成 loader 和 wasm
+- [TypeScript 编译为 Wasm](/zh/qzc/) — 把 TypeScript 编译成 loader 和 wasm
 - [AOT 编译](/zh/guide/aot) — 把计算密集的 TypeScript 编译成原生 AOT

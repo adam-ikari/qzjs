@@ -42,7 +42,7 @@ never touches JS directly.
 ```bash
 git clone --recursive https://github.com/adam-ikari/qzjs.git
 cd qzjs
-make build          # → build/qzjs build/qzc build/qzjs-rt (JS/qzc bytecode)
+make build          # → build/qzjs build/qzc/ build/qzjs-rt (JS/qzc/ bytecode)
 # Optional TypeScript-capable qzc; prerequisites listed below:
 make build-qzc
 ```
@@ -50,7 +50,7 @@ make build-qzc
 ### Compile TypeScript
 
 ```bash
-build/qzc main.ts -o dist/main
+build/qzc/ main.ts -o dist/main
 cd dist
 ../build/qzjs main.js
 ```
@@ -81,10 +81,10 @@ integration, consume the wasm with another toolchain or use the qzjs C API.
 JavaScript input still compiles to QuickJS bytecode:
 
 ```bash
-build/qzc input.js -o output.bc
+build/qzc/ input.js -o output.bc
 ```
 
-See the [TypeScript to Wasm guide](https://adam-ikari.github.io/qzjs/guide/qzc)
+See the [TypeScript to Wasm guide](https://adam-ikari.github.io/qzjs/qzc/)
 for the CLI contract, build prerequisites, metadata, and deployment layout.
 
 ### Upgrading from older clones
@@ -184,7 +184,7 @@ that runs WinterTC Web APIs directly — no Node.js APIs (`process`, `require`,
 `Buffer` are absent by design).
 
 ```bash
-make build                       # produces build/qzjs build/qzc build/qzjs-rt
+make build                       # produces build/qzjs build/qzc/ build/qzjs-rt
 
 ./build/qzjs script.js a b c     # run a script, args via globalThis.arguments
 ./build/qzjs -e 'await fetch(url)' # evaluate a one-liner

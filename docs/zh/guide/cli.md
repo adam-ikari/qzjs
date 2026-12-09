@@ -14,7 +14,7 @@ qzjs 附带一个独立运行时可执行文件（默认随 `QZ_BUILD_CLI=ON` �
 CLI 属于默认构建：
 
 ```bash
-make build      # 产物：build/qzjs build/qzc build/qzjs-rt
+make build      # 产物：build/qzjs build/qzc/ build/qzjs-rt
 make build-qzc  # 可选：TypeScript qzc
 ```
 
@@ -86,7 +86,7 @@ wasm 导入 `qz_host.*`，不是 WASI 模块。
 构建 TypeScript 模式（`make build-qzc` 或 `-DQZ_QZC_TS=ON`）需要 Node/npm、
 `wamrc` 和带 WASI sysroot 的 clang。qzc 编译 TypeScript 入口时会调用
 `wasm-merge`。构建依赖、入口规则、元数据、部署与故障排查见
-[TypeScript 编译](/zh/guide/qzc)。`qzc` 的输出只有 loader 和 wasm；AOT、C、
+[TypeScript 编译](/zh/qzc/)。`qzc` 的输出只有 loader 和 wasm；AOT、C、
 ELF、共享库、目录包和元数据 sidecar 由其他工具链生成。要从 TypeScript 构建原生 AOT，见 [AOT 编译](/zh/guide/aot)。
 
 ### 字节码模式
@@ -154,6 +154,6 @@ CLI 有意**不暴露**任何 Node 风格的全局——没有 `process`，没�
 
 ## 下一步
 
-- [TypeScript 编译](/zh/guide/qzc) — 把 TypeScript 编译成 loader 和 wasm 模块
+- [TypeScript 编译](/zh/qzc/) — 把 TypeScript 编译成 loader 和 wasm 模块
 - [事件循环](/zh/guide/event-loop) — 库自有 loop（ISOLATED：`qzjs-rt` 进程 + 库的宿主侧线程；THREAD：内部 qzjs 线程）如何驱动执行——宿主不驱动任何事件循环
 - [嵌入](/zh/guide/embedding) — 面向宿主应用的 C API（邮箱消费）

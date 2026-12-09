@@ -89,7 +89,7 @@ export function main(): void {
 Compile it:
 
 ```bash
-build/qzc hello.ts -o dist/hello
+build/qzc/ hello.ts -o dist/hello
 ```
 
 Run the loader from the output directory:
@@ -172,7 +172,7 @@ instantiating the module. Rebuild with `qzc` instead of editing the wasm.
 Raise the compiler timeout for very large entry points:
 
 ```bash
-QZC_TIMEOUT_MS=900000 build/qzc large.ts -o dist/large
+QZC_TIMEOUT_MS=900000 build/qzc/ large.ts -o dist/large
 ```
 
 ## AOT, C, and Native Outputs

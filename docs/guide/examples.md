@@ -61,12 +61,12 @@ export function main(): void {
     console.log("Hello from TypeScript");
 }
 TS
-build/qzc hello.ts -o dist/hello
+build/qzc/ hello.ts -o dist/hello
 (cd dist && ../build/qzjs hello.js)
 ```
 
 `qzc` writes `hello.js` and `hello.wasm`. Run the loader from the directory that
-contains both files. See [TypeScript to Wasm](/guide/qzc).
+contains both files. See [TypeScript to Wasm](/qzc/).
 
 ## C extension
 

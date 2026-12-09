@@ -43,7 +43,7 @@ JS 跑在独立的主RT 进程里、库自持宿主侧线程；THREAD 下 JS 跑
 可选的 `qzc` 编译器把导出的 `main()` 变成 JavaScript loader 和 wasm 模块。
 把两个文件一起分发，用 `qzjs` 运行 loader；应用运行时不需要 Node.js。适合
 应用逻辑用 TypeScript 维护、宿主保持 C 的边缘服务。见
-[TypeScript 编译](/zh/guide/qzc)。
+[TypeScript 编译](/zh/qzc/)。
 
 ## 边缘并行
 

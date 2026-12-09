@@ -57,7 +57,6 @@ const sidebar = {
         { text: 'Building', link: '/guide/building' },
         { text: 'Compatible Packages', link: '/guide/compatible-packages' },
         { text: 'Standalone CLI', link: '/guide/cli' },
-        { text: 'TypeScript to Wasm', link: '/guide/qzc' },
         { text: 'AOT Compilation', link: '/guide/aot' },
         { text: 'Examples', link: '/guide/examples' },
         { text: 'Use Cases', link: '/guide/use-cases' },
@@ -163,12 +162,21 @@ const sidebar = {
       ],
     },
   ],
+  qzc: [
+    {
+      text: 'qzc Toolchain',
+      items: [
+        { text: 'Overview', link: '/qzc/' },
+      ],
+    },
+  ],
 }
 
 
 const nav = [
   { text: 'Home', link: '/' },
   { text: 'Guide', link: '/guide/' },
+  { text: 'qzc', link: '/qzc/' },
   { text: 'JS API', link: '/js-api/' },
   { text: 'C API', link: '/c-api/' },
 ]
@@ -183,7 +191,6 @@ const zhSidebar = {
         { text: '快速上手', link: '/zh/guide/quickstart' },
         { text: '构建', link: '/zh/guide/building' },
         { text: '独立 CLI', link: '/zh/guide/cli' },
-        { text: 'TypeScript 编译', link: '/zh/guide/qzc' },
         { text: 'AOT 编译', link: '/zh/guide/aot' },
         { text: '兼容包', link: '/zh/guide/compatible-packages' },
         { text: '示例', link: '/zh/guide/examples' },
@@ -290,11 +297,20 @@ const zhSidebar = {
       ],
     },
   ],
+  qzc: [
+    {
+      text: 'qzc 工具链',
+      items: [
+        { text: '概览', link: '/zh/qzc/' },
+      ],
+    },
+  ],
 }
 
 const zhNav = [
   { text: '首页', link: '/zh/' },
   { text: '指南', link: '/zh/guide/' },
+  { text: 'qzc', link: '/zh/qzc/' },
   { text: 'JS API', link: '/zh/js-api/' },
   { text: 'C API', link: '/zh/c-api/' },
 ]
@@ -361,6 +377,7 @@ defineConfig({
         nav,
         sidebar: {
           '/guide/': sidebar.guide,
+          '/qzc/': sidebar.qzc,
           '/c-api/': sidebar.cApi,
           '/js-api/': sidebar.jsApi,
           '/dev/': sidebar.guide,
@@ -383,6 +400,7 @@ defineConfig({
         nav: zhNav,
         sidebar: {
           '/zh/guide/': zhSidebar.guide,
+          '/zh/qzc/': zhSidebar.qzc,
           '/zh/c-api/': zhSidebar.cApi,
           '/zh/js-api/': zhSidebar.jsApi,
           '/zh/dev/': zhSidebar.guide,

@@ -72,8 +72,49 @@ option(QZ_BUILD_EXAMPLES "Build example programs" OFF)
 # 测试侧要用 if(QZ_BUILD_CLI) 门控注册 —— 选项若留在文件尾，首次 configure
 # 读到的是未定义变量，测试会被静默漏注册（且只有二次 configure 才补上）。
 option(QZ_BUILD_CLI "Build the qzjs CLI" ON)
-option(QZ_QZC_TS "Build qzc TypeScript-to-wasm support" OFF)
+# 默认 ON（qzc 的 TS 模式是主能力）。依赖不齐时下面的探针会降级为纯字节码 qzc 并警告，
+# 不让默认构建失败；显式 -DQZ_QZC_TS=OFF 可跳过全部探测。
+option(QZ_QZC_TS "Build qzc TypeScript-to-wasm support" ON)
 option(QZ_QZJS_GUEST "Build the no-WASI qzjs guest used by qzc" OFF)
+
+if(QZ_QZC_TS AND QZ_BUILD_CLI)
+# 工具链探针：缺依赖就只警告并关掉 TS 模式，默认构建在任何环境都能 configure。
+find_program(QZC_NODE_EXECUTABLE NAMES node)
+if(DEFINED ENV{WAMRC})
+    set(WAMRC "$ENV{WAMRC}" CACHE FILEPATH "wamrc used for qzc encoder kernel")
+else()
+    find_program(WAMRC NAMES wamrc
+        HINTS "${CMAKE_SOURCE_DIR}/deps/wamr/wamr-compiler/build")
+endif()
+find_program(_QZC_CLANG NAMES clang)
+set(_qzc_wasi_ok OFF)
+if(WASI_SYSROOT AND EXISTS "${WASI_SYSROOT}/include/wasm32-wasi")
+    set(_qzc_wasi_ok ON)
+else()
+    foreach(_cand /usr "$ENV{WASI_SDK_PATH}/share/wasi-sysroot")
+        if(_cand AND EXISTS "${_cand}/include/wasm32-wasi" AND EXISTS "${_cand}/lib/wasm32-wasi")
+            set(_qzc_wasi_ok ON)
+        endif()
+    endforeach()
+endif()
+set(_qzc_ts_missing "")
+if(NOT QZC_NODE_EXECUTABLE OR NOT EXISTS "${QZC_NODE_EXECUTABLE}")
+    set(_qzc_ts_missing "node")
+elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/polyfill/node_modules/esbuild")
+    set(_qzc_ts_missing "esbuild (npm ci --prefix src/polyfill)")
+elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/qzvm/aot/node_modules/typescript")
+    set(_qzc_ts_missing "TypeScript (npm ci --prefix src/qzvm/aot)")
+elseif(NOT WAMRC)
+    set(_qzc_ts_missing "wamrc (set WAMRC or put it on PATH)")
+elseif(NOT _QZC_CLANG OR NOT EXISTS "${_QZC_CLANG}" OR NOT _qzc_wasi_ok)
+    set(_qzc_ts_missing "clang + WASI sysroot (wasi-libc or wasi-sdk)")
+endif()
+if(_qzc_ts_missing)
+    message(WARNING "QZ_QZC_TS=ON but missing ${_qzc_ts_missing}; building qzc without TypeScript support")
+    set(QZ_QZC_TS OFF)
+endif()
+endif()
+
 
 # 应用模型（多进程模型 §2.1，M-P2）：ISOLATED = 宿主与主RT 各跑独立进程（缺省，
 # 目标形态）；THREAD = 单进程多线程（回退档）。宏 QZ_PROCESS_MODEL_ISOLATED 是
@@ -1133,13 +1174,6 @@ if(QZ_BUILD_CLI)
 
     if(QZ_QZC_TS)
     target_compile_definitions(qz_qzc PRIVATE QZ_QZC_KERNEL=1)
-    find_program(QZC_NODE_EXECUTABLE NAMES node REQUIRED)
-    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/polyfill/node_modules/esbuild")
-        message(FATAL_ERROR "qzc build requires esbuild; run npm ci --prefix src/polyfill")
-    endif()
-    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/qzvm/aot/node_modules/typescript")
-        message(FATAL_ERROR "qzc build requires TypeScript; run npm ci --prefix src/qzvm/aot")
-    endif()
     if(DEFINED ENV{WASM_MERGE})
         set(WASM_MERGE "$ENV{WASM_MERGE}" CACHE FILEPATH "wasm-merge used by qzc")
     else()
@@ -1221,12 +1255,6 @@ if(QZ_BUILD_CLI)
 
     set(QZC_KERNEL_WASM "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.wasm")
     set(QZC_KERNEL_AOT "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.aot")
-    if(DEFINED ENV{WAMRC})
-        set(WAMRC "$ENV{WAMRC}" CACHE FILEPATH "wamrc used for qzc encoder kernel")
-    else()
-        find_program(WAMRC NAMES wamrc
-            HINTS "${CMAKE_SOURCE_DIR}/deps/wamr/wamr-compiler/build")
-    endif()
     add_custom_command(OUTPUT "${QZC_KERNEL_WASM}"
         COMMAND "$<TARGET_FILE:qz_qzc_bootstrap>"
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts" -o "${QZC_KERNEL_WASM}"
@@ -1234,9 +1262,6 @@ if(QZ_BUILD_CLI)
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts"
         COMMENT "Compiling encoder kernel with qzc"
         VERBATIM)
-    if(NOT WAMRC)
-        message(FATAL_ERROR "qzc encoder kernel AOT requires wamrc; set WAMRC or put wamrc on PATH")
-    endif()
     add_custom_command(OUTPUT "${QZC_KERNEL_AOT}"
         COMMAND "${WAMRC}" -o "${QZC_KERNEL_AOT}" "${QZC_KERNEL_WASM}"
         DEPENDS "${QZC_KERNEL_WASM}"

@@ -58,12 +58,12 @@ export function main(): void {
     console.log("Hello from TypeScript");
 }
 TS
-build/qzc hello.ts -o dist/hello
+build/qzc/ hello.ts -o dist/hello
 (cd dist && ../build/qzjs hello.js)
 ```
 
 `qzc` 写出 `hello.js` 与 `hello.wasm`。请从包含这两个文件的目录运行 loader。
-见 [TypeScript 编译](/zh/guide/qzc)。
+见 [TypeScript 编译](/zh/qzc/)。
 
 ## C 扩展
 
