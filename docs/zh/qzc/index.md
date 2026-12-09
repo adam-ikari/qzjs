@@ -5,13 +5,20 @@ description: 用 qzc 把 TypeScript 入口编译成 JavaScript loader 和 wasm�
 
 # TypeScript 编译为 Wasm
 
-`qzc` 可以把 JavaScript 编译成 QuickJS 字节码，也可以把 TypeScript 编译成
-loader 加 wasm：
+`qzc` 按模式决定产物。不带标志时，`.ts` 输入生成 loader 加 wasm，其它输入生成
+QuickJS 字节码；`--wasm` 与 `--bytecode` 可显式选择：
 
-| 输入 | 产物 | 运行方式 |
-|------|------|----------|
-| JavaScript（`app.js`） | 一个 QuickJS 字节码文件（`app.bc`） | `qzjs --bytecode app.bc` |
+| 输入 | 默认产物 | 运行方式 |
+|------|----------|----------|
 | TypeScript（`app.ts`） | `<prefix>.js` 与 `<prefix>.wasm` | 在输出目录运行 `qzjs app.js` |
+| JavaScript（`app.js`） | 一个 QuickJS 字节码文件（`app.bc`） | `qzjs --bytecode app.bc` |
+| 任意输入 + `--wasm` | `<prefix>.js` 与 `<prefix>.wasm` | 在输出目录运行 `qzjs app.js` |
+| 任意输入 + `--bytecode` | 一个 QuickJS 字节码文件 | `qzjs --bytecode app.bc` |
+
+`--bytecode` 会先擦除 TypeScript 类型（单文件转译）。产物是单个全局脚本，
+因此会去掉 `export` 修饰、并拒绝 `import`——多文件程序请先打包，或改用
+`--wasm`。`--wasm` 也接受普通 JavaScript（按 TypeScript 解析），但没有类型标注
+的代码大多留在 tagged 解释路径，加速有限。
 
 本页讲 TypeScript 模式；字节码模式见[字节码编译](/zh/guide/bytecode)。
 
@@ -132,16 +139,18 @@ qzjs 提供 [JS API 参考](/zh/js-api/) 中的 WinterTC 全局。`require`、`p
 ## 选项与元数据
 
 ```text
-qzc <in.ts> [-o <prefix>] [--module-name <name>] [--module-version <version>]
+qzc <input> [-o <output>] [--wasm | --bytecode] [--module-name <name>] [--module-version <version>]
 ```
 
 | 选项 | 含义 |
 |------|------|
-| `-o <prefix>` | 输出前缀。`-o dist/hello` 写 `dist/hello.js` 与 `dist/hello.wasm`；结尾的 `.js` 或 `.wasm` 会被去掉。 |
+| `-o <prefix>` | 输出前缀。`-o dist/hello` 写 `dist/hello.js` 与 `dist/hello.wasm`；结尾的 `.js` 或 `.wasm` 会被去掉。字节码模式下是输出文件路径。 |
+| `--wasm` | 不论输入扩展名，编译为 `<prefix>.js` + `<prefix>.wasm`。 |
+| `--bytecode` | 不论输入扩展名，编译为 QuickJS 字节码（TypeScript 先擦除类型）。 |
 | `--module-name <name>` | 把模块身份写进 `qzc.meta`，不改变输出前缀。 |
 | `--module-version <version>` | 把模块版本写进 `qzc.meta`，不改变输出前缀。 |
 
-不传 `-o` 时，`qzc` 把入口路径去掉 `.ts` 作为前缀（`main.ts` 变为 `main.js` 和 `main.wasm`），并创建缺少的父目录。
+不传 `-o` 时，wasm 模式把入口路径去掉 `.ts` 作为前缀（`main.ts` 变为 `main.js` 和 `main.wasm`）；字节码模式写 `<input>.bc`（`main.ts` 变为 `main.bc`）。缺少的父目录会自动创建。
 
 wasm 带 `qzc.meta` custom section，记录入口名、模块身份、import 列表和
 SHA-256 内容哈希。loader 在实例化前校验哈希；需要修改时用 `qzc` 重新编译，

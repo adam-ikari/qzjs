@@ -5,12 +5,22 @@ description: Use qzc to compile a TypeScript entry point into a JavaScript loade
 
 # TypeScript to Wasm
 
-`qzc` compiles JavaScript to QuickJS bytecode and TypeScript to a loader plus a wasm module:
+`qzc` picks the output by mode. Without a flag, `.ts` input produces a loader
+plus a wasm module and any other input produces QuickJS bytecode; `--wasm` and
+`--bytecode` choose explicitly:
 
-| Input | Output | Run with |
-|-------|--------|----------|
-| JavaScript (`app.js`) | one QuickJS bytecode file (`app.bc`) | `qzjs --bytecode app.bc` |
+| Input | Default output | Run with |
+|-------|----------------|----------|
 | TypeScript (`app.ts`) | `<prefix>.js` and `<prefix>.wasm` | `qzjs app.js` from the output directory |
+| JavaScript (`app.js`) | one QuickJS bytecode file (`app.bc`) | `qzjs --bytecode app.bc` |
+| any input, `--wasm` | `<prefix>.js` and `<prefix>.wasm` | `qzjs app.js` from the output directory |
+| any input, `--bytecode` | one QuickJS bytecode file | `qzjs --bytecode app.bc` |
+
+`--bytecode` strips TypeScript types first (single-file transpile). The output
+is one global script, so `export` modifiers are dropped and `import` is
+rejected - bundle first or use `--wasm` for multi-file programs. `--wasm` also
+accepts plain JavaScript (parsed as TypeScript), but untyped code mostly stays
+on the tagged interpreter path, so the speedup is limited.
 
 This page covers the TypeScript mode. The bytecode mode is described in
 [Bytecode Compilation](/guide/bytecode).
@@ -147,17 +157,20 @@ are not available.
 ## Options and Metadata
 
 ```text
-qzc <in.ts> [-o <prefix>] [--module-name <name>] [--module-version <version>]
+qzc <input> [-o <output>] [--wasm | --bytecode] [--module-name <name>] [--module-version <version>]
 ```
 
 | Option | Meaning |
 |--------|---------|
-| `-o <prefix>` | Output prefix. `-o dist/hello` writes `dist/hello.js` and `dist/hello.wasm`; a trailing `.js` or `.wasm` is stripped. |
+| `-o <prefix>` | Output prefix. `-o dist/hello` writes `dist/hello.js` and `dist/hello.wasm`; a trailing `.js` or `.wasm` is stripped. In bytecode mode it is the output file. |
+| `--wasm` | Compile to `<prefix>.js` + `<prefix>.wasm` whatever the input extension. |
+| `--bytecode` | Compile to QuickJS bytecode whatever the input extension (TypeScript is type-stripped first). |
 | `--module-name <name>` | Write a module identity into `qzc.meta`; the output prefix does not change. |
 | `--module-version <version>` | Write a module version into `qzc.meta`; the output prefix does not change. |
 
-Without `-o`, `qzc` uses the entry path with `.ts` removed (`main.ts` becomes
-`main.js` and `main.wasm`). It creates missing parent directories.
+Without `-o`, wasm mode uses the entry path with `.ts` removed (`main.ts`
+becomes `main.js` and `main.wasm`); bytecode mode writes `<input>.bc`
+(`main.ts` becomes `main.bc`). It creates missing parent directories.
 
 The wasm has a `qzc.meta` custom section with the entry name, module identity,
 import list, and a SHA-256 content hash. The loader checks the hash before
