@@ -60,7 +60,7 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 | `QZ_BUILD_EXAMPLES` | OFF | 构建 `examples/` 中的示例程序。 |
 | `QZ_BUILD_CLI` | ON | 构建 `qzjs` CLI（`build/qzjs`、`build/qzjs-ctl`、`build/qzjs-rt`）与 `qzc`。 |
 | `QZ_BUILD_DEBUGGER` | OFF | DAP 步进调试器。打补丁以添加断点/步进原语，并将 `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` 编译进 `libqzjs.a`。关闭时零开销（不应用补丁，不编译源文件）。运行时通过 `QZ_DEBUG=1` 启用。详见[调试](/zh/dev/debugging)。 |
-| `QZ_QZC_TS` | OFF | 给 `qzc` 增加 TypeScript 到 wasm 模式。构建需要 Node/npm、`wamrc` 与带 WASI sysroot 的 clang；qzc 编译 TypeScript 时调用 Binaryen `wasm-merge`。见 [TypeScript 编译](/zh/guide/qzc)。 |
+| `QZ_QZC_TS` | ON | 给 `qzc` 增加 TypeScript 到 wasm 模式。需要 Node/npm、`wamrc` 与带 WASI sysroot 的 clang；缺任何一项时 configure 只警告并构建不带 TypeScript 支持的 `qzc`，不会失败。qzc 编译 TypeScript 时调用 Binaryen `wasm-merge`。见 [TypeScript 编译](/zh/qzc/)。 |
 
 ## 应用模型（`QZ_PROCESS_MODEL`）
 
@@ -82,8 +82,8 @@ WinterTC polyfill 字节码如何内嵌，默认 `rodata`。
 ## qzc TypeScript 模式（`QZ_QZC_TS`）
 
 `QZ_QZC_TS=ON` 把可选 TypeScript 路径编进 `qzc`：导出的 `main()` 变成
-JavaScript loader 和 wasm 模块。默认 `QZ_QZC_TS=OFF` 仍构建支持 JS 到字节码
-的 `qzc`。
+JavaScript loader 和 wasm 模块。它默认开启；工具链不全时 configure 会警告并
+关闭。`QZ_QZC_TS=OFF` 仍构建支持 JS 到字节码的 `qzc`。
 
 ```bash
 make build-qzc
@@ -94,7 +94,7 @@ cmake --build build-qzc --target qz_qzc --parallel
 
 构建依赖是 Node/npm、`wamrc` 和带 WASI libc 的 clang。qzc 编译 TypeScript
 入口时会调用 `wasm-merge`；生成的应用只需要 qzjs。安装、环境变量与输出契约见
-[TypeScript 编译](/zh/guide/qzc)。
+[TypeScript 编译](/zh/qzc/)。
 
 ## 常见配置
 
@@ -152,5 +152,5 @@ static JSValue my_callback(JSContext *ctx, JSValue this_val,
 | `build/libqz_full.a` | CMake 链接接口聚合库（qzjs + libuv + mbedTLS + miniz + WAMR） |
 | `build/qzjs.pc` | pkg-config 文件（`pkg-config --cflags --libs qzjs` 输出完整静态链接行） |
 | `build/qzjs` | 独立 CLI |
-| `build/qzc` | 编译器；`QZ_QZC_TS=ON` 时支持 TypeScript 模式 |
+| `build/qzc/` | 编译器；`QZ_QZC_TS=ON` 时支持 TypeScript 模式 |
 | `build/test/test_*` | 测试二进制文件（当 `QZ_BUILD_TESTS=ON` 时） |

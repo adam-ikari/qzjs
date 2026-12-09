@@ -9,7 +9,7 @@ qzjs uses CMake with feature toggles. Core runtime dependencies are built from
 source. Building the optional TypeScript-capable `qzc` additionally needs
 Node/npm, `wamrc`, and `clang` with a WASI sysroot; `qzc` also runs Binaryen
 `wasm-merge` when it compiles a TypeScript entry. See
-[TypeScript to Wasm](/guide/qzc) and `make build-qzc` below.
+[TypeScript to Wasm](/qzc/) and `make build-qzc` below.
 
 ::: warning Platform support
 **qzjs supports Linux only.** macOS, Windows, and the BSDs are out of scope —
@@ -68,7 +68,7 @@ Build types: `Release` (optimized), `Debug` (with symbols and assertions), `RelW
 | `QZ_BUILD_TESTS` | OFF | Build test suite (C/JS and gtest targets) |
 | `QZ_BUILD_EXAMPLES` | OFF | Build examples in `examples/` |
 | `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI plus the `qzjs-rt` worker and `qzjs-ctl` control-plane binaries |
-| `QZ_QZC_TS` | OFF | Add TypeScript-to-wasm mode to `qzc`; building it needs Node/npm, `wamrc`, and clang with WASI libc. qzc also runs `wasm-merge` when compiling TypeScript (see [TypeScript to Wasm](/guide/qzc)) |
+| `QZ_QZC_TS` | ON | Add TypeScript-to-wasm mode to `qzc`; needs Node/npm, `wamrc`, and clang with WASI libc, and configure turns it off with a warning when one is missing. qzc also runs `wasm-merge` when compiling TypeScript (see [TypeScript to Wasm](/qzc/)) |
 | `QZ_PROCESS_MODEL` | ISOLATED | `THREAD` (single-process multi-thread) or `ISOLATED` (dedicated child processes, default) |
 
 ## Example Configurations

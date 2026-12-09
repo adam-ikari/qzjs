@@ -69,7 +69,7 @@ build directory when mixing presets with explicit overrides.
 | `QZ_BUILD_EXAMPLES` | OFF | Build the examples in `examples/` (httpserver, grpc-hello, stream-pipeline, worker orchestration). |
 | `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI (`build/qzjs`, `build/qzjs-ctl`, `build/qzjs-rt`) and `qzc`. |
 | `QZ_BUILD_DEBUGGER` | OFF | Build the DAP step-debugger (adds `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` to `libqzjs`). |
-| `QZ_QZC_TS` | OFF | Add TypeScript-to-wasm mode to `qzc`. Building it needs Node/npm, `wamrc`, and clang with a WASI sysroot; `qzc` runs Binaryen `wasm-merge` when compiling TypeScript. See [TypeScript to Wasm](/guide/qzc). |
+| `QZ_QZC_TS` | ON | Add TypeScript-to-wasm mode to `qzc`. Needs Node/npm, `wamrc`, and clang with a WASI sysroot; when any of them is missing, configure warns and builds `qzc` without TypeScript support instead of failing. `qzc` runs Binaryen `wasm-merge` when compiling TypeScript. See [TypeScript to Wasm](/qzc/). |
 
 > **Note:** `QZ_BUILD_DEBUGGER` and `QZ_WITH_NONUTF_ENCODINGS` are gate-checked
 > by the `QZ_WITH_*` feature matrix in CI — see `.github/workflows/ci.yml`.
@@ -94,8 +94,9 @@ How the WinterTC polyfill bytecode is embedded; default `rodata`.
 ## qzc TypeScript Mode (`QZ_QZC_TS`)
 
 `QZ_QZC_TS=ON` builds the optional TypeScript path into `qzc`: an exported
-`main()` becomes a JavaScript loader and a wasm module. The default
-`QZ_QZC_TS=OFF` still builds `qzc` with JS-to-bytecode support.
+`main()` becomes a JavaScript loader and a wasm module. It is ON by default;
+configure switches it off with a warning when the toolchain above is
+incomplete. `QZ_QZC_TS=OFF` still builds `qzc` with JS-to-bytecode support.
 
 ```bash
 make build-qzc
@@ -106,7 +107,7 @@ cmake --build build-qzc --target qz_qzc --parallel
 
 Build prerequisites are Node/npm, `wamrc`, and clang with WASI libc. qzc runs
 `wasm-merge` when it compiles a TypeScript entry; the generated application
-needs only qzjs. See [TypeScript to Wasm](/guide/qzc) for installation,
+needs only qzjs. See [TypeScript to Wasm](/qzc/) for installation,
 environment variables, and the output contract.
 
 ## Common Configurations
@@ -164,5 +165,5 @@ static JSValue my_callback(JSContext *ctx, JSValue this_val,
 | `build/libqzjs.a` | Core runtime library (static, does not link libuv) |
 | `build/libqz_full.a` | Aggregator: qzjs + libuv + mbedTLS + miniz + WAMR + pthread/dl/rt |
 | `build/qzjs` | Standalone CLI |
-| `build/qzc` | Compiler; TypeScript mode when `QZ_QZC_TS=ON` |
+| `build/qzc/` | Compiler; TypeScript mode when `QZ_QZC_TS=ON` |
 | `build/test/test_*` | Test binaries (when `QZ_BUILD_TESTS=ON`) |
