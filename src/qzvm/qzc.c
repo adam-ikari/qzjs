@@ -48,8 +48,11 @@ static long long qzc_now_ms(void) {
 
 static void usage(FILE *out) {
     fprintf(out,
-        "Usage: qzc <in.js> [-o <out.bc>]\n"
-        "       qzc <in.ts> [-o <out-prefix>] [--module-name <name>] [--module-version <version>]\n"
+        "Usage: qzc <input> [-o <output>] [--wasm | --bytecode] [--module-name <name>] [--module-version <version>]\n"
+        "\n"
+        "Without a mode flag, .ts input produces JS+wasm and other input produces bytecode.\n"
+        "  --wasm      compile to <out-prefix>.js + <out-prefix>.wasm (any input; JS must be valid TS)\n"
+        "  --bytecode  compile to qzjs bytecode for 'qzjs --bytecode <out.bc>' (TS is type-stripped first)\n"
         "\n"
         "JS input produces qzjs bytecode for 'qzjs --bytecode <out.bc>'.\n"
         "TS input produces exactly <out-prefix>.js and <out-prefix>.wasm.\n"
@@ -446,6 +449,7 @@ typedef struct {
     size_t wasm_len;
     char *meta;
     char *loader;
+    char *js;          /* --bytecode: type-stripped JS from the transpile driver mode */
 } driver_result;
 
 static int read_uleb32(const uint8_t **cursor, const uint8_t *end, uint32_t *value) {
@@ -506,7 +510,7 @@ static char *write_temp(const uint8_t *bytes, size_t size) {
 
 static int run_driver(const char *input, const char *wasm_name,
                       const char *module_name, const char *module_version,
-                      driver_result *result) {
+                      int transpile_only, driver_result *result) {
     uint32_t table_cap = 0;
     if (qzc_guest_wasm_len == 0) {
         fprintf(stderr, "qzc: TypeScript support was not built\n");
@@ -562,6 +566,8 @@ static int run_driver(const char *input, const char *wasm_name,
     }
     snprintf(args, args_len, "globalThis.__qzcCwd=%s;globalThis.__qzcArgv=[%s,%s,%s,%s];globalThis.__qzcTableCap=%u;\n",
              cwd_json, input_json, wasm_json, module_json, version_json, table_cap);
+    if (transpile_only)
+        snprintf(args + strlen(args), args_len - strlen(args), "globalThis.__qzcTranspileOnly=1;\n");
     if (getenv("QZC_TRACE_TIMING"))
         snprintf(args + strlen(args), args_len - strlen(args), "globalThis.__qzcTraceTiming=1;\n");
 #ifdef QZ_QZC_KERNEL
@@ -628,8 +634,8 @@ static int run_driver(const char *input, const char *wasm_name,
 #endif
         return -1; }
 
-    uint8_t *fields[3] = {0};
-    size_t totals[3] = {0}, received[3] = {0};
+    uint8_t *fields[4] = {0};
+    size_t totals[4] = {0}, received[4] = {0};
     int complete = 0;
     int timeout_ms = 300000;
     { const char *te = getenv("QZC_TIMEOUT_MS");
@@ -671,6 +677,7 @@ static int run_driver(const char *input, const char *wasm_name,
                 if (!strcmp(field->valuestring, "wasm")) index = 0;
                 else if (!strcmp(field->valuestring, "meta")) index = 1;
                 else if (!strcmp(field->valuestring, "loader")) index = 2;
+                else if (transpile_only && !strcmp(field->valuestring, "js")) index = 3;
             }
             double offset_value = cJSON_GetNumberValue(offset);
             double total_value = cJSON_GetNumberValue(total);
@@ -706,24 +713,35 @@ static int run_driver(const char *input, const char *wasm_name,
             continue;
         }
         if (cJSON_IsString(type) && !strcmp(type->valuestring, "qzc-complete")) {
-            for (int i = 0; i < 3; i++) {
-                if (!fields[i] || received[i] != totals[i]) {
+            if (transpile_only) {
+                if (!fields[3] || received[3] != totals[3]) {
                     fprintf(stderr, "qzc: incomplete compiler response\n");
                     cJSON_Delete(root);
                     goto fail;
                 }
+                result->js = malloc(totals[3] + 1);
+                if (!result->js) { cJSON_Delete(root); goto fail; }
+                memcpy(result->js, fields[3], totals[3]); result->js[totals[3]] = 0;
+            } else {
+                for (int i = 0; i < 3; i++) {
+                    if (!fields[i] || received[i] != totals[i]) {
+                        fprintf(stderr, "qzc: incomplete compiler response\n");
+                        cJSON_Delete(root);
+                        goto fail;
+                    }
+                }
+                result->wasm = fields[0];
+                result->wasm_len = totals[0];
+                fields[0] = NULL;
+                result->meta = malloc(totals[1] + 1);
+                result->loader = malloc(totals[2] + 1);
+                if (!result->meta || !result->loader) {
+                    cJSON_Delete(root);
+                    goto fail;
+                }
+                memcpy(result->meta, fields[1], totals[1]); result->meta[totals[1]] = 0;
+                memcpy(result->loader, fields[2], totals[2]); result->loader[totals[2]] = 0;
             }
-            result->wasm = fields[0];
-            result->wasm_len = totals[0];
-            fields[0] = NULL;
-            result->meta = malloc(totals[1] + 1);
-            result->loader = malloc(totals[2] + 1);
-            if (!result->meta || !result->loader) {
-                cJSON_Delete(root);
-                goto fail;
-            }
-            memcpy(result->meta, fields[1], totals[1]); result->meta[totals[1]] = 0;
-            memcpy(result->loader, fields[2], totals[2]); result->loader[totals[2]] = 0;
             cJSON_Delete(root);
             complete = 1;
             continue;
@@ -745,8 +763,8 @@ fail:
     unlink(kernel_wasm_path); free(kernel_wasm_path);
     unlink(kernel_aot_path); free(kernel_aot_path);
 #endif
-    for (int i = 0; i < 3; i++) free(fields[i]);
-    free(result->wasm); free(result->meta); free(result->loader);
+    for (int i = 0; i < 4; i++) free(fields[i]);
+    free(result->wasm); free(result->meta); free(result->loader); free(result->js);
     memset(result, 0, sizeof *result);
     return -1;
 }
@@ -810,6 +828,11 @@ static int compile_ts(const char *input, const char *output,
     snprintf(wasm_name, name_len, "%s.wasm", base);
     sprintf(js_path, "%s.js", prefix);
     sprintf(wasm_path, "%s.wasm", prefix);
+    if (!strcmp(js_path, input)) {
+        fprintf(stderr, "qzc: output '%s' would overwrite the input; use a different -o prefix\n", js_path);
+        free(prefix); free(wasm_name); free(js_path); free(wasm_path);
+        return 1;
+    }
 
     driver_result result = {0};
     char emitter_path[PATH_MAX] = {0}, guest_path[PATH_MAX] = {0}, merged_path[PATH_MAX] = {0};
@@ -826,7 +849,7 @@ static int compile_ts(const char *input, const char *output,
         fprintf(stderr, "qzc: cannot create output directory: %s\n", strerror(errno));
         goto cleanup;
     }
-    if (run_driver(input, wasm_name, module_name, module_version, &result) != 0) goto cleanup;
+    if (run_driver(input, wasm_name, module_name, module_version, 0, &result) != 0) goto cleanup;
     const long long t_driver = qzc_now_ms();
     if (trace_timing) fprintf(stderr, "qzc timing: realm+driver=%lldms\n", t_driver - t_start);
     if (temp_file(emitter_path) != 0 || temp_file(guest_path) != 0 || temp_file(merged_path) != 0) {
@@ -945,7 +968,7 @@ cleanup:
     if (wasm_tmp[0]) unlink(wasm_tmp);
     free(merge); free(meta_json); free(meta_placeholder); free(merged);
     free(hash_wasm); free(final_wasm);
-    free(result.wasm); free(result.meta); free(result.loader);
+    free(result.wasm); free(result.meta); free(result.loader); free(result.js);
     free(prefix); free(wasm_name); free(js_path); free(wasm_path);
     return rc;
 }
@@ -990,6 +1013,42 @@ static int compile_js(const char *in_path, const char *out_path) {
     return 0;
 }
 
+/* --bytecode 的 TS 输入：先用内嵌 driver 擦除类型，再走 qz_compile。 */
+static int compile_ts_bytecode(const char *in_path, const char *out_path) {
+    driver_result result = {0};
+    if (run_driver(in_path, in_path, NULL, NULL, 1, &result) != 0) {
+        free(result.js);
+        return 1;
+    }
+    char *err = NULL;
+    uint8_t *bc = NULL;
+    size_t bc_len = 0;
+    int rc = qz_compile(result.js, strlen(result.js), in_path, &bc, &bc_len, &err);
+    free(result.js);
+    if (rc != 0) {
+        fprintf(stderr, "qzc: compile failed: %s\n", err ? err : "?");
+        free(err);
+        return 1;
+    }
+    char defout[PATH_MAX];
+    if (!out_path) {
+        size_t n = strlen(in_path);
+        size_t keep = n > 3 && !strcmp(in_path + n - 3, ".ts") ? n - 3 : n;
+        snprintf(defout, sizeof defout, "%.*s.bc", (int)keep, in_path);
+        out_path = defout;
+    }
+    FILE *o = fopen(out_path, "wb");
+    if (!o) { fprintf(stderr, "qzc: cannot write '%s'\n", out_path); free(bc); return 1; }
+    if (fwrite(bc, 1, bc_len, o) != bc_len) {
+        fprintf(stderr, "qzc: write error '%s'\n", out_path);
+        fclose(o); free(bc); return 1;
+    }
+    fclose(o);
+    free(bc);
+    printf("%s\n", out_path);
+    return 0;
+}
+
 int main(int argc, char **argv) {
 #ifdef QZ_WITH_RT_MAIN
     int rt_main_entry(int argc, char **argv);
@@ -1002,6 +1061,7 @@ int main(int argc, char **argv) {
     const char *out_path = NULL;
     const char *module_name = NULL;
     const char *module_version = NULL;
+    int want_wasm = 0, want_bytecode = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { usage(stdout); return 0; }
         if (!strcmp(argv[i], "-o")) {
@@ -1009,6 +1069,8 @@ int main(int argc, char **argv) {
             out_path = argv[++i];
             continue;
         }
+        if (!strcmp(argv[i], "--wasm")) { want_wasm = 1; continue; }
+        if (!strcmp(argv[i], "--bytecode")) { want_bytecode = 1; continue; }
         if (!strcmp(argv[i], "--module-name") || !strcmp(argv[i], "--module-version")) {
             if (i + 1 >= argc) { usage(stderr); return 2; }
             if (!strcmp(argv[i], "--module-name")) module_name = argv[i + 1];
@@ -1020,7 +1082,14 @@ int main(int argc, char **argv) {
         if (in_path) { usage(stderr); return 2; }
         in_path = argv[i];
     }
-    if (!in_path) { usage(stderr); return 2; }
+    if (!in_path || (want_wasm && want_bytecode)) { usage(stderr); return 2; }
+    if (want_wasm)
+        return compile_ts(in_path, out_path, module_name, module_version);
+    if (want_bytecode) {
+        if (module_name || module_version) { usage(stderr); return 2; }
+        if (has_suffix(in_path, ".ts")) return compile_ts_bytecode(in_path, out_path);
+        return compile_js(in_path, out_path);
+    }
     if (has_suffix(in_path, ".ts"))
         return compile_ts(in_path, out_path, module_name, module_version);
     if (module_name || module_version) { usage(stderr); return 2; }
