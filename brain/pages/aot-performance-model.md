@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [decision, aot, performance, f64, wasm, numeric]
 created: "2026-10-13T06:22:46"
-updated: "2026-12-08T09:31:55"
+updated: "2026-12-10T00:20:44"
 ---
 
 <!-- compiled_truth -->
@@ -35,7 +35,7 @@ in-module 档关掉 wasm 引擎（`_prof_wamr`/`_prof_wasm3` OFF）⇒ **模块�
 ## 性能约束（用户裁决，2026-12-07）
 
 - **AOT 或 qzjs 运行 wasm 时，使用原生 qzvm 运行代码不得慢于 qzjs interp。** 该约束覆盖纯数值与跨界/tagged 路径。
-- 当前权威基线（`brain/pages/aot-perf-memory-baseline.md`，commit `23d621f5`，CI run `45139911795`）：纯数值满足（`computeWork` 4.68×、`numWork` 21.7×）；跨界/tagged 不满足（`jsonWork` 0.058×、`validationWork` 0.012×、`objWork` 0.11×、`zodbench` 0.004×）。差距主因是 tagged/宿主跨界税（见本页“跨界税”）。
+- 当前矩阵（run 48344978439，master `d6df3498`）：8 个负载全部满足（4.92×–719×；jsonWork 719×、validationWork 111×、computeWork 8.0×）。2026-11-23 基线里 jsonWork 0.058×、validationWork 0.012× 的数字已被后续优化取代。
 
 ## 实测锚点（本机实测，`README.md` 性能画像 + 2026-10-18 复测修正）
 
@@ -198,4 +198,10 @@ num 快路径**已是原生裸 f64**（`emitter.js:4`、`:245`：`mode==="num"` 
   kind: decision
   summary: "AOT/wasm 经原生 qzvm 运行不得慢于 qzjs interp（用户约束）"
   source: "用户裁决 2026-12-07"
+  affects: [aot-performance-model]
+
+- time: 2026-12-10T00:20:44
+  kind: decision
+  summary: "性能约束的当前数字：AOT 矩阵 8 个负载全部快于 qzjs interp（run 48344978439）"
+  source: run 48344978439
   affects: [aot-performance-model]
