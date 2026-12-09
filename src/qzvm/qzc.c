@@ -821,8 +821,9 @@ static int same_file_path(const char *existing, const char *candidate) {
     const char *slash = strrchr(candidate, '/');
     if (slash) {
         size_t n = (size_t)(slash - candidate);
-        if (n == 0 || n >= sizeof dir) return 0;
-        memcpy(dir, candidate, n); dir[n] = 0;
+        if (n >= sizeof dir) return 0;
+        if (n == 0) { dir[0] = '/'; dir[1] = 0; }
+        else { memcpy(dir, candidate, n); dir[n] = 0; }
         char resolved[PATH_MAX];
         if (!realpath(dir, resolved)) return 0;
         const char *base = slash + 1;
