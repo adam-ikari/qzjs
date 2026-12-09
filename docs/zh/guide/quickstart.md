@@ -114,14 +114,14 @@ export function main(): void {
 }
 TS
 
-build/qzc hello.ts -o dist/hello
+build/qzc/ hello.ts -o dist/hello
 cd dist
 ../build/qzjs hello.js
 ```
 
 `qzc` 写出 `hello.js` 与 `hello.wasm`。请从包含这两个文件的目录运行 loader。
 生成的应用只需要 qzjs。构建依赖、入口规则、元数据与部署方式见
-[TypeScript 编译](/zh/guide/qzc)。
+[TypeScript 编译](/zh/qzc/)。
 
 ## 带测试构建
 

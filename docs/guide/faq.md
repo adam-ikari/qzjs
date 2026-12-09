@@ -161,7 +161,7 @@ submodules recursively or the configure step fails with a clear message.
 
 No. Node/npm, `wamrc`, and clang are needed to build qzc; qzc runs `wasm-merge`
 when it compiles TypeScript. The generated `main.js` and `main.wasm` run on qzjs
-without Node.js. See [TypeScript to Wasm](/guide/qzc).
+without Node.js. See [TypeScript to Wasm](/qzc/).
 
 ### Does qzc produce native or AOT binaries?
 
@@ -169,7 +169,7 @@ No. `qzc` writes one bytecode file for JavaScript input, or a JavaScript loader
 and a wasm for TypeScript input. AOT, C, ELF, shared libraries, and directory
 packages come from separate downstream toolchains. A sibling `.aot` created by
 an external tool is recognized by the generated loader; `qzc` does not create
-one. See [TypeScript to Wasm](/guide/qzc) for AOT, C, and native outputs.
+one. See [TypeScript to Wasm](/qzc/) for AOT, C, and native outputs.
 
 ### How do I deploy a TypeScript application?
 
@@ -177,7 +177,7 @@ Ship the generated `<name>.js` and `<name>.wasm` together, and run the loader
 from the directory containing both with `qzjs <name>.js`. The wasm imports
 `qz_host.*`, which a generic wasm host does not provide. The loader checks the
 wasm content hash; rebuild it with `qzc` instead of editing it. See
-[TypeScript to Wasm](/guide/qzc).
+[TypeScript to Wasm](/qzc/).
 
 ### Why C99?
 

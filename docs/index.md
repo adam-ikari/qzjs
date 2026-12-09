@@ -116,19 +116,19 @@ JavaScript input can also be compiled to QuickJS bytecode.
 
 ```bash
 # TypeScript -> loader + wasm
-build/qzc hello.ts -o dist/hello
+build/qzc/ hello.ts -o dist/hello
 cd dist && ../build/qzjs hello.js
 
 # JavaScript -> bytecode
-build/qzc input.js -o output.bc
+build/qzc/ input.js -o output.bc
 build/qzjs --bytecode output.bc
 ```
 
-See [TypeScript to Wasm](/guide/qzc) and [AOT Compilation](/guide/aot).
+See [TypeScript to Wasm](/qzc/) and [AOT Compilation](/guide/aot).
 
 ## Next Steps
 
 - [Host Integration](/guide/host-integration) — wire the runtime into a real application
 - [JS API](/js-api/) — available Web APIs and platform modules
-- [TypeScript to Wasm](/guide/qzc) — compile TypeScript to a loader and wasm module
+- [TypeScript to Wasm](/qzc/) — compile TypeScript to a loader and wasm module
 - [AOT Compilation](/guide/aot) — compile compute-heavy TypeScript to native AOT

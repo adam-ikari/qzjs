@@ -304,7 +304,7 @@ make build-qzc
 `QZ_QZC_TS=ON` needs `wamrc` at build time. Put it on `PATH` or pass
 `WAMRC=/path/to/wamrc` to CMake; it is not needed at runtime.
 
-See [TypeScript to Wasm](/guide/qzc) for build and output details.
+See [TypeScript to Wasm](/qzc/) for build and output details.
 
 ## Bytecode
 

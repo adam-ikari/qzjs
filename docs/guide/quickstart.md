@@ -118,14 +118,14 @@ export function main(): void {
 }
 TS
 
-build/qzc hello.ts -o dist/hello
+build/qzc/ hello.ts -o dist/hello
 cd dist
 ../build/qzjs hello.js
 ```
 
 `qzc` writes `hello.js` and `hello.wasm`. Run the loader from the directory that
 contains both files. The generated application needs only qzjs. See
-[TypeScript to Wasm](/guide/qzc) for build prerequisites, entry-point rules,
+[TypeScript to Wasm](/qzc/) for build prerequisites, entry-point rules,
 metadata, and deployment details.
 
 ## Build with Tests

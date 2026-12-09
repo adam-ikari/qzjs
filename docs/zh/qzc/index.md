@@ -83,7 +83,7 @@ export function main(): void {
 编译：
 
 ```bash
-build/qzc hello.ts -o dist/hello
+build/qzc/ hello.ts -o dist/hello
 ```
 
 从输出目录运行 loader：
@@ -158,7 +158,7 @@ SHA-256 内容哈希。loader 在实例化前校验哈希；需要修改时用 `
 入口文件很大时可放宽超时：
 
 ```bash
-QZC_TIMEOUT_MS=900000 build/qzc large.ts -o dist/large
+QZC_TIMEOUT_MS=900000 build/qzc/ large.ts -o dist/large
 ```
 
 ## AOT、C 与原生输出

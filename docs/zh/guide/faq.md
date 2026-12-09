@@ -147,21 +147,21 @@ GoogleTest 测试框架链接了 **`mock_libuv`**——一个确定性的进程�
 
 不需要。构建 qzc 需要 Node/npm、`wamrc` 和 clang；qzc 编译 TypeScript 时会
 调用 `wasm-merge`。编译出的 `main.js` 和 `main.wasm` 在 qzjs 上运行，不需要
-Node.js。见 [TypeScript 编译](/zh/guide/qzc)。
+Node.js。见 [TypeScript 编译](/zh/qzc/)。
 
 ### qzc 会生成原生或 AOT 二进制吗？
 
 不会。JavaScript 输入写一个字节码文件；TypeScript 输入写 JavaScript loader
 和 wasm。AOT、C、ELF、共享库和目录包由独立的下游工具链生成。外部工具生成的
 同目录 `.aot` 会被 loader 识别，`qzc` 不创建它。见
-[TypeScript 编译](/zh/guide/qzc) 的 AOT、C 与原生输出一节。
+[TypeScript 编译](/zh/qzc/) 的 AOT、C 与原生输出一节。
 
 ### 怎么部署 TypeScript 应用？
 
 把生成的 `<name>.js` 与 `<name>.wasm` 一起分发，并从包含两者的目录用
 `qzjs <name>.js` 运行 loader。wasm 导入 `qz_host.*`，通用 wasm 宿主不提供这些
 imports。loader 会校验 wasm 内容哈希；需要修改时用 `qzc` 重新编译。见
-[TypeScript 编译](/zh/guide/qzc)。
+[TypeScript 编译](/zh/qzc/)。
 
 ### 为什么用 C99？
 

@@ -288,7 +288,7 @@ make build-qzc
 `QZ_QZC_TS=ON` 构建期需要 `wamrc`。把它放进 `PATH`，或给 CMake 传
 `WAMRC=/path/to/wamrc`；运行时不需要。
 
-构建与输出细节见 [TypeScript 编译](/zh/guide/qzc)。
+构建与输出细节见 [TypeScript 编译](/zh/qzc/)。
 
 ## 字节码
 
