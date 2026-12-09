@@ -138,8 +138,11 @@ function transpileTs(input) {
     const sf = ts.createSourceFile(input, text, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TS);
     const cuts = [];
     for (const st of sf.statements) {
-        if (ts.isImportDeclaration(st) || ts.isImportEqualsDeclaration(st)
-            || (ts.isExportDeclaration(st) && st.moduleSpecifier))
+        if (ts.isImportDeclaration(st) && !(st.importClause && st.importClause.isTypeOnly))
+            throw new Error("bytecode mode is a single global script: import/re-export is not supported (bundle first or use --wasm)");
+        if (ts.isImportDeclaration(st) || ts.isImportEqualsDeclaration(st))
+            { cuts.push([st.getStart(sf), st.end]); continue; }
+        if (ts.isExportDeclaration(st) && st.moduleSpecifier)
             throw new Error("bytecode mode is a single global script: import/re-export is not supported (bundle first or use --wasm)");
         if (ts.isExportDeclaration(st)) { cuts.push([st.getStart(sf), st.end]); continue; }
         if (ts.isExportAssignment(st)) { cuts.push([st.getStart(sf), st.expression.getStart(sf)]); continue; }

@@ -265,6 +265,17 @@ if "$build/qzc" "$work/modes-import.ts" --bytecode -o "$work/none.bc" >/dev/null
     echo "qzc --bytecode accepted an import" >&2
     exit 1
 fi
+cat > "$work/modes-types.ts" <<'TS'
+import type { X } from "./missing";
+let t: number = 0;
+for (let i = 0; i < 3; i++) t = t + i;
+console.log(t);
+TS
+"$build/qzc" "$work/modes-types.ts" --bytecode -o "$work/modes-types.bc" >/dev/null
+test "$(cd "$work" && "$build/qzjs" --bytecode modes-types.bc)" = "3"
+printf 'type OnlyAType = number;\n' > "$work/modes-empty.ts"
+"$build/qzc" "$work/modes-empty.ts" --bytecode -o "$work/modes-empty.bc" >/dev/null
+test -f "$work/modes-empty.bc"
 printf 'PASS: qzc explicit --wasm/--bytecode modes\n'
 
 printf 'PASS: qzc emits loader JS and self-contained wasm\n'

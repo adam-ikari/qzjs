@@ -714,14 +714,17 @@ static int run_driver(const char *input, const char *wasm_name,
         }
         if (cJSON_IsString(type) && !strcmp(type->valuestring, "qzc-complete")) {
             if (transpile_only) {
-                if (!fields[3] || received[3] != totals[3]) {
+                /* 纯类型声明文件转译后是空串：没有任何 chunk 也算完整。 */
+                if (fields[3] && received[3] != totals[3]) {
                     fprintf(stderr, "qzc: incomplete compiler response\n");
                     cJSON_Delete(root);
                     goto fail;
                 }
-                result->js = malloc(totals[3] + 1);
+                size_t js_len = fields[3] ? totals[3] : 0;
+                result->js = malloc(js_len + 1);
                 if (!result->js) { cJSON_Delete(root); goto fail; }
-                memcpy(result->js, fields[3], totals[3]); result->js[totals[3]] = 0;
+                if (js_len) memcpy(result->js, fields[3], js_len);
+                result->js[js_len] = 0;
             } else {
                 for (int i = 0; i < 3; i++) {
                     if (!fields[i] || received[i] != totals[i]) {
