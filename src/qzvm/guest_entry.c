@@ -4096,12 +4096,16 @@ int64_t qz_guest_call_value(int64_t v, int64_t a0, int64_t a1, int64_t a2,
     uint64_t u = (uint64_t)v;
     uint16_t h = (uint16_t)(u >> 48);
     if (h == 0x7FFF || h == 0x7FFB) return qz_guest_closure_call(v, a0, a1, a2, a3, ovf, recv);
+    if (!g_current_rt) return 0;
+    JSContext *ctx = qz_get_active_jsctx(g_current_rt);
+    if (!ctx) return 0;
     if (h == 0x7FF9) {
-        if (!g_current_rt) return 0;
-        JSContext *ctx = qz_get_active_jsctx(g_current_rt);
-        if (!ctx) return 0;
         JSValue fn = qz_tojs(ctx, v);
-        if (!JS_IsFunction(ctx, fn)) { JS_FreeValue(ctx, fn); return 0; }
+        if (!JS_IsFunction(ctx, fn)) {
+            JS_FreeValue(ctx, fn);
+            qz_set_throw(ctx, JS_NewString(ctx, "call_value: value is not callable"));
+            return 0;
+        }
         JSValue argv[16];
         int argc = qz_collect_args(ctx, argv, 16, qz_tojs(ctx, a0), qz_tojs(ctx, a1),
                                    qz_tojs(ctx, a2), qz_tojs(ctx, a3), qz_tojs(ctx, ovf));
@@ -4114,6 +4118,7 @@ int64_t qz_guest_call_value(int64_t v, int64_t a0, int64_t a1, int64_t a2,
         JS_FreeValue(ctx, self); JS_FreeValue(ctx, fn);
         return out;
     }
+    qz_set_throw(ctx, JS_NewString(ctx, "call_value: value is not callable"));
     return 0;
 }
 
@@ -4178,7 +4183,13 @@ int64_t qz_guest_fn_value(int32_t id, int32_t arity, int32_t hasThis, int32_t is
     char name[128];
     memcpy(name, nm, nlen); name[nlen] = '\0';
     JSValue fn = qz_global_path(ctx, name);
-    if (!JS_IsFunction(ctx, fn)) { JS_FreeValue(ctx, fn); return 0; }
+    if (!JS_IsFunction(ctx, fn)) {
+        JS_FreeValue(ctx, fn);
+        /* 顶层 wasm 函数不是 JS 全局：无法物化成函数值。响亮报错，调用方可退 interp。 */
+        qz_set_throw(ctx, JS_NewString(ctx,
+            "fn_value: function value of a wasm function is unsupported; mark the caller interp"));
+        return 0;
+    }
     int64_t out = qz_ret(ctx, fn);
     JS_FreeValue(ctx, fn);
     return out;
