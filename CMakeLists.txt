@@ -66,6 +66,10 @@ option(QZ_WITH_COMPRESS "Enable native compression via miniz" "${_prof_compress}
 # Error——CI 全 OFF 矩阵据此断言缺失路径，见 Test/test_polyfill_gtest.cpp。
 option(QZ_WITH_CRYPTO_EXT "Enable native crypto.subtle via mbedTLS" "${_prof_crypto_ext}")
 option(QZ_WITH_TEXTCODEC "Enable native UTF-8/Base64 encoding" "${_prof_textcodec}")
+# SQLite 扩展：源码来自 deps/sqlite3（amalgamation 或子模块生成的 sqlite3.c）。
+# 默认 OFF；QZ_SQLITE_DIR 可指向任意 amalgamation 目录（本地验证用）。
+option(QZ_WITH_SQLITE "Enable native SQLite extension" OFF)
+set(QZ_SQLITE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/sqlite3" CACHE PATH "SQLite amalgamation directory (sqlite3.c/h)")
 option(QZ_WITH_NONUTF_ENCODINGS "Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder" OFF)
 option(QZ_BUILD_EXAMPLES "Build example programs" OFF)
 # 声明在选项区而非文件尾：add_subdirectory(test) 在 CLI target 定义之前执行，
@@ -752,6 +756,9 @@ endif()
 if(QZ_WITH_TEXTCODEC)
     list(APPEND _qz_core_sources src/ext/ext_textcodec.c)
 endif()
+if(QZ_WITH_SQLITE)
+    list(APPEND _qz_core_sources src/ext/ext_sqlite.c)
+endif()
 
 # TCP socket PAL — always available (excluded from mock-libuv test builds)
 if(NOT QZ_BUILD_TESTS)
@@ -914,6 +921,7 @@ target_compile_definitions(qzjs PUBLIC
     QZ_WITH_COMPRESS=$<BOOL:${QZ_WITH_COMPRESS}>
     QZ_WITH_CRYPTO_EXT=$<BOOL:${QZ_WITH_CRYPTO_EXT}>
     QZ_WITH_TEXTCODEC=$<BOOL:${QZ_WITH_TEXTCODEC}>
+    QZ_WITH_SQLITE=$<BOOL:${QZ_WITH_SQLITE}>
     QZ_WITH_TLS=$<BOOL:${QZ_WITH_TLS}>
     QZ_WITH_NONUTF_ENCODINGS=$<BOOL:${QZ_WITH_NONUTF_ENCODINGS}>
     QZ_POLYFILL_MODE=${_qz_polyfill_mode_num}
@@ -1064,6 +1072,20 @@ set(LIBUV_LIBRARIES uv_a rt dl pthread)
 # mbedtls/…), which flow through transitively.
 # ============================================================================
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/qz_full_stub.c "")
+# SQLite amalgamation 作为独立静态库（第三方代码，不套 qz 的 -Werror）。
+if(QZ_WITH_SQLITE)
+    if(NOT EXISTS "${QZ_SQLITE_DIR}/sqlite3.c" OR NOT EXISTS "${QZ_SQLITE_DIR}/sqlite3.h")
+        message(FATAL_ERROR
+            "QZ_WITH_SQLITE=ON but ${QZ_SQLITE_DIR}/sqlite3.{c,h} not found.\n"
+            "  Put the SQLite amalgamation in deps/sqlite3 (or pass -DQZ_SQLITE_DIR=<dir>).")
+    endif()
+    add_library(qz_sqlite STATIC "${QZ_SQLITE_DIR}/sqlite3.c")
+    target_include_directories(qz_sqlite PUBLIC "${QZ_SQLITE_DIR}")
+    target_compile_definitions(qz_sqlite PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOAD_EXTENSION=1)
+    set_target_properties(qz_sqlite PROPERTIES C_STANDARD 99)
+    message(STATUS "SQLite extension enabled (${QZ_SQLITE_DIR})")
+endif()
+
 add_library(qz_full STATIC ${CMAKE_CURRENT_BINARY_DIR}/qz_full_stub.c)
 target_include_directories(qz_full PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -1071,6 +1093,10 @@ target_include_directories(qz_full PUBLIC
     ${LIBUV_INCLUDE_DIRS}
 )
 target_link_libraries(qz_full PUBLIC qzjs ${LIBUV_LIBRARIES})
+if(QZ_WITH_SQLITE)
+    target_link_libraries(qz_full PUBLIC qz_sqlite)
+    target_link_libraries(qzjs PUBLIC qz_sqlite)
+endif()
 if(QZ_BUILD_DEBUGGER)
     target_compile_definitions(qz_full PUBLIC QZ_DEBUG_SUPPORT)
 endif()
