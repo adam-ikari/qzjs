@@ -386,4 +386,10 @@ for (const load of loads) {
     const v = find(name)?.p50_ms;
     return `${name} ${np&&v?(np/v).toFixed(2):'—'}×`;
   }).join('  ')})`);
+  // 以 quickjs 为基准：quickjs p50 / 该档 p50，>1 = 该档比 quickjs 快（不要反乘）。
+  const qp = quickjsRes.find(x => x.load === load)?.p50_ms;
+  if (QJS) console.log(`  (相对 quickjs: ${['qzjs-interp', ...names.filter(n => n !== 'quickjs')].map(name => {
+    const v = name === 'qzjs-interp' ? ip : find(name)?.p50_ms;
+    return `${name} ${qp&&v?(qp/v).toFixed(2):'—'}×`;
+  }).join('  ')})`);
 }
