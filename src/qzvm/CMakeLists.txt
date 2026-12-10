@@ -60,7 +60,7 @@ if(QZ_IN_MODULE)
         QZ_VM_GUEST
         QZ_WITH_WAMR=0 QZ_WITH_WASM3=0
         QZ_WITH_COMPRESS=0 QZ_WITH_CRYPTO_EXT=0 QZ_WITH_TEXTCODEC=0
-        QZ_WITH_TLS=0 QZ_WITH_NONUTF_ENCODINGS=0
+        QZ_WITH_TLS=0 QZ_WITH_NONUTF_ENCODINGS=0 QZ_WITH_SQLITE=0
         QZ_POLYFILL_MODE=0)
     # include 根：src/（"base/qz_rt.h"）、include/（"qzjs/..."）、
     # deps/quickjs-ng（<quickjs.h>）。QUICKJS_DIR 顶层 add_subdirectory 前设。
@@ -110,7 +110,7 @@ if(QZ_IN_MODULE)
             QZ_VM_GUEST QZ_QZJS_GUEST
             QZ_WITH_WAMR=0 QZ_WITH_WASM3=0
             QZ_WITH_COMPRESS=0 QZ_WITH_CRYPTO_EXT=0 QZ_WITH_TEXTCODEC=0
-            QZ_WITH_NONUTF_ENCODINGS=0 QZ_WITH_TLS=0
+            QZ_WITH_NONUTF_ENCODINGS=0 QZ_WITH_SQLITE=0 QZ_WITH_TLS=0
             QZ_POLYFILL_MODE=0)
         target_include_directories(qzvm-qzjs-guest PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/..
