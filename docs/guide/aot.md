@@ -21,22 +21,24 @@ files.
 
 ## When AOT Helps
 
-The table below is the CI AOT baseline (run `45139911795`, 2026-11-23,
-ubuntu-latest, Release qzjs, wamrc 2.4.5, p50 ms; lower is better). See
+The table below is the CI AOT performance matrix (run `48344978439`,
+2026-12-10, ubuntu-latest, WAMR + wamrc 2.4.5, p50 ms; lower is better). See
 [Performance Benchmarks](/guide/benchmarking) for how to reproduce it and
 brain `aot-perf-memory-baseline` for the latest run.
 
-| Workload | AOT (qzjs) | Interpreter (qzjs) |
-|----------|------------|--------------------|
-| `numWork(3000)`, numeric recursion | 238 ms | 5155 ms |
-| `objWork(30000)`, object loop | 37.2 ms | 4.11 ms |
-| `strWork(200000)`, string building | 15.3 ms | 16.5 ms |
-| `jsonWork(30000)`, JSON-heavy loop | 652 ms | 38.1 ms |
-| `validationWork(200000)`, type guards | 3627 ms | 44.6 ms |
+| Workload (N) | AOT (qzjs) | Interpreter (qzjs) |
+|--------------|------------|--------------------|
+| `computeWork(200000)` | 2.5 ms | 20.06 ms |
+| `jsonWork(50000)` | 0.14 ms | 100.686 ms |
+| `validationWork(20000)` | 0.06 ms | 6.687 ms |
+| `mixedWork(200000)` | 2.5 ms | 19.927 ms |
+| `hpackIntBatch(200000)` | 0.55 ms | 42.556 ms |
+| `varintBatch(200000)` | 2.261 ms | 49.653 ms |
+| `hashBatch(200000)` | 2.5 ms | 12.312 ms |
+| `policyGate(20000)` | 0.06 ms | 3.146 ms |
 
-Numeric hot loops are the main win. Tagged/object-heavy code is currently
-slower than the interpreter, and string building is roughly even, so keep those
-functions on the interpreter when AOT is not a win (see
+AOT is faster than the interpreter on every workload in this run. Keep
+functions on the interpreter when AOT is not a win for them (see
 [`--interp`](#keeping-functions-on-the-interpreter)).
 
 ## Prerequisites

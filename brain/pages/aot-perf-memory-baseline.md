@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, performance, memory, baseline, ci]
 created: "2026-11-23T17:32:36"
-updated: "2026-11-23T17:32:36"
+updated: "2026-12-10T00:20:44"
 ---
 
 <!-- compiled_truth -->
@@ -21,6 +21,28 @@ updated: "2026-11-23T17:32:36"
 - 微基准：numWork 238/5155 ms 21.7×；objWork 37.2/4.11 ms 0.11×；strWork 15.3/16.5 ms 1.08×。
 - zodbench bench(100)：114.2/0.508 ms 0.004×。AOT 当前瓶颈是 tagged/宿主跨界，纯数值快路径保留 4.7–21.7×。
 - 峰值 RSS：空 qzjs 8.6 MiB；产品 AOT 18.2–59.2 MiB；zodbench AOT 62.6 MiB、interp 21.5 MiB。
+
+## 2026-12-10 AOT performance matrix（当前，master `d6df3498`，run 48344978439）
+
+环境：ubuntu-latest / AMD EPYC 7763 4 vCPU / WAMR + wamrc 2.4.5 / 5 reps p50。
+`qzc-wasm-AOT` 对 `qzjs-interp` 的 p50 毫秒（比值 >1 = AOT 快）：
+
+| 负载 (N) | qzjs-interp | qzc-wasm-AOT | 比值 |
+|---|---:|---:|---:|
+| computeWork (200000) | 20.06 | 2.5 | 8.02× |
+| jsonWork (50000) | 100.686 | 0.14 | 719.19× |
+| validationWork (20000) | 6.687 | 0.06 | 111.45× |
+| mixedWork (200000) | 19.927 | 2.5 | 7.97× |
+| hpackIntBatch (200000) | 42.556 | 0.55 | 77.37× |
+| varintBatch (200000) | 49.653 | 2.261 | 19.86× |
+| hashBatch (200000) | 12.312 | 2.5 | 4.92× |
+| policyGate (20000) | 3.146 | 0.06 | 52.43× |
+
+8 个负载全部 ≥1，满足「AOT/wasm 不得慢于 qzjs interp」的约束。早期
+jsonWork 0.05×、validationWork 0.01× 的结论已被后续优化取代。
+
+注意：`aot-perf-baseline` job 目前产出为空（zodbench 的 wamrc 编译失败，
+2026-12-08 run 48092717740 实测），当前可用数字来自上面的矩阵档。
 
 ## 复用
 
@@ -45,4 +67,10 @@ CI 每次发布 artifact；后续 PR 调用 `test/compare_perf.py --baseline tes
   kind: evidence
   summary: "首次 CI 基线：commit 23d621f5，run 45139911795；纯数值 AOT 4.7–21.7×，tagged 路径 0.01–0.11×；峰值 RSS zodbench AOT 62.6 MiB/interp 21.5 MiB。"
   source: CI artifact aot-perf-baseline-23d621f539cfc34bbb91bb2070197d7cd2db5c4d
+  affects: [aot-perf-memory-baseline]
+
+- time: 2026-12-10T00:20:44
+  kind: decision
+  summary: "AOT 性能矩阵 2026-12-10：8 个负载 qzc-wasm-AOT 全部快于 qzjs-interp（4.92×–719×）"
+  source: "run 48344978439（master d6df3498）"
   affects: [aot-perf-memory-baseline]

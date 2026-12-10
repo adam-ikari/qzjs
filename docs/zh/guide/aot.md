@@ -15,17 +15,20 @@ AOT 是针对计算密集 TypeScript 的定向优化，不是解释器的通用�
 
 ## 什么时候用 AOT
 
-下表是 CI AOT 基线（run `45139911795`，2026-11-23，ubuntu-latest，Release qzjs，wamrc 2.4.5，p50 毫秒；越小越好）。复现方法见 [性能基准](/zh/guide/benchmarking)，最新结果见 brain `aot-perf-memory-baseline`。
+下表是 CI AOT 性能矩阵（run `48344978439`，2026-12-10，ubuntu-latest，WAMR + wamrc 2.4.5，p50 毫秒；越小越好）。复现方法见 [性能基准](/zh/guide/benchmarking)，最新结果见 brain `aot-perf-memory-baseline`。
 
-| 负载 | AOT（qzjs） | 解释器（qzjs） |
+| 负载（N） | AOT（qzjs） | 解释器（qzjs） |
 |------|------------|----------------|
-| `numWork(3000)`，数值递归 | 238 ms | 5155 ms |
-| `objWork(30000)`，对象循环 | 37.2 ms | 4.11 ms |
-| `strWork(200000)`，字符串拼接 | 15.3 ms | 16.5 ms |
-| `jsonWork(30000)`，JSON 密集循环 | 652 ms | 38.1 ms |
-| `validationWork(200000)`，类型守卫 | 3627 ms | 44.6 ms |
+| `computeWork(200000)` | 2.5 ms | 20.06 ms |
+| `jsonWork(50000)` | 0.14 ms | 100.686 ms |
+| `validationWork(20000)` | 0.06 ms | 6.687 ms |
+| `mixedWork(200000)` | 2.5 ms | 19.927 ms |
+| `hpackIntBatch(200000)` | 0.55 ms | 42.556 ms |
+| `varintBatch(200000)` | 2.261 ms | 49.653 ms |
+| `hashBatch(200000)` | 2.5 ms | 12.312 ms |
+| `policyGate(20000)` | 0.06 ms | 3.146 ms |
 
-数值热点是主要收益来源。tagged/对象密集的代码目前比解释器慢，字符串拼接基本持平；AOT 不占优时把这类函数留在解释器（见 [`--interp`](#让函数留在解释器)）。
+本轮所有负载 AOT 都快于解释器。AOT 不占优的函数仍应留在解释器（见 [`--interp`](#让函数留在解释器)）。
 
 ## 前置条件
 
