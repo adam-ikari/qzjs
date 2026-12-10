@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [decision, aot, performance, f64, wasm, numeric]
 created: "2026-10-13T06:22:46"
-updated: "2026-12-10T00:20:44"
+updated: "2026-12-10T11:00:22"
 ---
 
 <!-- compiled_truth -->
@@ -205,3 +205,9 @@ num 快路径**已是原生裸 f64**（`emitter.js:4`、`:245`：`mode==="num"` 
   summary: "性能约束的当前数字：AOT 矩阵 8 个负载全部快于 qzjs interp（run 48344978439）"
   source: run 48344978439
   affects: [aot-performance-model]
+
+- time: 2026-12-10T11:00:22
+  kind: evidence
+  summary: "qzjs-interp vs 裸 qjs（build-modes，同一 libqjs 静态库=相同机器码）：ru_utime 8 轮交替 A/B，computeWork 最小 3.098s vs 3.011s（~3%）、中位约 3.22 vs 3.05（~5%）；hpack 最小 ~6%、policy ~9%。qjs 加 use strict 自身慢 ~4%。结论：没有可定位的 qzjs 特有解释器路径，差距在噪声与上下文/布局效应量级；CI 矩阵里 AOT 对 qzjs-interp 8 个负载全部 ≥1。"
+  source: "build-modes A/B 2026-12-10；aot-perf run 48456488323"
+  affects: [aot-performance-model, aot-perf-memory-baseline]
