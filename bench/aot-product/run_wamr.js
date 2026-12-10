@@ -18,6 +18,7 @@ const QZJS = process.env.QZJS || ROOT + 'build-master/qzjs';
 const QZC = process.env.QZC || '';   // 空值时跳过 qzc 两档，保持旧调用兼容
 const WAMRC = process.env.WAMRC || ROOT + 'deps/wamr/wamr-compiler/build/wamrc';
 const MERGE_BIN = process.env.WASM_MERGE || '/home/gem/emsdk/upstream/bin/wasm-merge';
+const QJS = process.env.QJS || '';   // 裸 QuickJS（deps/quickjs-ng 的 qjs）：隔离 qzjs 宿主开销
 const SRC = __dirname + '/workloads/aotp.ts';
 const PROD = __dirname + '/workloads/aotp_inmod.wasm';
 const LIB = process.env.LIBQZVM || ROOT + 'build-inmod/src/qzvm/libqzvm.wasm';
@@ -202,6 +203,17 @@ function runNode(jsCode, tag) {
   return attachPeak(JSON.parse(m[1]), peak);
 }
 
+// 裸 QuickJS 对照：同一份 interpSrc 直接跑在 qjs 上，不经过 qzjs 宿主。
+// qjs 没有 performance 全局，补一个 Date.now 垫片（精度毫秒，够对照用）。
+function runQjsEngine(jsCode, tag) {
+  const f = '/tmp/aotp_' + tag + '.js';
+  writeFileSync(f, 'var performance = globalThis.performance || { now: function () { return Date.now(); } };\n' + jsCode);
+  const peak = runPeak(QJS, [f], ROOT);
+  const m = (peak.child_stdout || '').match(/RESULT (\[.*\]|\{.*\})/);
+  if (!m) { console.error(tag, 'no RESULT. stderr:', (peak.child_stderr||'').slice(0,200)); return []; }
+  return attachPeak(JSON.parse(m[1]), peak);
+}
+
 // qzc 档：同一份负载追加 main() 计时驱动，由 qzc 编成 JS+wasm；AOT 档只把 loader
 // 的 WebAssembly.instantiate 补上第三参数，业务 wasm 字节与 interp 档完全相同。
 // guest 内无 performance.now（qzvm 不注入 polyfill），故用 Date.now 毫秒计时。
@@ -307,6 +319,9 @@ const interpRes = runQzjs(interpSrc(LOADS), 'interp');
 console.error('=== running node-JS (V8 JS reference) ===');
 const nodeRes = runNode(interpSrc(LOADS), 'node-js');
 
+console.error('=== running quickjs (reference interpreter) ===');
+const quickjsRes = QJS ? runQjsEngine(interpSrc(LOADS), 'quickjs') : [];
+
 console.error('=== running tsc-wasm interp (WAMR fast-interp) ===');
 const tscInterpRes = runQzjs(genHarness(MERGED, 'tsc-wasm-interp'), 'tsc-wasm-interp');
 
@@ -325,6 +340,7 @@ const qzcTiers = runQzcTiers();
 const tiers = [
   { tag: 'qzjs-interp', data: interpRes },
   { tag: 'node-JS', data: nodeRes },
+  ...(QJS ? [{ tag: 'quickjs', data: quickjsRes }] : []),
   { tag: 'tsc-wasm-interp', data: tscInterpRes },
   { tag: 'tsc-wasm-AOT', data: tscAotRes },
   { tag: 'qzc-wasm-interp', data: qzcTiers.interp },
@@ -360,13 +376,13 @@ for (const load of loads) {
   };
   const ip = interpRes.find(x => x.load === load)?.p50_ms;
   const np = nodeRes.find(x => x.load === load)?.p50_ms;
-  const names = ['node-JS', 'tsc-wasm-interp', 'tsc-wasm-AOT', 'qzc-wasm-interp', 'qzc-wasm-AOT'];
+  const names = ['node-JS', ...(QJS ? ['quickjs'] : []), 'tsc-wasm-interp', 'tsc-wasm-AOT', 'qzc-wasm-interp', 'qzc-wasm-AOT'];
   const parts = names.map(name => {
     const v = find(name)?.p50_ms;
     return `${name} ${ip&&v?(ip/v).toFixed(2):'—'}×`;
   });
   console.log(`${load}: ${parts.join('  ')}`);
-  console.log(`  (相对 node-JS: ${names.slice(2).map(name => {
+  console.log(`  (相对 node-JS: ${names.filter(n => n !== 'node-JS' && n !== 'quickjs').map(name => {
     const v = find(name)?.p50_ms;
     return `${name} ${np&&v?(np/v).toFixed(2):'—'}×`;
   }).join('  ')})`);
