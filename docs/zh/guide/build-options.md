@@ -20,8 +20,17 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 | `QZ_WITH_NONUTF_ENCODINGS` | OFF | 在 TextDecoder 中启用非 UTF 编码标签（Latin-1、replacement）。 |
 | `QZ_WITH_WAMR` | ON | WAMR WebAssembly 引擎（快速解释器 + AOT）。默认 WASM 引擎。TypeScript AOT 工具链见 [AOT 编译](/zh/guide/aot)。 |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly 解释器（备选，更便携）。 |
+| `QZ_WITH_SQLITE` | ON | 原生 SQLite 扩展（`sqlite` 全局对象）。需要 `QZ_SQLITE_DIR` 下的 amalgamation；缺源码时 configure 警告并关闭。 |
 
 **注意：** `QZ_WITH_WAMR` 和 `QZ_WITH_WASM3` 互斥——两者都注册 `WebAssembly` 全局对象。
+
+### SQLite（`QZ_WITH_SQLITE`）
+
+| 选项 | 默认值 | 描述 |
+|--------|---------|-------------|
+| `QZ_SQLITE_DIR` | `deps/sqlite3` | 存放 SQLite amalgamation（`sqlite3.c`、`sqlite3.h`）的目录。amalgamation 编成独立静态库，不套 qzjs 的 `-Werror`。 |
+
+扩展提供 `sqlite.open(path)` 及 `exec`、`run`、`all`、`get`、`close`；错误是可捕获的 `SqliteError`。
 
 ## WAMR 选项
 

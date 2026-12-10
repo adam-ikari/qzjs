@@ -26,8 +26,18 @@ runtime.
 | `QZ_WITH_NONUTF_ENCODINGS` | OFF | Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder. |
 | `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interpreter + AOT). Default WASM engine. See [AOT Compilation](/guide/aot) for the TypeScript AOT toolchain. |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly interpreter (alternative, more portable). |
+| `QZ_WITH_SQLITE` | ON | Native SQLite extension (`sqlite` global). Needs the amalgamation at `QZ_SQLITE_DIR`; when it is missing, configure warns and builds without it. |
 
 **Note:** `QZ_WITH_WAMR` and `QZ_WITH_WASM3` are mutually exclusive — both register the `WebAssembly` global.
+
+### SQLite (`QZ_WITH_SQLITE`)
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `QZ_SQLITE_DIR` | `deps/sqlite3` | Directory holding the SQLite amalgamation (`sqlite3.c`, `sqlite3.h`). The amalgamation is built as its own static library, without qzjs's `-Werror`. |
+
+The extension exposes `sqlite.open(path)` with `exec`, `run`, `all`, `get` and
+`close`; errors are catchable `SqliteError` values.
 
 ## WAMR Options
 

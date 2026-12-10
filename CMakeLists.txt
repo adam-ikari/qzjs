@@ -68,7 +68,9 @@ option(QZ_WITH_CRYPTO_EXT "Enable native crypto.subtle via mbedTLS" "${_prof_cry
 option(QZ_WITH_TEXTCODEC "Enable native UTF-8/Base64 encoding" "${_prof_textcodec}")
 # SQLite 扩展：源码来自 deps/sqlite3（amalgamation 或子模块生成的 sqlite3.c）。
 # 默认 OFF；QZ_SQLITE_DIR 可指向任意 amalgamation 目录（本地验证用）。
-option(QZ_WITH_SQLITE "Enable native SQLite extension" OFF)
+# 默认 ON：SQLite 扩展是内建能力。源码不在时警告并降级（与 QZ_QZC_TS 同策略），
+# 不让默认构建失败；显式 -DQZ_WITH_SQLITE=OFF 可跳过。
+option(QZ_WITH_SQLITE "Enable native SQLite extension" ON)
 set(QZ_SQLITE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/sqlite3" CACHE PATH "SQLite amalgamation directory (sqlite3.c/h)")
 option(QZ_WITH_NONUTF_ENCODINGS "Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder" OFF)
 option(QZ_BUILD_EXAMPLES "Build example programs" OFF)
@@ -1075,10 +1077,13 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/qz_full_stub.c "")
 # SQLite amalgamation 作为独立静态库（第三方代码，不套 qz 的 -Werror）。
 if(QZ_WITH_SQLITE)
     if(NOT EXISTS "${QZ_SQLITE_DIR}/sqlite3.c" OR NOT EXISTS "${QZ_SQLITE_DIR}/sqlite3.h")
-        message(FATAL_ERROR
-            "QZ_WITH_SQLITE=ON but ${QZ_SQLITE_DIR}/sqlite3.{c,h} not found.\n"
-            "  Put the SQLite amalgamation in deps/sqlite3 (or pass -DQZ_SQLITE_DIR=<dir>).")
+        message(WARNING
+            "QZ_WITH_SQLITE=ON but ${QZ_SQLITE_DIR}/sqlite3.{c,h} not found; "
+            "building without SQLite. Put the amalgamation in deps/sqlite3 or pass -DQZ_SQLITE_DIR=<dir>.")
+        set(QZ_WITH_SQLITE OFF)
     endif()
+endif()
+if(QZ_WITH_SQLITE)
     add_library(qz_sqlite STATIC "${QZ_SQLITE_DIR}/sqlite3.c")
     target_include_directories(qz_sqlite PUBLIC "${QZ_SQLITE_DIR}")
     target_compile_definitions(qz_sqlite PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOAD_EXTENSION=1)
