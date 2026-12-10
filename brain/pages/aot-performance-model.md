@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [decision, aot, performance, f64, wasm, numeric]
 created: "2026-10-13T06:22:46"
-updated: "2026-12-10T00:20:44"
+updated: "2026-12-10T11:36:30"
 ---
 
 <!-- compiled_truth -->
@@ -204,4 +204,16 @@ num 快路径**已是原生裸 f64**（`emitter.js:4`、`:245`：`mode==="num"` 
   kind: decision
   summary: "性能约束的当前数字：AOT 矩阵 8 个负载全部快于 qzjs interp（run 48344978439）"
   source: run 48344978439
+  affects: [aot-performance-model]
+
+- time: 2026-12-10T11:00:22
+  kind: evidence
+  summary: "qzjs-interp vs 裸 qjs（build-modes，同一 libqjs 静态库=相同机器码）：ru_utime 8 轮交替 A/B，computeWork 最小 3.098s vs 3.011s（~3%）、中位约 3.22 vs 3.05（~5%）；hpack 最小 ~6%、policy ~9%。qjs 加 use strict 自身慢 ~4%。结论：没有可定位的 qzjs 特有解释器路径，差距在噪声与上下文/布局效应量级；CI 矩阵里 AOT 对 qzjs-interp 8 个负载全部 ≥1。"
+  source: "build-modes A/B 2026-12-10；aot-perf run 48456488323"
+  affects: [aot-performance-model, aot-perf-memory-baseline]
+
+- time: 2026-12-10T11:36:30
+  kind: evidence
+  summary: "差分的指令数拆解（callgrind, build-thread 单进程）：每轮 Ir qzjs 406 vs 裸 qjs 404（+0.5%），启动 Ir 约 14.76M vs 1.63M（+13.1M）。结论：解释器稳态执行没有 qzjs 特有开销，Ir 差距几乎全在启动（polyfill 初始化），不是循环性能；之前 CI 墙钟的 0-16% 差属噪声/启动效应。"
+  source: "callgrind 2026-12-10，N=1000 与 N=100000 斜率法"
   affects: [aot-performance-model]

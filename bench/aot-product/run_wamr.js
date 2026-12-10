@@ -18,6 +18,7 @@ const QZJS = process.env.QZJS || ROOT + 'build-master/qzjs';
 const QZC = process.env.QZC || '';   // 空值时跳过 qzc 两档，保持旧调用兼容
 const WAMRC = process.env.WAMRC || ROOT + 'deps/wamr/wamr-compiler/build/wamrc';
 const MERGE_BIN = process.env.WASM_MERGE || '/home/gem/emsdk/upstream/bin/wasm-merge';
+const QJS = process.env.QJS || '';   // 裸 QuickJS（deps/quickjs-ng 的 qjs）：隔离 qzjs 宿主开销
 const SRC = __dirname + '/workloads/aotp.ts';
 const PROD = __dirname + '/workloads/aotp_inmod.wasm';
 const LIB = process.env.LIBQZVM || ROOT + 'build-inmod/src/qzvm/libqzvm.wasm';
@@ -38,7 +39,9 @@ const LOADS = [
 // 1. compile product + merge
 const { compileTS } = require(ROOT + 'src/qzvm/aot/emitter.js');
 // 不手工标注热点：interpSplit 的成本模型自动把分配型热循环移入 interp。
+const tCompile = Date.now();
 const info = compileTS(SRC, PROD, { inModuleLink: true, interpSplit: true });
+const compileMs = Date.now() - tCompile;
 const strings = info.strings || [];
 // build mode map from funcMeta
 const modes = {};
@@ -47,17 +50,62 @@ console.error('strings:', strings.length, 'modes:', JSON.stringify(modes));
 
 // merge
 const mergeArgs = [MERGE_BIN, LIB, 'qz', PROD, 'prod', '--rename-export-conflicts', '-o', MERGED];
+const tMerge = Date.now();
 spawnSync(MERGE_BIN, [LIB, 'qz', PROD, 'prod', '--rename-export-conflicts', '-o', MERGED], { cwd: ROOT, stdio: 'pipe' });
+const mergeMs = Date.now() - tMerge;
 if (!statSync(MERGED).size) { console.error('merge failed'); process.exit(1); }
 console.error('merged:', statSync(MERGED).size, 'bytes');
 
 // 2. wamrc AOT
 rmSync(AOT, { force: true });   // 上一次运行的 .aot 不能掩盖本次 wamrc 失败
+const tAot = Date.now();
 const wamrcR = spawnSync(WAMRC, ['-o', AOT, MERGED], { encoding: 'utf8', timeout: 120000, stdio: 'pipe' });
+const aotMs = Date.now() - tAot;
 if (wamrcR.status !== 0) {
   console.error('wamrc failed:', (wamrcR.stderr || '').slice(0, 200));
 } else {
   console.error('aot:', statSync(AOT).size, 'bytes');
+}
+// 构建期维度：耗时 + 产物大小（与运行时 p50/p95 一起进 artifact）。
+console.error('SUMMARY build_ms:', JSON.stringify({ compile: compileMs, merge: mergeMs, wamrc: aotMs }));
+console.error('SUMMARY sizes:', JSON.stringify({
+  product_wasm: statSync(PROD).size,
+  libqzvm_wasm: statSync(LIB).size,
+  merged_wasm: statSync(MERGED).size,
+  aot: existsSync(AOT) ? statSync(AOT).size : 0,
+  interp_js: (info.interpJs || '').length,
+}));
+
+// 用 fork+wait4 拿子进程峰值 RSS（spawnSync 拿不到 ru_maxrss），与 baseline_ci.mjs 同法。
+function runPeak(cmd, args, cwd) {
+  const py = `
+import os, sys, json, time, tempfile
+cmd = json.loads(sys.argv[1]); cwd = sys.argv[2]
+out = tempfile.TemporaryFile(); err = tempfile.TemporaryFile()
+t0 = time.time()
+pid = os.fork()
+if pid == 0:
+    os.dup2(out.fileno(), 1); os.dup2(err.fileno(), 2)
+    os.chdir(cwd)
+    os.execvp(cmd[0], cmd)
+_, st, ru = os.wait4(pid, 0)
+out.seek(0); err.seek(0)
+print(json.dumps({"rss_kib": ru.ru_maxrss, "wall_s": round(time.time()-t0, 4), "status": st,
+                  "child_stdout": out.read().decode("utf-8", "replace"),
+                  "child_stderr": err.read().decode("utf-8", "replace")}))
+`;
+  const r = spawnSync('python3', ['-c', py, JSON.stringify([cmd, ...args]), cwd], { encoding: 'utf8', timeout: 15 * 60 * 1000 });
+  const line = (r.stdout || '').trim().split('\n').pop();
+  let peak;
+  try { peak = JSON.parse(line); } catch { throw new Error(`runPeak failed: ${(r.stderr || r.stdout || '').trim()}`); }
+  if (peak.status !== 0) throw new Error(`process failed status=${peak.status}: ${(peak.child_stderr || '').slice(0, 2000)}`);
+  return peak;
+}
+
+function attachPeak(parsed, peak) {
+  for (const row of (Array.isArray(parsed) ? parsed : [parsed]))
+    if (row && typeof row === 'object') { row.proc_rss_kib = peak.rss_kib; row.proc_wall_s = peak.wall_s; }
+  return parsed;
 }
 
 // 3. generate WAMR harness
@@ -137,22 +185,33 @@ globalThis.qzjs.fs.readFileBinary(${JSON.stringify(wasmPath)}).then(function(byt
 function runQzjs(jsCode, tag, cwd) {
   const f = '/tmp/aotp_' + tag + '.js';
   writeFileSync(f, jsCode);
-  const r = spawnSync(QZJS, [f], { encoding: 'utf8', timeout: 300000, cwd: cwd || undefined });
-  if ((r.stderr || '').includes('qzc: using sibling AOT'))
+  const peak = runPeak(QZJS, [f], cwd || ROOT);
+  if ((peak.child_stderr || '').includes('qzc: using sibling AOT'))
     console.error('qzc: using sibling AOT');
-  const m = (r.stdout || '').match(/RESULT (\[.*\]|\{.*\})/);
-  if (!m) { console.error(tag, 'no RESULT. stderr:', (r.stderr||'').slice(0,200)); return []; }
-  return JSON.parse(m[1]);
+  const m = (peak.child_stdout || '').match(/RESULT (\[.*\]|\{.*\})/);
+  if (!m) { console.error(tag, 'no RESULT. stderr:', (peak.child_stderr||'').slice(0,200)); return []; }
+  return attachPeak(JSON.parse(m[1]), peak);
 }
 
 // node-JS 对照档：同一份 interpSrc（等价 JS）直接跑在 node/V8 上。
 function runNode(jsCode, tag) {
   const f = '/tmp/aotp_' + tag + '.js';
   writeFileSync(f, jsCode);
-  const r = spawnSync(process.execPath, [f], { encoding: 'utf8', timeout: 300000 });
-  const m = (r.stdout || '').match(/RESULT (\[.*\]|\{.*\})/);
-  if (!m) { console.error(tag, 'no RESULT. stderr:', (r.stderr||'').slice(0,200)); return []; }
-  return JSON.parse(m[1]);
+  const peak = runPeak(process.execPath, [f], ROOT);
+  const m = (peak.child_stdout || '').match(/RESULT (\[.*\]|\{.*\})/);
+  if (!m) { console.error(tag, 'no RESULT. stderr:', (peak.child_stderr||'').slice(0,200)); return []; }
+  return attachPeak(JSON.parse(m[1]), peak);
+}
+
+// 裸 QuickJS 对照：同一份 interpSrc 直接跑在 qjs 上，不经过 qzjs 宿主。
+// qjs 没有 performance 全局，补一个 Date.now 垫片（精度毫秒，够对照用）。
+function runQjsEngine(jsCode, tag) {
+  const f = '/tmp/aotp_' + tag + '.js';
+  writeFileSync(f, 'var performance = globalThis.performance || { now: function () { return Date.now(); } };\n' + jsCode);
+  const peak = runPeak(QJS, [f], ROOT);
+  const m = (peak.child_stdout || '').match(/RESULT (\[.*\]|\{.*\})/);
+  if (!m) { console.error(tag, 'no RESULT. stderr:', (peak.child_stderr||'').slice(0,200)); return []; }
+  return attachPeak(JSON.parse(m[1]), peak);
 }
 
 // qzc 档：同一份负载追加 main() 计时驱动，由 qzc 编成 JS+wasm；AOT 档只把 loader
@@ -260,6 +319,9 @@ const interpRes = runQzjs(interpSrc(LOADS), 'interp');
 console.error('=== running node-JS (V8 JS reference) ===');
 const nodeRes = runNode(interpSrc(LOADS), 'node-js');
 
+console.error('=== running quickjs (reference interpreter) ===');
+const quickjsRes = QJS ? runQjsEngine(interpSrc(LOADS), 'quickjs') : [];
+
 console.error('=== running tsc-wasm interp (WAMR fast-interp) ===');
 const tscInterpRes = runQzjs(genHarness(MERGED, 'tsc-wasm-interp'), 'tsc-wasm-interp');
 
@@ -278,6 +340,7 @@ const qzcTiers = runQzcTiers();
 const tiers = [
   { tag: 'qzjs-interp', data: interpRes },
   { tag: 'node-JS', data: nodeRes },
+  ...(QJS ? [{ tag: 'quickjs', data: quickjsRes }] : []),
   { tag: 'tsc-wasm-interp', data: tscInterpRes },
   { tag: 'tsc-wasm-AOT', data: tscAotRes },
   { tag: 'qzc-wasm-interp', data: qzcTiers.interp },
@@ -296,6 +359,8 @@ for (const load of loads) {
       load, tier: tier.tag, N,
       p50_ms: d.p50_ms ?? '-',
       p95_ms: d.p95_ms ?? '-',
+      rss_MiB: d.proc_rss_kib ? +(d.proc_rss_kib / 1024).toFixed(1) : '-',
+      wall_s: d.proc_wall_s ?? '-',
       check: d.check ?? d.error?.slice(0,30) ?? '-',
     });
   }
@@ -311,14 +376,20 @@ for (const load of loads) {
   };
   const ip = interpRes.find(x => x.load === load)?.p50_ms;
   const np = nodeRes.find(x => x.load === load)?.p50_ms;
-  const names = ['node-JS', 'tsc-wasm-interp', 'tsc-wasm-AOT', 'qzc-wasm-interp', 'qzc-wasm-AOT'];
+  const names = ['node-JS', ...(QJS ? ['quickjs'] : []), 'tsc-wasm-interp', 'tsc-wasm-AOT', 'qzc-wasm-interp', 'qzc-wasm-AOT'];
   const parts = names.map(name => {
     const v = find(name)?.p50_ms;
     return `${name} ${ip&&v?(ip/v).toFixed(2):'—'}×`;
   });
   console.log(`${load}: ${parts.join('  ')}`);
-  console.log(`  (相对 node-JS: ${names.slice(2).map(name => {
+  console.log(`  (相对 node-JS: ${names.filter(n => n !== 'node-JS' && n !== 'quickjs').map(name => {
     const v = find(name)?.p50_ms;
     return `${name} ${np&&v?(np/v).toFixed(2):'—'}×`;
+  }).join('  ')})`);
+  // 以 quickjs 为基准：quickjs p50 / 该档 p50，>1 = 该档比 quickjs 快（不要反乘）。
+  const qp = quickjsRes.find(x => x.load === load)?.p50_ms;
+  if (QJS) console.log(`  (相对 quickjs: ${['qzjs-interp', ...names.filter(n => n !== 'quickjs')].map(name => {
+    const v = name === 'qzjs-interp' ? ip : find(name)?.p50_ms;
+    return `${name} ${qp&&v?(qp/v).toFixed(2):'—'}×`;
   }).join('  ')})`);
 }

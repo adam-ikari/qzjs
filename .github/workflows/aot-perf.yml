@@ -60,6 +60,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DQZ_BUILD_TESTS=OFF
           cmake --build build-rel --parallel
+          cmake --build build-rel --target qjs_exe --parallel   # 裸 QuickJS 对照档
 
       - name: Build in-module guest (libqzvm.wasm)
         run: |
@@ -126,6 +127,7 @@ jobs:
           WAMRC: /tmp/wamrc
           WASM_MERGE: ${{ env.WASM_MERGE }}
           LIBQZVM: ${{ github.workspace }}/build-inmod/src/qzvm/libqzvm.wasm
+          QJS: ${{ github.workspace }}/build-rel/deps/quickjs-ng/qjs
         run: node bench/aot-product/run_wamr.js 2>&1 | tee perf-wamr.txt
 
       # 真实场景：动态 JSON ingest、HPACK 整数、protobuf wire、动态策略。
@@ -229,11 +231,14 @@ jobs:
         run: |
           grep -q 'qzjs-interp' perf-wamr.txt
           grep -q 'node-JS' perf-wamr.txt
+          grep -q 'quickjs' perf-wamr.txt
           grep -q 'tsc-wasm-interp' perf-wamr.txt
           grep -q 'tsc-wasm-AOT' perf-wamr.txt
           grep -q 'qzc-wasm-interp' perf-wamr.txt
           grep -q 'qzc-wasm-AOT' perf-wamr.txt
           grep -q 'qzc: using sibling AOT' perf-wamr.txt
+          grep -q 'SUMMARY build_ms' perf-wamr.txt
+          grep -q 'SUMMARY sizes' perf-wamr.txt
           grep -q 'qzc real workloads' perf-real.txt
           grep -q 'jsonIngest' perf-real.txt
           if grep -q 'wamrc failed\|no RESULT\|wamrc FAIL\|qzc compile failed\|loader shape changed' perf-wamr.txt perf-jit.txt perf-polyfill.txt; then
