@@ -234,6 +234,8 @@ jobs:
           grep -q 'qzc-wasm-interp' perf-wamr.txt
           grep -q 'qzc-wasm-AOT' perf-wamr.txt
           grep -q 'qzc: using sibling AOT' perf-wamr.txt
+          grep -q 'SUMMARY build_ms' perf-wamr.txt
+          grep -q 'SUMMARY sizes' perf-wamr.txt
           grep -q 'qzc real workloads' perf-real.txt
           grep -q 'jsonIngest' perf-real.txt
           if grep -q 'wamrc failed\|no RESULT\|wamrc FAIL\|qzc compile failed\|loader shape changed' perf-wamr.txt perf-jit.txt perf-polyfill.txt; then
