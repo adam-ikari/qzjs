@@ -68,10 +68,12 @@ option(QZ_WITH_CRYPTO_EXT "Enable native crypto.subtle via mbedTLS" "${_prof_cry
 option(QZ_WITH_TEXTCODEC "Enable native UTF-8/Base64 encoding" "${_prof_textcodec}")
 # SQLite 扩展：源码来自 deps/sqlite3（amalgamation 或子模块生成的 sqlite3.c）。
 # 默认 OFF；QZ_SQLITE_DIR 可指向任意 amalgamation 目录（本地验证用）。
-# 默认 ON：SQLite 扩展是内建能力。源码不在时警告并降级（与 QZ_QZC_TS 同策略），
-# 不让默认构建失败；显式 -DQZ_WITH_SQLITE=OFF 可跳过。
+# 默认 ON：configure 时下载官方 amalgamation（或由 QZ_SQLITE_DIR 指定本地副本）。
+# 选项开着却拿不到源码 → 直接报错，不静默降级。
 option(QZ_WITH_SQLITE "Enable native SQLite extension" ON)
-set(QZ_SQLITE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/sqlite3" CACHE PATH "SQLite amalgamation directory (sqlite3.c/h)")
+set(QZ_SQLITE_VERSION "3510100" CACHE STRING "SQLite amalgamation version (3510100 = 3.51.1)")
+set(QZ_SQLITE_URL "https://sqlite.org/2025/sqlite-amalgamation-${QZ_SQLITE_VERSION}.zip" CACHE STRING "SQLite amalgamation URL")
+set(QZ_SQLITE_DIR "" CACHE PATH "Local SQLite amalgamation dir (skips the download)")
 option(QZ_WITH_NONUTF_ENCODINGS "Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder" ON)
 option(QZ_BUILD_EXAMPLES "Build example programs" OFF)
 # 声明在选项区而非文件尾：add_subdirectory(test) 在 CLI target 定义之前执行，
@@ -1076,19 +1078,32 @@ set(LIBUV_LIBRARIES uv_a rt dl pthread)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/qz_full_stub.c "")
 # SQLite amalgamation 作为独立静态库（第三方代码，不套 qz 的 -Werror）。
 if(QZ_WITH_SQLITE)
-    if(NOT EXISTS "${QZ_SQLITE_DIR}/sqlite3.c" OR NOT EXISTS "${QZ_SQLITE_DIR}/sqlite3.h")
-        message(WARNING
-            "QZ_WITH_SQLITE=ON but ${QZ_SQLITE_DIR}/sqlite3.{c,h} not found; "
-            "building without SQLite. Put the amalgamation in deps/sqlite3 or pass -DQZ_SQLITE_DIR=<dir>.")
-        set(QZ_WITH_SQLITE OFF)
+    if(QZ_SQLITE_DIR)
+        set(_sqlite_dir "${QZ_SQLITE_DIR}")
+    else()
+        include(FetchContent)
+        FetchContent_Declare(sqlite
+            URL "${QZ_SQLITE_URL}"
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+        FetchContent_MakeAvailable(sqlite)
+        file(GLOB _sqlite_found "${sqlite_SOURCE_DIR}/sqlite3.c" "${sqlite_SOURCE_DIR}/*/sqlite3.c")
+        if(_sqlite_found)
+            get_filename_component(_sqlite_dir "${_sqlite_found}" DIRECTORY)
+        else()
+            set(_sqlite_dir "${sqlite_SOURCE_DIR}")
+        endif()
     endif()
-endif()
-if(QZ_WITH_SQLITE)
-    add_library(qz_sqlite STATIC "${QZ_SQLITE_DIR}/sqlite3.c")
-    target_include_directories(qz_sqlite PUBLIC "${QZ_SQLITE_DIR}")
+    if(NOT EXISTS "${_sqlite_dir}/sqlite3.c" OR NOT EXISTS "${_sqlite_dir}/sqlite3.h")
+        message(FATAL_ERROR
+            "QZ_WITH_SQLITE=ON but no SQLite amalgamation at ${_sqlite_dir}.\n"
+            "  Set QZ_SQLITE_DIR=<dir with sqlite3.c/h>, or fix QZ_SQLITE_URL (${QZ_SQLITE_URL}),"
+            " or disable with -DQZ_WITH_SQLITE=OFF.")
+    endif()
+    add_library(qz_sqlite STATIC "${_sqlite_dir}/sqlite3.c")
+    target_include_directories(qz_sqlite PUBLIC "${_sqlite_dir}")
     target_compile_definitions(qz_sqlite PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOAD_EXTENSION=1)
     set_target_properties(qz_sqlite PROPERTIES C_STANDARD 99)
-    message(STATUS "SQLite extension enabled (${QZ_SQLITE_DIR})")
+    message(STATUS "SQLite extension enabled (${_sqlite_dir})")
 endif()
 
 add_library(qz_full STATIC ${CMAKE_CURRENT_BINARY_DIR}/qz_full_stub.c)

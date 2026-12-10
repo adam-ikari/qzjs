@@ -26,7 +26,7 @@ runtime.
 | `QZ_WITH_NONUTF_ENCODINGS` | ON | Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder. |
 | `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interpreter + AOT). Default WASM engine. See [AOT Compilation](/guide/aot) for the TypeScript AOT toolchain. |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly interpreter (alternative, more portable). |
-| `QZ_WITH_SQLITE` | ON | Native SQLite extension (`sqlite` global). Needs the amalgamation at `QZ_SQLITE_DIR`; when it is missing, configure warns and builds without it. |
+| `QZ_WITH_SQLITE` | ON | Native SQLite extension (`sqlite` global). The official amalgamation is downloaded at configure time (or taken from `QZ_SQLITE_DIR`); configure fails when it cannot be obtained. |
 
 **Note:** `QZ_WITH_WAMR` and `QZ_WITH_WASM3` are mutually exclusive — both register the `WebAssembly` global.
 
@@ -34,7 +34,11 @@ runtime.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `QZ_SQLITE_DIR` | `deps/sqlite3` | Directory holding the SQLite amalgamation (`sqlite3.c`, `sqlite3.h`). The amalgamation is built as its own static library, without qzjs's `-Werror`. |
+| `QZ_SQLITE_DIR` | empty | Local directory with the amalgamation (`sqlite3.c`, `sqlite3.h`); when set, no download happens. |
+| `QZ_SQLITE_VERSION` | `3510100` | SQLite version to download (`3510100` = 3.51.1). |
+| `QZ_SQLITE_URL` | `https://sqlite.org/2025/sqlite-amalgamation-<version>.zip` | Download URL, overridable for mirrors or a pinned copy. |
+
+The amalgamation is built as its own static library, without qzjs's `-Werror`.
 
 The extension exposes `sqlite.open(path)` with `exec`, `run`, `all`, `get` and
 `close`; errors are catchable `SqliteError` values.
