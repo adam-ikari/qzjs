@@ -266,6 +266,13 @@ static const char *kCliBootstrap =
     "      var nat = typeof __native__ !== 'undefined' ? __native__ : null;\n"
     "      var r = d.file && nat && nat.nativeEvalScript\n"
     "        ? nat.nativeEvalScript(d.code, d.file) : (0, eval)(d.code);\n"
+    // 异步 IIFE 的迟到 rejection 不会回到 eval 信封：挂一个拒绝处理，转成错误帧，
+    // CLI 末次排干时据此退出码 1（引擎不派发 unhandledrejection，只能在这里接）。
+    "      if (r && typeof r.then === 'function') {\n"
+    "        r.then(null, function (err) {\n"
+    "          try { postMessage({type: 'error', error: String(err)}); } catch (_) {}\n"
+    "        });\n"
+    "      }\n"
     "      postMessage({ok: true, v: JSON.stringify(r)});\n"
     "    }\n"
     "    catch (err) { postMessage({ok: false, e: String(err)}); }\n"
