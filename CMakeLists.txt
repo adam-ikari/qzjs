@@ -52,7 +52,7 @@ if(NOT _qz_profile)
     set(_prof_crypto_ext ON)
     set(_prof_textcodec ON)
 endif()
-option(QZ_WITH_GRPC "Embed gRPC/HTTP2 stack in polyfill bundle (~3.5k lines JS; needs polyfill rebuild toolchain)" OFF)
+option(QZ_WITH_GRPC "Embed gRPC/HTTP2 stack in polyfill bundle (~3.5k lines JS; needs polyfill rebuild toolchain)" ON)
 option(QZ_BUILD_TESTS "Build tests" OFF)
 option(QZ_BUILD_DEBUGGER "Build the DAP step-debugger (applies the QuickJS-ng debugger patch; adds src/qzvm/debugger.c + src/qzvm/debugger_dap.c to libqzjs)" OFF)
 
@@ -72,7 +72,7 @@ option(QZ_WITH_TEXTCODEC "Enable native UTF-8/Base64 encoding" "${_prof_textcode
 # 不让默认构建失败；显式 -DQZ_WITH_SQLITE=OFF 可跳过。
 option(QZ_WITH_SQLITE "Enable native SQLite extension" ON)
 set(QZ_SQLITE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/sqlite3" CACHE PATH "SQLite amalgamation directory (sqlite3.c/h)")
-option(QZ_WITH_NONUTF_ENCODINGS "Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder" OFF)
+option(QZ_WITH_NONUTF_ENCODINGS "Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder" ON)
 option(QZ_BUILD_EXAMPLES "Build example programs" OFF)
 # 声明在选项区而非文件尾：add_subdirectory(test) 在 CLI target 定义之前执行，
 # 测试侧要用 if(QZ_BUILD_CLI) 门控注册 —— 选项若留在文件尾，首次 configure

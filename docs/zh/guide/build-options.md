@@ -17,7 +17,7 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 | `QZ_WITH_COMPRESS` | ON | miniz 压缩扩展。为 JS API 添加 gzip/zlib/deflate。 |
 | `QZ_WITH_CRYPTO_EXT` | ON | `crypto.subtle` 扩展：通过 mbedTLS 提供 SHA-256/384/512、HMAC、PBKDF2、AES-GCM。可在无 TLS 的情况下使用（纯 HTTP）；`QZ_WITH_TLS` 依赖此项。关闭时，`crypto.subtle` 为 `undefined`（无 JS 回退）。 |
 | `QZ_WITH_TEXTCODEC` | ON | UTF-8 和 Base64 的 TextEncoder/TextDecoder。 |
-| `QZ_WITH_NONUTF_ENCODINGS` | OFF | 在 TextDecoder 中启用非 UTF 编码标签（Latin-1、replacement）。 |
+| `QZ_WITH_NONUTF_ENCODINGS` | ON | 在 TextDecoder 中启用非 UTF 编码标签（Latin-1、replacement）。 |
 | `QZ_WITH_WAMR` | ON | WAMR WebAssembly 引擎（快速解释器 + AOT）。默认 WASM 引擎。TypeScript AOT 工具链见 [AOT 编译](/zh/guide/aot)。 |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly 解释器（备选，更便携）。 |
 | `QZ_WITH_SQLITE` | ON | 原生 SQLite 扩展（`sqlite` 全局对象）。需要 `QZ_SQLITE_DIR` 下的 amalgamation；缺源码时 configure 警告并关闭。 |
@@ -59,7 +59,7 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 
 | 选项 | 默认值 | 描述 |
 |------|--------|------|
-| `QZ_WITH_GRPC` | OFF | 把 gRPC/HTTP2 栈（h2 + HPACK + protobuf + grpc，约 3.5k 行 JS）编进 polyfill bundle。依赖 npm + esbuild + qjsc（与 polyfill rebuild 相同前提）；工具链缺失时告警并跳过。手工路径：`QZ_WITH_GRPC=1 node src/polyfill/build.js`。 |
+| `QZ_WITH_GRPC` | ON | 把 gRPC/HTTP2 栈（h2 + HPACK + protobuf + grpc，约 3.5k 行 JS）编进 polyfill bundle。依赖 npm + esbuild + qjsc（与 polyfill rebuild 相同前提）；工具链缺失时告警并跳过。手工路径：`QZ_WITH_GRPC=1 node src/polyfill/build.js`。 |
 
 ## 构建目标与工具链
 

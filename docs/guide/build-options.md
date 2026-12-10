@@ -23,7 +23,7 @@ runtime.
 | `QZ_WITH_COMPRESS` | ON | miniz compression extension. Adds gzip/zlib/deflate to the JS API. |
 | `QZ_WITH_CRYPTO_EXT` | ON | `crypto.subtle` extension: SHA-256/384/512, HMAC, PBKDF2, AES-GCM via mbedTLS. May be used without TLS (HTTP-only); required by `QZ_WITH_TLS`. When OFF, `crypto.subtle` is `undefined` (no JS fallback). |
 | `QZ_WITH_TEXTCODEC` | ON | UTF-8 and Base64 TextEncoder/TextDecoder. |
-| `QZ_WITH_NONUTF_ENCODINGS` | OFF | Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder. |
+| `QZ_WITH_NONUTF_ENCODINGS` | ON | Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder. |
 | `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interpreter + AOT). Default WASM engine. See [AOT Compilation](/guide/aot) for the TypeScript AOT toolchain. |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly interpreter (alternative, more portable). |
 | `QZ_WITH_SQLITE` | ON | Native SQLite extension (`sqlite` global). Needs the amalgamation at `QZ_SQLITE_DIR`; when it is missing, configure warns and builds without it. |
@@ -69,7 +69,7 @@ build directory when mixing presets with explicit overrides.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `QZ_WITH_GRPC` | OFF | Embed the gRPC/HTTP2 stack (h2 + HPACK + protobuf + grpc, ~3.5k lines JS) in the polyfill bundle. Needs npm + esbuild + qjsc (same prerequisites as the polyfill rebuild); warns and skips when the toolchain is missing. Manual path: `QZ_WITH_GRPC=1 node src/polyfill/build.js`. |
+| `QZ_WITH_GRPC` | ON | Embed the gRPC/HTTP2 stack (h2 + HPACK + protobuf + grpc, ~3.5k lines JS) in the polyfill bundle. Needs npm + esbuild + qjsc (same prerequisites as the polyfill rebuild); warns and skips when the toolchain is missing. Manual path: `QZ_WITH_GRPC=1 node src/polyfill/build.js`. |
 
 ## Build Targets
 
