@@ -409,6 +409,8 @@ TEST_F(PolyfillLazyTest, CascadeWebSocketCryptoSubtle) {
 }
 
 // 14. GRPC OFF 门控：lazy G 单元零注册（grpc/protobuf/qzjs.http2 全缺席）。
+// 只在 QZ_WITH_GRPC=OFF 的构建里成立（默认 ON，故编译期门控）。
+#if !QZ_WITH_GRPC
 TEST_F(PolyfillLazyTest, GrpcOffSurfaceAbsent) {
     std::string out;
     ASSERT_TRUE(host_value(h, kGrpcOffAbsent, &out));
@@ -417,6 +419,7 @@ TEST_F(PolyfillLazyTest, GrpcOffSurfaceAbsent) {
     EXPECT_TRUE(has(out, "\"qzHost\":true")) << out;
     EXPECT_TRUE(has(out, "\"fsIn\":true")) << out;
 }
+#endif
 
 // setter 语义（§2.5 / lazy.js）：lazy 期间对 accessor 赋值 → ensure 先物化再
 // 落值（monkey-patch 与 eager 一致）；产物为数据属性、身份稳定、覆盖生效。

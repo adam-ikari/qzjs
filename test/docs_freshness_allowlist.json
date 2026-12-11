@@ -1,6 +1,5 @@
 {
   "_notes": {
-    "api-coverage:js-missing:grpc": "QZ_WITH_GRPC is OFF in the default build; the global exists when the gRPC stack is enabled",
     "api-coverage:js-undocumented:InternalError": "QuickJS-internal error type, not part of the qzjs API"
   },
   "docs-paths": [],
@@ -9,7 +8,6 @@
   "perf-numbers": [],
   "brain-links": [],
   "api-coverage": [
-    "js-missing:grpc",
     "js-undocumented:InternalError"
   ]
 }

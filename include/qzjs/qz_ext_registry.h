@@ -30,6 +30,7 @@
 #include <qzjs/ext_compress.h>
 #include <qzjs/ext_crypto.h>
 #include <qzjs/ext_textcodec.h>
+#include <qzjs/ext_sqlite.h>
 #include <qzjs/ext_wamr.h>
 #include <qzjs/ext_wasm3.h>
 
@@ -59,6 +60,7 @@
     QZ_EXT_IF_WITH(COMPRESS,   &qz_compress_ext) \
     QZ_EXT_IF_WITH(CRYPTO_EXT, &qz_crypto_ext)   \
     QZ_EXT_IF_WITH(TEXTCODEC,  &qz_textcodec_ext) \
+    QZ_EXT_IF_WITH(SQLITE,     &qz_sqlite_ext) \
     QZ_EXT_IF_WITH(WAMR,       &qz_wamr_ext) \
     QZ_EXT_IF_WITH(WASM3,      &qz_wasm3_ext)
 

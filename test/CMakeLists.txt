@@ -188,6 +188,10 @@ if(QZ_WITH_COMPRESS)
     add_qz_gtest(test_compress_consistency_gtest)
 endif()
 
+if(QZ_WITH_SQLITE)
+    add_qz_gtest(test_sqlite_gtest)
+endif()
+
 if(QZ_BUILD_DEBUGGER)
     # DAP end-to-end (test_dap_gtest.cpp): forks a child embedding host and
     # drives the DAP client over pipes (initialize/setBreakpoints/stopped/
