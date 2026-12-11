@@ -87,12 +87,14 @@ def check_docs_paths():
     command_line = re.compile(r"^\s*(?:\$\s*)?(?:qzc|qzjs|node|npm|npx|cmake|cc|gcc|clang|make|git|curl|bash|sh|python3?)\b")
     code_comment = re.compile(r"^\s*(?://|#|/\*|\*|<!--)")
     for f in scan_files_for_paths():
+        doc_dir = os.path.dirname(f)
         for line in read(f).splitlines():
             if command_line.match(line) or code_comment.match(line):
                 continue
             for m in PATH_RE.finditer(line):
                 token = m.group(1)
-                if not os.path.exists(os.path.join(ROOT, token)):
+                # 组件 README 用相对自身的路径（scripts/build.mjs）：仓库根或文档同目录能解析即可。
+                if not os.path.exists(os.path.join(ROOT, token)) and not os.path.exists(os.path.join(doc_dir, token)):
                     bad.append(f"{rel(f)}::{token}")
     return bad
 
