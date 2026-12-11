@@ -928,6 +928,7 @@ target_compile_definitions(qzjs PUBLIC
     QZ_WITH_SQLITE=$<BOOL:${QZ_WITH_SQLITE}>
     QZ_WITH_TLS=$<BOOL:${QZ_WITH_TLS}>
     QZ_WITH_NONUTF_ENCODINGS=$<BOOL:${QZ_WITH_NONUTF_ENCODINGS}>
+    QZ_WITH_GRPC=$<BOOL:${QZ_WITH_GRPC}>
     QZ_POLYFILL_MODE=${_qz_polyfill_mode_num}
 )
 if(QZ_WITH_WAMR)
