@@ -63,7 +63,7 @@ amalgamation 编成独立静态库，不套 qzjs 的 `-Werror`。
 
 | 选项 | 默认值 | 描述 |
 |------|--------|------|
-| `QZ_WITH_GRPC` | ON | 把 gRPC/HTTP2 栈（h2 + HPACK + protobuf + grpc，约 3.5k 行 JS）编进 polyfill bundle。依赖 npm + esbuild + qjsc（与 polyfill rebuild 相同前提）；工具链缺失时告警并跳过。手工路径：`QZ_WITH_GRPC=1 node src/polyfill/build.js`。 |
+| `QZ_WITH_GRPC` | ON | 把 gRPC/HTTP2 栈（h2 + HPACK + protobuf + grpc，约 3.5k 行 JS）编进 polyfill bundle。依赖 npm + esbuild + qjsc（与 polyfill rebuild 相同前提）；工具链缺失时告警并跳过。 |
 
 ## 构建目标与工具链
 
