@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-12-08T09:31:55"
+updated: "2026-12-11T13:43:34"
 ---
 
 <!-- compiled_truth -->
@@ -843,3 +843,9 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
   summary: "性能约束：AOT/wasm 经原生 qzvm 运行不得慢于 qzjs interp（纯数值与跨界/tagged 均适用）；当前 CI 基线跨界/tagged 未满足"
   source: "用户裁决 2026-12-07；brain/pages/aot-perf-memory-baseline.md"
   affects: [aot-performance-model, aot-perf-memory-baseline]
+
+- time: 2026-12-11T13:43:34
+  kind: evidence
+  summary: "多文件内联重命名冲突（真实 Next 风格工程暴露）：两个同名文件（app/x/route.ts、app/y/route.ts）的同名导出经 __m_<stem>_<name> 重命名后撞成同一个 wasm 导出名，wasm-merge 报 duplicate export name。修复：重命名时对新名去重（冲突追加 _）。回归：test_qzc_ts_e2e 增加两个 route.ts 各导出 GET 的用例。"
+  source: "2026-12-11 examples/next-style-site qzc 编译"
+  affects: [aot-roadmap]
