@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [decision, build, wasm, in-module, aot]
 created: "2026-10-13T03:49:29"
-updated: "2026-10-19T23:42:37"
+updated: "2026-12-11T11:36:49"
 ---
 
 <!-- compiled_truth -->
@@ -215,4 +215,10 @@ M1 qz_t/qz_ctx_t 切分 → M2 context.c 拆分（含边界接线移出）→ M3
 - time: 2026-10-19T23:42:37
   kind: evidence
   summary: "M6b 完成：113 原语 C 实现全 + 真实负载(mix/cls/strwork) in-module 跑通 + 两档一致23项 + test_aot ALL PASS。P2 验收达成：objWork(30000) 1.99ms vs glue 2.88ms(1.45x)。剩余 corpus diff 均 loud(未支持特性) 或预先存在的类表达式工厂静默缺口(两档一致，非本轮回归)。"
+  affects: [in-module-design]
+
+- time: 2026-12-11T11:36:49
+  kind: decision
+  summary: "目录改名：inmod-abi-proto/ → inmod-boundary-proto/（qzvm 下不出现 ABI 命名，内容不变）"
+  source: "用户 2026-12-11"
   affects: [in-module-design]

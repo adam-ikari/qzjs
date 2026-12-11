@@ -1,4 +1,4 @@
-# in-module 跨界 ABI 原型（§10 实测验证）
+# in-module 跨界边界原型（§10 实测验证）
 
 对应 `../IN_MODULE_DESIGN.md` §10。把「pal 面如何跨 wasm」从**设计推断**变为**实测**。
 
@@ -68,6 +68,6 @@ WAMR 经典解释器，宿主侧计时，多轮取 min（机器负载 ~6.5/12 �
 ## 复现
 
 ```sh
-sh src/qzvm/aot/inmod-abi-proto/build.sh
+sh test/inmod-boundary-proto/build.sh
 # 依赖：wat2wasm (wabt) + cc + build/deps/wamr/libiwasm.a（项目 build 后即有）
 ```
