@@ -20,7 +20,10 @@ const WAMRC = process.env.WAMRC || ROOT + 'deps/wamr/wamr-compiler/build/wamrc';
 const MERGE_BIN = process.env.WASM_MERGE || '/home/gem/emsdk/upstream/bin/wasm-merge';
 const QJS = process.env.QJS || '';   // 裸 QuickJS（deps/quickjs-ng 的 qjs）：隔离 qzjs 宿主开销
 const SRC = __dirname + '/workloads/aotp.ts';
-const PROD = __dirname + '/workloads/aotp_inmod.wasm';
+// 生成物不进源码树：编译产物写到 build/aot-product/（QZ_OUT_DIR 可覆盖）。
+const OUT_DIR = process.env.QZ_OUT_DIR || __dirname + '/../../build/aot-product';
+mkdirSync(OUT_DIR, { recursive: true });
+const PROD = OUT_DIR + '/aotp_inmod.wasm';
 const LIB = process.env.LIBQZVM || ROOT + 'build-inmod/src/qzvm/libqzvm.wasm';
 const MERGED = '/tmp/aotp_merged.wasm';
 const AOT = '/tmp/aotp_merged.aot';

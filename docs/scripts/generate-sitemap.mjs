@@ -6,7 +6,7 @@ import { readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 const BASE = 'https://adam-ikari.github.io/qzjs';
-const DIST = '.vitepress/dist';
+const DIST = '../build/docs-dist';   // 与 .vitepress/config.mjs 的 outDir 一致
 
 function walk(dir, base = '') {
   const results = [];

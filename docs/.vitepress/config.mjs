@@ -320,6 +320,8 @@ defineConfig({
   title: 'Qz.js',
   description: 'Embeddable WinterTC runtime in C99 with optional TypeScript-to-wasm compilation.',
   base: '/qzjs/',
+  // 生成物不进源码树：站点产物写到仓库 build/docs-dist（Pages 工作流同路径）。
+  outDir: '../build/docs-dist',
   lastUpdated: true,
   // Internal process docs never ship to the public site: CI handoff notes,
   // archived plans/specs, the internal architecture standard, contributor
