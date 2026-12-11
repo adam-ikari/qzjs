@@ -22,7 +22,6 @@ vscode/qzjs-debug/out/
 # docs/dev/ or CI for per-job setup. Per-mode generated sources listed
 # explicitly (not src/polyfill_*.c) so a future hand-written
 # src/polyfill_<name>.c is not silently ignored.
-dist/
 polyfill.js
 src/polyfill_default.c
 src/worker_boot_default.c

@@ -18,9 +18,9 @@ align_check.py` 因此恒红）。本脚本把 seed 变成**构建产物**：字
 用法（CMake 调用；也可手工）：
     python3 test/gen_fuzz_seeds.py <dist_dir> <out_dir>
 
-依赖：只读 dist/polyfill.bytecode、dist/worker-boot.bytecode（polyfill/build.js 的
-输出），不碰构建工具链，因此无 node/esbuild 的 job 也能跑（用 committed 基线
-字节码生成一致的 seed）。
+依赖：只读构建目录里的 polyfill.bytecode、worker-boot.bytecode（polyfill/build.js
+经 QZ_POLYFILL_GEN_DIR 写出的产物），不碰构建工具链，因此无 node/esbuild 的 job
+也能跑。
 """
 
 import io
