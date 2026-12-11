@@ -25,7 +25,7 @@ walk(path.join(root, "app"), "");
 const rel = (f) => path.relative(outDir, f).replace(/\\/g, "/").replace(/\.ts$/, "");
 // 生成入口只用具名/默认导入直调：模块与函数都不作为值传递（wasm 侧函数值目前不支持）。
 const exported = (file, name) => new RegExp(`export\\s+(?:async\\s+)?(?:function|const|let|var)\\s+${name}\\b`).test(readFileSync(file, "utf8"));
-let src = 'import "../lib/node-compat";\n';
+let src = 'import "../../node-compat/index";\n';
 routes.forEach((r, i) => {
     if (r.kind === "page") {
         src += `import Page${i} from ${JSON.stringify(rel(r.file))};\n`;
