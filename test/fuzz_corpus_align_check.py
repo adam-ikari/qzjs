@@ -78,7 +78,8 @@ def embedded_bytes(path):
 def main():
     drift = []
     for seed, real in sorted(SEEDS.items()):
-        sp = os.path.join(ROOT, "test", "fuzz-corpus", seed)
+        # 生成物在构建目录；test/fuzz-corpus/ 只放 committed 的崩溃样本。
+        sp = os.path.join(BUILD_DIR, "fuzz-corpus", seed)
         if not os.path.exists(sp):
             drift.append((seed, real, "语料文件不存在"))
             continue

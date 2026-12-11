@@ -4,7 +4,7 @@
 // 依赖：build-inmod/src/qzvm/libqzvm.wasm（QZ_IN_MODULE，cmake/wasm32.cmake）。
 //   QZJS=<qzjs>   默认 build-master/qzjs（解释器基线）
 //   --libqzvm <path>
-import { readFileSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { WASI } from 'node:wasi';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,10 @@ const LIB = (process.argv.find((_, i) => process.argv[i - 1] === '--libqzvm'))
 
 const { compileTS } = await import(ROOT + 'src/qzvm/aot/emitter.js');
 const src = fileURLToPath(new URL('./workloads/aotp.ts', import.meta.url));
-const prodPath = fileURLToPath(new URL('./workloads/aotp_inmod.wasm', import.meta.url));
+// 生成物不进源码树：编译产物写到 build/aot-product/（QZ_OUT_DIR 可覆盖）。
+const OUT_DIR = process.env.QZ_OUT_DIR || fileURLToPath(new URL('../../build/aot-product', import.meta.url));
+mkdirSync(OUT_DIR, { recursive: true });
+const prodPath = OUT_DIR + '/aotp_inmod.wasm';
 const mergedPath = '/tmp/aotp_merged.wasm';
 // 不手工标注热点：interpSplit 的成本模型自动把分配型热循环移入 interp。
 const info = compileTS(src, prodPath, { inModuleLink: true, interpSplit: true });

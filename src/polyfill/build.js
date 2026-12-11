@@ -49,8 +49,13 @@ process.chdir(__dirname);
 // 上移一层即可；下移后漏改，手工 npm run build 的 fallback 会把 dist 写到 src/）。
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 // 输出目录：CMake 经 QZ_POLYFILL_GEN_DIR 指定构建目录（中间产物不进 src/）；
-// 无 env 时 fallback 到仓库 dist/（手工 npm run build 场景）。
-const GEN_DIR = process.env.QZ_POLYFILL_GEN_DIR || path.join(ROOT_DIR, 'dist');
+// 无 env 时 fallback 到 build/polyfill-dist/（手工 npm run build 场景）。
+// 只由 CMake 驱动：生成目录必须显式给出（不存在手工构建路径）。
+const GEN_DIR = process.env.QZ_POLYFILL_GEN_DIR;
+if (!GEN_DIR) {
+    console.error('polyfill: QZ_POLYFILL_GEN_DIR is required; the polyfill is built by CMake, there is no manual build path.');
+    process.exit(1);
+}
 const DIST_DIR = GEN_DIR;
 const ENTRY_POINT = path.join(__dirname, 'src', 'index.js');
 
