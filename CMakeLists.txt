@@ -586,24 +586,26 @@ endif()
 # （test/fuzz_corpus_align_check.py）因此恒红。改为从构建产出的原始字节码
 # （dist/*.bytecode，raw；compressed 模式下 C 数组是压缩的，故不用 C 数组）生成。
 # 依赖 src/${_polyfill_gen_c}（polyfill 命令的 OUTPUT）保证顺序：build.js 先写
-# dist 字节码再写 C 数组，该文件变新即触发本命令。工具链缺失时（else 分支）产物
-# 是 committed 基线，命令仍能跑（只依赖已存在的 dist/*.bytecode）。
+# dist 字节码再写 C 数组，该文件变新即触发本命令。
+# 生成物与源码分离：种子写到构建目录 <build>/fuzz-corpus/，源码树只留
+# committed 的 triaged 崩溃样本（test/fuzz-corpus/）。
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    set(_fuzz_corpus_out "${CMAKE_BINARY_DIR}/fuzz-corpus")
     add_custom_command(
-        OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/test/fuzz-corpus/seed-polyfill-head4k.bc"
-               "${CMAKE_CURRENT_SOURCE_DIR}/test/fuzz-corpus/seed-polyfill-head8k.bc"
-               "${CMAKE_CURRENT_SOURCE_DIR}/test/fuzz-corpus/seed-polyfill-head64k.bc"
-               "${CMAKE_CURRENT_SOURCE_DIR}/test/fuzz-corpus/seed-workerboot.bc"
+        OUTPUT "${_fuzz_corpus_out}/seed-polyfill-head4k.bc"
+               "${_fuzz_corpus_out}/seed-polyfill-head8k.bc"
+               "${_fuzz_corpus_out}/seed-polyfill-head64k.bc"
+               "${_fuzz_corpus_out}/seed-workerboot.bc"
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/test/gen_fuzz_seeds.py"
-                "${_polyfill_gen_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/test/fuzz-corpus"
+                "${_polyfill_gen_dir}" "${_fuzz_corpus_out}"
         DEPENDS "${_polyfill_gen_c}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/test/gen_fuzz_seeds.py"
         COMMENT "Generating fuzz corpus seeds from built bytecode"
         VERBATIM
     )
     add_custom_target(fuzz_seeds_gen DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/test/fuzz-corpus/seed-workerboot.bc")
+        "${_fuzz_corpus_out}/seed-workerboot.bc")
 else()
     message(WARNING "python3 not found — fuzz corpus seeds will not be regenerated at build time")
 endif()
