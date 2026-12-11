@@ -109,7 +109,7 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_qzc_instruction_split.sh
                 $<TARGET_FILE_DIR:qz_qzc>)
     add_test(NAME test_encoder_kernel_equivalence
-        COMMAND ${CMAKE_COMMAND} -E env NODE_PATH=${CMAKE_CURRENT_SOURCE_DIR}/../src/qzvm/aot/node_modules
+        COMMAND ${CMAKE_COMMAND} -E env NODE_PATH=${CMAKE_SOURCE_DIR}/node_modules
                 node ${CMAKE_CURRENT_SOURCE_DIR}/test_encoder_kernel_equivalence.cjs)
     add_test(NAME test_encoder_kernel_aot
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_encoder_kernel_aot.sh

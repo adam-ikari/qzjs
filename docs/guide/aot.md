@@ -50,7 +50,7 @@ functions on the interpreter when AOT is not a win for them (see
 Install the JavaScript dependencies once:
 
 ```bash
-npm ci --prefix src/qzvm/aot
+npm ci
 ```
 
 ## Compile and Run

@@ -6,7 +6,7 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
-const ts = require("/home/gem/project/qzjs/src/qzvm/aot/node_modules/typescript");
+const ts = require("typescript");
 const E = require("/home/gem/project/qzjs/src/qzvm/aot/emitter.js");
 process.env.QZDBG_INTERP = "1";
 

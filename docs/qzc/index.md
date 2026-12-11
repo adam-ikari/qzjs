@@ -75,7 +75,7 @@ Install the JavaScript dependencies first:
 
 ```bash
 npm ci --prefix src/polyfill
-npm ci --prefix src/qzvm/aot
+npm ci
 ```
 
 Raw CMake equivalent:

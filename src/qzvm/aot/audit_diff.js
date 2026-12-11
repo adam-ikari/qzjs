@@ -4,7 +4,7 @@
 // 判据：静默错值 > loud 报错——两侧都抛错视为「一致」（同为未实现/报错）。
 const E = require("/home/gem/project/qzjs/src/qzvm/aot/emitter.js");
 const { makeQzvm } = require("/home/gem/project/qzjs/src/qzvm/aot/qzvm.js");
-const ts = require("/home/gem/project/qzjs/src/qzvm/aot/node_modules/typescript");
+const ts = require("typescript");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
