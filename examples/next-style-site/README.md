@@ -41,8 +41,9 @@ qzjs build/server.js
 - **qzjs runtime**: executes the bundle, owns the HTTP server (`serve()`) and
   runs SSR per request; SQLite backs the data layer.
 
-`qzc` compiles TypeScript, not TSX, so the TSX step stays in the Node build;
-the generated JS can still be consumed by other toolchains.
+`qzc` compiles TypeScript, not TSX, so the TSX step stays in the Node build:
+esbuild writes one bundled `build/ssr.ts` (JSX lowered), and `QZC=<qzc>
+node scripts/build.mjs` also feeds that single file to qzc.
 
 ## Faithful to Next vs not
 

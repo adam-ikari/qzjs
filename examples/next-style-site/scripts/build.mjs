@@ -76,10 +76,15 @@ src += "\nif ((globalThis as any).qzjs) main();\n";
 writeFileSync(path.join(outDir, "entry.ts"), src);
 
 const esbuild = process.env.ESBUILD || path.join(repo, "src/polyfill/node_modules/.bin/esbuild");
-execFileSync(esbuild, [path.join(outDir, "entry.ts"), "--bundle", "--format=iife",
-    "--platform=neutral", "--loader:.tsx=tsx", "--jsx-factory=h", "--jsx-fragment=Fragment",
-    "--outfile=" + path.join(outDir, "server.js")], { stdio: "inherit" });
+const common = ["--bundle", "--platform=neutral", "--loader:.tsx=tsx",
+    "--jsx-factory=h", "--jsx-fragment=Fragment"];
+// qzjs 直跑档：IIFE，无模块语法。
+execFileSync(esbuild, [path.join(outDir, "entry.ts"), ...common,
+    "--format=iife", "--outfile=" + path.join(outDir, "server.js")], { stdio: "inherit" });
+// qzc 档：ESM 单个 TS（JSX 已降级、类型由 qzc 处理），交给 qzc 编译。
+execFileSync(esbuild, [path.join(outDir, "entry.ts"), ...common,
+    "--format=esm", "--outfile=" + path.join(outDir, "ssr.ts")], { stdio: "inherit" });
 if (process.env.QZC) {
-    execFileSync(process.env.QZC, [path.join(outDir, "entry.ts"), "-o", path.join(outDir, "entry")], { stdio: "inherit" });
+    execFileSync(process.env.QZC, [path.join(outDir, "ssr.ts"), "-o", path.join(outDir, "entry")], { stdio: "inherit" });
 }
 console.log("routes: " + routes.map((r) => r.url).join(" "));
