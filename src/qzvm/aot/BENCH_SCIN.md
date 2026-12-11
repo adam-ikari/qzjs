@@ -110,7 +110,7 @@ region / 引用计数。
 根因是逃逸分析 `_strAccSetOf` 把 `return s` 判为逃逸，导致累加器从未被识别。
 放宽为「函数末尾纯返回也可原地追加」后走 `qzs_append` 的 bump-顶分支，复杂度回到 O(n)：
 200000 次从**崩溃**变为 26.7ms（解释器 27.0ms）。真正的别名风险（`const a = s` 后再累加）、
-自拼接、循环内提前 return、多 return 分支仍回退复制，边界语料见 `audit_corpus4.js` 的 `str-acc-*`。
+自拼接、循环内提前 return、多 return 分支仍回退复制，边界语料见 `test/aot-corpus/audit_corpus4.js` 的 `str-acc-*`。
 
 ## 本次优化（tagged 路径指令数）
 

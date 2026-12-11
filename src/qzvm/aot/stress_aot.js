@@ -45,7 +45,7 @@ const RSS_LIMIT_MB = getArg("--rss-limit", 2048);
 // 全部语料（audit_corpus.js + audit_corpus2..N.js）
 const corpora = [];
 for (let i = 1; ; i++) {
-  const p = path.join(__dirname, i === 1 ? "audit_corpus.js" : `audit_corpus${i}.js`);
+  const p = path.join(__dirname, "../../../test/aot-corpus", i === 1 ? "audit_corpus.js" : `audit_corpus${i}.js`);
   if (!fs.existsSync(p)) break;
   corpora.push({ file: path.basename(p), cases: require(p) });
 }
