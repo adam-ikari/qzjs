@@ -11,7 +11,7 @@ qzjs 有两个互相独立的版本号。它们回答不同的问题，混淆它
 | 版本号 | 位置 | 含义 |
 |--------|------|------|
 | **发布版本**（`0.3.0`） | Git tag、CMake 的 `project(... VERSION ...)`、`qzjs --version` | 整个项目的版本：JS 层 API、行为、功能 |
-| **ABI 版本**（`QZ_ABI_VERSION`，当前为 `2`） | `include/qzjs/qzjs.h` | C 边界的二进制布局：结构体字段、函数签名 |
+| **ABI 版本**（`QZ_ABI_VERSION`，当前为 `4`） | `include/qzjs/qzjs.h` | C 边界的二进制布局：结构体字段、函数签名 |
 
 发布版本可以提升而不动 `QZ_ABI_VERSION`——新增一个 JS 层特性并不改变 C 结构体在内存里的排布。
 
@@ -37,7 +37,7 @@ qzjs 有两个互相独立的版本号。它们回答不同的问题，混淆它
 `qz_config_t` 的开头有两个字段专为此设：
 
 ```c
-#define QZ_ABI_VERSION 2
+#define QZ_ABI_VERSION 4
 
 typedef struct qz_config_s {
     uint32_t struct_size;   /* qz_config_init 填入 sizeof(qz_config_t) */

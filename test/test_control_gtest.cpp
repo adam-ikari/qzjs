@@ -626,6 +626,8 @@ TEST(control_, gc_counters_track_explicit_drives) {
     EXPECT_EQ(3, metric("c7", "gc_runs")) << "qz_gc() 也该计入（另一条驱动路径）";
 
     host_destroy(h);
+}
+
 /* ---- op:"context"：宿主可寻址的 per-document realm ----
  *
  * 背景见 brain document-global-environment：浏览器语义是「一个文档 = 一个

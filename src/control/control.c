@@ -1007,8 +1007,10 @@ static void ctl_context(qz_t *rt, JSContext *ctx, JSValue cmd, char *correl)
 
     if (strcmp(action, "new") == 0) {
         int prev = rt->active_ctx_id;
-        qz_ctx_t *c = qz_ctx_create(rt, &rt->config);
-        /* qz_ctx_create 成功时会把 active 留在新 ctx 上；这里恢复，维持
+        /* create_host = 建 realm + 边界接线（polyfill、扩展 init，以及
+         * per_context_bytecode 时的宿主引导字节码）。 */
+        qz_ctx_t *c = qz_ctx_create_host(rt, &rt->config);
+        /* 接线成功时 active 会留在新 ctx 上；这里恢复，维持
          * 「宿主只见主」——调用方靠回执里的 id + ctx_id 显式寻址。 */
         rt->active_ctx_id = prev;
         if (!c) {
