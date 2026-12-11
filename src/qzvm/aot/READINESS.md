@@ -85,7 +85,7 @@ function run(): string {
 glue 装配路径。测试路径与产物路径不一致 → 缺陷在测试中不可见。
 
 **新增验证**：
-- `audit_corpus41.js`：5 例宿主容器对象值（compileTS 直调路径）
+- `test/aot-corpus/audit_corpus41.js`：5 例宿主容器对象值（compileTS 直调路径）
 - `glue_audit.js`：走真实 `build.js build` → glue → qzjs，与 V8 对比。
   唯一能捕获装配层缺陷的测试。
 

@@ -70,7 +70,7 @@ transpile 出的 JS（去类型 + 去模块语法），`__call` 对 `mode === "i
 是 Θ(n²)，N>2291 直接 arena 溢出崩溃）。原地追加的前提由 `_strAccSetOf` 逃逸分析判定：
 仅当变量只作自身赋值目标 / 赋值右侧 / 只读访问 / **函数末尾纯返回**时才安全；
 别名（`const a = s` 后再 `s = s + …`）、自拼接（`s = s + s`）、循环内提前 return、
-多 return 分支一律回退复制。新增边界语料见 `audit_corpus4.js` 的 `str-acc-*`。
+多 return 分支一律回退复制。新增边界语料见 `test/aot-corpus/audit_corpus4.js` 的 `str-acc-*`。
 **何时仍用 `--interp`**：单次拼接但字符串不走累加器模式（每次都是不同临时量）、
 或依赖 `qz.string_concat` 宿主语义的复杂插值。纯数值/对象循环不要加
 （numWork 30x / objWork ~3x 对解释器）。
