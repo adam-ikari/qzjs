@@ -1748,7 +1748,8 @@ jobs:
         run: |
           mkdir -p corpus-in
           cp test/fuzz-corpus/* corpus-in/
-          cp build/fuzz-corpus/* corpus-in/
+          # 字节码头种子由 qzjs 构建生成；fuzz-smoke 只建 qjs，没有时只回放已提交样本。
+          if ls build/fuzz-corpus/* >/dev/null 2>&1; then cp build/fuzz-corpus/* corpus-in/; fi
           ls corpus-in | wc -l
 
       - name: Replay seed corpus (regression gate — every seed must parse clean)
