@@ -15,7 +15,7 @@ How to build, edit, and deploy the qzjs documentation website.
 cd docs
 npm install        # first time only
 npm run dev        # dev server at http://localhost:5173/qzjs/
-npm run build      # production build → .vitepress/dist/
+npm run build      # production build → ../build/docs-dist/
 npm run preview    # preview production build
 ```
 

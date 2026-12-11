@@ -15,7 +15,7 @@
 cd docs
 npm install        # 仅首次
 npm run dev        # 开发服务器 http://localhost:5173/qzjs/
-npm run build      # 生产构建 → .vitepress/dist/
+npm run build      # 生产构建 → ../build/docs-dist/
 npm run preview    # 预览生产构建
 ```
 
