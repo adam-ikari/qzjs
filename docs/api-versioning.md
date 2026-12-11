@@ -13,7 +13,7 @@ mixing them up is the main source of confusion.
 | Number | Where it lives | What it means |
 |--------|----------------|---------------|
 | **Release version** (`0.3.0`) | The Git tag, `project(... VERSION ...)` in CMake, `qzjs --version` | The version of the whole project: JS-level APIs, behavior, features |
-| **ABI version** (`QZ_ABI_VERSION`, currently `2`) | `include/qzjs/qzjs.h` | The binary layout of the C boundary: struct fields, function signatures |
+| **ABI version** (`QZ_ABI_VERSION`, currently `4`) | `include/qzjs/qzjs.h` | The binary layout of the C boundary: struct fields, function signatures |
 
 A release may bump the release version without touching `QZ_ABI_VERSION` — adding
 a JS-level feature does not change how a C struct is laid out in memory.
@@ -41,7 +41,7 @@ It is **not** bumped when:
 `qz_config_t` starts with two fields that exist only for this purpose:
 
 ```c
-#define QZ_ABI_VERSION 2
+#define QZ_ABI_VERSION 4
 
 typedef struct qz_config_s {
     uint32_t struct_size;   /* qz_config_init fills this with sizeof(qz_config_t) */

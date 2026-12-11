@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-10T03:36:30.120Z._
+_Auto-generated. Last updated 2026-12-11T01:26:06.136Z._
 
 - [a2-worker-robustness](pages/a2-worker-robustness.md) — category: decision | tags: [worker, suspend, transferable, robustness, gtest] | - **范围**：ROADMAP A2「多上下文 / Worker 健壮性」= 软挂起恢复边界、transferable 泄漏、worker 错误事件流全覆盖，交付 gtest + 压力。
 - [agent-notify-protocol](pages/agent-notify-protocol.md) — category: concept | tags: [agent-ops, protocol] | 汇报协议（用户裁决 2026-11-13，绑定 agent-ops）：
@@ -88,6 +88,7 @@ _Auto-generated. Last updated 2026-12-10T03:36:30.120Z._
 - [test262-ctest-fix](pages/test262-ctest-fix.md) — category: decision | tags: [test262, ctest, cmake] | ## 现象
 - [tls-ca-trust-store](pages/tls-ca-trust-store.md) — category: decision | tags: [tls, security, api, mbedtls] | ## 是什么
 - [ts-bytecode-aot-bundle](pages/ts-bytecode-aot-bundle.md) — category: concept | status: draft | tags: [aot, bytecode, ts, experiment] | # 实验方向：TS → 字节码 → AOT wasm + 回落字节码捆绑引擎
+- [url-idl-string-coercion](pages/url-idl-string-coercion.md) — category: decision | tags: [url, polyfill, webidl, browser-parity] | ## URL 构造器与 `href=` 先按 WebIDL 转 USVString
 - [urlpattern-modifier-fix](pages/urlpattern-modifier-fix.md) — category: decision | tags: [urlpattern, wintertc, ecma429, polyfill] | ## 问题
 - [wamr-init-lazy](pages/wamr-init-lazy.md) — category: decision | tags: [wamr, startup, lazy-init] | ## 决策
 - [wasm-engine-integration](pages/wasm-engine-integration.md) — category: decision | tags: [wasm, wamr, threading] | # WAMR 线程环境（关键坑）

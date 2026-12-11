@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [audit, cross-process, ipc, methodology]
 created: "2026-10-06T10:04:34"
-updated: "2026-10-15T09:14:07"
+updated: "2026-10-18T02:20:43"
 ---
 
 <!-- compiled_truth -->
@@ -97,4 +97,8 @@ IPC 控制帧只有 READY/IDLE/SHUTDOWN/CLOSING/PING/PONG/PFAIL，**IDLE 仅存�
   kind: decision
   summary: "第 3 个确定性字段 memory_limit 的跨进程传递（本页判据 #1 再次命中）。qz_config_t.memory_limit 照判据 #1 走 rt_host.c 的 --memory-limit argv 进主RT，rt_main.c 还原；worker（独立 qz_t、config 被 calloc 清零）另按同一绝对值继承。**判据 #1 的静态检查又一次不够**：字段名出现只说明「拼了」，不说明「解析了/写进 config 了」——本轮照 seed 的先例补了行为型 e2e（test/test_mem_limit_e2e.sh + test/mem_limit_e2e.c，跨真进程边界做值级断言），并实测负控：断掉 rt_host.c 的 argv 透传后 e2e 立刻红（报「竟然成功——上限没穿到主RT」）。至此本页建议的三件套（静态门 + 行为 e2e + 负控）已在 seed 与 memory_limit 两个字段上落地；剩余跨进程字段建议照抄。"
   source: "实现 memory_limit 透传时按本页判据核对"
+- time: 2026-10-18T02:20:43
+  kind: decision
+  summary: "新增 per_context_bytecode 被门抓到未接线;已按既有模式接线(--per-context-bytecode argv,rt_host.c 组装 + rt_main.c 还原),门 14 字段/9 已接线/5 白名单全绿"
+  source: "2026-10-18 PR #30"
   affects: [cross-process-config-audit]
