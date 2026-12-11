@@ -286,6 +286,18 @@ TS
 (cd "$work" && "$build/qzjs" fnvalue.js) >"$work/fnvalue.out" 2>&1 || true
 grep -q 'entry execution failed' "$work/fnvalue.out"
 
+# 同名文件（两个 route.ts）里的同名导出：内联重命名后仍须唯一，否则 wasm 导出重名。
+mkdir -p "$work/r1" "$work/r2"
+printf 'export function GET(): number { return 1; }\n' > "$work/r1/route.ts"
+printf 'export function GET(): number { return 2; }\n' > "$work/r2/route.ts"
+cat > "$work/two-routes.ts" <<'TS'
+import { GET as g1 } from "./r1/route";
+import { GET as g2 } from "./r2/route";
+export function main(): void { console.log(g1() + "," + g2()); }
+TS
+"$build/qzc" "$work/two-routes.ts" -o "$work/two-routes" >/dev/null
+test "$(cd "$work" && "$build/qzjs" two-routes.js)" = "1,2"
+
 cp "$work/main.ts" "$work/collide.js"
 if "$build/qzc" "$work/collide.js" --wasm -o "$work/collide" >/dev/null 2>&1; then
     echo "qzc --wasm overwrote its input" >&2

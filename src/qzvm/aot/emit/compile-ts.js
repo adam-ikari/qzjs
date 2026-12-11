@@ -707,6 +707,7 @@ function compileTS(input, outWasm, opts = {}) {
             };
             visit(sf3);
         };
+        const renamed = new Set();   // 新名去重：不同目录的同名文件（app/a/route.ts、app/b/route.ts）stem 相同
         for (const [oldName, group] of byName) {
             if (group.length < 2) continue;
             // 内联后所有文件共享一个 wasm 名字域。同名函数里**入口文件**的那个保留原名
@@ -720,7 +721,10 @@ function compileTS(input, outWasm, opts = {}) {
                 const sf3 = fnSf.get(f);
                 if (!sf3) continue;
                 const stem = path.basename(sf3.fileName).replace(/\.(ts|tsx|js|mts|cts)$/, "").replace(/[^A-Za-z0-9_$]/g, "_");
-                renameInFile(sf3, oldName, `__m_${stem}_${oldName}`);
+                let newName = `__m_${stem}_${oldName}`;
+                while (renamed.has(newName)) newName += "_";   // 同名文件重命名后仍须唯一
+                renamed.add(newName);
+                renameInFile(sf3, oldName, newName);
             }
         }
         // 重命名后重建 importAlias：上面登记时读的是 **Symbol.name**（不受 escapedText 改写影响），
