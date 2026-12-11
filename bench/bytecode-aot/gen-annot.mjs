@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const ts = require('../../src/qzvm/aot/node_modules/typescript');
+const ts = require('typescript');
 const { verifyPure } = require('../../src/qzvm/aot/emit/pure-hoist.js');
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const OUT = process.env.OUT || '/tmp/tsdirect';

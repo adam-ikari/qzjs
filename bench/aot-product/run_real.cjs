@@ -28,7 +28,7 @@ const WAMRC = process.env.WAMRC || "";
 const TIMEOUT = 180000;
 // The workload is TypeScript.  qzc consumes it directly; the node/qzjs
 // baseline is the same source through the standard TypeScript transpiler.
-const ts = require(path.join(ROOT, "src/qzvm/aot/node_modules/typescript"));
+const ts = require("typescript");
 
 function run(cmd, args, cwd) {
     const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: TIMEOUT });

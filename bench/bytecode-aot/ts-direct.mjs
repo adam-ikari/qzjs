@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { mapOpcodes, uleb, f64c, section, vec } from './opcode-map.mjs';
 
 const require = createRequire(import.meta.url);
-const ts = require('../../src/qzvm/aot/node_modules/typescript');
+const ts = require('typescript');
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const OUT = process.env.OUT || '/tmp/tsdirect';
 const QZJS = process.env.QZJS || path.join(ROOT, 'build', 'qzjs');

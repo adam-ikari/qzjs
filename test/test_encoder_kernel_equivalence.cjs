@@ -2,7 +2,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const ts = require("../src/qzvm/aot/node_modules/typescript");
+const ts = require("typescript");
 
 const sourcePath = path.join(__dirname, "..", "src/qzvm/aot/encoder-kernel/encode.ts");
 const source = fs.readFileSync(sourcePath, "utf8");
