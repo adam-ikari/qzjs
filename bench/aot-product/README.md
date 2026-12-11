@@ -93,7 +93,7 @@ wamrc 2.4.5、zod 4.6.5）。本地数值只作开发验证，不得写回基线
 
 ```sh
 # 本地 dry-run（不会更新基线）
-npm ci --prefix src/qzvm/aot
+npm ci
 npm ci --prefix bench/aot-product
 QZJS=build/qzjs WAMRC=/path/to/wamrc \
   node bench/aot-product/baseline_ci.mjs --out /tmp/aot-baseline.json

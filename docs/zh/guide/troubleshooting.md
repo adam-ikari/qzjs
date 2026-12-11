@@ -279,7 +279,7 @@ loader 与编译器/产物来自不兼容的 qzc 版本。用当前运行时配�
 
 ```bash
 npm ci --prefix src/polyfill
-npm ci --prefix src/qzvm/aot
+npm ci
 make build-qzc
 ```
 

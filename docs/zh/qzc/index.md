@@ -64,7 +64,7 @@ make build-qzc
 
 ```bash
 npm ci --prefix src/polyfill
-npm ci --prefix src/qzvm/aot
+npm ci
 ```
 
 等价的直接 CMake 配置：

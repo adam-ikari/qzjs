@@ -295,7 +295,7 @@ reconfigure:
 
 ```bash
 npm ci --prefix src/polyfill
-npm ci --prefix src/qzvm/aot
+npm ci
 make build-qzc
 ```
 

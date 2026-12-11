@@ -63,7 +63,7 @@ application needs Node at runtime.
 
 Building qzc with TypeScript support needs Node/npm, `wamrc`, clang with a WASI
 sysroot (`clang lld wasi-libc`), and the Node dependencies
-`npm ci --prefix src/polyfill && npm ci --prefix src/qzvm/aot`. Set `WAMRC` when
+`npm ci --prefix src/polyfill && npm ci`. Set `WAMRC` when
 `wamrc` is not on `PATH`; it AOT-compiles the internal encoder kernel during the
 build, and qzc does not call it at runtime.
 

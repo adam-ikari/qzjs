@@ -110,8 +110,8 @@ if(NOT QZC_NODE_EXECUTABLE OR NOT EXISTS "${QZC_NODE_EXECUTABLE}")
     set(_qzc_ts_missing "node")
 elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/polyfill/node_modules/esbuild")
     set(_qzc_ts_missing "esbuild (npm ci --prefix src/polyfill)")
-elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/src/qzvm/aot/node_modules/typescript")
-    set(_qzc_ts_missing "TypeScript (npm ci --prefix src/qzvm/aot)")
+elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/node_modules/typescript")
+    set(_qzc_ts_missing "TypeScript (npm ci)")
 elseif(NOT WAMRC)
     set(_qzc_ts_missing "wamrc (set WAMRC or put it on PATH)")
 elseif(NOT _QZC_CLANG OR NOT EXISTS "${_QZC_CLANG}" OR NOT _qzc_wasi_ok)
@@ -1264,7 +1264,7 @@ if(QZ_BUILD_CLI)
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/emitter.js"
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/wasm-encoder.js"
             "${CMAKE_SOURCE_DIR}/src/qzvm/aot/wasm-dwarf.js"
-            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/node_modules/typescript/lib/typescript.js"
+            "${CMAKE_SOURCE_DIR}/node_modules/typescript/lib/typescript.js"
             ${QZC_AOT_JS}
         COMMENT "Bundling qzc compiler driver for embedded qzvm"
         VERBATIM)

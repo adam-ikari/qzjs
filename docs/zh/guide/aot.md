@@ -39,7 +39,7 @@ AOT 是针对计算密集 TypeScript 的定向优化，不是解释器的通用�
 先安装 JavaScript 依赖：
 
 ```bash
-npm ci --prefix src/qzvm/aot
+npm ci
 ```
 
 ## 编译与运行
