@@ -68,6 +68,6 @@ WAMR 经典解释器，宿主侧计时，多轮取 min（机器负载 ~6.5/12 �
 ## 复现
 
 ```sh
-sh src/qzvm/aot/inmod-boundary-proto/build.sh
+sh test/inmod-boundary-proto/build.sh
 # 依赖：wat2wasm (wabt) + cc + build/deps/wamr/libiwasm.a（项目 build 后即有）
 ```

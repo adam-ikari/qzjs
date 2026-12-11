@@ -2,7 +2,7 @@
 # in-module 跨界 ABI 原型一键验证（对应 IN_MODULE_DESIGN.md §10）
 #
 # 依赖：wat2wasm (wabt)、cc、项目 build/deps/wamr/libiwasm.a
-# 用法：sh src/qzvm/aot/inmod-boundary-proto/build.sh [bench_N]
+# 用法：sh test/inmod-boundary-proto/build.sh [bench_N]
 set -e
 here=$(dirname "$0")
 root=$(cd "$here/../../../.." && pwd)
