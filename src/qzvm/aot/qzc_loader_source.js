@@ -353,6 +353,9 @@ module.exports = String.raw`(async function () {
             if (!meta.entryBc) throw new Error("qzc.meta has an interp entry but no entryBc");
             evalGuestBytecode(meta.entryBc);
         } else ex[meta.entry]();
+        // 入口未捕获的错误落在 guest 的 __err 里：不查就会“什么都没发生”地正常退出。
+        if (typeof ex.__take_err === "function" && BigInt(ex.__take_err()) !== 0n)
+            throw new Error("entry execution failed");
 
         let quiet = 0;
         while (quiet < 4) {

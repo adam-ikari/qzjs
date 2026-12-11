@@ -276,6 +276,16 @@ test "$(cd "$work" && "$build/qzjs" --bytecode modes-types.bc)" = "3"
 printf 'type OnlyAType = number;\n' > "$work/modes-empty.ts"
 "$build/qzc" "$work/modes-empty.ts" --bytecode -o "$work/modes-empty.bc" >/dev/null
 test -f "$work/modes-empty.bc"
+# 函数值存进变量再调用：当前不支持（wasm 函数不是 JS 全局），但必须响亮失败，
+# 不能静默返回 0 或什么都不输出。支持后可删掉此断言。
+cat > "$work/fnvalue.ts" <<'TS'
+function add1(x: number): number { return x + 1; }
+export function main(): void { const g: any = add1; console.log(g(41)); }
+TS
+"$build/qzc" "$work/fnvalue.ts" -o "$work/fnvalue" >/dev/null
+(cd "$work" && "$build/qzjs" fnvalue.js) >"$work/fnvalue.out" 2>&1 || true
+grep -q 'entry execution failed' "$work/fnvalue.out"
+
 cp "$work/main.ts" "$work/collide.js"
 if "$build/qzc" "$work/collide.js" --wasm -o "$work/collide" >/dev/null 2>&1; then
     echo "qzc --wasm overwrote its input" >&2
