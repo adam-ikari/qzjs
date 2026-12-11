@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzc, aot, wasm, qzjs, toolchain]
 created: "2026-11-27T14:26:40"
-updated: "2026-12-09T10:58:26"
+updated: "2026-12-11T19:53:44"
 ---
 
 <!-- compiled_truth -->
@@ -525,4 +525,10 @@ module name、version、content hash、target 分离。module name 默认取入�
   kind: decision
   summary: "QZ_QZC_TS 默认改为 ON：工具链不全时警告并降级，不阻塞默认构建"
   source: "用户 2026-12-09 裁决"
+  affects: [qzc-toolchain]
+
+- time: 2026-12-11T19:53:44
+  kind: decision
+  summary: "qzc 不支持 TSX/JSX（用户裁决 2026-12-11）：TSX 由 Node 构建（esbuild，--jsx-factory=h）降级为单个 TS 文件后再交给 qzc；qzc 只处理 TypeScript。"
+  source: "用户 2026-12-11"
   affects: [qzc-toolchain]
