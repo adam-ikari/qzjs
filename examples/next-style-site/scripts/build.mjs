@@ -16,13 +16,13 @@ function walk(dir, urlPath) {
     for (const name of readdirSync(dir).sort()) {
         const p = path.join(dir, name);
         if (statSync(p).isDirectory()) walk(p, urlPath + "/" + name);
-        else if (name === "page.ts") routes.push({ url: urlPath || "/", file: p, kind: "page" });
+        else if (name === "page.ts" || name === "page.tsx") routes.push({ url: urlPath || "/", file: p, kind: "page" });
         else if (name === "route.ts") routes.push({ url: urlPath, file: p, kind: "route" });
     }
 }
 walk(path.join(root, "app"), "");
 
-const rel = (f) => path.relative(outDir, f).replace(/\\/g, "/").replace(/\.ts$/, "");
+const rel = (f) => path.relative(outDir, f).replace(/\\/g, "/").replace(/\.tsx?$/, "");
 // 生成入口只用具名/默认导入直调：模块与函数都不作为值传递（wasm 侧函数值目前不支持）。
 const exported = (file, name) => new RegExp(`export\\s+(?:async\\s+)?(?:function|const|let|var)\\s+${name}\\b`).test(readFileSync(file, "utf8"));
 let src = 'import "../../node-compat/index";\n';
@@ -77,7 +77,8 @@ writeFileSync(path.join(outDir, "entry.ts"), src);
 
 const esbuild = process.env.ESBUILD || path.join(repo, "src/polyfill/node_modules/.bin/esbuild");
 execFileSync(esbuild, [path.join(outDir, "entry.ts"), "--bundle", "--format=iife",
-    "--platform=neutral", "--outfile=" + path.join(outDir, "server.js")], { stdio: "inherit" });
+    "--platform=neutral", "--loader:.tsx=tsx", "--jsx-factory=h", "--jsx-fragment=Fragment",
+    "--outfile=" + path.join(outDir, "server.js")], { stdio: "inherit" });
 if (process.env.QZC) {
     execFileSync(process.env.QZC, [path.join(outDir, "entry.ts"), "-o", path.join(outDir, "entry")], { stdio: "inherit" });
 }

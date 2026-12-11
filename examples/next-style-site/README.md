@@ -1,4 +1,4 @@
-# Next-style site on qzjs
+# Next-style site on qzjs (TSX + Node build + qzjs SSR)
 
 A Next App Router-shaped site - `app/**/page.ts` and `app/**/route.ts` - built by
 `scripts/build.mjs` (route manifest + generated entry, like Next's server entry)
@@ -6,8 +6,8 @@ and served by qzjs.
 
 ```text
 app/
-  page.ts                 # GET /
-  about/page.ts           # GET /about          (optional `load(ctx)` for data)
+  page.tsx                # GET /  (TSX)         (optional `load(ctx)` for data)
+  about/page.tsx          # GET /about
   api/hello/route.ts      # GET /api/hello      (exported GET/POST/... handlers)
   api/stats/route.ts
 lib/
@@ -32,12 +32,17 @@ qzjs build/server.js
 # curl localhost:18080/ ; curl localhost:18080/about ; curl 'localhost:18080/api/stats?n=1000'
 ```
 
-## Compile with qzc
+## How the pieces split
 
-```bash
-QZC=/path/to/build/qzc node scripts/build.mjs
-cd build && /path/to/build/qzjs entry.js
-```
+- **TSX source**: pages are `.tsx`; the JSX factory is `h` from
+  `lib/mini-next.ts` (returns HTML strings, no React).
+- **Node build**: `scripts/build.mjs` scans `app/`, generates one entry and
+  bundles it with esbuild (`--jsx-factory=h --jsx-fragment=Fragment`).
+- **qzjs runtime**: executes the bundle, owns the HTTP server (`serve()`) and
+  runs SSR per request; SQLite backs the data layer.
+
+`qzc` compiles TypeScript, not TSX, so the TSX step stays in the Node build;
+the generated JS can still be consumed by other toolchains.
 
 ## Faithful to Next vs not
 
