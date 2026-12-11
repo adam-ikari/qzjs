@@ -642,10 +642,6 @@ jobs:
       - name: Build qjsc (polyfill bytecode compiler)
         run: cmake --build build --target qjsc
 
-      - name: Rebuild polyfill (ensure dist in sync)
-        run: |
-          QJSC=$PWD/build/deps/quickjs-ng/qjsc npm --prefix src/polyfill run build
-
       - name: Build
         run: cmake --build build --parallel
 
@@ -776,10 +772,6 @@ jobs:
 
       - name: Build qjsc (polyfill bytecode compiler)
         run: cmake --build build --target qjsc
-
-      - name: Rebuild polyfill (ensure dist in sync)
-        run: |
-          QJSC=$PWD/build/deps/quickjs-ng/qjsc npm --prefix src/polyfill run build
 
       - name: Build
         run: cmake --build build --parallel
