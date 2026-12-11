@@ -333,14 +333,14 @@ cmake --build build-inmod --target qzvm-guest
 | 工具链选型 | wasi-sdk vs emscripten | 倾向 wasi-sdk（freestanding，贴合自包含）；M4 定 |
 | `qz_ext_suspend/resume_all` 无调用者 | 是死码还是待接 | 单独裁决：无消费者则删（奥卡姆）或随 suspend 归宿主 |
 | 扩展内容取舍 | 全 OFF 最小，但 guest 的标准面（如 console/URL）依赖 polyfill 非 C 扩展 | M5 定 polyfill 注入的最小集 |
-| 跨界 ABI 已验、深化未验 | §10 骨架（同步/写回/异步）由原型验证（`inmod-abi-proto/`）；**guest 侧 JSValue 生命周期 / 内存增长 / AOT 变体 / 多 op 并发**未验 | M5 扩原型：真实 resolve 持 JSValue、memory.grow、wamrc 路径 |
+| 跨界 ABI 已验、深化未验 | §10 骨架（同步/写回/异步）由原型验证（`inmod-boundary-proto/`）；**guest 侧 JSValue 生命周期 / 内存增长 / AOT 变体 / 多 op 并发**未验 | M5 扩原型：真实 resolve 持 JSValue、memory.grow、wamrc 路径 |
 | host 去 JS 化面大（M6a） | `bridge.c` 463 / `tcp_io.c` 229 / `control.c` 72 处 JS_ 调用需处置 | M6a 独立，前 5 步不依赖；先判定"移 guest vs 去 JS 化"再动 |
 | qzvm 模块合并+emitter 通用化未明（M6b） | 两点未决：(1)emitter **通用 TS→wasm 工具**——产物只声明标准 wasm import，不假设 qzjs/qzvm 专有特性（§10.6 line 428 通用编译目标，qzjs 只是符号提供者之一）；(2)qzvm 模块合并 emitter 产物 + `libqzvm.wasm` 成单模块，标准 import 变模块内调用（字节码引擎↔wasm 原生代码内联绑定）的机制 + 表示统一（emitter tagged/bump vs QuickJS JSValue，line 366 暗示 QuickJS 侧复用 0x7FFA） | M6b 是无 ABI 机制核心，零实测（"AOT 变体未验"）；M6a 去完 JS 后才可干净做；先做 1 操作合并原型验机制。见 `NO_ABI_DESIGN.md` |
 | import 面与 AOT `qz.*` 命名冲突 | 两套 import（`qz.*` 值原语 vs `qz_host.*` 宿主能力） | 不同 import module 名隔离（§10.6） |
 
 ## 10. 跨界 ABI（★本轮核心：pal 面如何跨 wasm）
 
-> **实测状态**：核心骨架已由原型验证（`inmod-abi-proto/`，`sh build.sh` 一键复现）——guest 经 import 调宿主：**同步**（log）、**回流写回**（宿主值→wasm 内存）、**异步**（宿主线程完成→队列→guest drain）。无 JSValue 跨界。**跨界税实测 ~45 ns/次（空）/ ~66 ns/次（32B 负载）**，比 AOT 的 JS-import 快 ~100x。未覆盖：guest 侧 JSValue 生命周期 / 内存增长 / AOT 变体 / 多 op 并发（留 M5+）。
+> **实测状态**：核心骨架已由原型验证（`inmod-boundary-proto/`，`sh build.sh` 一键复现）——guest 经 import 调宿主：**同步**（log）、**回流写回**（宿主值→wasm 内存）、**异步**（宿主线程完成→队列→guest drain）。无 JSValue 跨界。**跨界税实测 ~45 ns/次（空）/ ~66 ns/次（32B 负载）**，比 AOT 的 JS-import 快 ~100x。未覆盖：guest 侧 JSValue 生命周期 / 内存增长 / AOT 变体 / 多 op 并发（留 M5+）。
 
 前 10 节只解决了「guest 编什么」，**没解决 guest 怎么调宿主**。in-module 下 guest 在 wasm 内、宿主在 wasm 外——native 里 `context.c:164` 直调 `qz_create_pal_object_ctx` 的 C 调用**不存在了**。pal 面（实测 **42 个唯一属性 / 43 个唯一 `js_pal_*` 函数**，`qz_create_pal_object_ctx` 内按条件编译分段注册）必须是 **wasm imports**。
 
@@ -421,9 +421,9 @@ guest: qz_tick()  ← 宿主每轮 libuv iteration 后调
 
 倾向 **import 拉**：契合已有 tick、最易验证（M5 只需一个 fs 读跑通）。
 
-**原型实测**（`inmod-abi-proto/` B 段）：`fs_read`→`drain` 全链跑通——guest 发起、宿主 pthread 完成、guest drain 取回。**选型「import 拉」已验证可行**（共享内存环的复杂度可省）。
+**原型实测**（`inmod-boundary-proto/` B 段）：`fs_read`→`drain` 全链跑通——guest 发起、宿主 pthread 完成、guest drain 取回。**选型「import 拉」已验证可行**（共享内存环的复杂度可省）。
 
-**跨界税实测**（`inmod-abi-proto/` C 段，WAMR 经典解释器，宿主侧计时多轮取 min）：
+**跨界税实测**（`inmod-boundary-proto/` C 段，WAMR 经典解释器，宿主侧计时多轮取 min）：
 
 | 路径 | ns/次 |
 | --- | --- |
@@ -469,6 +469,6 @@ AOT（`qzvm.js` + emitter）当前（跨界形态）有 `qz.*` import 机制（`
 - 决策链：brain `aot-experiment-verification`（2026-10-13 全部条目）
 - 相关设计：`STR_BACKEND_DESIGN.md`、`ASSESSMENT.md`、`PORTABILITY_32BIT.md`
 - 已落地：提交 `d365171e`（profile 档 + gate 逃逸）
-- 原型：`inmod-abi-proto/`（`guest.wat` + `host.c` + `build.sh`，`sh build.sh` 复现 §10 跨界 ABI 验证）
+- 原型：`inmod-boundary-proto/`（`guest.wat` + `host.c` + `build.sh`，`sh build.sh` 复现 §10 跨界 ABI 验证）
 - 证据点位（§10 跨界 ABI）：`uv_io.c`（4061 行，**0 处 `JS_` 调用**——天然边界）、`qz_rt.h:129-149`（`uv_io_*` 原语签名）、`bridge.c`（463 处 JS_，43 个 `js_pal_*`）、`tcp_io.c`（229）、`control.c`（72）、`worker.c`（48）、`qzjs.c:489`（`JS_NewRuntime`——in-module 后属 guest job）
 - 证据点位：`qz_core.h:79-311`（qz_t）、`:17-33`（qz_ctx_t）、`qz_types.h:26-30`、`context.c:101-240`（`qz_ctx_create_at` 混装）、`bridge.c:2117-2172`（编排）、`bridge.c:2226`（pal 面）、`bridge.c:2334`（死码注入）、`src/host/polyfill_load.c`、`textcodec_ext.c:225`（ext 依赖 `__native__`）、`thread.c:22`（tick）
