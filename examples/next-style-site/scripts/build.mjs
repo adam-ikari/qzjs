@@ -72,7 +72,7 @@ routes.forEach((r, i) => {
 body += `}\n`;
 src += "\nexport function main(): void {\n" + body.split("\n").map((l) => (l ? "    " + l : l)).join("\n") + "}\n";
 // 单一入口：qzc loader 调用 main；qzjs 直跑时自启动。
-src += "\nif ((globalThis as any).qzjs) main();\n";
+src += "\n// JS 宿主（qzjs 或有 serve 的 Node 适配层）自启动；qzc loader 自己调用 main。\nif ((globalThis as any).qzjs || typeof (globalThis as any).serve === \"function\") main();\n";
 writeFileSync(path.join(outDir, "entry.ts"), src);
 
 const esbuild = process.env.ESBUILD || path.join(repo, "src/polyfill/node_modules/.bin/esbuild");
@@ -81,6 +81,10 @@ const common = ["--bundle", "--platform=neutral", "--loader:.tsx=tsx",
 // qzjs 直跑档：IIFE，无模块语法。
 execFileSync(esbuild, [path.join(outDir, "entry.ts"), ...common,
     "--format=iife", "--outfile=" + path.join(outDir, "server.js")], { stdio: "inherit" });
+// Node 对照档：同样的应用代码 + serve 的 node:http 注入实现。
+execFileSync(esbuild, [path.join(outDir, "entry.ts"), ...common,
+    "--format=esm", "--platform=node", "--inject:" + path.join(root, "scripts/node-serve-shim.mjs"),
+    "--outfile=" + path.join(outDir, "node-server.mjs")], { stdio: "inherit" });
 // qzc 档：ESM 单个 TS（JSX 已降级、类型由 qzc 处理），交给 qzc 编译。
 execFileSync(esbuild, [path.join(outDir, "entry.ts"), ...common,
     "--format=esm", "--outfile=" + path.join(outDir, "ssr.ts")], { stdio: "inherit" });

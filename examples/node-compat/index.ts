@@ -115,7 +115,7 @@ const path = {
         return i <= 0 ? "" : b.slice(i);
     },
 };
-g.path = g.path || path;
+if (!g.path) g.path = path;
 
 // ── EventEmitter ─────────────────────────────────────────────────────────
 if (!g.EventEmitter) {
@@ -141,8 +141,9 @@ if (!g.EventEmitter) {
 }
 
 // ── os / crypto ─────────────────────────────────────────────────────────
-g.os = g.os || { platform: function () { return "linux"; }, tmpdir: function () { return "/tmp"; }, EOL: "\n" };
-g.crypto = g.crypto || {};
+if (!g.os) g.os = { platform: function () { return "linux"; }, tmpdir: function () { return "/tmp"; }, EOL: "\n" };
+// 部分宿主把 crypto 定义为只读 getter：只在缺失时赋值。
+if (!g.crypto) g.crypto = {};
 if (!g.crypto.randomUUID) {
     g.crypto.randomUUID = function (): string {
         const b = new Uint8Array(16);
