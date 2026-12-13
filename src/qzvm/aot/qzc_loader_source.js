@@ -26,7 +26,46 @@ module.exports = String.raw`(async function () {
         return 12 + count;
     }
 
+    // sqlite 桥：句柄 → 宿主 qzjs 原生连接（内部约定，无 ABI 承诺）。
+    const sqliteDbs = new Map();
+    let nextSqliteDb = 1;
+
     const qzHost = {
+        sqlite_open(ptr, len) {
+            const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+            const db = globalThis.sqlite.open(path);
+            const handle = nextSqliteDb++;
+            sqliteDbs.set(handle, db);
+            return handle;
+        },
+        sqlite_call(db, op, sqlPtr, sqlLen, paramsPtr, paramsLen, outPtr, outCap) {
+            const sql = decoder.decode(new Uint8Array(memory.buffer, sqlPtr, sqlLen));
+            const params = paramsLen > 0
+                ? JSON.parse(decoder.decode(new Uint8Array(memory.buffer, paramsPtr, paramsLen)))
+                : [];
+            let payload;
+            try {
+                const conn = sqliteDbs.get(db);
+                if (!conn) throw new Error("sqlite: unknown database handle " + db);
+                if (op === 0) { conn.exec(sql); payload = { ok: true, value: null }; }
+                else if (op === 1) payload = { ok: true, value: conn.run(sql, params) };
+                else if (op === 2) { const row = conn.get(sql, params); payload = { ok: true, value: row === undefined ? null : row }; }
+                else if (op === 3) payload = { ok: true, value: conn.all(sql, params) };
+                else throw new Error("sqlite: unknown op " + op);
+            } catch (e) {
+                payload = { ok: false, error: String((e && e.message) || e) };
+            }
+            const text = utf8.encode(JSON.stringify(payload));
+            if (text.length > outCap) return -text.length;
+            new Uint8Array(memory.buffer, outPtr, text.length).set(text);
+            return text.length;
+        },
+        sqlite_close(db) {
+            const conn = sqliteDbs.get(db);
+            if (!conn) return;
+            sqliteDbs.delete(db);
+            try { conn.close(); } catch (_) { /* 已关闭的句柄不再报错 */ }
+        },
         fs_read(ptr, len) {
             const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
             const id = nextOp++;

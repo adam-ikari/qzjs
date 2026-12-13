@@ -59,7 +59,8 @@ function buildQzc(input, wasmName, moduleName, moduleVersion) {
         ...(result.modInterpBindings || []),
         ...(result.interpFragNames || []),
     ])];
-    const imports = ["fs_read", "drain", "clock_time_get", "fd_close", "fd_write", "fd_seek", "fd_fdstat_get"]
+    const imports = ["fs_read", "drain", "clock_time_get", "fd_close", "fd_write", "fd_seek", "fd_fdstat_get",
+        "sqlite_open", "sqlite_call", "sqlite_close"]
         .map(name => ({ module: "qz_host", name, kind: "function" }));
     /* The loader must execute bytecode, not generated JS source. Wrap the interp
      * bindings here; qzc compiles this wrapper with qz_compile and stores only the
