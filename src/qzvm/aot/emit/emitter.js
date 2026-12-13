@@ -747,18 +747,22 @@ class Emitter {
         M.localGet(0);
     }
 
-    /* in-module 档 0x7FFE 一个 tag 承载两种值：类实例（低 32 位 = 内存 offset）与
-     * 动态类值（低 32 位 = clsId）。类值当内存基址用会静默读写 libqzvm 数据段。
-     * 实例 offset 恒 ≥ 本模块 arena 基址（独立档 arena 在低址，但那里类值是 0x7FFD
-     * 宿主句柄，不占 0x7FFE）；clsId 恒 < 类数。用量级区分，界取 arena 基址。
-     * 界外接收者一律交宿主 prop_get/prop_set——宿主按 dyn 类值分派静态属性，语义正确。 */
+    /* in-module 档两个 tag 各承载两种值，靠低 32 位量级区分：
+     *   0x7FFE：类实例（内存 offset，≥ arena 基址）与动态类值（clsId，< 类数）；
+     *   0x7FF9：POJO 内存块（offset，≥ arena 基址）与句柄表对象（下标，< 65536）。
+     * 把非内存基址当基址用会静默读写错误地址（句柄表下标被当偏移 store 尤其隐蔽）。
+     * 界取 arena 基址；界外一律交宿主 prop_get/prop_set。独立档类值是 0x7FFD 宿主句柄，
+     * 不占 0x7FFE，故只在 in-module 档发射。 */
     _memBaseFloor() { return this._inModuleLink ? INMOD_HOST_LIMIT : 8; }
-    // 发射「接收者不可作内存基址」（动态类值）判定：栈上留 i32 返 true；独立档不发射返 false。
+    // 发射「接收者不可作内存基址」判定：栈上留 i32 返 true；独立档不发射返 false。
     _emitNotMemBase(local) {
         if (!this._inModuleLink) return false;
         const M = this.m;
         M.localGet(local); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffEn); M.i64Eq();
         M.localGet(local); M.i32WrapI64(); M.i32Const(this._memBaseFloor()); M.i32LtU(); M.i32And();
+        M.localGet(local); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ff9n); M.i64Eq();
+        M.localGet(local); M.i32WrapI64(); M.i32Const(this._memBaseFloor()); M.i32LtU(); M.i32And();
+        M.i32Or();
         return true;
     }
 
