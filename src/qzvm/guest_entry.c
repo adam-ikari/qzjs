@@ -105,6 +105,18 @@ static int g_throw_set = 0;
 
 static qz_t *rt_from(uint32_t h) { return (qz_t *)(uintptr_t)h; }
 
+/* 事件桥：从线性内存 [ptr,len) 取事件串（宿主每请求写入）。 */
+static JSValue js_guest_event_arg(JSContext *ctx, JSValueConst this_val,
+                                  int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    int64_t raw_ptr = 0, raw_len = 0;
+    if (argc < 2 || JS_ToInt64Ext(ctx, &raw_ptr, argv[0]) != 0
+        || JS_ToInt64Ext(ctx, &raw_len, argv[1]) != 0) return JS_EXCEPTION;   // 接受 BigInt（wasm i64 实参）
+    if (raw_ptr < 0 || raw_len < 0) return JS_ThrowRangeError(ctx, "__qzEventArg: bad range");
+    return JS_NewStringLen(ctx, (const char *)(uintptr_t)raw_ptr, (size_t)raw_len);
+}
+
 /* qz_create：建 JSRuntime + 主 realm（内核 qz_ctx_create）+ 注册 M5 原语
  * （fsRead / __qz_set_result）为 global。完整 polyfill/pal 属 M6。 */
 __attribute__((export_name("qz_create")))
@@ -129,6 +141,9 @@ uint32_t qz_guest_create(uint32_t cfg_ptr, uint32_t cfg_len)
         JS_NewCFunction(jctx, js_guest_fs_read, "fsRead", 1));
     JS_SetPropertyStr(jctx, g, "__qz_set_result",
         JS_NewCFunction(jctx, js_set_result, "__qz_set_result", 1));
+    /* 事件桥（内部约定，无 ABI 承诺）：宿主把事件串写进线性内存，按 (ptr,len) 取。 */
+    JS_SetPropertyStr(jctx, g, "__qzEventArg",
+        JS_NewCFunction(jctx, js_guest_event_arg, "__qzEventArg", 2));
 #ifdef QZ_QZJS_GUEST
     JSValue console_obj = JS_NewObject(jctx);
     const char *console_methods[] = {"log", "info", "warn", "error"};

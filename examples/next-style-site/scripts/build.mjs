@@ -37,42 +37,45 @@ routes.forEach((r, i) => {
     }
 });
 src += 'import { parseQuery, html, json, layout, notFound } from "../lib/mini-next";\n';
-let body = `const PORT = 18080;
-const serveFn: any = (globalThis as any).serve;
-if (typeof serveFn === "function") {
-    serveFn({ port: PORT }, (req: any) => {
-        req.query = parseQuery(req.search);
-`;
+let chain = "";
 routes.forEach((r, i) => {
     if (r.kind === "page") {
         const props = exported(r.file, "load") ? `load${i}(req)` : "{}";
-        body += `        if (req.pathname === ${JSON.stringify(r.url)}) return html(Page${i}(${props}));\n`;
+        chain += `    if (req.pathname === ${JSON.stringify(r.url)}) return html(Page${i}(${props}));\n`;
     } else {
-        body += `        if (req.pathname === ${JSON.stringify(r.url)}) {\n`;
+        chain += `    if (req.pathname === ${JSON.stringify(r.url)}) {\n`;
         ["GET", "POST", "PUT", "DELETE"].filter((m) => exported(r.file, m))
-            .forEach((m) => { body += `            if (req.method === "${m}") return ${m}${i}(req);\n`; });
-        body += `            return { status: 405, headers: {}, _body: "Method Not Allowed" };\n        }\n`;
+            .forEach((m) => { chain += `        if (req.method === "${m}") return ${m}${i}(req);\n`; });
+        chain += `        return { status: 405, headers: {}, _body: "Method Not Allowed" };\n    }\n`;
     }
 });
-body += `        return notFound();
-    });
-    console.log("listening on " + PORT);
-} else {
-    // 无 HTTP 宿主的档位（qzc wasm guest）：直调几条路由做能力验证。
+src += `
+const PORT = 18080;
+
+// 请求处理：宿主（serve 回调）与 wasm 事件桥共用同一条路由链。
+function route(req: any): any {
+    req.query = parseQuery(req.search);
+${chain}    return notFound();
+}
+
+// wasm 侧事件入口：宿主把事件串写进 strtab，按 id 取；返回响应 JSON。
+export function dispatch(ptr: number, len: number): string {
+    const req: any = JSON.parse((globalThis as any).__qzEventArg(ptr, len));
+    const r = route(req);
+    return JSON.stringify({ status: r.status, headers: r.headers, body: r._body });
+}
+
+export function main(): void {
+    const serveFn: any = (globalThis as any).serve;
+    if (typeof serveFn === "function") {
+        serveFn({ port: PORT }, (req: any) => route(req));
+        console.log("listening on " + PORT);
+    }
+}
+
+// JS 宿主自启动；qzc loader 调用 main，并按事件调用 dispatch。
+if ((globalThis as any).qzjs || typeof (globalThis as any).serve === "function") main();
 `;
-routes.forEach((r, i) => {
-    if (r.kind === "page") {
-        const props = exported(r.file, "load") ? `load${i}({ query: {}, headers: { "user-agent": "qzc" } })` : "{}";
-        body += `    { const res = html(Page${i}(${props})); console.log(${JSON.stringify(r.url)} + " " + res.status + " " + String(res._body).slice(0, 80)); }\n`;
-    } else {
-        const m = ["GET", "POST"].find((x) => exported(r.file, x));
-        if (m) body += `    { const res = ${m}${i}({ method: "${m}", query: { n: "100", name: "qzc" } }); console.log(${JSON.stringify(r.url)} + " " + res.status + " " + String(res._body).slice(0, 120)); }\n`;
-    }
-});
-body += `}\n`;
-src += "\nexport function main(): void {\n" + body.split("\n").map((l) => (l ? "    " + l : l)).join("\n") + "}\n";
-// 单一入口：qzc loader 调用 main；qzjs 直跑时自启动。
-src += "\nif ((globalThis as any).qzjs) main();\n";
 writeFileSync(path.join(outDir, "entry.ts"), src);
 
 const esbuild = process.env.ESBUILD || path.join(repo, "src/polyfill/node_modules/.bin/esbuild");

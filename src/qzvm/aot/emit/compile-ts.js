@@ -129,7 +129,9 @@ function compileTS(input, outWasm, opts = {}) {
             for (const st of f.statements) {
                 const spec = runtimeEdge(st);
                 if (!spec) continue;
-                const r = ts.resolveModuleName(spec, f.fileName, compilerOpts, sys).resolvedModule;
+                /* 相对 containing 文件（如 "build/entry.ts"）+ 无 getCurrentDirectory 的 sys 时，
+                 * NodeJs 解析会把 ../.. 算错并静默 UNRESOLVED；先绝对化再解析。 */
+                const r = ts.resolveModuleName(spec, path.resolve(opts.cwd || process.cwd(), f.fileName), compilerOpts, sys).resolvedModule;
                 const dep = r && byPath.get(path.resolve(r.resolvedFileName));
                 if (dep) visit(dep);
             }
