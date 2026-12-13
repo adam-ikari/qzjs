@@ -298,6 +298,14 @@ TS
 "$build/qzc" "$work/two-routes.ts" -o "$work/two-routes" >/dev/null
 test "$(cd "$work" && "$build/qzjs" two-routes.js)" = "1,2"
 
+# 没有 main 的事件驱动模块：只跑模块初始化，loader 不要求入口。
+cat > "$work/nomain.ts" <<'TS'
+console.log("init-only");
+export function ping(): number { return 7; }
+TS
+"$build/qzc" "$work/nomain.ts" -o "$work/nomain" >/dev/null
+test "$(cd "$work" && "$build/qzjs" nomain.js)" = "init-only"
+
 cp "$work/main.ts" "$work/collide.js"
 if "$build/qzc" "$work/collide.js" --wasm -o "$work/collide" >/dev/null 2>&1; then
     echo "qzc --wasm overwrote its input" >&2

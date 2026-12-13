@@ -347,12 +347,13 @@ module.exports = String.raw`(async function () {
                 throw new Error("module initialization failed");
         }
         if (ex.__bump_reset) ex.__bump_reset();
-        const entryMeta = (meta.funcs || []).find(f => f.name === meta.entry);
-        if (!entryMeta) throw new Error("entry metadata is missing");
-        if (entryMeta.mode === "interp") {
+        // entry 可选：没有 main 的模块只做初始化，事件由宿主调用导出的处理器。
+        const entryMeta = meta.entry ? (meta.funcs || []).find(f => f.name === meta.entry) : null;
+        if (meta.entry && !entryMeta) throw new Error("entry metadata is missing");
+        if (entryMeta && entryMeta.mode === "interp") {
             if (!meta.entryBc) throw new Error("qzc.meta has an interp entry but no entryBc");
             evalGuestBytecode(meta.entryBc);
-        } else ex[meta.entry]();
+        } else if (entryMeta) ex[meta.entry]();
         // 入口未捕获的错误落在 guest 的 __err 里：不查就会“什么都没发生”地正常退出。
         if (typeof ex.__take_err === "function" && BigInt(ex.__take_err()) !== 0n)
             throw new Error("entry execution failed");
