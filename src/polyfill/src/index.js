@@ -83,6 +83,14 @@ import { setupGrpcStack } from '@qzjs/grpc-stack';
 
 globalThis.qzjs = {};
 
+// 带源名的 eval：字符串来源的代码（模块加载器、CLI eval 通道）需要真实文件
+// 名，栈帧与断点才能精确归属。宿主不提供时省略。
+if (typeof pal.nativeEvalScript === 'function' && !globalThis.qzjs.evalScript) {
+  globalThis.qzjs.evalScript = function (code, filename) {
+    return pal.nativeEvalScript(code, filename);
+  };
+}
+
 // ================================================================
 // Eager（14 单元，启动即 setup）——设计 §2.2
 // 注意顺序约束：navigator/crypto 必须先于其 lazy 子属性 getter 注册
