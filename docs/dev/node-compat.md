@@ -85,8 +85,8 @@ Node 的参数形状、默认值和错误码由兼容层实现，qzjs 不提供 
 
 - `examples/next-app` 用 Next 16.5.1 构建出 `.next/standalone`。
 - esbuild 预打包 `server.js`（`--external:node:*`）后，静态依赖清单是 38 个 Node 内建模块。
-- 在 qzjs 上运行该产物：已补齐 `process.chdir/cwd`、`global`、`module`、`fs`；下一处阻塞是 Node `http` / `stream`（Next 的 server 需要 `http.createServer` 与 stream 类）。
-- 兼容层已覆盖：Buffer（hex/base64/latin1）、url、util、assert、string_decoder、os、crypto 辅助、process 流字段、fs 同步与异步面。
+- standalone server 已在 qzjs 上启动：`/`、`/about`（预渲染页面）与 `/api/hello`（动态 route handler）都返回 200。剩余缺口按同一产物继续回归。
+- 兼容层已覆盖：Buffer（hex/base64/latin1）、url、util、assert、string_decoder、os、crypto（含同步 sha1/sha256）、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。
 
 ## 相关
 
