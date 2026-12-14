@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-14T17:13:51"
+updated: "2026-12-14T18:37:04"
 ---
 
 <!-- compiled_truth -->
@@ -72,4 +72,10 @@ updated: "2026-12-14T17:13:51"
   kind: decision
   summary: "Scope fixed: Node JS API surface only, no promise of full Node compatibility"
   source: user decision 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T18:37:04
+  kind: decision
+  summary: "Next standalone: render server initialize succeeds; failure is an anonymous Turbopack frame inside the render request, not attributable with the current stack"
+  source: next-app experiment 2026-12-14
   affects: [node-compat-layer]
