@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-14T21:47:53"
+updated: "2026-12-15T03:13:07"
 ---
 
 <!-- compiled_truth -->
@@ -90,4 +90,10 @@ updated: "2026-12-14T21:47:53"
   kind: decision
   summary: "Next standalone serves /, /about and /api/hello with 200 on qzjs; qzjs.evalScript gives string evals real filenames"
   source: next-app experiment 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-15T03:13:07
+  kind: decision
+  summary: "App-page dynamic SSR blocked on async context propagation: qzjs has no engine-level AsyncLocalStorage, and a JS approximation cannot satisfy Next's workStore/workUnit invariants"
+  source: next-app experiment 2026-12-15
   affects: [node-compat-layer]
