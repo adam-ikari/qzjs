@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(aot): encoder kernel provides sqlite host stubs**. The kernel wasm's fixed `qz_host` import set includes `sqlite_open` / `sqlite_call` / `sqlite_close`; linking failed when the host object omitted them. The kernel does not use sqlite, so the stubs throw only if called. This follows the rule that runtime-uncertain errors are deferred to runtime, not reported at AOT time.
 - **fix(node-compat): stream end timing and static file serving**. `Readable.push(null)` emits `end` asynchronously and `pipe()` subscribes before starting the flow, so piped responses finish. `fs.createReadStream` / `createWriteStream` are real streams over an fd, `fs.Stats` carries `ctime` / `ino`, and the fs module gains callback-style APIs. The create-next-app default template now serves its HTML, JS chunks, CSS and favicon through the Next standalone server on qzjs.
 - **feat(polyfill): `qzjs.evalScript(code, filename)`**. Expose the host's named-source eval so string-loaded code keeps real file names in stack frames and debugger breakpoints instead of `<input>`.
 - **feat(node-compat): Next standalone serves pages and route handlers on qzjs**. Add `ServerResponse.appendHeader`, `AsyncLocalStorage.bind/snapshot` and the static helpers Next's app runtime calls. `/`, `/about` and `/api/hello` from `examples/next-app` return 200 through the standalone server running on qzjs.
