@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-14T18:37:04"
+updated: "2026-12-14T21:47:53"
 ---
 
 <!-- compiled_truth -->
@@ -19,9 +19,9 @@ updated: "2026-12-14T18:37:04"
 
 方法：esbuild 预打包 server.js（--external:node:*）得到静态依赖清单，在 qzjs 上跑同一产物，第一处失败即下一个实现项，逐项补齐并用同一产物回归。文档见 docs/dev/node-compat.md。
 
-同步 fs（用户裁决 2026-12-14）：qzjs 公开同步能力。PAL 提供路径级同步操作（stat/lstat/mkdir/readdir/unlink/rmdir/rename/realpath/chmod/access）与 fd 操作（open 带 flags/mode、read/write、pread/pwrite、ftruncate/fsync/close/fstat），qzjs.fs 的同步面直接映射；Node 的参数与错误语义由兼容层实现。理由：Next standalone 在 require 阶段就调用 readFileSync，而 W3C 面只有 async（sync access handle 的打开本身是 async），兼容层无法从 async 造出同步，也不允许依赖内部 __native__。
+同步 fs（用户裁决 2026-12-14）：qzjs 公开同步能力。PAL 提供路径级同步操作（stat/lstat/mkdir/readdir/unlink/rmdir/rename/realpath/chmod/access）与 fd 操作（open 带 flags/mode、read/write、pread/pwrite、ftruncate/fsync/close/fstat），qzjs.fs 的同步面直接映射；Node 的参数与错误语义由兼容层实现。理由：Next standalone 在 require 阶段就调用 readFileSync，而 W3C 面只有 async（sync access handle 的打开本身是 async），兼容层无法从 async 造出同步，也不允许依赖内部 __native__。qzjs 同时公开 qzjs.evalScript(code, filename)，字符串来源的模块代码在栈帧与断点里保留真实文件名。
 
-实测（2026-12-14 更新）：examples/next-app 用 Next 16.5.1 构建出 .next/standalone，esbuild 预打包 server.js 后静态依赖 38 个 Node 内建模块。standalone server 已在 qzjs 上启动、监听 3000、完成路由与运行时加载；渲染阶段仍在逐项补 Node API。兼容层当前覆盖：Buffer（hex/base64/latin1）、url、util、assert、string_decoder、os、crypto 辅助、process 事件与流字段、fs 同步与异步面、stream、http/https（服务端建在 serve 上）、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。文件/包加载器（node_modules + exports 解析）目前在实验脚手架里，尚未移入兼容层。
+实测（2026-12-14 更新）：examples/next-app 用 Next 16.5.1 构建出 .next/standalone，esbuild 预打包 server.js 后静态依赖 38 个 Node 内建模块。standalone server 已在 qzjs 上启动：/、/about（预渲染页面）与 /api/hello（动态 route handler）都返回 200。兼容层当前覆盖：Buffer、url、util、assert、string_decoder、os、crypto（含同步 sha1/sha256）、process、fs、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。文件/包加载器（node_modules + exports 解析）目前在实验脚手架里，尚未移入兼容层。
 
 
 ## Timeline
@@ -77,5 +77,17 @@ updated: "2026-12-14T18:37:04"
 - time: 2026-12-14T18:37:04
   kind: decision
   summary: "Next standalone: render server initialize succeeds; failure is an anonymous Turbopack frame inside the render request, not attributable with the current stack"
+  source: next-app experiment 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T21:47:53
+  kind: decision
+  summary: Next standalone now serves pages and route handlers on qzjs
+  source: next-app experiment 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T21:47:53
+  kind: decision
+  summary: "Next standalone serves /, /about and /api/hello with 200 on qzjs; qzjs.evalScript gives string evals real filenames"
   source: next-app experiment 2026-12-14
   affects: [node-compat-layer]

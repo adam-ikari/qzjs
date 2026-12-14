@@ -3,6 +3,8 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(polyfill): `qzjs.evalScript(code, filename)`**. Expose the host's named-source eval so string-loaded code keeps real file names in stack frames and debugger breakpoints instead of `<input>`.
+- **feat(node-compat): Next standalone serves pages and route handlers on qzjs**. Add `ServerResponse.appendHeader`, `AsyncLocalStorage.bind/snapshot` and the static helpers Next's app runtime calls. `/`, `/about` and `/api/hello` from `examples/next-app` return 200 through the standalone server running on qzjs.
 - **feat(node-compat): synchronous hashes and Node-shaped request headers**. `crypto.createHash` (sha1 / sha256) is implemented in pure JS because qzjs exposes only async WebCrypto digest; the implementation is verified against Node vectors. `http` IncomingMessage copies the HTTP parser's null-prototype headers into a plain object, which Next's `headers.hasOwnProperty` requires.
 - **chore(examples): remove next-style-site**. The minimal Next-shaped SSR example is superseded by the Next standalone experiment in `examples/next-app` + `examples/node-compat`; docs and READMEs no longer point at it.
 - **feat(fs): synchronous file primitives**. `qzjs.fs` gains a sync face over new PAL primitives: path ops (`stat` / `lstat` / `mkdir` / `readdir` / `unlink` / `rmdir` / `rename` / `realpath` / `chmod` / `access` / `exists`), content ops (`readFile` / `readFileBinary` / `writeFile`) and fd ops (`open` with flags + mode, `close`, `read`, `write`, `pread`, `pwrite`, `ftruncate`, `fsync`, `fstat`, `size`). Node's argument and error semantics stay in the compatibility layer. Mock libuv and the polyfill gtest suite track the new surface.
