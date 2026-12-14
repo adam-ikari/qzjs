@@ -536,6 +536,21 @@ const cryptoMod: any = {
         else for (let i = 0; i < n; i++) b[i] = (Math.random() * 256) | 0;
         return g.__qzBuffer.from(b);
     },
+    randomFillSync: function (buf: any, offset?: number, size?: number): any {
+        const view = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+        const off = offset || 0;
+        const n = size === undefined ? view.length - off : size;
+        const slice = view.subarray(off, off + n);
+        if (typeof g.crypto.getRandomValues === "function") g.crypto.getRandomValues(slice);
+        else for (let i = 0; i < slice.length; i++) slice[i] = (Math.random() * 256) | 0;
+        return buf;
+    },
+    randomFill: function (buf: any, offset?: any, size?: any, cb?: any): void {
+        if (typeof offset === "function") { cb = offset; offset = 0; size = undefined; }
+        else if (typeof size === "function") { cb = size; size = undefined; }
+        try { cryptoMod.randomFillSync(buf, offset, size); cb(null, buf); }
+        catch (e) { cb(e); }
+    },
     timingSafeEqual: function (a: any, b: any): boolean {
         if (a.length !== b.length) return false;
         let d = 0;
@@ -598,6 +613,14 @@ if (!g.process.emit) {
 if (!g.process.getuid) g.process.getuid = function (): number { return 1000; };
 if (!g.process.getgid) g.process.getgid = function (): number { return 1000; };
 if (!g.process.exitCode) g.process.exitCode = 0;
+
+// Node 的 setImmediate 是全局；qzjs 只有 setTimeout。
+if (!g.setImmediate) {
+    g.setImmediate = function (fn: any, ...args: any[]): any {
+        return setTimeout(function (): void { fn.apply(undefined, args); }, 0);
+    };
+}
+if (!g.clearImmediate) g.clearImmediate = function (id: any): void { clearTimeout(id); };
 
 
 // ── fs ───────────────────────────────────────────────────────────────────
@@ -1403,7 +1426,22 @@ if (!g.__nodeBuiltins.http) {
     AsyncLocalStorage.prototype.run = function (store: any, cb: any, ...args: any[]): any {
         const prev = this._store;
         this._store = store;
-        try { return cb.apply(undefined, args); } finally { this._store = prev; }
+        const self = this;
+        try {
+            const result = cb.apply(undefined, args);
+            // 没有引擎级 async context：promise 未结束时保持 store，
+            // 结束时恢复。并发请求可能互相看到对方的 store（已知近似）。
+            if (result && typeof result.then === "function") {
+                result.then(function (): void { self._store = prev; },
+                    function (): void { self._store = prev; });
+            } else {
+                this._store = prev;
+            }
+            return result;
+        } catch (e) {
+            this._store = prev;
+            throw e;
+        }
     };
     AsyncLocalStorage.prototype.enterWith = function (store: any): void { this._store = store; };
     AsyncLocalStorage.prototype.exit = function (cb: any, ...args: any[]): any {
@@ -1456,6 +1494,7 @@ const otelNoop: any = {
         deleteSpan: function (ctx: any): any { return ctx; },
         _span: { end: function (): void {}, setAttribute: function (): void {}, setStatus: function (): void {},
             recordException: function (): void {}, addEvent: function (): void {},
+            isRecording: function (): boolean { return false; },
             spanContext: function (): any { return { traceId: "", spanId: "", traceFlags: 0 }; } },
     },
     context: {
