@@ -5,13 +5,15 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-14T17:01:17"
+updated: "2026-12-14T17:13:51"
 ---
 
 <!-- compiled_truth -->
 兼容层是 qzjs 之上的可替换消费者，只用 qzjs 的 JS API（qzjs.*、navigator、fetch/serve、sqlite、Worker、W3C fs），不用内部头文件，不进入内核。
 
 不提供加载 .so/.node 的 API：原生 addon 依赖平台与架构，违反跨平台定位。N-API 是 C ABI，在只有 JS API 的公开面上无法实现，不在兼容层范围。require(".node") 必须响亮失败（ERR_DLOPEN_FAILED）。V8/NAN addon、inspector、vm 的 V8 专属行为、v8 堆统计同样不支持。
+
+兼容范围（用户裁决 2026-12-14）：只兼容 Node 的 JS API 面，不承诺完全兼容 Node。判据是 Node 文档里 JS 可见的内建模块与行为；不追求 V8 内部、C++ 绑定、进程/线程模型、性能特征与未文档化细节的等价。兼容度按模块计分，结论必须由同一产物在 qzjs 上回归得出。
 
 验收目标是 examples/next-app（真实 Next 工程）。对 Next 工程的最小修改：next.config.mjs 设 output:"standalone" 与 images:{unoptimized:true}，消除运行期 sharp。next build 仍在 Node 执行；运行期由 qzjs 承担，.next/standalone/server.js 是纯 JS，产物无 .node 文件。
 
@@ -58,4 +60,16 @@ updated: "2026-12-14T17:01:17"
   kind: decision
   summary: "Next standalone server boots on qzjs; compat surface expanded (stream/http/module shims)"
   source: next-app experiment 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T17:13:51
+  kind: decision
+  summary: "Scope: Node JS API only, no promise of full Node compatibility"
+  source: user decision 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T17:13:51
+  kind: decision
+  summary: "Scope fixed: Node JS API surface only, no promise of full Node compatibility"
+  source: user decision 2026-12-14
   affects: [node-compat-layer]
