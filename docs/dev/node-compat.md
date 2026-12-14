@@ -22,7 +22,7 @@ qzjs 本身不兼容 Node，也不会兼容 Node。Node 兼容是 **qzjs + 兼�
 
 | Node 面 | 实现来源 |
 |---|---|
-| `fs` / `path` / `url` / `util` / `events` / `stream` | 纯 JS；fs 转调 `navigator.storage` / `qzjs.fs` 的 W3C 面 |
+| `fs` / `path` / `url` / `util` / `events` / `stream` | 纯 JS；fs 建在 `qzjs.fs` 上：异步面转调 W3C File System，同步面用 qzjs 的同步原语 |
 | `http` / `https` / `net` / `dns` | `fetch` / `serve` / `qzjs.http2` / TCP 能力 |
 | `crypto` | WebCrypto 与 qzjs 哈希能力 |
 | `sqlite` | `sqlite` 全局 |
@@ -62,6 +62,25 @@ crypto, node:stream, node:zlib, path, util
 ```
 
 运行期还会动态 require 更多内建模块（`http`、`fs`、`events`、`buffer`、`process` 等），因此完整清单以预打包结果为准。
+
+## 同步 fs
+
+Node 的模块加载、配置读取和大量服务端代码在调用点需要同步文件访问（`readFileSync`、`existsSync`、`openSync` 等）。W3C File System 只有异步打开句柄，同步访问句柄的获取本身是异步的，兼容层不能从异步 API 造出同步语义。
+
+因此 qzjs 公开一组同步原语（`qzjs.fs` 的 sync 面），C 层只提供能力：
+
+- 路径级：`statSync` / `lstatSync` / `mkdirSync` / `readdirSync` / `unlinkSync` / `rmdirSync` / `renameSync` / `realpathSync` / `chmodSync` / `accessSync` / `existsSync`
+- 内容级：`readFileSync` / `readFileBinarySync` / `writeFileSync`
+- fd 级：`openSync`（flags 字符串或数字、mode）/ `closeSync` / `readSync` / `writeSync` / `preadSync` / `pwriteSync` / `ftruncateSync` / `fsyncSync` / `fstatSync` / `sizeSync`
+
+Node 的参数形状、默认值和错误码由兼容层实现，qzjs 不提供 Node 语义。
+
+## 当前进度（2026-12-14）
+
+- `examples/next-app` 用 Next 16.5.1 构建出 `.next/standalone`。
+- esbuild 预打包 `server.js`（`--external:node:*`）后，静态依赖清单是 38 个 Node 内建模块。
+- 在 qzjs 上运行该产物：已补齐 `process.chdir/cwd`、`global`、`module`、`fs`；下一处阻塞是 Node `http` / `stream`（Next 的 server 需要 `http.createServer` 与 stream 类）。
+- 兼容层已覆盖：Buffer（hex/base64/latin1）、url、util、assert、string_decoder、os、crypto 辅助、process 流字段、fs 同步与异步面。
 
 ## 相关
 

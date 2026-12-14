@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-14T14:28:50"
+updated: "2026-12-14T15:41:35"
 ---
 
 <!-- compiled_truth -->
@@ -16,6 +16,10 @@ updated: "2026-12-14T14:28:50"
 验收目标是 examples/next-app（真实 Next 工程）。对 Next 工程的最小修改：next.config.mjs 设 output:"standalone" 与 images:{unoptimized:true}，消除运行期 sharp。next build 仍在 Node 执行；运行期由 qzjs 承担，.next/standalone/server.js 是纯 JS，产物无 .node 文件。
 
 方法：esbuild 预打包 server.js（--external:node:*）得到静态依赖清单，在 qzjs 上跑同一产物，第一处失败即下一个实现项，逐项补齐并用同一产物回归。文档见 docs/dev/node-compat.md。
+
+同步 fs（用户裁决 2026-12-14）：qzjs 公开同步能力。PAL 提供路径级同步操作（stat/lstat/mkdir/readdir/unlink/rmdir/rename/realpath/chmod/access）与 fd 操作（open 带 flags/mode、read/write、pread/pwrite、ftruncate/fsync/close/fstat），qzjs.fs 的同步面直接映射；Node 的参数与错误语义由兼容层实现。理由：Next standalone 在 require 阶段就调用 readFileSync，而 W3C 面只有 async（sync access handle 的打开本身是 async），兼容层无法从 async 造出同步，也不允许依赖内部 __native__。
+
+实测（2026-12-14）：examples/next-app 用 Next 16.5.1 构建出 .next/standalone，esbuild 预打包 server.js 后静态依赖 38 个 Node 内建模块。在 qzjs 上依次补了 process.chdir/cwd、global、module、fs 之后，下一处阻塞是 Node http/stream（Next server 需要 http.createServer 与 stream 类）。兼容层当前覆盖：Buffer（hex/base64/latin1 编解码）、url、util、assert、string_decoder、os、crypto（randomBytes/randomUUID/timingSafeEqual）、process 流字段、fs 同步与异步面。
 
 
 ## Timeline
@@ -30,4 +34,16 @@ updated: "2026-12-14T14:28:50"
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T15:41:35
+  kind: decision
+  summary: Recorded the public sync fs decision and the Next standalone findings
+  source: "user decision 2026-12-14 + next-app experiment"
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T15:41:35
+  kind: decision
+  summary: "Public sync fs primitives decided and implemented; Next standalone now blocks on Node http/stream"
+  source: "user decision 2026-12-14 + next-app experiment"
   affects: [node-compat-layer]
