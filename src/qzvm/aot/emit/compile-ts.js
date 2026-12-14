@@ -1734,6 +1734,46 @@ function compileTS(input, outWasm, opts = {}) {
             m.globalGet(0); m.globalSet(em._permBumpGlobal);
             m.endBody();
             m.exportFn("__bump_seal", "__bump_seal");
+            /* __bump_mark()/__bump_unwind(mark)：宿主在请求边界保存/回滚 bump。
+             * 回滚只向低水位（mark ≤ 当前 bump），并把空闲链里落在被丢弃区间的块摘掉——
+             * 否则它们与 bump 重新分配的区域重叠，同一块被发两次。
+             * 前提：回滚区间内的分配不跨请求存活（serve 的 dispatch 是请求作用域）。 */
+            m.declareFunc("__bump_mark", [], ["i32"]);
+            m.startBody("__bump_mark", []);
+            m.globalGet(0);
+            m.endBody();
+            m.exportFn("__bump_mark", "__bump_mark");
+            m.declareFunc("__bump_unwind", ["i32"], []);
+            m.startBody("__bump_unwind", ["i32", "i32", "i32", "i32"]);   // 1=cur 2=next 3=head 4=tail
+            m.localGet(0); m.globalGet(0); m.i32LeU();
+            m.ifBlock("void");
+            if (em._freeListGlobal !== undefined) {
+                m.globalGet(em._freeListGlobal); m.localSet(1);
+                m.i32Const(0); m.localSet(3);
+                m.i32Const(0); m.localSet(4);
+                m.block("void"); m.loop("void");
+                m.localGet(1); m.i32Eqz(); m.brIf(1);
+                m.localGet(1); m.i32Load(2, 0); m.localSet(2);          // next
+                m.localGet(1); m.localGet(0); m.i32LtU();                // 块在保留区
+                m.ifBlock("void");
+                m.localGet(4); m.i32Eqz();
+                m.ifBlock("void");
+                m.localGet(1); m.localSet(3);
+                m.else_();
+                m.localGet(4); m.localGet(1); m.i32Store(2, 0);
+                m.end();
+                m.localGet(1); m.localSet(4);
+                m.localGet(1); m.i32Const(0); m.i32Store(2, 0);
+                m.end();
+                m.localGet(2); m.localSet(1);
+                m.br(0);
+                m.end(); m.end();
+                m.localGet(3); m.globalSet(em._freeListGlobal);
+            }
+            m.localGet(0); m.globalSet(0);
+            m.end();
+            m.endBody();
+            m.exportFn("__bump_unwind", "__bump_unwind");
         }
         em.emitLambdaBodies();                                // __module_init 体内惰性登记的闭包
         for (const meta of em._lamById.values()) m.exportFn(meta.fname, meta.fname);

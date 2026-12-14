@@ -433,6 +433,10 @@ module.exports = String.raw`(async function () {
         // 宿主拥有 HTTP：每请求把事件串写进 guest 线性内存，调 wasm 导出的
         // dispatch(ptr, len)，再把返回的 JSON 转成 qzjs 的响应形状。AOT 与 wasm 走同一条路。
         const serveFn = typeof serve === "function" ? serve : null;
+        /* 请求边界快照：dispatch 是请求作用域的，arena 与 handle 表在每请求后回滚。
+         * 跨请求存活的 guest 状态必须落在快照之前（模块初始化期）或宿主句柄里。 */
+        const handleMark = typeof ex.save_handles === "function" ? ex.save_handles() : null;
+        const arenaMark = typeof ex.__bump_mark === "function" ? ex.__bump_mark() : null;
         if (serveFn && typeof ex.dispatch === "function") {
             const port = Number((globalThis.env && globalThis.env.PORT) || 18080);
             serveFn({ port: port }, (req) => {
@@ -449,6 +453,13 @@ module.exports = String.raw`(async function () {
                         if (err !== 0n) throw new Error("dispatch: " + errorText(err));
                     }
                     const raw = readGuestString(out);
+                    {   // 释放本次请求在 guest 里的临时分配，再把 arena/handle 表回滚到快照
+                        const u = BigInt.asUintN(64, BigInt(out));
+                        if (ex.free && Number(u >> 48n) === 0x7FFA) ex.free(Number(u & 0xFFFFFFFFn));
+                        if (ex.free) ex.free(ptr);
+                        if (handleMark !== null) ex.restore_handles(handleMark);
+                        if (arenaMark !== null) ex.__bump_unwind(arenaMark);
+                    }
                     let res;
                     try { res = JSON.parse(raw); }
                     catch (e) { res = { status: 200, headers: { "Content-Type": "text/plain" }, body: raw }; }
