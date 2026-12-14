@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(node-compat): stream end timing and static file serving**. `Readable.push(null)` emits `end` asynchronously and `pipe()` subscribes before starting the flow, so piped responses finish. `fs.createReadStream` / `createWriteStream` are real streams over an fd, `fs.Stats` carries `ctime` / `ino`, and the fs module gains callback-style APIs. The create-next-app default template now serves its HTML, JS chunks, CSS and favicon through the Next standalone server on qzjs.
 - **feat(polyfill): `qzjs.evalScript(code, filename)`**. Expose the host's named-source eval so string-loaded code keeps real file names in stack frames and debugger breakpoints instead of `<input>`.
 - **feat(node-compat): Next standalone serves pages and route handlers on qzjs**. Add `ServerResponse.appendHeader`, `AsyncLocalStorage.bind/snapshot` and the static helpers Next's app runtime calls. `/`, `/about` and `/api/hello` from `examples/next-app` return 200 through the standalone server running on qzjs.
 - **feat(node-compat): synchronous hashes and Node-shaped request headers**. `crypto.createHash` (sha1 / sha256) is implemented in pure JS because qzjs exposes only async WebCrypto digest; the implementation is verified against Node vectors. `http` IncomingMessage copies the HTTP parser's null-prototype headers into a plain object, which Next's `headers.hasOwnProperty` requires.

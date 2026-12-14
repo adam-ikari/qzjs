@@ -1350,6 +1350,8 @@ static JSValue bridge_stat_object(JSContext *ctx, const struct stat *st)
     JS_SetPropertyStr(ctx, obj, "size", JS_NewInt64(ctx, (int64_t)st->st_size));
     JS_SetPropertyStr(ctx, obj, "mode", JS_NewInt32(ctx, (int32_t)(st->st_mode & 07777)));
     JS_SetPropertyStr(ctx, obj, "mtimeMs", JS_NewFloat64(ctx, (double)st->st_mtime * 1000.0));
+    JS_SetPropertyStr(ctx, obj, "ctimeMs", JS_NewFloat64(ctx, (double)st->st_ctime * 1000.0));
+    JS_SetPropertyStr(ctx, obj, "ino", JS_NewInt64(ctx, (int64_t)st->st_ino));
     return obj;
 }
 

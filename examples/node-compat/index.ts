@@ -609,18 +609,26 @@ if (!g.__nodeBuiltins.fs) {
     function encOf(opts: any): string {
         return typeof opts === "string" ? opts : (opts && opts.encoding) || "";
     }
-    function statsOf(info: any): any {
-        return {
-            size: info.size, mode: info.mode, mtimeMs: info.mtimeMs, mtime: new Date(info.mtimeMs),
-            isFile: function (): boolean { return info.type === "file"; },
-            isDirectory: function (): boolean { return info.type === "directory"; },
-            isSymbolicLink: function (): boolean { return info.type === "symlink"; },
-            isBlockDevice: function (): boolean { return false; },
-            isCharacterDevice: function (): boolean { return false; },
-            isFIFO: function (): boolean { return false; },
-            isSocket: function (): boolean { return false; },
-        };
+    function Stats(info: any) {
+        this.size = info.size;
+        this.mode = info.mode;
+        this.mtimeMs = info.mtimeMs;
+        this.mtime = new Date(info.mtimeMs);
+        this.ctimeMs = info.ctimeMs === undefined ? info.mtimeMs : info.ctimeMs;
+        this.ctime = new Date(this.ctimeMs);
+        this.atime = this.mtime;
+        this.birthtime = this.mtime;
+        this.ino = info.ino || 0;
+        this._type = info.type;
     }
+    Stats.prototype.isFile = function (): boolean { return this._type === "file"; };
+    Stats.prototype.isDirectory = function (): boolean { return this._type === "directory"; };
+    Stats.prototype.isSymbolicLink = function (): boolean { return this._type === "symlink"; };
+    Stats.prototype.isBlockDevice = function (): boolean { return false; };
+    Stats.prototype.isCharacterDevice = function (): boolean { return false; };
+    Stats.prototype.isFIFO = function (): boolean { return false; };
+    Stats.prototype.isSocket = function (): boolean { return false; };
+    function statsOf(info: any): any { return new Stats(info); }
     function dirent(name: string, type: string): any {
         return { name: name,
             isFile: function (): boolean { return type === "file"; },
@@ -635,6 +643,7 @@ if (!g.__nodeBuiltins.fs) {
         } finally { qfs.closeSync(fd); }
     }
     const fs: any = {
+        Stats: Stats,
         constants: {
             F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
             O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128,
@@ -762,6 +771,51 @@ if (!g.__nodeBuiltins.fs) {
         realpath: async function (p: any): Promise<string> { return fs.realpathSync(p); },
         access: async function (p: any, m: any): Promise<void> { fs.accessSync(p, m); },
     };
+    // 回调式 API：以同步实现为底，回调放到 nextTick（Node 的异步契约）。
+    function nodeCallback(fn: any, self: any): any {
+        return function (a?: any, b?: any, c?: any, d?: any, e?: any, f?: any): void {
+            const args = Array.prototype.slice.call(arguments);
+            const cb = args.pop();
+            if (typeof cb !== "function") return;
+            g.process.nextTick(function (): void {
+                try { cb(null, fn.apply(self, args)); }
+                catch (err) { cb(err); }
+            });
+        };
+    }
+    fs.stat = nodeCallback(fs.statSync, fs);
+    fs.lstat = nodeCallback(fs.lstatSync, fs);
+    fs.readFile = nodeCallback(fs.readFileSync, fs);
+    fs.writeFile = nodeCallback(fs.writeFileSync, fs);
+    fs.appendFile = nodeCallback(fs.appendFileSync, fs);
+    fs.mkdir = nodeCallback(fs.mkdirSync, fs);
+    fs.readdir = nodeCallback(fs.readdirSync, fs);
+    fs.unlink = nodeCallback(fs.unlinkSync, fs);
+    fs.rmdir = nodeCallback(fs.rmdirSync, fs);
+    fs.rm = nodeCallback(fs.rmSync, fs);
+    fs.rename = nodeCallback(fs.renameSync, fs);
+    fs.realpath = nodeCallback(fs.realpathSync, fs);
+    fs.access = nodeCallback(fs.accessSync, fs);
+    fs.open = nodeCallback(fs.openSync, fs);
+    fs.close = nodeCallback(fs.closeSync, fs);
+    fs.read = function (fd: number, buffer: any, offset: any, length: any, position: any, cb: any): void {
+        const args = Array.prototype.slice.call(arguments);
+        const done = args.pop();
+        if (typeof done !== "function") return;
+        g.process.nextTick(function (): void {
+            try { done(null, fs.readSync.apply(fs, args), buffer); }
+            catch (err) { done(err); }
+        });
+    };
+    fs.write = function (fd: number, buffer: any, offset: any, length: any, position: any, cb: any): void {
+        const args = Array.prototype.slice.call(arguments);
+        const done = args.pop();
+        if (typeof done !== "function") return;
+        g.process.nextTick(function (): void {
+            try { done(null, fs.writeSync.apply(fs, args), buffer); }
+            catch (err) { done(err); }
+        });
+    };
     g.__nodeBuiltins.fs = fs;
     g.__nodeBuiltins["fs/promises"] = fs.promises;
 }
@@ -801,7 +855,13 @@ if (!g.__nodeBuiltins.stream) {
     function Readable(opts?: any) { initStream(this, opts); }
     mixEvents(Readable.prototype);
     Readable.prototype.push = function (chunk: any): boolean {
-        if (chunk === null) { this._ended = true; this.emit("end"); return false; }
+        if (chunk === null) {
+            this._ended = true;
+            // Node 的 end 是异步事件；同步发会让 pipe 的 end 监听来不及挂上。
+            const self = this;
+            g.process.nextTick(function (): void { self.emit("end"); });
+            return false;
+        }
         this._buffer.push(chunk);
         if (this._flowing) this._drain();
         return true;
@@ -831,8 +891,8 @@ if (!g.__nodeBuiltins.stream) {
         return r;
     };
     Readable.prototype.pipe = function (dest: any): any {
-        this.on("data", function (c: any): void { dest.write(c); });
         this.on("end", function (): void { dest.end(); });
+        this.on("data", function (c: any): void { dest.write(c); });
         return dest;
     };
     Readable.prototype.resume = function (): any { this._flowing = true; this._drain(); return this; };
