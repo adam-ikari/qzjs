@@ -216,10 +216,10 @@ lazyUnit(
   [],
   function () { setupHttpServer(pal); });
 
-/* FS — qzjs.fs 子属性 */
+/* FS — qzjs.fs / navigator.storage 子属性 */
 lazyUnit(
   [],
-  [[globalThis.qzjs, 'fs']],
+  [[globalThis.qzjs, 'fs'], [globalThis.navigator, 'storage']],
   function () { setupFS(pal); });
 
 /* ST — qzjs.storage 子属性 */

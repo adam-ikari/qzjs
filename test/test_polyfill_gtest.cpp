@@ -2394,21 +2394,25 @@ std::string fs_tmp(const char *tag) {
 
 TEST_F(PolyfillTest, FsApiSurface) {
     std::string v;
-    /* 6 个 async fs API 全部挂载 */
+    /* 内部实现面：8 个 async fs API 全部挂载 */
     ASSERT_TRUE(host_value(h,
         "JSON.stringify([typeof qzjs.fs.readFile, typeof qzjs.fs.readFileBinary,\n"
         "  typeof qzjs.fs.writeFile, typeof qzjs.fs.exists,\n"
-        "  typeof qzjs.fs.readdir, typeof qzjs.fs.unlink])", &v));
+        "  typeof qzjs.fs.readdir, typeof qzjs.fs.unlink,\n"
+        "  typeof qzjs.fs.stat, typeof qzjs.fs.rmdir])", &v));
     int cnt = 0;
     std::string::size_type p = 0;
     while ((p = v.find("\"function\"", p)) != std::string::npos) { cnt++; p += 10; }
-    EXPECT_EQ(6, cnt) << "got: " << v;
+    EXPECT_EQ(8, cnt) << "got: " << v;
 
-    /* readFileSync 是显式拒绝的同步别名 */
+    /* W3C 面：handle 类 + navigator.storage.getDirectory */
     ASSERT_TRUE(host_value(h,
-        "(() => { try { qzjs.fs.readFileSync('/etc/hostname'); return 'NO_THROW'; }"
-        " catch (e) { return e.message; } })()", &v));
-    EXPECT_NE(std::string::npos, v.find("not supported")) << "got: " << v;
+        "JSON.stringify([typeof qzjs.fs.FileSystemFileHandle,\n"
+        "  typeof qzjs.fs.FileSystemDirectoryHandle, typeof qzjs.fs.File,\n"
+        "  typeof qzjs.fs.Blob, typeof navigator.storage.getDirectory])", &v));
+    cnt = 0; p = 0;
+    while ((p = v.find("\"function\"", p)) != std::string::npos) { cnt++; p += 10; }
+    EXPECT_EQ(5, cnt) << "got: " << v;
 }
 
 // 注意：所有轮询目标全局都必须先初始化为非 undefined 哨兵（'pending'）——
@@ -2555,17 +2559,17 @@ TEST_F(PolyfillTest, FsReadFileMissing) {
     std::string plit = JSON_string(path.c_str());
     std::string out, v;
 
-    /* 读不存在的文件 → rejection "file not found"（uv_io_fs_read_open_cb NOT_FOUND 分支） */
+    /* 读不存在的文件 → rejection（PAL 边界包成 NotFoundError，原文保留） */
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.readFile(" + plit +
         ").then(function(){ globalThis._e = 'ok'; },"
-        " function(e){ globalThis._e = 'rej:' + e; }); 0").c_str(), &out));
-    ASSERT_TRUE(host_poll_until_value(h, "_e", "rej:file not found", &v)) << "got: " << v;
+        " function(e){ globalThis._e = 'rej:' + e.name + ':' + e.message; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_e", "rej:NotFoundError:file not found", &v)) << "got: " << v;
 
     /* readFileBinary 同路径 */
     ASSERT_TRUE(host_eval(h, ("globalThis._b = 'pending'; qzjs.fs.readFileBinary(" + plit +
         ").then(function(){ globalThis._b = 'ok'; },"
-        " function(e){ globalThis._b = 'rej:' + e; }); 0").c_str(), &out));
-    ASSERT_TRUE(host_poll_until_value(h, "_b", "rej:file not found", &v)) << "got: " << v;
+        " function(e){ globalThis._b = 'rej:' + e.name + ':' + e.message; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_b", "rej:NotFoundError:file not found", &v)) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, FsWriteToMissingDir) {
@@ -2574,8 +2578,8 @@ TEST_F(PolyfillTest, FsWriteToMissingDir) {
     std::string out, v;
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.writeFile(" +
         JSON_string(path.c_str()) + ", 'x').then(function(){ globalThis._e = 'ok'; },"
-        " function(e){ globalThis._e = 'rej:' + e; }); 0").c_str(), &out));
-    ASSERT_TRUE(host_poll_until_value(h, "_e", "rej:cannot open file for writing", &v))
+        " function(e){ globalThis._e = 'rej:' + e.name + ':' + e.message; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_e", "cannot open file for writing", &v))
         << "got: " << v;
 }
 
@@ -2585,8 +2589,8 @@ TEST_F(PolyfillTest, FsReaddirMissingDir) {
     std::string out, v;
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.readdir(" +
         JSON_string(dir.c_str()) + ").then(function(){ globalThis._e = 'ok'; },"
-        " function(e){ globalThis._e = 'rej:' + e; }); 0").c_str(), &out));
-    ASSERT_TRUE(host_poll_until_value(h, "_e", "rej:scandir error", &v)) << "got: " << v;
+        " function(e){ globalThis._e = 'rej:' + e.name + ':' + e.message; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_e", "scandir error", &v)) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, FsUnlinkMissing) {
@@ -2595,8 +2599,8 @@ TEST_F(PolyfillTest, FsUnlinkMissing) {
     std::string out, v;
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.unlink(" +
         JSON_string(path.c_str()) + ").then(function(){ globalThis._e = 'ok'; },"
-        " function(e){ globalThis._e = 'rej:' + e; }); 0").c_str(), &out));
-    ASSERT_TRUE(host_poll_until_value(h, "_e", "rej:not found", &v)) << "got: " << v;
+        " function(e){ globalThis._e = 'rej:' + e.name + ':' + e.message; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_e", "rej:NotFoundError:not found", &v)) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, FsReadLargeFileMultiChunk) {
@@ -2651,6 +2655,151 @@ TEST_F(PolyfillTest, FsReaddirManyEntries) {
         ASSERT_TRUE(host_poll_until_value(h, "_d", "done", &v));
     }
     ASSERT_EQ(0, ::rmdir(dir.c_str()));
+}
+
+TEST_F(PolyfillTest, FsStatAndRmdir) {
+    std::string file = fs_tmp("statf");
+    std::string dir = fs_tmp("statd");
+    std::string inner = dir + "/x.txt";
+    ASSERT_EQ(0, ::mkdir(dir.c_str(), 0700));
+    std::string out, v;
+
+    /* 文件 stat：{type:"file", size:5} */
+    ASSERT_TRUE(host_eval(h, ("globalThis._w = 'pending'; qzjs.fs.writeFile(" +
+        JSON_string(file.c_str()) + ", 'hello').then(function(){ globalThis._w = 'done'; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_w", "done", &v));
+    ASSERT_TRUE(host_eval(h, ("globalThis._st = 'pending'; qzjs.fs.stat(" +
+        JSON_string(file.c_str()) + ").then(function(s){ globalThis._st = s.type + ':' + s.size; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_st", "file:5", &v)) << "got: " << v;
+
+    /* 目录 stat */
+    ASSERT_TRUE(host_eval(h, ("globalThis._sd = 'pending'; qzjs.fs.stat(" +
+        JSON_string(dir.c_str()) + ").then(function(s){ globalThis._sd = s.type; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_sd", "directory", &v)) << "got: " << v;
+
+    /* 不存在 → NotFoundError */
+    ASSERT_TRUE(host_eval(h, ("globalThis._sm = 'pending'; qzjs.fs.stat(" +
+        JSON_string((dir + "/nope").c_str()) +
+        ").then(function(){ globalThis._sm = 'ok'; }, function(e){ globalThis._sm = e.name; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_sm", "NotFoundError", &v)) << "got: " << v;
+
+    /* 非空目录 rmdir → "directory not empty" */
+    ASSERT_TRUE(host_eval(h, ("globalThis._wi = 'pending'; qzjs.fs.writeFile(" +
+        JSON_string(inner.c_str()) + ", 'x').then(function(){ globalThis._wi = 'done'; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_wi", "done", &v));
+    ASSERT_TRUE(host_eval(h, ("globalThis._r1 = 'pending'; qzjs.fs.rmdir(" +
+        JSON_string(dir.c_str()) + ").then(function(){ globalThis._r1 = 'ok'; },"
+        " function(e){ globalThis._r1 = e.message; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_r1", "directory not empty", &v)) << "got: " << v;
+
+    /* 清空后 rmdir 成功，再 stat → NotFoundError */
+    ASSERT_TRUE(host_eval(h, ("globalThis._u = 'pending'; qzjs.fs.unlink(" +
+        JSON_string(inner.c_str()) + ").then(function(){ globalThis._u = 'done'; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_u", "done", &v));
+    ASSERT_TRUE(host_eval(h, ("globalThis._r2 = 'pending'; qzjs.fs.rmdir(" +
+        JSON_string(dir.c_str()) + ").then(function(){ globalThis._r2 = 'done'; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_r2", "done", &v));
+    ASSERT_TRUE(host_eval(h, ("globalThis._sg = 'pending'; qzjs.fs.stat(" +
+        JSON_string(dir.c_str()) +
+        ").then(function(){ globalThis._sg = 'ok'; }, function(e){ globalThis._sg = e.name; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_sg", "NotFoundError", &v)) << "got: " << v;
+
+    ASSERT_TRUE(host_eval(h, ("globalThis._d = 'pending'; qzjs.fs.unlink(" +
+        JSON_string(file.c_str()) + ").then(function(){ globalThis._d = 'done'; }); 0").c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_d", "done", &v));
+}
+
+TEST_F(PolyfillTest, W3CFileSystemHandles) {
+    std::string root = fs_tmp("w3c");
+    ASSERT_EQ(0, ::mkdir(root.c_str(), 0700));
+    std::string out, v;
+    std::string code =
+        "globalThis._r = 'pending';\n"
+        "(async function(){\n"
+        "  var dir = await navigator.storage.getDirectory(" + JSON_string(root.c_str()) + ");\n"
+        "  var fh = await dir.getFileHandle('a.txt', {create:true});\n"
+        "  var w = await fh.createWritable();\n"
+        "  await w.write('hello ');\n"
+        "  await w.write('w3c');\n"
+        "  await w.close();\n"
+        "  var text = await (await fh.getFile()).text();\n"
+        "  var sub = await dir.getDirectoryHandle('sub', {create:true});\n"
+        "  var bh = await sub.getFileHandle('b.bin', {create:true});\n"
+        "  var bw = await bh.createWritable();\n"
+        "  await bw.write(new Uint8Array([0,1,2,255]));\n"
+        "  await bw.close();\n"
+        "  var bytes = Array.from(new Uint8Array(await (await bh.getFile()).arrayBuffer())).join(',');\n"
+        "  var names = [];\n"
+        "  for await (var e of dir.values()) names.push(e.kind + ':' + e.name);\n"
+        "  names.sort();\n"
+        "  var miss; try { await dir.getFileHandle('nope'); } catch (e) { miss = e.name; }\n"
+        "  var nonEmpty; try { await dir.removeEntry('sub'); } catch (e) { nonEmpty = e.name; }\n"
+        "  await dir.removeEntry('sub', {recursive:true});\n"
+        "  await dir.removeEntry('a.txt');\n"
+        "  var left = 0; for await (var e2 of dir.values()) left++;\n"
+        "  globalThis._r = [text, bytes, names.join('+'), miss, nonEmpty, left].join('|');\n"
+        "})().catch(function(e){ globalThis._r = 'err:' + e.name + ':' + e.message; });\n"
+        "0";
+    ASSERT_TRUE(host_eval(h, code.c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_r",
+        "hello w3c|0,1,2,255|directory:sub+file:a.txt|NotFoundError|InvalidModificationError|0", &v))
+        << "got: " << v;
+    ASSERT_EQ(0, ::rmdir(root.c_str()));
+}
+
+TEST_F(PolyfillTest, W3CFileSystemSyncAccessHandle) {
+    std::string root = fs_tmp("sync");
+    ASSERT_EQ(0, ::mkdir(root.c_str(), 0700));
+    std::string out, v;
+    std::string code =
+        "globalThis._r = 'pending';\n"
+        "(async function(){\n"
+        "  var dir = await navigator.storage.getDirectory(" + JSON_string(root.c_str()) + ");\n"
+        "  var fh = await dir.getFileHandle('s.bin', {create:true});\n"
+        "  var ah = await fh.createSyncAccessHandle();\n"
+        "  var wrote = ah.write(new Uint8Array([1,2,3,4,5]), {at:0});\n"
+        "  var size1 = ah.getSize();\n"
+        "  var buf = new Uint8Array(4);\n"
+        "  var n = ah.read(buf, {at:1});\n"
+        "  ah.truncate(2);\n"
+        "  var size2 = ah.getSize();\n"
+        "  ah.flush();\n"
+        "  ah.close();\n"
+        "  var closed; try { ah.read(buf); } catch (e) { closed = e.name; }\n"
+        "  var raw = Array.from(new Uint8Array(await (await fh.getFile()).arrayBuffer())).join(',');\n"
+        "  globalThis._r = [wrote, size1, n, Array.from(buf).join(','), size2, closed, raw].join('|');\n"
+        "})().catch(function(e){ globalThis._r = 'err:' + e.name + ':' + e.message; });\n"
+        "0";
+    ASSERT_TRUE(host_eval(h, code.c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_r",
+        "5|5|4|2,3,4,5|2|InvalidStateError|1,2", &v)) << "got: " << v;
+    ASSERT_EQ(0, ::unlink((root + "/s.bin").c_str()));
+    ASSERT_EQ(0, ::rmdir(root.c_str()));
+}
+
+TEST_F(PolyfillTest, W3CFileSystemReadOnlyMode) {
+    std::string root = fs_tmp("ro");
+    std::string file = root + "/x.txt";
+    ASSERT_EQ(0, ::mkdir(root.c_str(), 0700));
+    FILE *f = fopen(file.c_str(), "wb");
+    ASSERT_NE(nullptr, f);
+    fputs("x", f);
+    fclose(f);
+    std::string out, v;
+    std::string code =
+        "globalThis._r = 'pending';\n"
+        "(async function(){\n"
+        "  var dir = await navigator.storage.getDirectory(" + JSON_string(root.c_str()) + ", {mode:'read'});\n"
+        "  var perm = await dir.queryPermission({mode:'readwrite'});\n"
+        "  var denied; try { await dir.getFileHandle('y.txt', {create:true}); } catch (e) { denied = e.name; }\n"
+        "  var rd = await (await dir.getFileHandle('x.txt')).getFile();\n"
+        "  globalThis._r = perm + '|' + denied + '|' + (await rd.text());\n"
+        "})().catch(function(e){ globalThis._r = 'err:' + e.name + ':' + e.message; });\n"
+        "0";
+    ASSERT_TRUE(host_eval(h, code.c_str(), &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_r", "denied|NotAllowedError|x", &v)) << "got: " << v;
+    ASSERT_EQ(0, ::unlink(file.c_str()));
+    ASSERT_EQ(0, ::rmdir(root.c_str()));
 }
 
 /* F4 安全审计回归：structuredClone 反序列化端遇到 '__proto__' 键必须落为

@@ -604,8 +604,29 @@ int uv_fs_stat(uv_loop_t *l, uv_fs_t *req, const char *path, uv_fs_cb cb)
     (void)l;
     free(req->path);
     req->path = strdup(path);
-    struct stat st;
-    int rc = stat(path, &st);
+    int rc = stat(path, &req->statbuf);
+    req->result = rc == 0 ? 0 : -errno;
+    if (cb) cb(req);
+    return 0;
+}
+
+int uv_fs_mkdir(uv_loop_t *l, uv_fs_t *req, const char *path, int mode, uv_fs_cb cb)
+{
+    (void)l;
+    free(req->path);
+    req->path = strdup(path);
+    int rc = mkdir(path, (mode_t)mode);
+    req->result = rc == 0 ? 0 : -errno;
+    if (cb) cb(req);
+    return 0;
+}
+
+int uv_fs_rmdir(uv_loop_t *l, uv_fs_t *req, const char *path, uv_fs_cb cb)
+{
+    (void)l;
+    free(req->path);
+    req->path = strdup(path);
+    int rc = rmdir(path);
     req->result = rc == 0 ? 0 : -errno;
     if (cb) cb(req);
     return 0;

@@ -41,6 +41,11 @@ extern "C" {
 #define UV_ENOENT    (-2)
 #define UV_ECANCELED (-125)
 #define UV_EINVAL    (-22)
+/* fs error codes used by uv_io.c (unix libuv maps to -errno). */
+#define UV_EEXIST    (-17)
+#define UV_EACCES    (-13)
+#define UV_EPERM     (-1)
+#define UV_ENOTEMPTY (-39)
 
 struct uv_loop_s;
 struct uv_handle_s;
@@ -149,6 +154,7 @@ typedef struct uv_fs_s {
     char **dent_names;     /* scandir: collected entry names */
     int dent_count;
     int dent_idx;
+    struct stat statbuf;   /* stat: filled by uv_fs_stat (real libuv field) */
 } uv_fs_t;
 
 /* Canned HTTP response, pre-registered via mock_tcp_respond BEFORE the test
@@ -276,6 +282,8 @@ int uv_fs_write(uv_loop_t *loop, uv_fs_t *req, uv_file file,
                 const uv_buf_t bufs[], unsigned int nbufs, int64_t offs, uv_fs_cb cb);
 int uv_fs_close(uv_loop_t *loop, uv_fs_t *req, uv_file file, uv_fs_cb cb);
 int uv_fs_stat(uv_loop_t *loop, uv_fs_t *req, const char *path, uv_fs_cb cb);
+int uv_fs_mkdir(uv_loop_t *loop, uv_fs_t *req, const char *path, int mode, uv_fs_cb cb);
+int uv_fs_rmdir(uv_loop_t *loop, uv_fs_t *req, const char *path, uv_fs_cb cb);
 int uv_fs_unlink(uv_loop_t *loop, uv_fs_t *req, const char *path, uv_fs_cb cb);
 int uv_fs_scandir(uv_loop_t *loop, uv_fs_t *req, const char *path, int flags, uv_fs_cb cb);
 int uv_fs_scandir_next(uv_fs_t *req, uv_dirent_t *ent);

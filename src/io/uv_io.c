@@ -1659,6 +1659,136 @@ void uv_io_fs_remove(qz_t *rt, const char *path,
     uv_fs_unlink(&rt->loop, &op->fs_req, path, uv_io_fs_remove_cb);
 }
 
+/* --- fs_mkdir: mkdir -> callback --- */
+
+static void uv_io_fs_mkdir_cb(uv_fs_t *req)
+{
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)req->data;
+    uv_fs_req_cleanup(req);
+
+    if (req->result == 0) {
+        op->cb(op->cb_data, 0, "ok", 2);
+    } else {
+        int err = (req->result == UV_EEXIST) ? -2 : -1;
+        const char *msg = (req->result == UV_EEXIST) ? "already exists"
+                          : (req->result == UV_EACCES || req->result == UV_EPERM)
+                              ? "permission denied" : "mkdir error";
+        op->cb(op->cb_data, err, msg, (size_t)strlen(msg));
+    }
+
+    free(op);
+}
+
+void uv_io_fs_mkdir(qz_t *rt, const char *path,
+                    qz_io_done_t cb, void *cb_data)
+{
+    if (!path) {
+        cb(cb_data, QZ_ERR_INVALID_ARG, "invalid path", 12);
+        return;
+    }
+
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)calloc(1, sizeof(*op));
+    if (!op) {
+        cb(cb_data, QZ_ERR_GENERIC, "out of memory", 13);
+        return;
+    }
+
+    op->cb = cb;
+    op->cb_data = cb_data;
+    op->rt = rt;
+    op->fs_req.data = op;
+
+    uv_fs_mkdir(&rt->loop, &op->fs_req, path, 0755, uv_io_fs_mkdir_cb);
+}
+
+/* --- fs_stat: stat -> JSON {"type","size"} -> callback --- */
+
+static void uv_io_fs_stat_cb(uv_fs_t *req)
+{
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)req->data;
+    uv_fs_req_cleanup(req);
+
+    if (req->result == 0) {
+        const char *type = S_ISDIR(req->statbuf.st_mode) ? "directory"
+                         : S_ISREG(req->statbuf.st_mode) ? "file" : "other";
+        char buf[96];
+        int n = snprintf(buf, sizeof buf, "{\"type\":\"%s\",\"size\":%llu}",
+                         type, (unsigned long long)req->statbuf.st_size);
+        op->cb(op->cb_data, 0, buf, (size_t)n);
+    } else {
+        int err = (req->result == UV_ENOENT) ? -2 : -1;
+        const char *msg = (req->result == UV_ENOENT) ? "not found" : "stat error";
+        op->cb(op->cb_data, err, msg, strlen(msg));
+    }
+
+    free(op);
+}
+
+void uv_io_fs_stat(qz_t *rt, const char *path,
+                   qz_io_done_t cb, void *cb_data)
+{
+    if (!path) {
+        cb(cb_data, QZ_ERR_INVALID_ARG, "invalid path", 12);
+        return;
+    }
+
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)calloc(1, sizeof(*op));
+    if (!op) {
+        cb(cb_data, QZ_ERR_GENERIC, "out of memory", 13);
+        return;
+    }
+
+    op->cb = cb;
+    op->cb_data = cb_data;
+    op->rt = rt;
+    op->fs_req.data = op;
+
+    uv_fs_stat(&rt->loop, &op->fs_req, path, uv_io_fs_stat_cb);
+}
+
+/* --- fs_rmdir: remove an empty directory -> callback --- */
+
+static void uv_io_fs_rmdir_cb(uv_fs_t *req)
+{
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)req->data;
+    uv_fs_req_cleanup(req);
+
+    if (req->result == 0) {
+        op->cb(op->cb_data, 0, "ok", 2);
+    } else {
+        int err = (req->result == UV_ENOENT) ? -2 : -1;
+        const char *msg = (req->result == UV_ENOENT) ? "not found"
+                        : (req->result == UV_ENOTEMPTY) ? "directory not empty"
+                        : (req->result == UV_EACCES || req->result == UV_EPERM) ? "permission denied"
+                        : "rmdir error";
+        op->cb(op->cb_data, err, msg, strlen(msg));
+    }
+
+    free(op);
+}
+
+void uv_io_fs_rmdir(qz_t *rt, const char *path,
+                    qz_io_done_t cb, void *cb_data)
+{
+    if (!path) {
+        cb(cb_data, QZ_ERR_INVALID_ARG, "invalid path", 12);
+        return;
+    }
+
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)calloc(1, sizeof(*op));
+    if (!op) {
+        cb(cb_data, QZ_ERR_GENERIC, "out of memory", 13);
+        return;
+    }
+
+    op->cb = cb;
+    op->cb_data = cb_data;
+    op->rt = rt;
+    op->fs_req.data = op;
+
+    uv_fs_rmdir(&rt->loop, &op->fs_req, path, uv_io_fs_rmdir_cb);
+}
+
 /* --- fs_list: scandir -> collect entries -> callback --- */
 
 static void uv_io_fs_list_cb(uv_fs_t *req)
