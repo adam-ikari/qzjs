@@ -1036,6 +1036,14 @@ if (!g.__nodeBuiltins.http) {
         res._chunks = [];
         let sent = false;
         res.setHeader = function (k: string, v: any): any { res._headers[String(k).toLowerCase()] = v; return res; };
+        res.appendHeader = function (k: string, v: any): any {
+            const name = String(k).toLowerCase();
+            const cur = res._headers[name];
+            if (cur === undefined) res._headers[name] = v;
+            else if (Array.isArray(cur)) cur.push(v);
+            else res._headers[name] = [cur, v];
+            return res;
+        };
         res.getHeader = function (k: string): any { return res._headers[String(k).toLowerCase()]; };
         res.getHeaders = function (): any { return res._headers; };
         res.getHeaderNames = function (): any { return Object.keys(res._headers); };
@@ -1341,6 +1349,15 @@ if (!g.__nodeBuiltins.http) {
         try { return cb.apply(undefined, args); } finally { this._store = prev; }
     };
     AsyncLocalStorage.prototype.disable = function (): void { this._store = undefined; };
+    // Node 的静态辅助：当前实现没有跨 await 的上下文，bind 直接返回原函数，
+    // snapshot 返回一个立即在调用上下文里执行的回调。
+    AsyncLocalStorage.bind = function (fn: any): any { return fn; };
+    AsyncLocalStorage.snapshot = function (): any {
+        return function (fn: any): any {
+            const args = Array.prototype.slice.call(arguments, 1);
+            return fn.apply(undefined, args);
+        };
+    };
     function AsyncResource(type: string) { this.type = type; }
     AsyncResource.prototype.runInAsyncScope = function (fn: any, thisArg: any, ...args: any[]): any { return fn.apply(thisArg, args); };
     registerBuiltin("async_hooks", {
