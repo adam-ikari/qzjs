@@ -1003,6 +1003,9 @@ if (!g.__nodeBuiltins.http) {
                 req.rawHeaders.push(k, requestObj.headers[k]);
             }
         }
+        // 兼容层目前没有真正的流式压缩（zlib 入口是形状），不向 Next 宣告可压缩，
+        // 避免返回带 Content-Encoding 但没有压缩的响应。
+        if (req.headers["accept-encoding"]) req.headers["accept-encoding"] = "identity";
         req.complete = false;
         req.socket = { remoteAddress: "127.0.0.1", remoteFamily: "IPv4",
             destroy: function (): void {}, setTimeout: function (): any { return this; }, on: function (): any { return this; } };
