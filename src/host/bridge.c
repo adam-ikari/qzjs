@@ -86,6 +86,7 @@ static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int a
 static JSValue js_pal_fs_read_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_write_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static int bridge_mkdir_p(const char *dir);
+static JSValue bridge_throw_fs(JSContext *ctx, int err, const char *syscall, const char *path);
 static JSValue js_pal_fs_exists(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_remove(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_list(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1218,8 +1219,13 @@ static JSValue js_pal_fs_open_sync(JSContext *ctx, JSValueConst this_val, int ar
         mode = m;
     }
     int fd = open(path, flags, mode);
+    int open_err = errno;
+    if (fd < 0) {
+        JSValue e = bridge_throw_fs(ctx, open_err, "open", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
     JS_FreeCString(ctx, path);
-    if (fd < 0) return JS_ThrowTypeError(ctx, "fsOpenSync: cannot open file");
     return JS_NewInt32(ctx, fd);
 }
 
@@ -1305,6 +1311,34 @@ static JSValue js_pal_fs_close_sync(JSContext *ctx, JSValueConst this_val, int a
  * qzjs.fs 的 sync 面：C 只给能力原语，Node 的参数与错误语义由兼容层实现。
  * 失败统一 TypeError，消息带 strerror 与路径。 */
 
+/* Node 形状的 fs 错误：code/errno/syscall/path 可判，调用方按 code 分支。 */
+static JSValue bridge_throw_fs(JSContext *ctx, int err, const char *syscall, const char *path)
+{
+    const char *code = "EIO";
+    switch (err) {
+    case ENOENT: code = "ENOENT"; break;
+    case EACCES: code = "EACCES"; break;
+    case EPERM: code = "EPERM"; break;
+    case EEXIST: code = "EEXIST"; break;
+    case ENOTDIR: code = "ENOTDIR"; break;
+    case EISDIR: code = "EISDIR"; break;
+    case ENOTEMPTY: code = "ENOTEMPTY"; break;
+    case EBADF: code = "EBADF"; break;
+    case EINVAL: code = "EINVAL"; break;
+    default: break;
+    }
+    char msg[PATH_MAX + 160];
+    if (path) snprintf(msg, sizeof msg, "%s: %s, %s '%s'", code, strerror(err), syscall, path);
+    else snprintf(msg, sizeof msg, "%s: %s, %s", code, strerror(err), syscall);
+    JSValue e = JS_NewError(ctx);
+    JS_SetPropertyStr(ctx, e, "message", JS_NewString(ctx, msg));
+    JS_SetPropertyStr(ctx, e, "code", JS_NewString(ctx, code));
+    JS_SetPropertyStr(ctx, e, "errno", JS_NewInt32(ctx, -err));
+    JS_SetPropertyStr(ctx, e, "syscall", JS_NewString(ctx, syscall));
+    if (path) JS_SetPropertyStr(ctx, e, "path", JS_NewString(ctx, path));
+    return JS_Throw(ctx, e);
+}
+
 static JSValue bridge_stat_object(JSContext *ctx, const struct stat *st)
 {
     const char *type = S_ISDIR(st->st_mode) ? "directory"
@@ -1334,7 +1368,8 @@ static JSValue js_pal_fs_stat_sync(JSContext *ctx, JSValueConst this_val, int ar
     struct stat st;
     int rc = follow ? stat(path, &st) : lstat(path, &st);
     if (rc != 0) {
-        JSValue e = JS_ThrowTypeError(ctx, "fsStatSync: %s: %s", strerror(errno), path);
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "stat", path);
         JS_FreeCString(ctx, path);
         return e;
     }
@@ -1349,7 +1384,7 @@ static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int a
     struct stat st;
     if (argc < 1) return JS_ThrowTypeError(ctx, "fsFstatSync requires fd");
     if (JS_ToInt32(ctx, &fd, argv[0])) return JS_EXCEPTION;
-    if (fstat(fd, &st) != 0) return JS_ThrowTypeError(ctx, "fsFstatSync: fstat failed");
+    if (fstat(fd, &st) != 0) return bridge_throw_fs(ctx, errno, "fstat", NULL);
     return bridge_stat_object(ctx, &st);
 }
 
@@ -1383,7 +1418,8 @@ static JSValue js_pal_fs_mkdir_sync(JSContext *ctx, JSValueConst this_val, int a
     int recursive = (argc >= 2) && JS_ToBool(ctx, argv[1]);
     int rc = recursive ? bridge_mkdir_p(path) : mkdir(path, 0755);
     if (rc != 0) {
-        JSValue e = JS_ThrowTypeError(ctx, "fsMkdirSync: %s: %s", strerror(errno), path);
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "mkdir", path);
         JS_FreeCString(ctx, path);
         return e;
     }
@@ -1404,7 +1440,8 @@ static JSValue js_pal_fs_readdir_sync(JSContext *ctx, JSValueConst this_val, int
     }
     DIR *d = opendir(path);
     if (!d) {
-        JSValue e = JS_ThrowTypeError(ctx, "fsReaddirSync: %s: %s", strerror(errno), path);
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "scandir", path);
         JS_FreeCString(ctx, path);
         return e;
     }
@@ -1433,7 +1470,8 @@ static JSValue js_pal_fs_remove_sync(JSContext *ctx, JSValueConst this_val, int 
     }
     int rc = unlink(path);
     if (rc != 0) {
-        JSValue e = JS_ThrowTypeError(ctx, "fsRemoveSync: %s: %s", strerror(errno), path);
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "unlink", path);
         JS_FreeCString(ctx, path);
         return e;
     }
@@ -1454,7 +1492,8 @@ static JSValue js_pal_fs_rmdir_sync(JSContext *ctx, JSValueConst this_val, int a
     }
     int rc = rmdir(path);
     if (rc != 0) {
-        JSValue e = JS_ThrowTypeError(ctx, "fsRmdirSync: %s: %s", strerror(errno), path);
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "rmdir", path);
         JS_FreeCString(ctx, path);
         return e;
     }
@@ -1478,7 +1517,8 @@ static JSValue js_pal_fs_rename_sync(JSContext *ctx, JSValueConst this_val, int 
     }
     int rc = rename(from, to);
     if (rc != 0) {
-        JSValue e = JS_ThrowTypeError(ctx, "fsRenameSync: %s: %s -> %s", strerror(errno), from, to);
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "rename", from);
         JS_FreeCString(ctx, from);
         JS_FreeCString(ctx, to);
         return e;
@@ -1502,7 +1542,8 @@ static JSValue js_pal_fs_realpath_sync(JSContext *ctx, JSValueConst this_val, in
     char buf[PATH_MAX];
     char *res = realpath(path, buf);
     if (!res) {
-        JSValue e = JS_ThrowTypeError(ctx, "fsRealpathSync: %s: %s", strerror(errno), path);
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "realpath", path);
         JS_FreeCString(ctx, path);
         return e;
     }
@@ -1525,7 +1566,8 @@ static JSValue js_pal_fs_chmod_sync(JSContext *ctx, JSValueConst this_val, int a
     if (JS_ToInt32(ctx, &mode, argv[1])) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
     int rc = chmod(path, (mode_t)mode);
     if (rc != 0) {
-        JSValue e = JS_ThrowTypeError(ctx, "fsChmodSync: %s: %s", strerror(errno), path);
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "chmod", path);
         JS_FreeCString(ctx, path);
         return e;
     }
@@ -1562,7 +1604,8 @@ static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int 
     }
     int rc = access(path, mode);
     if (rc != 0) {
-        JSValue e = JS_ThrowTypeError(ctx, "fsAccessSync: %s: %s", strerror(errno), path);
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "access", path);
         JS_FreeCString(ctx, path);
         return e;
     }
@@ -1582,7 +1625,7 @@ static JSValue js_pal_fs_read_fd_sync(JSContext *ctx, JSValueConst this_val, int
     ssize_t got = read(fd, buf, (size_t)len);
     if (got < 0) {
         js_free(ctx, buf);
-        return JS_ThrowTypeError(ctx, "fsReadFdSync: read failed");
+        return bridge_throw_fs(ctx, errno, "read", NULL);
     }
     JSValue ret = JS_NewArrayBufferCopy(ctx, (const uint8_t *)buf, (size_t)got);
     js_free(ctx, buf);
@@ -1599,7 +1642,7 @@ static JSValue js_pal_fs_write_fd_sync(JSContext *ctx, JSValueConst this_val, in
     uint8_t *data = JS_GetArrayBuffer(ctx, &len, argv[1]);
     if (!data) return JS_ThrowTypeError(ctx, "fsWriteFdSync: data must be an ArrayBuffer");
     ssize_t wrote = write(fd, data, len);
-    if (wrote < 0) return JS_ThrowTypeError(ctx, "fsWriteFdSync: write failed");
+    if (wrote < 0) return bridge_throw_fs(ctx, errno, "write", NULL);
     return JS_NewInt64(ctx, (int64_t)wrote);
 }
 
