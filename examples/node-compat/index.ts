@@ -1260,7 +1260,7 @@ registerBuiltin("next/dist/compiled/@opentelemetry/api", otelNoop);
 registerBuiltin("@opentelemetry/api", otelNoop);
 
 // 最小 require：只解析兼容层注册的内建模块。文件/包加载器属于模块系统，
-// 需要时由调用方（如 examples/next-style-site 的构建入口）安装。
+// 需要时由调用方的模块系统安装（文件与包解析不属于这一层）。
 if (!g.require) {
     g.require = function (spec: any): any {
         const name = String(spec).replace(/^node:/, "");

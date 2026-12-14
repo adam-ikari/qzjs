@@ -14,5 +14,4 @@ npx next build
 ## 与 qzjs 的关系
 
 - 这个工程是**源码参照**：Next 的目录约定与 TSX 组件写法。
-- 真正能在 qzjs 上跑的是同目录形状的最小实现 `../next-style-site`：同样的 `app/**/page.tsx` + `layout.tsx`，由 Node 的 esbuild 降 JSX，qzc 编译成 wasm，qzjs 通过事件桥按请求派发。
-- 直接让 `next build` 的服务端产物在 qzjs guest 里运行还不可行：它需要完整的 Node 运行时与 Next 服务端运行时。
+- 运行期验证走 `examples/node-compat/`：把 `.next/standalone/server.js` 用 esbuild 预打包，在 qzjs 上运行同一产物。当前 Next standalone server 能在 qzjs 上启动并服务请求，渲染路径仍在逐项补齐（见 `docs/dev/node-compat.md`）。

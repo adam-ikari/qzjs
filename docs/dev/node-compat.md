@@ -86,4 +86,3 @@ Node 的参数形状、默认值和错误码由兼容层实现，qzjs 不提供 
 
 - `examples/node-compat/`：兼容层的种子实现。
 - `examples/next-app/`：真实 Next 工程与本文档的最小修改。
-- `examples/next-style-site/`：同目录形状的最小 SSR 示例（仅作对照）。
