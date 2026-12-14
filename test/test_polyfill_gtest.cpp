@@ -2709,6 +2709,74 @@ TEST_F(PolyfillTest, FsStatAndRmdir) {
     ASSERT_TRUE(host_poll_until_value(h, "_d", "done", &v));
 }
 
+TEST_F(PolyfillTest, FsSyncFace) {
+    std::string file = fs_tmp("syncf");
+    std::string file2 = fs_tmp("syncf2");
+    std::string dir = fs_tmp("syncd");
+    std::string plit = JSON_string(file.c_str());
+    std::string p2lit = JSON_string(file2.c_str());
+    std::string dlit = JSON_string(dir.c_str());
+    std::string v;
+
+    /* 文本往返 + stat */
+    ASSERT_TRUE(host_value(h, ("qzjs.fs.writeFileSync(" + plit + ", 'hello sync');"
+        "qzjs.fs.readFileSync(" + plit + ")").c_str(), &v));
+    EXPECT_EQ("hello sync", v);
+    ASSERT_TRUE(host_value(h, ("var _st = qzjs.fs.statSync(" + plit + ");"
+        "_st.type + ':' + _st.size").c_str(), &v));
+    EXPECT_EQ("file:10", v);
+
+    /* fd 读：open('r') + readSync 当前偏移 */
+    ASSERT_TRUE(host_value(h, ("var _fd = qzjs.fs.openSync(" + plit + ", 'r');"
+        "var _ab = qzjs.fs.readSync(_fd, 5); qzjs.fs.closeSync(_fd);"
+        "new TextDecoder().decode(_ab)").c_str(), &v));
+    EXPECT_EQ("hello", v);
+
+    /* fd 写：open('w') 截断后 writeSync */
+    ASSERT_TRUE(host_value(h, ("var _wf = qzjs.fs.openSync(" + p2lit + ", 'w');"
+        "qzjs.fs.writeSync(_wf, new TextEncoder().encode('abc')); qzjs.fs.closeSync(_wf);"
+        "qzjs.fs.readFileSync(" + p2lit + ")").c_str(), &v));
+    EXPECT_EQ("abc", v);
+
+    /* mkdir -p + readdir + rename + access */
+    std::string alit = JSON_string((dir + "/a").c_str());
+    std::string ablit = JSON_string((dir + "/a/b").c_str());
+    ASSERT_TRUE(host_value(h, ("try { qzjs.fs.mkdirSync(" + ablit + ", {recursive:true});"
+        "qzjs.fs.statSync(" + ablit + ").type + ':' + (qzjs.fs.readdirSync(" + alit + ").indexOf('b') >= 0); }"
+        " catch (e) { 'ERR:' + e.message; }").c_str(), &v));
+    EXPECT_EQ("directory:true", v);
+    ASSERT_TRUE(host_value(h, ("qzjs.fs.renameSync(" + p2lit + ", " + plit + ");"
+        "qzjs.fs.accessSync(" + plit + ", 'r'); qzjs.fs.readFileSync(" + plit + ")").c_str(), &v));
+    EXPECT_EQ("abc", v);
+
+    /* realpath */
+    ASSERT_TRUE(host_value(h, "qzjs.fs.realpathSync('/tmp')", &v));
+    EXPECT_EQ("/tmp", v);
+
+    /* 清理 */
+    ASSERT_TRUE(host_value(h, ("qzjs.fs.unlinkSync(" + plit + ");"
+        "qzjs.fs.rmdirSync(" + ablit + ");"
+        "qzjs.fs.rmdirSync(" + alit + ");"
+        "qzjs.fs.rmdirSync(" + dlit + ");"
+        "qzjs.fs.existsSync(" + plit + ")").c_str(), &v));
+    EXPECT_EQ("false", v);
+}
+
+TEST_F(PolyfillTest, FsSyncErrors) {
+    std::string missing = fs_tmp("syncmiss");
+    std::string v;
+    /* 读不存在 → TypeError，消息带 strerror 与路径 */
+    ASSERT_TRUE(host_value(h, ("try { qzjs.fs.statSync(" + JSON_string(missing.c_str()) +
+        "); 'NO_THROW'; } catch (e) { e.message; }").c_str(), &v));
+    EXPECT_NE(std::string::npos, v.find("No such file")) << "got: " << v;
+    EXPECT_NE(std::string::npos, v.find(missing)) << "got: " << v;
+
+    /* 打开未知 flags → 明确报错，不静默 */
+    ASSERT_TRUE(host_value(h, "try { qzjs.fs.openSync('/etc/hostname', 'bogus'); 'NO_THROW'; }"
+        " catch (e) { e.message; }", &v));
+    EXPECT_NE(std::string::npos, v.find("unknown flags")) << "got: " << v;
+}
+
 TEST_F(PolyfillTest, W3CFileSystemHandles) {
     std::string root = fs_tmp("w3c");
     ASSERT_EQ(0, ::mkdir(root.c_str(), 0700));

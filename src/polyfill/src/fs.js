@@ -303,6 +303,43 @@ export function setupFS(pal) {
     async rmdir(path) {
       await palCall(pal.fsRmdir, [path]);
     },
+
+    // ── 同步面（Node 兼容层的底座；PAL 的 POSIX 同步原语）──────────────
+    readFileSync(path) { return pal.fsReadSync(path); },
+    readFileBinarySync(path) {
+      var fd = pal.fsOpenSync(path, "r");
+      try { return pal.fsPreadSync(fd, 0, pal.fsSizeSync(fd)); }
+      finally { pal.fsCloseSync(fd); }
+    },
+    writeFileSync(path, data) {
+      pal.fsWriteSync(path, typeof data === 'string' ? data : String(data));
+    },
+    existsSync(path) { return pal.fsExistsSync(path); },
+    statSync(path) { return pal.fsStatSync(path, true); },
+    lstatSync(path) { return pal.fsStatSync(path, false); },
+    mkdirSync(path, options) { pal.fsMkdirSync(path, !!(options && options.recursive)); },
+    readdirSync(path) { return pal.fsReaddirSync(path); },
+    unlinkSync(path) { pal.fsRemoveSync(path); },
+    rmdirSync(path) { pal.fsRmdirSync(path); },
+    renameSync(from, to) { pal.fsRenameSync(from, to); },
+    realpathSync(path) { return pal.fsRealpathSync(path); },
+    chmodSync(path, mode) { pal.fsChmodSync(path, mode); },
+    accessSync(path, mode) { pal.fsAccessSync(path, mode); },
+    openSync(path, flags, mode) {
+      return mode === undefined ? pal.fsOpenSync(path, flags) : pal.fsOpenSync(path, flags, mode);
+    },
+    closeSync(fd) { pal.fsCloseSync(fd); },
+    readSync(fd, len) { return pal.fsReadFdSync(fd, len); },
+    writeSync(fd, data) {
+      var ab = data instanceof ArrayBuffer ? data : new Uint8Array(data).buffer;
+      return pal.fsWriteFdSync(fd, ab);
+    },
+    preadSync(fd, offset, len) { return pal.fsPreadSync(fd, offset, len); },
+    pwriteSync(fd, data, offset) { return pal.fsPwriteSync(fd, data, offset); },
+    fstatSync(fd) { return pal.fsFstatSync(fd); },
+    ftruncateSync(fd, size) { pal.fsFtruncateSync(fd, size); },
+    fsyncSync(fd) { pal.fsFsyncSync(fd); },
+    sizeSync(fd) { return pal.fsSizeSync(fd); },
   };
 
   if (!globalThis.Blob) globalThis.Blob = Blob;
