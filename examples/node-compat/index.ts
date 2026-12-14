@@ -710,25 +710,38 @@ if (!g.__nodeBuiltins.fs) {
                 ? qfs.writeSync(fd, ab) : qfs.pwriteSync(fd, ab, position);
         },
         createWriteStream: function (p: any, opts: any): any {
-            const ee = new g.EventEmitter();
-            let fd = -1;
-            ee.write = function (chunk: any): boolean {
-                if (fd < 0) fd = qfs.openSync(abs(p), (opts && opts.flags) || "w");
-                fs.writeSync(fd, chunk);
-                return true;
+            const S: any = g.__nodeBuiltins.stream;
+            const fd = qfs.openSync(abs(p), (opts && opts.flags) || "w");
+            const w: any = new S.Writable({ write: function (chunk: any, enc: any, cb: any): void {
+                try {
+                    const view = typeof chunk === "string" ? new TextEncoder().encode(chunk) : new Uint8Array(chunk);
+                    qfs.writeSync(fd, view.slice().buffer);
+                    cb();
+                } catch (e) { cb(e); }
+            } });
+            const origEnd = w.end;
+            w.end = function (chunk?: any, enc?: any, cb?: any): any {
+                const r = origEnd.call(w, chunk, enc);
+                try { qfs.closeSync(fd); } catch (e) {}
+                if (typeof cb === "function") cb();
+                return r;
             };
-            ee.end = function (chunk: any): void {
-                if (chunk !== undefined) ee.write(chunk);
-                if (fd >= 0) { qfs.closeSync(fd); fd = -1; }
-                ee.emit("close");
-            };
-            ee.close = ee.end;
-            return ee;
+            return w;
         },
-        createReadStream: function (p: any): any {
-            const ee = new g.EventEmitter();
-            ee.read = function (): any { return qfs.readFileSync(abs(p)); };
-            return ee;
+        createReadStream: function (p: any, opts: any): any {
+            const S: any = g.__nodeBuiltins.stream;
+            const fd = qfs.openSync(abs(p), "r");
+            const r: any = new S.Readable({ read: function (): void {} });
+            r._readFn = function (): void {
+                const ab = qfs.readSync(fd, (opts && opts.highWaterMark) || 65536);
+                if (!ab.byteLength) { r.push(null); try { qfs.closeSync(fd); } catch (e) {} return; }
+                r.push(g.__qzBuffer.from(new Uint8Array(ab)));
+            };
+            r.destroy = function (err?: any): any {
+                try { qfs.closeSync(fd); } catch (e) {}
+                return S.Readable.prototype.destroy.call(r, err);
+            };
+            return r;
         },
         watch: function (): any { return { on: function (): any { return this; }, close: function (): void {} }; },
         watchFile: function (): any { return { close: function (): void {} }; },
@@ -794,7 +807,18 @@ if (!g.__nodeBuiltins.stream) {
         return true;
     };
     Readable.prototype._drain = function (): void {
-        while (this._flowing && this._buffer.length) this.emit("data", this._buffer.shift());
+        if (this._draining) return;
+        this._draining = true;
+        try {
+            while (this._flowing) {
+                while (this._buffer.length) this.emit("data", this._buffer.shift());
+                if (this._ended) break;
+                this._readFn();
+                if (!this._buffer.length) break;
+            }
+        } finally {
+            this._draining = false;
+        }
     };
     Readable.prototype.read = function (): any {
         if (!this._buffer.length && !this._ended) this._readFn();
