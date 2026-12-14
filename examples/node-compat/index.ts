@@ -192,6 +192,9 @@ if (!g.Buffer) {
     }
     g.Buffer = Buffer;
 }
+// 固定住我们自己的 Buffer：某些打包产物会在运行中替换 globalThis.Buffer
+// （Next 的 buffer polyfill 是 SafeBuffer，没有静态方法）。
+if (!g.__qzBuffer) g.__qzBuffer = g.Buffer;
 
 // ── path ──────────────────────────────────────────────────────────────────
 const path = {
@@ -245,8 +248,20 @@ const path = {
     isAbsolute: function (p: string): boolean {
         return p.startsWith("/");
     },
+    relative: function (from: string, to: string): string {
+        const a = path.resolve(from).split("/").filter(Boolean);
+        const b = path.resolve(to).split("/").filter(Boolean);
+        let i = 0;
+        while (i < a.length && i < b.length && a[i] === b[i]) i++;
+        const up: string[] = [];
+        for (let j = i; j < a.length; j++) up.push("..");
+        return up.concat(b.slice(i)).join("/");
+    },
 };
 if (!g.path) g.path = path;
+// Node 的 path.posix 在 POSIX 平台上就是同一个模块。
+if (!g.path.posix) g.path.posix = g.path;
+if (!g.path.win32) g.path.win32 = g.path;
 
 // cwd 是兼容层内的虚拟状态：qzjs 没有进程级 cwd。
 // next standalone 的 server.js 先 process.chdir(__dirname)，之后的相对 fs 路径
@@ -349,6 +364,8 @@ const utilMod: any = {
         ctor.prototype.constructor = ctor;
     },
     deprecate: function (fn: any): any { return fn; },
+    TextEncoder: g.TextEncoder,
+    TextDecoder: g.TextDecoder,
     types: { isPromise: function (v: any): boolean { return !!v && typeof v.then === "function"; } },
 };
 registerBuiltin("util", utilMod);
@@ -411,7 +428,7 @@ const cryptoMod: any = {
         const b = new Uint8Array(n);
         if (typeof g.crypto.getRandomValues === "function") g.crypto.getRandomValues(b);
         else for (let i = 0; i < n; i++) b[i] = (Math.random() * 256) | 0;
-        return g.Buffer.from(b);
+        return g.__qzBuffer.from(b);
     },
     timingSafeEqual: function (a: any, b: any): boolean {
         if (a.length !== b.length) return false;
@@ -432,15 +449,45 @@ if (!g.process.stdout) {
 if (!g.process.pid) g.process.pid = 1;
 if (!g.process.ppid) g.process.ppid = 0;
 if (!g.process.argv0) g.process.argv0 = "qzjs";
+if (!g.process.execArgv) g.process.execArgv = [];
 if (!g.process.uptime) g.process.uptime = function (): number { return 0; };
 if (!g.process.memoryUsage) g.process.memoryUsage = function (): any { return { rss: 0, heapTotal: 0, heapUsed: 0 }; };
 if (!g.process.hrtime) g.process.hrtime = function (): any { const t = g.qzjs.hrtime ? g.qzjs.hrtime() : 0; return [Math.floor(t / 1e9), t % 1e9]; };
+if (!g.process.hrtime.bigint) {
+    g.process.hrtime.bigint = function (): any { return BigInt(Date.now()) * BigInt(1000000); };
+}
 if (!g.process.emit) {
-    g.process.on = function (): any { return this; };
-    g.process.once = function (): any { return this; };
-    g.process.off = function (): any { return this; };
-    g.process.emit = function (): boolean { return false; };
-    g.process.removeListener = function (): any { return this; };
+    const procEvents: any = {};
+    g.process.on = function (name: string, fn: any): any { (procEvents[name] = procEvents[name] || []).push(fn); return this; };
+    g.process.addListener = g.process.on;
+    g.process.prependListener = function (name: string, fn: any): any { (procEvents[name] = procEvents[name] || []).unshift(fn); return this; };
+    g.process.once = function (name: string, fn: any): any {
+        const self: any = this;
+        function wrap(...args: any[]): void { self.removeListener(name, wrap); fn.apply(self, args); }
+        return this.on(name, wrap);
+    };
+    g.process.prependOnceListener = function (name: string, fn: any): any {
+        const self: any = this;
+        function wrap(...args: any[]): void { self.removeListener(name, wrap); fn.apply(self, args); }
+        return this.prependListener(name, wrap);
+    };
+    g.process.off = g.process.removeListener = function (name: string, fn: any): any {
+        procEvents[name] = (procEvents[name] || []).filter(function (x: any): boolean { return x !== fn; });
+        return this;
+    };
+    g.process.removeAllListeners = function (name?: string): any {
+        if (name === undefined) for (const k in procEvents) delete procEvents[k];
+        else delete procEvents[name];
+        return this;
+    };
+    g.process.listeners = function (name: string): any[] { return (procEvents[name] || []).slice(); };
+    g.process.rawListeners = g.process.listeners;
+    g.process.listenerCount = function (name: string): number { return (procEvents[name] || []).length; };
+    g.process.emit = function (name: string, ...args: any[]): boolean {
+        const list = (procEvents[name] || []).slice();
+        for (let i = 0; i < list.length; i++) list[i].apply(this, args);
+        return list.length > 0;
+    };
 }
 if (!g.process.getuid) g.process.getuid = function (): number { return 1000; };
 if (!g.process.getgid) g.process.getgid = function (): number { return 1000; };
@@ -490,7 +537,7 @@ if (!g.__nodeBuiltins.fs) {
         readFileSync: function (p: any, opts: any): any {
             const enc = encOf(opts);
             if (enc && enc !== "buffer") return qfs.readFileSync(abs(p));
-            return Buffer.from(new Uint8Array(qfs.readFileBinarySync(abs(p))));
+            return g.__qzBuffer.from(new Uint8Array(qfs.readFileBinarySync(abs(p))));
         },
         writeFileSync: function (p: any, data: any, opts: any): void {
             const flag = (opts && opts.flag) || "w";
@@ -599,5 +646,667 @@ if (!g.__nodeBuiltins.fs) {
     g.__nodeBuiltins.fs = fs;
     g.__nodeBuiltins["fs/promises"] = fs.promises;
 }
+
+// ── stream（Node 形状的最小实现）────────────────────────────────────────
+if (!g.__nodeBuiltins.stream) {
+    function mixEvents(proto: any): void {
+        proto.on = function (name: string, fn: any): any { (this._events[name] = this._events[name] || []).push(fn); return this; };
+        proto.addListener = proto.on;
+        proto.once = function (name: string, fn: any): any {
+            const self = this;
+            function wrap(...args: any[]): void { self.off(name, wrap); fn.apply(self, args); }
+            return this.on(name, wrap);
+        };
+        proto.off = function (name: string, fn: any): any {
+            const list = this._events[name] || [];
+            this._events[name] = list.filter(function (x: any): boolean { return x !== fn; });
+            return this;
+        };
+        proto.removeListener = proto.off;
+        proto.emit = function (name: string, ...args: any[]): boolean {
+            const list = (this._events[name] || []).slice();
+            for (let i = 0; i < list.length; i++) list[i].apply(this, args);
+            if (name === "error" && list.length === 0) throw (args[0] || new Error("stream error"));
+            return list.length > 0;
+        };
+    }
+    function initStream(self: any, opts: any): void {
+        self._events = {};
+        self._buffer = [];
+        self._ended = false;
+        self._flowing = false;
+        self._destroyed = false;
+        self._readFn = (opts && opts.read) || function (): void {};
+    }
+
+    function Readable(opts?: any) { initStream(this, opts); }
+    mixEvents(Readable.prototype);
+    Readable.prototype.push = function (chunk: any): boolean {
+        if (chunk === null) { this._ended = true; this.emit("end"); return false; }
+        this._buffer.push(chunk);
+        if (this._flowing) this._drain();
+        return true;
+    };
+    Readable.prototype._drain = function (): void {
+        while (this._flowing && this._buffer.length) this.emit("data", this._buffer.shift());
+    };
+    Readable.prototype.read = function (): any {
+        if (!this._buffer.length && !this._ended) this._readFn();
+        return this._buffer.length ? this._buffer.shift() : null;
+    };
+    const readableOn = Readable.prototype.on;
+    Readable.prototype.on = function (name: string, fn: any): any {
+        const r = readableOn.call(this, name, fn);
+        if (name === "data") { this._flowing = true; this._drain(); }
+        return r;
+    };
+    Readable.prototype.pipe = function (dest: any): any {
+        this.on("data", function (c: any): void { dest.write(c); });
+        this.on("end", function (): void { dest.end(); });
+        return dest;
+    };
+    Readable.prototype.resume = function (): any { this._flowing = true; this._drain(); return this; };
+    Readable.prototype.pause = function (): any { this._flowing = false; return this; };
+    Readable.prototype.destroy = function (err?: any): any {
+        this._destroyed = true;
+        if (err) this.emit("error", err);
+        this.emit("close");
+        return this;
+    };
+    Readable.prototype.setEncoding = function (): any { return this; };
+    Readable.prototype.isPaused = function (): boolean { return !this._flowing; };
+    Readable.fromWeb = function (webStream: any): any {
+        const r = new Readable({ read: function (): void {} });
+        const reader = webStream.getReader();
+        function pump(): void {
+            reader.read().then(function (res: any): void {
+                if (res.done) { r.push(null); return; }
+                r.push(res.value);
+                pump();
+            }, function (e: any): void { r.emit("error", e); });
+        }
+        pump();
+        return r;
+    };
+    Readable.toWeb = function (r: any): any {
+        return new g.ReadableStream({
+            start: function (c: any): void {
+                r.on("data", function (chunk: any): void { c.enqueue(new Uint8Array(chunk)); });
+                r.on("end", function (): void { c.close(); });
+                r.on("error", function (e: any): void { c.error(e); });
+            }
+        });
+    };
+    Readable.from = function (items: any): any {
+        const list = Array.isArray(items) ? items.slice() : [items];
+        return new Readable({ read: function (): void { this.push(list.length ? list.shift() : null); } });
+    };
+
+    function Writable(opts?: any) {
+        this._events = {};
+        this._writeFn = (opts && opts.write) || function (c: any, e: any, cb: any): void { cb(); };
+    }
+    mixEvents(Writable.prototype);
+    Writable.prototype.write = function (chunk: any, enc?: any, cb?: any): boolean {
+        const self = this;
+        this._writeFn(chunk, enc || "utf8", function (err?: any): void {
+            if (err) self.emit("error", err);
+            if (typeof enc === "function") enc();
+            else if (cb) cb();
+        });
+        return true;
+    };
+    Writable.prototype.end = function (chunk?: any, enc?: any, cb?: any): any {
+        if (chunk !== undefined && chunk !== null) this.write(chunk, enc);
+        this.emit("finish");
+        if (typeof cb === "function") cb();
+        return this;
+    };
+    Writable.prototype.cork = function (): void {};
+    Writable.prototype.uncork = function (): void {};
+    Writable.prototype.destroy = Readable.prototype.destroy;
+
+    function Transform(opts?: any) {
+        Readable.call(this, opts);
+        this._transformFn = (opts && opts.transform) || function (c: any, e: any, cb: any): void { cb(null, c); };
+    }
+    Transform.prototype = Object.create(Readable.prototype);
+    Transform.prototype.constructor = Transform;
+    Transform.prototype.write = function (chunk: any, enc?: any, cb?: any): boolean {
+        const self = this;
+        this._transformFn(chunk, enc || "utf8", function (err: any, out: any): void {
+            if (err) self.emit("error", err);
+            else if (out !== undefined && out !== null) self.push(out);
+            if (typeof cb === "function") cb();
+        });
+        return true;
+    };
+    Transform.prototype.end = function (chunk?: any, enc?: any, cb?: any): any {
+        if (chunk !== undefined && chunk !== null) this.write(chunk, enc);
+        this.push(null);
+        if (typeof cb === "function") cb();
+        return this;
+    };
+    function PassThrough(opts?: any) { Transform.call(this, opts); }
+    PassThrough.prototype = Object.create(Transform.prototype);
+    PassThrough.prototype.constructor = PassThrough;
+    function Duplex(opts?: any) { Transform.call(this, opts); }
+    Duplex.prototype = Object.create(Transform.prototype);
+    Duplex.prototype.constructor = Duplex;
+
+    function pipeline(...args: any[]): any {
+        const cb = typeof args[args.length - 1] === "function" ? args.pop() : function (): void {};
+        const list = args;
+        for (let i = 0; i < list.length - 1; i++) list[i].pipe(list[i + 1]);
+        const end = list[list.length - 1];
+        let called = false;
+        function done(err?: any): void { if (!called) { called = true; cb(err); } }
+        end.on("finish", function (): void { done(); });
+        end.on("end", function (): void { done(); });
+        end.on("error", function (e: any): void { done(e); });
+        return end;
+    }
+    function finished(s: any, cb: any): void {
+        let called = false;
+        function done(err?: any): void { if (!called) { called = true; cb(err); } }
+        s.on("end", function (): void { done(); });
+        s.on("finish", function (): void { done(); });
+        s.on("error", function (e: any): void { done(e); });
+    }
+    // Node 的 require("stream") 返回 Stream 构造器本身（带 Readable 等属性），
+    // 不是普通对象；send 等库会 util.inherits(X, require("stream"))。
+    const streamMod: any = Readable;
+    streamMod.Readable = Readable;
+    streamMod.Writable = Writable;
+    streamMod.Duplex = Duplex;
+    streamMod.Transform = Transform;
+    streamMod.PassThrough = PassThrough;
+    streamMod.Stream = Readable;
+    streamMod.pipeline = pipeline;
+    streamMod.finished = finished;
+    streamMod.promises = {
+        pipeline: function (...args: any[]): any {
+            return new Promise(function (res: any, rej: any): void {
+                pipeline.apply(null, args.concat([function (e?: any): void { if (e) rej(e); else res(); }]));
+            });
+        },
+        finished: function (s: any): any {
+            return new Promise(function (res: any, rej: any): void { finished(s, function (e?: any): void { if (e) rej(e); else res(); }); });
+        },
+    };
+    registerBuiltin("stream", streamMod);
+    registerBuiltin("stream/promises", streamMod.promises);
+    registerBuiltin("stream/web", { ReadableStream: g.ReadableStream, WritableStream: g.WritableStream,
+        TransformStream: g.TransformStream, TextEncoderStream: g.TextEncoderStream, TextDecoderStream: g.TextDecoderStream });
+}
+
+// ── http / https / net / tls ─────────────────────────────────────────────
+if (!g.__nodeBuiltins.http) {
+    function toBytes(chunk: any, enc?: any): Uint8Array {
+        if (typeof chunk === "string") return String(enc) === "latin1" ? latin1Encode(chunk) : utf8Encode(chunk);
+        if (chunk instanceof Uint8Array) return chunk;
+        if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
+        return utf8Encode(String(chunk));
+    }
+    function concatBytes(chunks: any[]): Uint8Array {
+        let n = 0;
+        for (let i = 0; i < chunks.length; i++) n += chunks[i].length;
+        const out = new Uint8Array(n);
+        let at = 0;
+        for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], at); at += chunks[i].length; }
+        return out;
+    }
+    function incomingMessage(requestObj: any): any {
+        const req: any = new g.EventEmitter();
+        req.method = requestObj.method;
+        req.url = requestObj.url;
+        req.httpVersion = "1.1";
+        req.httpVersionMajor = 1;
+        req.httpVersionMinor = 1;
+        req.headers = requestObj.headers || {};
+        req.rawHeaders = [];
+        req.complete = false;
+        req.socket = { remoteAddress: "127.0.0.1", remoteFamily: "IPv4",
+            destroy: function (): void {}, setTimeout: function (): any { return this; }, on: function (): any { return this; } };
+        req.connection = req.socket;
+        req.setEncoding = function (): any { return req; };
+        req.pause = function (): any { return req; };
+        req.resume = function (): any { return req; };
+        req.destroy = function (): void { req.emit("close"); };
+        g.process.nextTick(function (): void {
+            const body = requestObj.body;
+            if (!body) { req.complete = true; req.emit("end"); return; }
+            const reader = body.getReader();
+            function pump(): void {
+                reader.read().then(function (r: any): void {
+                    if (r.done) { req.complete = true; req.emit("end"); return; }
+                    req.emit("data", g.__qzBuffer.from(r.value));
+                    pump();
+                }, function (e: any): void { req.emit("error", e); });
+            }
+            pump();
+        });
+        return req;
+    }
+    function serverResponse(done: any): any {
+        const res: any = new g.EventEmitter();
+        res.statusCode = 200;
+        res.statusMessage = "";
+        res.headersSent = false;
+        res.finished = false;
+        res._headers = {};
+        res._chunks = [];
+        let sent = false;
+        res.setHeader = function (k: string, v: any): any { res._headers[String(k).toLowerCase()] = v; return res; };
+        res.getHeader = function (k: string): any { return res._headers[String(k).toLowerCase()]; };
+        res.getHeaders = function (): any { return res._headers; };
+        res.getHeaderNames = function (): any { return Object.keys(res._headers); };
+        res.hasHeader = function (k: string): boolean { return Object.prototype.hasOwnProperty.call(res._headers, String(k).toLowerCase()); };
+        res.removeHeader = function (k: string): void { delete res._headers[String(k).toLowerCase()]; };
+        res.writeHead = function (status: number, msg?: any, headers?: any): any {
+            res.statusCode = status;
+            if (typeof msg === "string") res.statusMessage = msg;
+            else if (msg) headers = msg;
+            if (headers) for (const k in headers) res.setHeader(k, headers[k]);
+            res.headersSent = true;
+            return res;
+        };
+        res.flushHeaders = function (): void { res.headersSent = true; };
+        res.write = function (chunk: any, enc?: any, cb?: any): boolean {
+            if (chunk !== undefined && chunk !== null) res._chunks.push(toBytes(chunk, enc));
+            if (typeof enc === "function") enc();
+            else if (cb) cb();
+            return true;
+        };
+        res.end = function (chunk?: any, enc?: any, cb?: any): any {
+            if (chunk !== undefined && chunk !== null) res.write(chunk, enc);
+            res.finished = true;
+            if (!sent) {
+                sent = true;
+                done({ status: res.statusCode, statusText: res.statusMessage, headers: res._headers, _body: concatBytes(res._chunks) });
+            }
+            res.emit("finish");
+            res.emit("close");
+            if (typeof cb === "function") cb();
+            return res;
+        };
+        res.writeContinue = function (): void {};
+        // Node 内部方法：compression 等中间件在首次写入时调用。
+        res._implicitHeader = function (): void { res.writeHead(res.statusCode, res.statusMessage); };
+        return res;
+    }
+    function Agent(opts?: any) {
+        this.options = opts || {};
+        this.keepAlive = !!(opts && opts.keepAlive);
+        this.maxSockets = (opts && opts.maxSockets) || Infinity;
+    }
+    Agent.prototype.destroy = function (): void {};
+    function createServer(opts: any, listener?: any): any {
+        if (typeof opts === "function") { listener = opts; opts = {}; }
+        const server: any = new g.EventEmitter();
+        server.keepAliveTimeout = 5000;
+        server.headersTimeout = 60000;
+        server.requestTimeout = 300000;
+        server.timeout = 0;
+        server.maxHeadersCount = 2000;
+        server._address = { address: "0.0.0.0", family: "IPv4", port: 0 };
+        server._tls = null;
+        server._serve = null;
+        server.listen = function (port: number, host?: any, cb?: any): any {
+            if (typeof host === "function") { cb = host; host = undefined; }
+            const hostname = host || "0.0.0.0";
+            server._address = { address: hostname, family: "IPv4", port: port };
+            const options: any = { port: port, hostname: hostname };
+            if (server._tls) options.tls = server._tls;
+            try {
+                server._serve = g.serve(options, function (requestObj: any): any {
+                    return new Promise(function (resolve: any): void {
+                        const req = incomingMessage(requestObj);
+                        const res = serverResponse(resolve);
+                        try {
+                            if (listener) listener(req, res);
+                            else server.emit("request", req, res);
+                        } catch (e) {
+                            if (!res.headersSent) res.statusCode = 500;
+                            res.end(String((e && e.message) || e));
+                        }
+                    });
+                });
+            } catch (e) {
+                g.process.nextTick(function (): void { server.emit("error", e); });
+                return server;
+            }
+            g.process.nextTick(function (): void { server.emit("listening"); if (cb) cb(); });
+            return server;
+        };
+        server.address = function (): any { return server._address; };
+        server.close = function (cb?: any): any {
+            if (server._serve && server._serve.close) server._serve.close();
+            if (cb) cb();
+            server.emit("close");
+            return server;
+        };
+        server.setTimeout = function (): any { return server; };
+        server.ref = function (): any { return server; };
+        server.unref = function (): any { return server; };
+        server.getConnections = function (cb: any): void { cb(null, 0); };
+        return server;
+    }
+    function request(url: any, opts: any, cb?: any): any {
+        if (typeof opts === "function") { cb = opts; opts = {}; }
+        const req: any = new g.EventEmitter();
+        const chunks: any[] = [];
+        req.write = function (c: any): boolean { chunks.push(toBytes(c)); return true; };
+        req.setHeader = function (): any { return req; };
+        req.getHeader = function (): any { return undefined; };
+        req.removeHeader = function (): void {};
+        req.abort = req.destroy = function (): void { req.emit("abort"); };
+        req.end = function (body?: any): void {
+            if (body !== undefined && body !== null) req.write(body);
+            const payload = concatBytes(chunks);
+            const o: any = { method: (opts && opts.method) || "GET", headers: (opts && opts.headers) || {} };
+            if (payload.length) o.body = payload;
+            globalThis.fetch(String(url), o).then(function (r: any): void {
+                const res: any = new g.EventEmitter();
+                res.statusCode = r.status;
+                res.statusMessage = r.statusText;
+                res.headers = {};
+                r.headers.forEach(function (val: any, key: any): void { res.headers[key] = val; });
+                res.pipe = function (dest: any): any {
+                    res.on("data", function (c: any): void { dest.write(c); });
+                    res.on("end", function (): void { dest.end(); });
+                    return dest;
+                };
+                if (cb) cb(res);
+                r.arrayBuffer().then(function (ab: any): void {
+                    if (ab.byteLength) res.emit("data", g.__qzBuffer.from(new Uint8Array(ab)));
+                    res.emit("end");
+                }, function (e: any): void { res.emit("error", e); });
+            }, function (e: any): void { req.emit("error", e); });
+        };
+        return req;
+    }
+    function get(url: any, opts: any, cb?: any): any { const r = request(url, opts, cb); r.end(); return r; }
+    const httpMod: any = {
+        createServer: createServer, Agent: Agent, globalAgent: new Agent({ keepAlive: true }),
+        request: request, get: get, maxHeaderSize: 16384,
+        STATUS_CODES: { 200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently",
+            302: "Found", 304: "Not Modified", 307: "Temporary Redirect", 308: "Permanent Redirect",
+            400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+            405: "Method Not Allowed", 409: "Conflict", 413: "Payload Too Large",
+            429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway",
+            503: "Service Unavailable" },
+        METHODS: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+    };
+    registerBuiltin("http", httpMod);
+    const httpsMod: any = {
+        createServer: function (opts: any, listener?: any): any {
+            const s = createServer(listener);
+            s._tls = opts && (opts.key || opts.cert) ? opts : null;
+            return s;
+        },
+        Agent: Agent, globalAgent: new Agent({ keepAlive: true }),
+        request: request, get: get,
+    };
+    registerBuiltin("https", httpsMod);
+    registerBuiltin("net", {
+        isIP: function (s: string): number {
+            return /^\d+\.\d+\.\d+\.\d+$/.test(s) ? 4 : (s.indexOf(":") >= 0 ? 6 : 0);
+        },
+        Socket: function () {
+            const s: any = new g.EventEmitter();
+            s.destroy = function (): void {};
+            s.setTimeout = function (): any { return s; };
+            s.write = function (): boolean { return true; };
+            s.end = function (): void {};
+            return s;
+        },
+        createServer: function (): any { throw new Error("net.createServer is not supported (node-compat)"); },
+    });
+    registerBuiltin("tls", {
+        connect: function (): any { throw new Error("tls.connect is not supported (node-compat)"); },
+        createServer: function (): any { throw new Error("tls.createServer is not supported (node-compat)"); },
+    });
+    registerBuiltin("constants", { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2 });
+    registerBuiltin("child_process", {
+        spawn: function (): any { throw new Error("child_process.spawn is not supported (node-compat)"); },
+        spawnSync: function (): any { throw new Error("child_process.spawnSync is not supported (node-compat)"); },
+        exec: function (): any { throw new Error("child_process.exec is not supported (node-compat)"); },
+        execSync: function (): any { throw new Error("child_process.execSync is not supported (node-compat)"); },
+        execFile: function (): any { throw new Error("child_process.execFile is not supported (node-compat)"); },
+        execFileSync: function (): any { throw new Error("child_process.execFileSync is not supported (node-compat)"); },
+        fork: function (): any { throw new Error("child_process.fork is not supported (node-compat)"); },
+    });
+    // v8 的堆统计按契约不提供真实数据；只给形状，内存监控读到 0。
+    registerBuiltin("v8", {
+        getHeapStatistics: function (): any {
+            return { total_heap_size: 0, total_heap_size_executable: 0, total_physical_size: 0,
+                total_available_size: 0, used_heap_size: 0, heap_size_limit: 0,
+                malloced_memory: 0, peak_malloced_memory: 0, does_zap_garbage: 0, number_of_native_contexts: 0, number_of_detached_contexts: 0 };
+        },
+        getHeapSpaceStatistics: function (): any[] { return []; },
+        setFlagsFromString: function (): void {},
+        serialize: function (v: any): any { return g.__qzBuffer.from(JSON.stringify(v)); },
+        deserialize: function (b: any): any { return JSON.parse(g.__qzBuffer.from(b).toString()); },
+    });
+    registerBuiltin("tty", {
+        isatty: function (): boolean { return false; },
+        ReadStream: function () {},
+        WriteStream: function () {},
+    });
+    // vm：只给宿主 eval 的最小形状；V8 专属行为按契约不支持。
+    registerBuiltin("vm", {
+        runInThisContext: function (code: any): any { return (0, eval)(String(code)); },
+        runInNewContext: function (code: any): any { return (0, eval)(String(code)); },
+        runInContext: function (code: any): any { return (0, eval)(String(code)); },
+        createContext: function (sandbox?: any): any { return sandbox || {}; },
+        isContext: function (): boolean { return false; },
+        compileFunction: function (code: any, params: any, options: any): any {
+            return new Function((params || []).join(","), String(code));
+        },
+        Script: function (code: any) {
+            this.runInThisContext = function (): any { return (0, eval)(String(code)); };
+            this.runInNewContext = function (): any { return (0, eval)(String(code)); };
+        },
+    });
+    registerBuiltin("timers/promises", {
+        setImmediate: function (v?: any): any { return new Promise(function (res: any): void { setTimeout(function (): void { res(v); }, 0); }); },
+        setTimeout: function (ms: number, v?: any): any { return new Promise(function (res: any): void { setTimeout(function (): void { res(v); }, ms); }); },
+    });
+    registerBuiltin("querystring", {        parse: function (s: any): any {
+            const out: any = {};
+            const str = String(s || "").replace(/^\?/, "");
+            if (!str) return out;
+            const parts = str.split("&");
+            for (let i = 0; i < parts.length; i++) {
+                if (!parts[i]) continue;
+                const eq = parts[i].indexOf("=");
+                const k = decodeURIComponent((eq < 0 ? parts[i] : parts[i].slice(0, eq)).replace(/\+/g, " "));
+                const v = eq < 0 ? "" : decodeURIComponent(parts[i].slice(eq + 1).replace(/\+/g, " "));
+                if (out[k] === undefined) out[k] = v;
+                else if (Array.isArray(out[k])) out[k].push(v);
+                else out[k] = [out[k], v];
+            }
+            return out;
+        },
+        stringify: function (obj: any): string {
+            const parts: string[] = [];
+            for (const k in obj) {
+                const v = obj[k];
+                if (v === undefined) continue;
+                const vals = Array.isArray(v) ? v : [v];
+                for (let i = 0; i < vals.length; i++) parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(String(vals[i])));
+            }
+            return parts.join("&");
+        },
+        escape: function (s: any): string { return encodeURIComponent(String(s)); },
+        unescape: function (s: any): string { return decodeURIComponent(String(s)); },
+    });
+    registerBuiltin("dns", {
+        lookup: function (host: any, opts: any, cb: any): void {
+            if (typeof opts === "function") { cb = opts; }
+            cb(null, "127.0.0.1", 4);
+        },
+        resolve: function (host: any, cb: any): void { cb(null, ["127.0.0.1"]); },
+        resolve4: function (host: any, cb: any): void { cb(null, ["127.0.0.1"]); },
+    });
+    registerBuiltin("dns/promises", {
+        lookup: function (): any { return Promise.resolve({ address: "127.0.0.1", family: 4 }); },
+        resolve: function (): any { return Promise.resolve(["127.0.0.1"]); },
+        resolve4: function (): any { return Promise.resolve(["127.0.0.1"]); },
+    });
+    // zlib：同步压缩不在 qzjs 公开面内，模块形状保留、调用时响亮失败；
+    // 异步/流式入口先退化为透传，等真正被调用时再补。
+    const zlibNotSupported = function (name: string): any {
+        return function (): any { throw new Error("zlib." + name + " is not supported (node-compat)"); };
+    };
+    registerBuiltin("zlib", {
+        constants: { Z_NO_FLUSH: 0, Z_SYNC_FLUSH: 2, Z_FINISH: 4, Z_DEFAULT_COMPRESSION: -1, Z_OK: 0, Z_STREAM_END: 1 },
+        deflateSync: zlibNotSupported("deflateSync"), inflateSync: zlibNotSupported("inflateSync"),
+        gzipSync: zlibNotSupported("gzipSync"), gunzipSync: zlibNotSupported("gunzipSync"),
+        brotliCompressSync: zlibNotSupported("brotliCompressSync"), brotliDecompressSync: zlibNotSupported("brotliDecompressSync"),
+        createGzip: function (): any { return new g.__nodeBuiltins.stream.PassThrough(); },
+        createGunzip: function (): any { return new g.__nodeBuiltins.stream.PassThrough(); },
+        createDeflate: function (): any { return new g.__nodeBuiltins.stream.PassThrough(); },
+        createInflate: function (): any { return new g.__nodeBuiltins.stream.PassThrough(); },
+        deflate: function (b: any, cb: any): void { cb(null, b); },
+        inflate: function (b: any, cb: any): void { cb(null, b); },
+        gzip: function (b: any, cb: any): void { cb(null, b); },
+        gunzip: function (b: any, cb: any): void { cb(null, b); },
+    });
+    // inspector 按契约不支持：url() 返回 undefined 表示未附加调试器。
+    registerBuiltin("inspector", {
+        url: function (): any { return undefined; },
+        open: function (): void {},
+        close: function (): void {},
+        Session: function () {
+            this.connect = function (): void {};
+            this.disconnect = function (): void {};
+            this.post = function (): void {};
+            this.on = function (): any { return this; };
+            this.once = function (): any { return this; };
+        },
+    });
+    // AsyncLocalStorage：单线程 JS 实现。跨 await 的上下文传播没有引擎支持，
+    // run() 只覆盖同步段；服务端请求路径用 enterWith 在响应结束前保持 store。
+    function AsyncLocalStorage(this: any) { this._store = undefined; }
+    AsyncLocalStorage.prototype.getStore = function (): any { return this._store; };
+    AsyncLocalStorage.prototype.run = function (store: any, cb: any, ...args: any[]): any {
+        const prev = this._store;
+        this._store = store;
+        try { return cb.apply(undefined, args); } finally { this._store = prev; }
+    };
+    AsyncLocalStorage.prototype.enterWith = function (store: any): void { this._store = store; };
+    AsyncLocalStorage.prototype.exit = function (cb: any, ...args: any[]): any {
+        const prev = this._store;
+        this._store = undefined;
+        try { return cb.apply(undefined, args); } finally { this._store = prev; }
+    };
+    AsyncLocalStorage.prototype.disable = function (): void { this._store = undefined; };
+    function AsyncResource(type: string) { this.type = type; }
+    AsyncResource.prototype.runInAsyncScope = function (fn: any, thisArg: any, ...args: any[]): any { return fn.apply(thisArg, args); };
+    registerBuiltin("async_hooks", {
+        AsyncLocalStorage: AsyncLocalStorage,
+        AsyncResource: AsyncResource,
+        createHook: function (): any { return { enable: function (): void {}, disable: function (): void {} }; },
+        executionAsyncId: function (): number { return 0; },
+        triggerAsyncId: function (): number { return 0; },
+        executionAsyncResource: function (): any { return {}; },
+    });
+}
+
+// OpenTelemetry：Next 把 @opentelemetry/api 打成可选依赖。没有真实导出时给
+// no-op 形状，保证 tracing 代码可以调用而不改变行为。
+function NoopTracerProvider() {}
+const otelNoop: any = {
+    trace: {
+        getTracer: function (): any {
+            return {
+                startSpan: function (): any { return otelNoop.trace._span; },
+                startActiveSpan: function (name: any, opts: any, ctx: any, fn: any): any {
+                    const cb = typeof ctx === "function" ? ctx : fn;
+                    return cb ? cb(otelNoop.trace._span) : otelNoop.trace._span;
+                },
+            };
+        },
+        getActiveSpan: function (): any { return undefined; },
+        getSpan: function (): any { return undefined; },
+        getSpanContext: function (): any { return undefined; },
+        isSpanContextValid: function (): boolean { return false; },
+        getTracerProvider: function (): any { return { getDelegate: function (): any { return new NoopTracerProvider(); } }; },
+        setSpan: function (ctx: any): any { return ctx; },
+        deleteSpan: function (ctx: any): any { return ctx; },
+        _span: { end: function (): void {}, setAttribute: function (): void {}, setStatus: function (): void {},
+            recordException: function (): void {}, addEvent: function (): void {},
+            spanContext: function (): any { return { traceId: "", spanId: "", traceFlags: 0 }; } },
+    },
+    context: {
+        active: function (): any {
+            return { getValue: function (): any { return undefined; },
+                setValue: function (): any { return this; },
+                deleteValue: function (): any { return this; } };
+        },
+        with: function (ctx: any, fn: any): any { return fn(); },
+        bind: function (ctx: any, fn: any): any { return fn; },
+    },
+    propagation: { inject: function (): void {}, extract: function (): any { return {}; } },
+    SpanStatusCode: { UNSET: 0, OK: 1, ERROR: 2 },
+    SpanKind: { INTERNAL: 0, SERVER: 1, CLIENT: 2, PRODUCER: 3, CONSUMER: 4 },
+    ROOT_CONTEXT: {},
+    createContextKey: function (name: string): any { return { name: name }; },
+    diag: { error: function (): void {}, warn: function (): void {}, debug: function (): void {}, info: function (): void {} },
+};
+registerBuiltin("next/dist/compiled/@opentelemetry/api", otelNoop);
+registerBuiltin("@opentelemetry/api", otelNoop);
+
+// 最小 require：只解析兼容层注册的内建模块。文件/包加载器属于模块系统，
+// 需要时由调用方（如 examples/next-style-site 的构建入口）安装。
+if (!g.require) {
+    g.require = function (spec: any): any {
+        const name = String(spec).replace(/^node:/, "");
+        if (g.__nodeBuiltins && g.__nodeBuiltins[name]) return g.__nodeBuiltins[name];
+        const e: any = new Error("Cannot find module '" + spec + "'");
+        e.code = "MODULE_NOT_FOUND";
+        throw e;
+    };
+    g.require.resolve = function (spec: any): any { return String(spec); };
+    g.require.cache = {};
+}
+
+// V8 CallSite 形状补全：QuickJS 的 call site 少了 depd 等库直接调用的方法。
+(function (): void {
+    const probe: any = {};
+    const saved = Error.prepareStackTrace;
+    const savedLimit = Error.stackTraceLimit;
+    try {
+        Error.prepareStackTrace = function (e: any, frames: any): any { return frames; };
+        Error.stackTraceLimit = 10;
+        Error.captureStackTrace(probe);
+        const frames = probe.stack;
+        if (frames && frames.length && frames[0]) {
+            const proto = Object.getPrototypeOf(frames[0]);
+            if (proto && proto !== Object.prototype) {
+                const missing: any = {
+                    isEval: function (): boolean { return false; },
+                    getEvalOrigin: function (): string { return this.getFileName ? this.getFileName() : "<anonymous>"; },
+                    getFunctionName: function (): string { return ""; },
+                    getTypeName: function (): any { return null; },
+                    getMethodName: function (): any { return null; },
+                    getThis: function (): any { return undefined; },
+                    isNative: function (): boolean { return false; },
+                    isToplevel: function (): boolean { return false; },
+                    isConstructor: function (): boolean { return false; },
+                    isAsync: function (): boolean { return false; },
+                    isPromiseAll: function (): boolean { return false; },
+                };
+                for (const k in missing) if (!proto[k]) { try { proto[k] = missing[k]; } catch (e) {} }
+            }
+        }
+    } catch (e) {
+    } finally {
+        Error.prepareStackTrace = saved;
+        Error.stackTraceLimit = savedLimit;
+    }
+})();
 
 export {};
