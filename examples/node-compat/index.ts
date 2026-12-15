@@ -1,12 +1,37 @@
 // Node.js API polyfill，用 qzjs 的 WinterTC 全局实现（qzc guest 缺的用纯 JS 补）。
 // 约定：本模块不 new 任何"运行期才知道是否存在"的全局类（emitter 静态解析会拒绝），
 // 只在缺失时把实现挂到 globalThis。
-import * as rs from "readable-stream";
+declare const require: (id: string) => unknown;
 
 const g: any = globalThis;
 
 // Node 的 global 就是 globalThis 的自引用。
 if (!g.global) g.global = g;
+
+// 内建模块注册表：require 与各模块的注册共用。
+if (!g.__nodeBuiltins) g.__nodeBuiltins = {};
+
+// 最小 require：只解析兼容层注册的内建模块。文件/包加载器属于模块系统，
+// 需要时由调用方的模块系统安装（文件与包解析不属于这一层）。
+// 必须早于任何在加载期 require 内建模块的库（readable-stream 就是）。Node 允许
+// 带尾斜杠的内建名（"stream/"、"process/"），与 "node:stream" 一起归一化。
+if (!g.require) {
+    g.require = function (spec: unknown): unknown {
+        const name = String(spec).replace(/^node:/, "").replace(/\/$/, "");
+        if (g.__nodeBuiltins[name]) return g.__nodeBuiltins[name];
+        const e: any = new Error("Cannot find module '" + spec + "'");
+        e.code = "MODULE_NOT_FOUND";
+        throw e;
+    };
+    g.require.resolve = function (spec: unknown): string { return String(spec); };
+    g.require.cache = {};
+}
+// Next 的 config/TS 钩子读写 require.extensions（见 next-config-ts/require-hook）。
+if (!g.require.extensions) g.require.extensions = {};
+
+// readable-stream 的加载推迟到 stream 段（见那里的注释）：它在加载期就
+// require buffer / events / string_decoder / process / stream，这些必须已注册。
+let rs: any;
 
 if (!g.process) {
     g.process = {
@@ -16,6 +41,8 @@ if (!g.process) {
         exit: function (code: number) { throw new Error("process.exit(" + (code || 0) + ")"); },
     };
 }
+// Node 的 require("process") 返回同一个 process 对象（readable-stream 会用到）。
+registerBuiltin("process", g.process);
 
 // ── UTF-8 编解码（纯函数） ─────────────────────────────────────────────────
 function utf8Encode(input: string): Uint8Array {
@@ -290,6 +317,18 @@ if (!g.path) g.path = path;
 // Node 的 path.posix 在 POSIX 平台上就是同一个模块。
 if (!g.path.posix) g.path.posix = g.path;
 if (!g.path.win32) g.path.win32 = g.path;
+registerBuiltin("path", g.path);
+registerBuiltin("path/posix", g.path.posix);
+registerBuiltin("path/win32", g.path.win32);
+
+// Node 的 module 内建：Next 的 require-hook 读取 prototype.require 与 _resolveFilename
+// 并给它们打补丁。给出最小可补丁形状，实际解析仍委托给兼容层的 require。
+(function (): void {
+    const Module: any = function Module(): void {};
+    Module.prototype.require = g.require;
+    Module._resolveFilename = function (request: string): string { return g.require.resolve(request); };
+    registerBuiltin("module", Module);
+})();
 
 // cwd 是兼容层内的虚拟状态：qzjs 没有进程级 cwd。
 // next standalone 的 server.js 先 process.chdir(__dirname)，之后的相对 fs 路径
@@ -325,6 +364,7 @@ if (!g.EventEmitter) {
 
 // ── os / crypto ─────────────────────────────────────────────────────────
 if (!g.os) g.os = { platform: function () { return "linux"; }, tmpdir: function () { return "/tmp"; }, EOL: "\n" };
+registerBuiltin("os", g.os);
 // 部分宿主把 crypto 定义为只读 getter：只在缺失时赋值。
 if (!g.crypto) g.crypto = {};
 if (!g.crypto.randomUUID) {
@@ -338,7 +378,6 @@ if (!g.crypto.randomUUID) {
     };
 }
 // ── 其他内建模块（Node 形状，实现在 qzjs 全局之上）───────────────────────
-if (!g.__nodeBuiltins) g.__nodeBuiltins = {};
 function registerBuiltin(name: string, value: any): void {
     if (!g.__nodeBuiltins[name]) g.__nodeBuiltins[name] = value;
 }
@@ -670,6 +709,13 @@ if (!g.setImmediate) {
 }
 if (!g.clearImmediate) g.clearImmediate = function (id: any): void { clearTimeout(id); };
 
+// Node 的 timers 模块就是这些全局函数（Next 用 require("node:timers")）。
+registerBuiltin("timers", {
+    setTimeout: g.setTimeout, clearTimeout: g.clearTimeout,
+    setInterval: g.setInterval, clearInterval: g.clearInterval,
+    setImmediate: g.setImmediate, clearImmediate: g.clearImmediate,
+});
+
 
 // ── fs ───────────────────────────────────────────────────────────────────
 // 同步面建在 qzjs.fs 的 sync 原语上；相对路径先按兼容层的虚拟 cwd 解析
@@ -893,6 +939,11 @@ if (!g.__nodeBuiltins.fs) {
 
 // ── stream（readable-stream：Node 官方 stream 的 userland 移植）─────────
 if (!g.__nodeBuiltins.stream) {
+    // readable-stream 的入口在加载期 require("stream")（只为 READABLE_STREAM=disable
+    // 分支取构造器）。stream 内建本身由 readable-stream 构成：先放占位对象让这次
+    // 解析成功，加载完成后用真实导出替换。
+    g.__nodeBuiltins.stream = {};
+    rs = require("readable-stream");
     // readable-stream 的入口本身是 Stream 构造器，与 Node 的 require("stream") 同形。
     const streamMod: any = rs.Stream || rs.Readable;
     streamMod.Readable = rs.Readable;
@@ -914,7 +965,7 @@ if (!g.__nodeBuiltins.stream) {
             });
         },
     };
-    registerBuiltin("stream", streamMod);
+    g.__nodeBuiltins.stream = streamMod;
     registerBuiltin("stream/promises", streamMod.promises);
     registerBuiltin("stream/web", { ReadableStream: g.ReadableStream, WritableStream: g.WritableStream,
         TransformStream: g.TransformStream, TextEncoderStream: g.TextEncoderStream, TextDecoderStream: g.TextDecoderStream });
@@ -1488,20 +1539,6 @@ const otelNoop: any = {
 };
 registerBuiltin("next/dist/compiled/@opentelemetry/api", otelNoop);
 registerBuiltin("@opentelemetry/api", otelNoop);
-
-// 最小 require：只解析兼容层注册的内建模块。文件/包加载器属于模块系统，
-// 需要时由调用方的模块系统安装（文件与包解析不属于这一层）。
-if (!g.require) {
-    g.require = function (spec: any): any {
-        const name = String(spec).replace(/^node:/, "");
-        if (g.__nodeBuiltins && g.__nodeBuiltins[name]) return g.__nodeBuiltins[name];
-        const e: any = new Error("Cannot find module '" + spec + "'");
-        e.code = "MODULE_NOT_FOUND";
-        throw e;
-    };
-    g.require.resolve = function (spec: any): any { return String(spec); };
-    g.require.cache = {};
-}
 
 // V8 CallSite 形状补全：QuickJS 的 call site 少了 depd 等库直接调用的方法。
 (function (): void {

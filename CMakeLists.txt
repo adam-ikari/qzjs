@@ -182,6 +182,15 @@ if(CMAKE_C_FLAGS MATCHES "-fsanitize=" OR CMAKE_C_FLAGS_DEBUG MATCHES "-fsanitiz
         add_compile_options(-fno-sanitize=function)
     endif()
 endif()
+
+# JS 栈预算（字节）。引擎默认 1MB（JS_DEFAULT_STACK_SIZE）。qzjs 的 JS 线程
+# 由 libuv 创建，线程栈默认取 RLIMIT_STACK（Linux 常见 8MB），所以提高预算
+# 并不预留额外内存：线程栈本来就已经预留，RSS 只在真正递归更深时增长。
+# 前提是预算必须明显小于线程栈（原生帧也占同一段栈）。空 = 引擎默认。
+# 需要更深的递归（如 Next 的渲染管线）时配置 -DQZ_JS_STACK_SIZE=4194304。
+set(QZ_JS_STACK_SIZE "" CACHE STRING
+    "JS stack budget in bytes (empty = engine default 1MB; must stay below the thread stack)")
+
 # Map mode name to integer for the compile-time define
 if(QZ_POLYFILL_MODE STREQUAL "rodata")
     set(_qz_polyfill_mode_num 0)
@@ -794,6 +803,9 @@ endif()
 # qzjs-rt 拼版本串（此前 cli.c 里另有一份硬编码 "0.2.0"，两处会漂移）。
 # PRIVATE：版本串只影响本库内部实现，不进公共 ABI。
 target_compile_definitions(qzjs PRIVATE QZ_VERSION="${PROJECT_VERSION}")
+if(QZ_JS_STACK_SIZE)
+    target_compile_definitions(qzjs PRIVATE QZ_JS_STACK_SIZE=${QZ_JS_STACK_SIZE})
+endif()
 
 # fuzz 语料种子是字节码的派生产物：qzjs 一旦链接就带上了那份字节码，种子必须与
 # 它同批生成，否则对齐门拿旧种子比新字节码。挂在 qzjs 上让每个构建 qzjs 的 job

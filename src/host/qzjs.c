@@ -559,6 +559,10 @@ int qz_runtime_init(qz_t *rt)
      * 放大到 qzjs 线程默认栈的一半（8MB/2），普通构建不受影响（该宏仅
      * sanitizer 构建注入，见 CMakeLists sanitizer 检测）。 */
     JS_SetMaxStackSize(rt->jsrt, 4 * 1024 * 1024);
+#elif defined(QZ_JS_STACK_SIZE)
+    /* 显式配置的 JS 栈预算（CMake -DQZ_JS_STACK_SIZE=...）。只放宽引擎的
+     * 检查上限，不预留内存；调用方负责让它明显小于线程栈。 */
+    JS_SetMaxStackSize(rt->jsrt, (size_t)QZ_JS_STACK_SIZE);
 #endif
     /* CTL-0 §3.9：安装 runtime 级中断处理器——只读 ctl_interrupt 原子标志。 */
     JS_SetInterruptHandler(rt->jsrt, qz_ctl_interrupt_handler, rt);

@@ -81,12 +81,31 @@ Node 的模块加载、配置读取和大量服务端代码在调用点需要同
 
 Node 的参数形状、默认值和错误码由兼容层实现，qzjs 不提供 Node 语义。
 
-## 当前进度（2026-12-14）
+## JS 栈深度
+
+QuickJS 的 JS 栈预算是 `JS_DEFAULT_STACK_SIZE`（1MB），每次 JS 调用都从这段预算里扣。普通递归约 1064 层就抛 `RangeError: Maximum call stack size exceeded`，Node 在同一台机器上约 12288 层。最小复现与度量是 `examples/node-compat/stack-depth-probe.js`（二分出最大深度）：
+
+```sh
+build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): RangeError / max depth 1064
+node      examples/node-compat/stack-depth-probe.js   # r(1200): ok        / max depth 12288
+```
+
+qzjs 的 JS 线程由 libuv 创建，线程栈默认取 `RLIMIT_STACK`（本机 8MB），所以 1MB 预算只用了线程栈的 1/8。要用更深的递归（Next 的渲染管线），配置 `-DQZ_JS_STACK_SIZE=<bytes>`（CMake 选项，Release 默认不变）：
+
+```sh
+cmake -S . -B build -DQZ_JS_STACK_SIZE=4194304 && ninja -C build qzjs
+build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): ok / max depth 4341
+```
+
+代价：预算只是引擎的检查上限，**不预留内存**。线程栈在提高预算之前就按 `RLIMIT_STACK` 预留好了，空闲线程的 RSS 不变；只有真正递归更深的线程才会多提交栈页（4MB 对 1MB 最坏多约 3MB RSS）。前提是预算必须明显小于线程栈（原生帧也占同一段栈）：`RLIMIT_STACK` 较小（或 musl 的 2MB 回退）时不要提高，或先用 `uv_thread_create_ex(UV_THREAD_HAS_STACK_SIZE)` 显式指定线程栈。sanitizer 构建已在 `qz_runtime_init` 里固定 4MB。
+
+## 当前进度（2026-12-15）
 
 - `examples/next-app` 用 Next 16.5.1 构建出 `.next/standalone`。
-- esbuild 预打包 `server.js`（`--external:node:*`）后，静态依赖清单是 38 个 Node 内建模块。
+- 可重复回归入口：`node examples/node-compat/next-standalone-smoke.mjs`（esbuild 打包 + 在 qzjs 上启动，看到 Next `Ready` 即通过；失败打印第一处错误与诊断）。
+- 兼容层与 Next 的加载顺序已固定：`require` 在兼容层最前面安装，readable-stream 推迟到 stream 段加载（它在加载期 require buffer/events/string_decoder/process/stream）。
 - standalone server 已在 qzjs 上启动：`/`、`/about`（预渲染页面）与 `/api/hello`（动态 route handler）都返回 200。剩余缺口按同一产物继续回归。
-- 兼容层已覆盖：Buffer（hex/base64/latin1）、url、util、assert、string_decoder、os、crypto（含同步 sha1/sha256）、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。
+- 兼容层已覆盖：Buffer（hex/base64/latin1）、path、url、util、assert、string_decoder、os、timers、module、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。
 
 ## 相关
 
