@@ -617,7 +617,17 @@ if (!g.process.exitCode) g.process.exitCode = 0;
 // Node 的 setImmediate 是全局；qzjs 只有 setTimeout。
 if (!g.setImmediate) {
     g.setImmediate = function (fn: any, ...args: any[]): any {
-        return setTimeout(function (): void { fn.apply(undefined, args); }, 0);
+        const api: any = g.qzjs && g.qzjs.asyncContext;
+        const ctx = api ? api.get() : undefined;
+        return setTimeout(function (): void {
+            if (api) {
+                const prev = api.get();
+                api.set(ctx);
+                try { fn.apply(undefined, args); } finally { api.set(prev); }
+            } else {
+                fn.apply(undefined, args);
+            }
+        }, 0);
     };
 }
 if (!g.clearImmediate) g.clearImmediate = function (id: any): void { clearTimeout(id); };
@@ -1419,44 +1429,94 @@ if (!g.__nodeBuiltins.http) {
             this.once = function (): any { return this; };
         },
     });
-    // AsyncLocalStorage：单线程 JS 实现。跨 await 的上下文传播没有引擎支持，
-    // run() 只覆盖同步段；服务端请求路径用 enterWith 在响应结束前保持 store。
-    function AsyncLocalStorage(this: any) { this._store = undefined; }
-    AsyncLocalStorage.prototype.getStore = function (): any { return this._store; };
+    // AsyncLocalStorage：上下文由引擎跨 promise reaction 传播
+    // （qzjs.asyncContext）。宿主没有该能力时退化为单 store 近似。
+    const asyncCtxApi: any = g.qzjs && g.qzjs.asyncContext;
+    let alsSeq = 0;
+    function cloneCtx(ctx: any): any {
+        const out: any = {};
+        if (ctx) for (const k in ctx) out[k] = ctx[k];
+        return out;
+    }
+    function AsyncLocalStorage(this: any) {
+        this._id = "als" + (++alsSeq);
+        this._store = undefined;
+    }
+    AsyncLocalStorage.prototype.getStore = function (): any {
+        if (asyncCtxApi) {
+            const ctx = asyncCtxApi.get();
+            return ctx ? ctx[this._id] : undefined;
+        }
+        return this._store;
+    };
     AsyncLocalStorage.prototype.run = function (store: any, cb: any, ...args: any[]): any {
+        if (asyncCtxApi) {
+            const prev = asyncCtxApi.get();
+            const next = cloneCtx(prev);
+            next[this._id] = store;
+            asyncCtxApi.set(next);
+            try { return cb.apply(undefined, args); }
+            finally { asyncCtxApi.set(prev); }
+        }
         const prev = this._store;
         this._store = store;
-        const self = this;
-        try {
-            const result = cb.apply(undefined, args);
-            // 没有引擎级 async context：promise 未结束时保持 store，
-            // 结束时恢复。并发请求可能互相看到对方的 store（已知近似）。
-            if (result && typeof result.then === "function") {
-                result.then(function (): void { self._store = prev; },
-                    function (): void { self._store = prev; });
-            } else {
-                this._store = prev;
-            }
-            return result;
-        } catch (e) {
-            this._store = prev;
-            throw e;
-        }
+        try { return cb.apply(undefined, args); }
+        finally { this._store = prev; }
     };
-    AsyncLocalStorage.prototype.enterWith = function (store: any): void { this._store = store; };
+    AsyncLocalStorage.prototype.enterWith = function (store: any): void {
+        if (asyncCtxApi) {
+            const next = cloneCtx(asyncCtxApi.get());
+            next[this._id] = store;
+            asyncCtxApi.set(next);
+            return;
+        }
+        this._store = store;
+    };
     AsyncLocalStorage.prototype.exit = function (cb: any, ...args: any[]): any {
+        if (asyncCtxApi) {
+            const prev = asyncCtxApi.get();
+            const next = cloneCtx(prev);
+            delete next[this._id];
+            asyncCtxApi.set(next);
+            try { return cb.apply(undefined, args); }
+            finally { asyncCtxApi.set(prev); }
+        }
         const prev = this._store;
         this._store = undefined;
         try { return cb.apply(undefined, args); } finally { this._store = prev; }
     };
-    AsyncLocalStorage.prototype.disable = function (): void { this._store = undefined; };
-    // Node 的静态辅助：当前实现没有跨 await 的上下文，bind 直接返回原函数，
-    // snapshot 返回一个立即在调用上下文里执行的回调。
-    AsyncLocalStorage.bind = function (fn: any): any { return fn; };
+    AsyncLocalStorage.prototype.disable = function (): void {
+        if (asyncCtxApi) {
+            const next = cloneCtx(asyncCtxApi.get());
+            delete next[this._id];
+            asyncCtxApi.set(next);
+            return;
+        }
+        this._store = undefined;
+    };
+    AsyncLocalStorage.bind = function (fn: any): any {
+        if (!asyncCtxApi) return fn;
+        const ctx = asyncCtxApi.get();
+        return function (this: any): any {
+            const prev = asyncCtxApi.get();
+            asyncCtxApi.set(ctx);
+            try { return fn.apply(this, arguments); }
+            finally { asyncCtxApi.set(prev); }
+        };
+    };
     AsyncLocalStorage.snapshot = function (): any {
+        if (!asyncCtxApi) {
+            return function (fn: any): any {
+                const args = Array.prototype.slice.call(arguments, 1);
+                return fn.apply(undefined, args);
+            };
+        }
+        const ctx = asyncCtxApi.get();
         return function (fn: any): any {
-            const args = Array.prototype.slice.call(arguments, 1);
-            return fn.apply(undefined, args);
+            const prev = asyncCtxApi.get();
+            asyncCtxApi.set(ctx);
+            try { return fn.apply(undefined, Array.prototype.slice.call(arguments, 1)); }
+            finally { asyncCtxApi.set(prev); }
         };
     };
     function AsyncResource(type: string) { this.type = type; }

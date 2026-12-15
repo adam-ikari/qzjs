@@ -91,6 +91,15 @@ if (typeof pal.nativeEvalScript === 'function' && !globalThis.qzjs.evalScript) {
   };
 }
 
+// 异步上下文：引擎在 promise reaction 之间传播一个 JS 值。
+// 兼容层（AsyncLocalStorage）在这上面实现 Node 的 async_hooks 语义。
+if (typeof pal.asyncContextGet === 'function' && !globalThis.qzjs.asyncContext) {
+  globalThis.qzjs.asyncContext = {
+    get: function () { return pal.asyncContextGet(); },
+    set: function (value) { return pal.asyncContextSet(value); }
+  };
+}
+
 // ================================================================
 // Eager（14 单元，启动即 setup）——设计 §2.2
 // 注意顺序约束：navigator/crypto 必须先于其 lazy 子属性 getter 注册

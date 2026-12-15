@@ -2845,6 +2845,23 @@ TEST_F(PolyfillTest, W3CFileSystemSyncAccessHandle) {
     ASSERT_EQ(0, ::rmdir(root.c_str()));
 }
 
+TEST_F(PolyfillTest, AsyncContextAcrossPromiseAndMicrotask) {
+    std::string out, v;
+    ASSERT_TRUE(host_eval(h,
+        "globalThis._acSeen = [];\n"
+        "var _ac = qzjs.asyncContext;\n"
+        "_ac.set({ tag: 'A' });\n"
+        "Promise.resolve().then(function () { _acSeen.push('p1:' + (_ac.get() && _ac.get().tag)); });\n"
+        "_ac.set({ tag: 'B' });\n"
+        "Promise.resolve().then(function () { _acSeen.push('p2:' + (_ac.get() && _ac.get().tag)); });\n"
+        "queueMicrotask(function () { _acSeen.push('m:' + (_ac.get() && _ac.get().tag)); });\n"
+        "_ac.set({ tag: 'C' });\n"
+        "0", &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_acSeen.length", "3", &v));
+    ASSERT_TRUE(host_value(h, "_acSeen.sort().join(',')", &v));
+    EXPECT_EQ("m:B,p1:A,p2:B", v) << "got: " << v;
+}
+
 TEST_F(PolyfillTest, W3CFileSystemReadOnlyMode) {
     std::string root = fs_tmp("ro");
     std::string file = root + "/x.txt";

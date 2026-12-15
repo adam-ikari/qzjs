@@ -297,6 +297,32 @@ static JSValue js_pal_native_eval_script(JSContext *ctx, JSValueConst this_val,
     return ret;   /* JS_EXCEPTION 原样上抛：调用方 try/catch 拿到同一个 Error */
 }
 
+/* pal.asyncContextGet() -> 当前异步上下文（引擎在 promise reaction 间传播）。
+ * 值存在 global 的隐藏槽里，qzjs 的 JS 层再包成 qzjs.asyncContext。 */
+static JSValue js_pal_async_context_get(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue v = JS_GetPropertyStr(ctx, global, "__qz_async_context__");
+    JS_FreeValue(ctx, global);
+    return v;
+}
+
+static JSValue js_pal_async_context_set(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "asyncContextSet requires a value");
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue prev = JS_GetPropertyStr(ctx, global, "__qz_async_context__");
+    if (JS_SetPropertyStr(ctx, global, "__qz_async_context__", JS_DupValue(ctx, argv[0])) < 0) {
+        JS_FreeValue(ctx, prev);
+        JS_FreeValue(ctx, global);
+        return JS_EXCEPTION;
+    }
+    JS_FreeValue(ctx, global);
+    return prev;
+}
+
 static JSValue js_pal_time_now(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
@@ -2818,6 +2844,8 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     }
 
     /* Sync functions */
+    JS_SetPropertyStr(jsctx, pal, "asyncContextGet", JS_NewCFunction(jsctx, js_pal_async_context_get, "asyncContextGet", 0));
+    JS_SetPropertyStr(jsctx, pal, "asyncContextSet", JS_NewCFunction(jsctx, js_pal_async_context_set, "asyncContextSet", 1));
     JS_SetPropertyStr(jsctx, pal, "timeNow", JS_NewCFunction(jsctx, js_pal_time_now, "timeNow", 0));
     JS_SetPropertyStr(jsctx, pal, "hrtime", JS_NewCFunction(jsctx, js_pal_hrtime, "hrtime", 0));
     /* 带源名的 eval（栈帧 / 断点匹配用，见 js_pal_native_eval_script） */
