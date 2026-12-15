@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-15T10:22:08"
+updated: "2026-12-15T11:13:08"
 ---
 
 <!-- compiled_truth -->
@@ -108,4 +108,10 @@ updated: "2026-12-15T10:22:08"
   kind: decision
   summary: "Stream layer switched to readable-stream (OSS) instead of the hand-written shim; buffer module gains isUtf8/isAscii"
   source: user decision 2026-12-15
+  affects: [node-compat-layer]
+
+- time: 2026-12-15T11:13:08
+  kind: decision
+  summary: "Stream lifecycle invariants hold in isolation (PassThrough->pipe->Writable->async iterator, and late iterator after end both complete); readable-stream is not the defect. Remaining Next SSR hang is suspected event-loop ordering/context restoration or web<->node stream composition; next step is a minimal tee/pipe repro extracted from Next's render pipeline."
+  source: minimal repro 2026-12-15
   affects: [node-compat-layer]
