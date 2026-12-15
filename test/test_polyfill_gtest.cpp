@@ -2377,6 +2377,26 @@ TEST_F(PolyfillTest, MessageChannelMessaging) {
     EXPECT_NE(std::string::npos, v.find("false")) << "got: " << v;
 }
 
+/* 回归：postMessage 的 structured clone 必须在调用时完成，而不是投递时。
+ * 同线程投递是微任务；若克隆推迟到微任务里执行，调用方在 postMessage 返回后
+ * 转移（detach）同一个 ArrayBuffer，投递时就会读到已 detach 的 buffer，接收
+ * 方拿到 0 长度而不是发送时的内容（甚至在投递任务里抛 "ArrayBuffer is
+ * detached"）。这里先以数据发送、再转移同一个 buffer，断言接收方看到发送时
+ * 的 8 字节内容。 */
+TEST_F(PolyfillTest, MessagePortClonesAtPostTime) {
+    std::string v;
+    ASSERT_TRUE(host_value(h,
+        "var ch = new MessageChannel(); var got = [];\n"
+        "ch.port2.onmessage = function(e){ got.push(e.data); };\n"
+        "var ab = new ArrayBuffer(8);\n"
+        "ch.port1.postMessage(ab);\n"
+        "ch.port1.postMessage('sink', [ab]);\n"
+        "var _done = null;\n"
+        "setTimeout(function(){ _done = JSON.stringify([got[0].byteLength, ab.byteLength]); }, 0);\n"
+        "0", &v));
+    ASSERT_TRUE(host_poll_until_value(h, "_done", "[8,0]", &v)) << "got: " << v;
+}
+
 // ================================================================
 // qzjs.fs — 异步文件系统 API 覆盖（ROADMAP A1）
 // 异步原语走 uv_io_*；mock_libuv 在 uv_fs_* 调用点同步执行真实文件系统并
