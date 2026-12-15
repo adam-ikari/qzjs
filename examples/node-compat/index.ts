@@ -1,6 +1,8 @@
 // Node.js API polyfill，用 qzjs 的 WinterTC 全局实现（qzc guest 缺的用纯 JS 补）。
 // 约定：本模块不 new 任何"运行期才知道是否存在"的全局类（emitter 静态解析会拒绝），
 // 只在缺失时把实现挂到 globalThis。
+import * as rs from "readable-stream";
+
 const g: any = globalThis;
 
 // Node 的 global 就是 globalThis 的自引用。
@@ -105,6 +107,26 @@ function asciiDecode(bytes: Uint8Array): string {
     for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i] & 0x7f);
     return out;
 }
+function isUtf8Bytes(b: Uint8Array): boolean {
+    let i = 0;
+    while (i < b.length) {
+        const c = b[i];
+        if (c < 0x80) { i++; continue; }
+        let n = 0;
+        if ((c & 0xe0) === 0xc0) { if (c < 0xc2) return false; n = 1; }
+        else if ((c & 0xf0) === 0xe0) n = 2;
+        else if ((c & 0xf8) === 0xf0) { if (c > 0xf4) return false; n = 3; }
+        else return false;
+        if (i + n >= b.length) return false;
+        for (let j = 1; j <= n; j++) if ((b[i + j] & 0xc0) !== 0x80) return false;
+        i += n + 1;
+    }
+    return true;
+}
+function isAsciiBytes(b: Uint8Array): boolean {
+    for (let i = 0; i < b.length; i++) if (b[i] > 0x7f) return false;
+    return true;
+}
 function bytesFor(value: any, encoding?: any): Uint8Array {
     if (typeof value !== "string") {
         if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -132,7 +154,13 @@ if (!g.TextDecoder) {
 
 if (!g.Buffer) {
     class Buffer extends Uint8Array {
-        static from(value: any, encoding?: any): Buffer {
+        static from(value: any, encoding?: any, length?: number): Buffer {
+            if (value instanceof ArrayBuffer && typeof encoding === "number") {
+                const view = new Uint8Array(value, encoding, length === undefined ? value.byteLength - encoding : length);
+                const b = new Buffer(view.length);
+                b.set(view);
+                return b;
+            }
             const bytes = bytesFor(value, encoding);
             const b = new Buffer(bytes.length);
             b.set(bytes);
@@ -319,6 +347,16 @@ if (g.EventEmitter) {
     if (!g.EventEmitter.EventEmitter) g.EventEmitter.EventEmitter = g.EventEmitter;
     registerBuiltin("events", g.EventEmitter);
 }
+
+registerBuiltin("buffer", {
+    Buffer: g.__qzBuffer,
+    isUtf8: isUtf8Bytes,
+    isAscii: isAsciiBytes,
+    atob: g.atob,
+    btoa: g.btoa,
+    constants: {},
+    kMaxLength: 0x7fffffff,
+});
 
 // url：file URL 与路径互转是 Next 读取 chunk 路径的入口。
 function fileURLToPath(u: any): string {
@@ -774,7 +812,7 @@ if (!g.__nodeBuiltins.fs) {
             const S: any = g.__nodeBuiltins.stream;
             const fd = qfs.openSync(abs(p), "r");
             const r: any = new S.Readable({ read: function (): void {} });
-            r._readFn = function (): void {
+            r._read = function (): void {
                 const ab = qfs.readSync(fd, (opts && opts.highWaterMark) || 65536);
                 if (!ab.byteLength) { r.push(null); try { qfs.closeSync(fd); } catch (e) {} return; }
                 r.push(g.__qzBuffer.from(new Uint8Array(ab)));
@@ -853,248 +891,27 @@ if (!g.__nodeBuiltins.fs) {
     g.__nodeBuiltins["fs/promises"] = fs.promises;
 }
 
-// ── stream（Node 形状的最小实现）────────────────────────────────────────
+// ── stream（readable-stream：Node 官方 stream 的 userland 移植）─────────
 if (!g.__nodeBuiltins.stream) {
-    function mixEvents(proto: any): void {
-        proto.on = function (name: string, fn: any): any { (this._events[name] = this._events[name] || []).push(fn); return this; };
-        proto.addListener = proto.on;
-        proto.once = function (name: string, fn: any): any {
-            const self = this;
-            function wrap(...args: any[]): void { self.off(name, wrap); fn.apply(self, args); }
-            return this.on(name, wrap);
-        };
-        proto.off = function (name: string, fn: any): any {
-            const list = this._events[name] || [];
-            this._events[name] = list.filter(function (x: any): boolean { return x !== fn; });
-            return this;
-        };
-        proto.removeListener = proto.off;
-        proto.emit = function (name: string, ...args: any[]): boolean {
-            const list = (this._events[name] || []).slice();
-            for (let i = 0; i < list.length; i++) list[i].apply(this, args);
-            if (name === "error" && list.length === 0) throw (args[0] || new Error("stream error"));
-            return list.length > 0;
-        };
-    }
-    function initStream(self: any, opts: any): void {
-        self._events = {};
-        self._buffer = [];
-        self._ended = false;
-        self._flowing = false;
-        self._destroyed = false;
-        self._readFn = (opts && opts.read) || function (): void {};
-        self.readableObjectMode = false;
-        self.writableObjectMode = false;
-    }
-
-    function Readable(opts?: any) { initStream(this, opts); }
-    mixEvents(Readable.prototype);
-    Readable.prototype.push = function (chunk: any): boolean {
-        if (chunk === null) {
-            this._ended = true;
-            // Node 的 end 是异步事件；同步发会让 pipe 的 end 监听来不及挂上。
-            const self = this;
-            g.process.nextTick(function (): void { self.emit("end"); });
-            return false;
-        }
-        this._buffer.push(chunk);
-        if (this._flowing) this._drain();
-        return true;
-    };
-    Readable.prototype._drain = function (): void {
-        if (this._draining) return;
-        this._draining = true;
-        try {
-            while (this._flowing) {
-                while (this._buffer.length) this.emit("data", this._buffer.shift());
-                if (this._ended) break;
-                this._readFn();
-                if (!this._buffer.length) break;
-            }
-        } finally {
-            this._draining = false;
-        }
-    };
-    Readable.prototype.read = function (): any {
-        if (!this._buffer.length && !this._ended) this._readFn();
-        return this._buffer.length ? this._buffer.shift() : null;
-    };
-    const readableOn = Readable.prototype.on;
-    Readable.prototype.on = function (name: string, fn: any): any {
-        const r = readableOn.call(this, name, fn);
-        if (name === "data") { this._flowing = true; this._drain(); }
-        return r;
-    };
-    Readable.prototype.pipe = function (dest: any): any {
-        this.on("end", function (): void { dest.end(); });
-        this.on("data", function (c: any): void { dest.write(c); });
-        return dest;
-    };
-    Readable.prototype.resume = function (): any { this._flowing = true; this._drain(); return this; };
-    Readable.prototype.pause = function (): any { this._flowing = false; return this; };
-    Readable.prototype.destroy = function (err?: any): any {
-        this._destroyed = true;
-        if (err) this.emit("error", err);
-        this.emit("close");
-        return this;
-    };
-    Readable.prototype.setEncoding = function (): any { return this; };
-    Readable.prototype.isPaused = function (): boolean { return !this._flowing; };
-    const asyncIterSym = typeof Symbol === "function" && (Symbol as any).asyncIterator;
-    if (asyncIterSym) {
-        Readable.prototype[asyncIterSym] = function (): any {
-            const self = this;
-            const queue: any[] = [];
-            let ended = false;
-            let error: any = null;
-            let notify: any = null;
-            function wake(): void { if (notify) { const n = notify; notify = null; n(); } }
-            self.on("data", function (c: any): void { queue.push(c); wake(); });
-            self.on("end", function (): void { ended = true; wake(); });
-            self.on("error", function (e: any): void { error = e; wake(); });
-            return {
-                next: function (): any {
-                    return new Promise(function (res: any, rej: any): void {
-                        function step(): void {
-                            if (queue.length) return res({ value: queue.shift(), done: false });
-                            if (error) return rej(error);
-                            if (ended) return res({ value: undefined, done: true });
-                            notify = step;
-                        }
-                        step();
-                    });
-                },
-            };
-        };
-    }
-    Readable.fromWeb = function (webStream: any): any {
-        const r = new Readable({ read: function (): void {} });
-        const reader = webStream.getReader();
-        function pump(): void {
-            reader.read().then(function (res: any): void {
-                if (res.done) { r.push(null); return; }
-                r.push(res.value);
-                pump();
-            }, function (e: any): void { r.emit("error", e); });
-        }
-        pump();
-        return r;
-    };
-    Readable.toWeb = function (r: any): any {
-        return new g.ReadableStream({
-            start: function (c: any): void {
-                r.on("data", function (chunk: any): void { c.enqueue(new Uint8Array(chunk)); });
-                r.on("end", function (): void { c.close(); });
-                r.on("error", function (e: any): void { c.error(e); });
-            }
-        });
-    };
-    Readable.from = function (items: any): any {
-        const list = Array.isArray(items) ? items.slice() : [items];
-        return new Readable({ read: function (): void { this.push(list.length ? list.shift() : null); } });
-    };
-
-    function Writable(opts?: any) {
-        this._events = {};
-        this._writeFn = (opts && opts.write) || function (c: any, e: any, cb: any): void { cb(); };
-    }
-    mixEvents(Writable.prototype);
-    Writable.prototype.write = function (chunk: any, enc?: any, cb?: any): boolean {
-        const self = this;
-        this._writeFn(chunk, enc || "utf8", function (err?: any): void {
-            if (err) self.emit("error", err);
-            if (typeof enc === "function") enc();
-            else if (cb) cb();
-        });
-        return true;
-    };
-    Writable.prototype.end = function (chunk?: any, enc?: any, cb?: any): any {
-        if (chunk !== undefined && chunk !== null) this.write(chunk, enc);
-        this.emit("finish");
-        if (typeof cb === "function") cb();
-        return this;
-    };
-    Writable.prototype.cork = function (): void {};
-    Writable.prototype.uncork = function (): void {};
-    Writable.prototype.destroy = Readable.prototype.destroy;
-
-    function Transform(opts?: any) {
-        Readable.call(this, opts);
-        this._transformFn = (opts && opts.transform) || function (c: any, e: any, cb: any): void { cb(null, c); };
-        this._flushFn = opts && opts.flush;
-    }
-    Transform.prototype = Object.create(Readable.prototype);
-    Transform.prototype.constructor = Transform;
-    Transform.prototype.write = function (chunk: any, enc?: any, cb?: any): boolean {
-        const self = this;
-        this._transformFn(chunk, enc || "utf8", function (err: any, out: any): void {
-            if (err) self.emit("error", err);
-            else if (out !== undefined && out !== null) self.push(out);
-            if (typeof cb === "function") cb();
-        });
-        return true;
-    };
-    Transform.prototype.end = function (chunk?: any, enc?: any, cb?: any): any {
-        if (chunk !== undefined && chunk !== null) this.write(chunk, enc);
-        const self = this;
-        if (this._flushFn) {
-            this._flushFn(function (err: any, out: any): void {
-                if (err) self.emit("error", err);
-                else if (out !== undefined && out !== null) self.push(out);
-                self.push(null);
-            });
-        } else {
-            this.push(null);
-        }
-        if (typeof cb === "function") cb();
-        return this;
-    };
-    Transform.prototype.flush = function (): any { return this; };
-    function PassThrough(opts?: any) { Transform.call(this, opts); }
-    PassThrough.prototype = Object.create(Transform.prototype);
-    PassThrough.prototype.constructor = PassThrough;
-    function Duplex(opts?: any) { Transform.call(this, opts); }
-    Duplex.prototype = Object.create(Transform.prototype);
-    Duplex.prototype.constructor = Duplex;
-
-    function pipeline(...args: any[]): any {
-        const cb = typeof args[args.length - 1] === "function" ? args.pop() : function (): void {};
-        const list = args;
-        for (let i = 0; i < list.length - 1; i++) list[i].pipe(list[i + 1]);
-        const end = list[list.length - 1];
-        let called = false;
-        function done(err?: any): void { if (!called) { called = true; cb(err); } }
-        end.on("finish", function (): void { done(); });
-        end.on("end", function (): void { done(); });
-        end.on("error", function (e: any): void { done(e); });
-        return end;
-    }
-    function finished(s: any, cb: any): void {
-        let called = false;
-        function done(err?: any): void { if (!called) { called = true; cb(err); } }
-        s.on("end", function (): void { done(); });
-        s.on("finish", function (): void { done(); });
-        s.on("error", function (e: any): void { done(e); });
-    }
-    // Node 的 require("stream") 返回 Stream 构造器本身（带 Readable 等属性），
-    // 不是普通对象；send 等库会 util.inherits(X, require("stream"))。
-    const streamMod: any = Readable;
-    streamMod.Readable = Readable;
-    streamMod.Writable = Writable;
-    streamMod.Duplex = Duplex;
-    streamMod.Transform = Transform;
-    streamMod.PassThrough = PassThrough;
-    streamMod.Stream = Readable;
-    streamMod.pipeline = pipeline;
-    streamMod.finished = finished;
+    // readable-stream 的入口本身是 Stream 构造器，与 Node 的 require("stream") 同形。
+    const streamMod: any = rs.Stream || rs.Readable;
+    streamMod.Readable = rs.Readable;
+    streamMod.Writable = rs.Writable;
+    streamMod.Duplex = rs.Duplex;
+    streamMod.Transform = rs.Transform;
+    streamMod.PassThrough = rs.PassThrough;
+    streamMod.pipeline = rs.pipeline;
+    streamMod.finished = rs.finished;
     streamMod.promises = {
         pipeline: function (...args: any[]): any {
             return new Promise(function (res: any, rej: any): void {
-                pipeline.apply(null, args.concat([function (e?: any): void { if (e) rej(e); else res(); }]));
+                rs.pipeline.apply(null, args.concat([function (e?: any): void { if (e) rej(e); else res(); }]));
             });
         },
         finished: function (s: any): any {
-            return new Promise(function (res: any, rej: any): void { finished(s, function (e?: any): void { if (e) rej(e); else res(); }); });
+            return new Promise(function (res: any, rej: any): void {
+                rs.finished(s, function (e?: any): void { if (e) rej(e); else res(); });
+            });
         },
     };
     registerBuiltin("stream", streamMod);
@@ -1168,9 +985,22 @@ if (!g.__nodeBuiltins.http) {
         res.statusMessage = "";
         res.headersSent = false;
         res.finished = false;
+        res.writableFinished = false;
+        res.writableEnded = false;
+        res.destroyed = false;
         res._headers = {};
         res._chunks = [];
         let sent = false;
+        res.destroy = function (err?: any): any {
+            if (res.destroyed) return res;
+            res.destroyed = true;
+            if (err) res.emit("error", err);
+            res.emit("close");
+            return res;
+        };
+        res.flush = function (): void {};
+        res.cork = function (): void {};
+        res.uncork = function (): void {};
         res.setHeader = function (k: string, v: any): any { res._headers[String(k).toLowerCase()] = v; return res; };
         res.appendHeader = function (k: string, v: any): any {
             const name = String(k).toLowerCase();
@@ -1203,6 +1033,8 @@ if (!g.__nodeBuiltins.http) {
         res.end = function (chunk?: any, enc?: any, cb?: any): any {
             if (chunk !== undefined && chunk !== null) res.write(chunk, enc);
             res.finished = true;
+            res.writableFinished = true;
+            res.writableEnded = true;
             if (!sent) {
                 sent = true;
                 done({ status: res.statusCode, statusText: res.statusMessage, headers: res._headers, _body: concatBytes(res._chunks) });
