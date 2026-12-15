@@ -918,6 +918,58 @@ if (!g.__nodeBuiltins.stream) {
     registerBuiltin("stream/promises", streamMod.promises);
     registerBuiltin("stream/web", { ReadableStream: g.ReadableStream, WritableStream: g.WritableStream,
         TransformStream: g.TransformStream, TextEncoderStream: g.TextEncoderStream, TextDecoderStream: g.TextDecoderStream });
+
+    // readable-stream 的 fromWeb/toWeb 依赖可选的 web-streams-adapter，未安装时调用即
+    // TypeError（Next 的 render 管线里 Readable.fromWeb 是必经之路）。用 qzjs 全局
+    // WHATWG 流自备适配：web 读 → node 读用 async iterator pump，node 读 → web 读用 pull。
+    function fromWebAdapter(webStream: { [Symbol.asyncIterator](): AsyncIterator<unknown> }, opts?: { objectMode?: boolean }): any {
+        const out = new rs.Readable({
+            objectMode: opts?.objectMode === true,
+            read: function (): void {},
+        });
+        (async function (): Promise<void> {
+            const it = webStream[Symbol.asyncIterator]();
+            for (;;) {
+                const n = await it.next();
+                if (n.done) { out.push(null); return; }
+                out.push(n.value);
+            }
+        })().catch(function (e: unknown) { out.destroy(e); });
+        return out;
+    }
+
+    function toWebAdapter(nodeStream: any): any {
+        const controller: { current: { enqueue: (chunk: unknown) => void; close: () => void } | null } = { current: null };
+        function pump(): void {
+            const chunk = nodeStream.read();
+            if (chunk !== null) { controller.current?.enqueue(chunk); return; }
+            // readableEnded 只在 end 事件后为真；push(null) 之后 _readableState.ended 已为真。
+            if (nodeStream.readableEnded || nodeStream._readableState?.ended) { controller.current?.close(); return; }
+            nodeStream.once("readable", pump);
+        }
+        return new g.ReadableStream({
+            start: function (c: { enqueue: (chunk: unknown) => void; close: () => void }): void { controller.current = c; },
+            pull: pump,
+            cancel: function (): void { nodeStream.destroy(); },
+        });
+    }
+
+    // 上游实现存在时先用它；缺 web-streams-adapter 时它抛 TypeError("... is not a function")。
+    function withFallback<T extends unknown[], R>(
+        primary: ((...args: T) => R) | undefined,
+        fallback: (...args: T) => R,
+    ): (...args: T) => R {
+        return function (...args: T): R {
+            if (primary) {
+                try { return primary(...args); } catch (e) {
+                    if (e instanceof TypeError === false || String(e.message).indexOf("not a function") < 0) throw e;
+                }
+            }
+            return fallback(...args);
+        };
+    }
+    rs.Readable.fromWeb = withFallback(rs.Readable.fromWeb, fromWebAdapter);
+    rs.Readable.toWeb = withFallback(rs.Readable.toWeb, toWebAdapter);
 }
 
 // ── http / https / net / tls ─────────────────────────────────────────────

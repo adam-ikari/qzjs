@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-15T11:13:08"
+updated: "2026-12-15T13:59:50"
 ---
 
 <!-- compiled_truth -->
@@ -114,4 +114,10 @@ updated: "2026-12-15T11:13:08"
   kind: decision
   summary: "Stream lifecycle invariants hold in isolation (PassThrough->pipe->Writable->async iterator, and late iterator after end both complete); readable-stream is not the defect. Remaining Next SSR hang is suspected event-loop ordering/context restoration or web<->node stream composition; next step is a minimal tee/pipe repro extracted from Next's render pipeline."
   source: minimal repro 2026-12-15
+  affects: [node-compat-layer]
+
+- time: 2026-12-15T13:59:50
+  kind: decision
+  summary: "readable-stream fromWeb/toWeb need optional web-streams-adapter; compat layer now adapts with qzjs WHATWG streams (fromWeb: async iterator pump into Readable; toWeb: drain from ReadableStream pull). Root / now reaches the render pipeline and answers 500 from a later _transform() is not implemented inside Next's turbo runtime, not from a stream conversion TypeError."
+  source: next-app experiment 2026-12-15
   affects: [node-compat-layer]
