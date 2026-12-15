@@ -937,14 +937,16 @@ if (!g.__nodeBuiltins.http) {
         return out;
     }
     function incomingMessage(requestObj: any): any {
-        const req: any = new g.EventEmitter();
+        const S: any = g.__nodeBuiltins.stream;
+        // Node 的 IncomingMessage 是 Readable；用 readable-stream 而不是普通 emitter。
+        const req: any = new S.Readable({ read: function (): void {} });
         req.method = requestObj.method;
         req.url = requestObj.url;
         req.httpVersion = "1.1";
         req.httpVersionMajor = 1;
         req.httpVersionMinor = 1;
-        // Node 的 IncomingMessage.headers 是带 Object.prototype 的普通对象；
-        // qzjs 解析器出于安全给的是 null-prototype 对象，兼容层在这里转换。
+        // Node 的 headers 是带 Object.prototype 的普通对象；
+        // qzjs 解析器出于安全给的是 null-prototype 对象，这里转换。
         req.headers = {};
         req.rawHeaders = [];
         if (requestObj.headers) {
@@ -953,54 +955,44 @@ if (!g.__nodeBuiltins.http) {
                 req.rawHeaders.push(k, requestObj.headers[k]);
             }
         }
-        // 兼容层目前没有真正的流式压缩（zlib 入口是形状），不向 Next 宣告可压缩，
-        // 避免返回带 Content-Encoding 但没有压缩的响应。
+        // 兼容层还没有真正的流式压缩（zlib 入口是形状），不向 Next 宣告可压缩。
         if (req.headers["accept-encoding"]) req.headers["accept-encoding"] = "identity";
         req.complete = false;
         req.socket = { remoteAddress: "127.0.0.1", remoteFamily: "IPv4",
             destroy: function (): void {}, setTimeout: function (): any { return this; }, on: function (): any { return this; } };
         req.connection = req.socket;
         req.setEncoding = function (): any { return req; };
-        req.pause = function (): any { return req; };
-        req.resume = function (): any { return req; };
-        req.destroy = function (): void { req.emit("close"); };
         g.process.nextTick(function (): void {
             const body = requestObj.body;
-            if (!body) { req.complete = true; req.emit("end"); return; }
+            if (!body) { req.complete = true; req.push(null); return; }
             const reader = body.getReader();
             function pump(): void {
                 reader.read().then(function (r: any): void {
-                    if (r.done) { req.complete = true; req.emit("end"); return; }
-                    req.emit("data", g.__qzBuffer.from(r.value));
+                    if (r.done) { req.complete = true; req.push(null); return; }
+                    req.push(g.__qzBuffer.from(r.value));
                     pump();
-                }, function (e: any): void { req.emit("error", e); });
+                }, function (e: any): void { req.destroy(e); });
             }
             pump();
         });
         return req;
     }
+
     function serverResponse(done: any): any {
-        const res: any = new g.EventEmitter();
+        const S: any = g.__nodeBuiltins.stream;
+        // Node 的 ServerResponse 是 Writable；finish/close/背压都交给 readable-stream。
+        const res: any = new S.Writable({
+            write: function (chunk: any, enc: any, cb: any): void {
+                res._chunks.push(toBytes(chunk, enc));
+                cb();
+            },
+        });
         res.statusCode = 200;
         res.statusMessage = "";
         res.headersSent = false;
-        res.finished = false;
-        res.writableFinished = false;
-        res.writableEnded = false;
-        res.destroyed = false;
         res._headers = {};
         res._chunks = [];
         let sent = false;
-        res.destroy = function (err?: any): any {
-            if (res.destroyed) return res;
-            res.destroyed = true;
-            if (err) res.emit("error", err);
-            res.emit("close");
-            return res;
-        };
-        res.flush = function (): void {};
-        res.cork = function (): void {};
-        res.uncork = function (): void {};
         res.setHeader = function (k: string, v: any): any { res._headers[String(k).toLowerCase()] = v; return res; };
         res.appendHeader = function (k: string, v: any): any {
             const name = String(k).toLowerCase();
@@ -1024,31 +1016,28 @@ if (!g.__nodeBuiltins.http) {
             return res;
         };
         res.flushHeaders = function (): void { res.headersSent = true; };
-        res.write = function (chunk: any, enc?: any, cb?: any): boolean {
-            if (chunk !== undefined && chunk !== null) res._chunks.push(toBytes(chunk, enc));
-            if (typeof enc === "function") enc();
-            else if (cb) cb();
-            return true;
-        };
-        res.end = function (chunk?: any, enc?: any, cb?: any): any {
-            if (chunk !== undefined && chunk !== null) res.write(chunk, enc);
-            res.finished = true;
-            res.writableFinished = true;
-            res.writableEnded = true;
-            if (!sent) {
-                sent = true;
-                done({ status: res.statusCode, statusText: res.statusMessage, headers: res._headers, _body: concatBytes(res._chunks) });
-            }
-            res.emit("finish");
-            res.emit("close");
-            if (typeof cb === "function") cb();
-            return res;
-        };
-        res.writeContinue = function (): void {};
-        // Node 内部方法：compression 等中间件在首次写入时调用。
+        res.flush = function (): void {};
         res._implicitHeader = function (): void { res.writeHead(res.statusCode, res.statusMessage); };
+        res.writeContinue = function (): void {};
+        Object.defineProperty(res, "finished", {
+            get: function (): boolean { return res.writableEnded; },
+            configurable: true,
+        });
+        const origEnd = res.end;
+        res.end = function (chunk?: any, enc?: any, cb?: any): any {
+            return origEnd.call(res, chunk, enc, function (): void {
+                if (!sent) {
+                    sent = true;
+                    done({ status: res.statusCode, statusText: res.statusMessage,
+                        headers: res._headers, _body: concatBytes(res._chunks) });
+                }
+                if (typeof cb === "function") cb();
+            });
+        };
         return res;
     }
+
+
     function Agent(opts?: any) {
         this.options = opts || {};
         this.keepAlive = !!(opts && opts.keepAlive);
