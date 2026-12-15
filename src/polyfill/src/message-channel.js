@@ -257,12 +257,19 @@ export function setupMessageChannel(pal) {
           message, transfer ? { transfer: transfer } : undefined);
 
         var event = new MessageEvent('message', { data: data, ports: [] });
+        var peer = this._entangledPort;
 
-        if (this._entangledPort._started) {
-          this._entangledPort.dispatchEvent(event);
-        } else {
-          this._entangledPort._messageQueue.push(event);
-        }
+        /* postMessage never runs the receiver's handler synchronously: the
+         * message is a task, so it lands after the caller's own microtasks
+         * (WHATWG HTML §message-port-post-steps). Queuing as a microtask
+         * keeps that ordering in this single-threaded runtime. */
+        queueMicrotask(function () {
+          if (peer._started) {
+            peer.dispatchEvent(event);
+          } else {
+            peer._messageQueue.push(event);
+          }
+        });
       } else {
         /* 跨线程：序列化消息（含 transfer）→ 包装 → 发送 */
         var bytes = __qz_serialize__(message, transfer);

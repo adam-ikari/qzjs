@@ -2344,13 +2344,16 @@ TEST_F(PolyfillTest, CacheStorageExtended) {
 
 TEST_F(PolyfillTest, MessageChannelMessaging) {
     std::string v;
-    /* 1. 同上下文消息往返：onmessage 赋值自动 start；数据/类型透传 */
+    /* 1. 同上下文消息往返：onmessage 赋值自动 start；数据/类型透传。
+     * 投递是异步 task（微任务），故轮询结果而不是同步读取。 */
     ASSERT_TRUE(host_value(h,
         "var ch = new MessageChannel(); var got = [];\n"
         "ch.port2.onmessage = function(e){ got.push([e.data, e.type]); };\n"
         "ch.port1.postMessage('m1'); ch.port1.postMessage('m2');\n"
-        "JSON.stringify([got, ch.port2 instanceof MessagePort])", &v));
-    EXPECT_NE(std::string::npos, v.find("[[[\"m1\",\"message\"],[\"m2\",\"message\"]],true]")) << "got: " << v;
+        "var _done1 = false;\n"
+        "setTimeout(function(){ _done1 = JSON.stringify([got, ch.port2 instanceof MessagePort]); }, 0);\n"
+        "0", &v));
+    ASSERT_TRUE(host_poll_until_value(h, "_done1", "[[[\"m1\",\"message\"],[\"m2\",\"message\"]],true]", &v)) << "got: " << v;
 
     /* 2. 未 start 的 port：消息排队，start() 后按序 flush */
     ASSERT_TRUE(host_value(h,
@@ -2359,8 +2362,10 @@ TEST_F(PolyfillTest, MessageChannelMessaging) {
         "ch.port1.postMessage('q1');\n"
         "ch.port2.start();\n"
         "ch.port1.postMessage('q2');\n"
-        "JSON.stringify(got2)", &v));
-    EXPECT_NE(std::string::npos, v.find("[\"q1\",\"q2\"]")) << "got: " << v;
+        "var _done2 = null;\n"
+        "setTimeout(function(){ _done2 = JSON.stringify(got2); }, 0);\n"
+        "0", &v));
+    ASSERT_TRUE(host_poll_until_value(h, "_done2", "[\"q1\",\"q2\"]", &v)) << "got: " << v;
 
     /* 3. close() 后不再投递 */
     ASSERT_TRUE(host_value(h,
