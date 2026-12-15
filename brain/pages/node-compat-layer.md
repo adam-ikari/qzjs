@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-15T13:59:50"
+updated: "2026-12-15T22:44:53"
 ---
 
 <!-- compiled_truth -->
@@ -119,5 +119,11 @@ updated: "2026-12-15T13:59:50"
 - time: 2026-12-15T13:59:50
   kind: decision
   summary: "readable-stream fromWeb/toWeb need optional web-streams-adapter; compat layer now adapts with qzjs WHATWG streams (fromWeb: async iterator pump into Readable; toWeb: drain from ReadableStream pull). Root / now reaches the render pipeline and answers 500 from a later _transform() is not implemented inside Next's turbo runtime, not from a stream conversion TypeError."
+  source: next-app experiment 2026-12-15
+  affects: [node-compat-layer]
+
+- time: 2026-12-15T22:44:53
+  kind: evidence
+  summary: "app-page / 请求现状：路径解析拿到 appFile 后进入 render（IR init done），响应由 sendRenderResult 以 500 结束。500 的来源是 Next 错误页写 response 时命中 Writable 基类 _write（Node 对缺 write 选项的 Writable 的标准 ERR_METHOD_NOT_IMPLEMENTED），兼容层的 ServerResponse 自带 _write，不是兼容层缺陷。早前 _transform() not implemented 的实例在 harness 里 own _transform 消失，疑为 harness 的 Proxy 成员审计包装干扰（own 数据属性遮蔽原型，proxy get 直接返回，hasOwnProperty 走 trap 报 false），非 qzjs 行为。结论：剩余阻塞点是 Next render 管线本身的行为差异，不是 stream 转换或适配缺失。"
   source: next-app experiment 2026-12-15
   affects: [node-compat-layer]
