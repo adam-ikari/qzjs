@@ -883,6 +883,8 @@ if (!g.__nodeBuiltins.stream) {
         self._flowing = false;
         self._destroyed = false;
         self._readFn = (opts && opts.read) || function (): void {};
+        self.readableObjectMode = false;
+        self.writableObjectMode = false;
     }
 
     function Readable(opts?: any) { initStream(this, opts); }
@@ -938,6 +940,33 @@ if (!g.__nodeBuiltins.stream) {
     };
     Readable.prototype.setEncoding = function (): any { return this; };
     Readable.prototype.isPaused = function (): boolean { return !this._flowing; };
+    const asyncIterSym = typeof Symbol === "function" && (Symbol as any).asyncIterator;
+    if (asyncIterSym) {
+        Readable.prototype[asyncIterSym] = function (): any {
+            const self = this;
+            const queue: any[] = [];
+            let ended = false;
+            let error: any = null;
+            let notify: any = null;
+            function wake(): void { if (notify) { const n = notify; notify = null; n(); } }
+            self.on("data", function (c: any): void { queue.push(c); wake(); });
+            self.on("end", function (): void { ended = true; wake(); });
+            self.on("error", function (e: any): void { error = e; wake(); });
+            return {
+                next: function (): any {
+                    return new Promise(function (res: any, rej: any): void {
+                        function step(): void {
+                            if (queue.length) return res({ value: queue.shift(), done: false });
+                            if (error) return rej(error);
+                            if (ended) return res({ value: undefined, done: true });
+                            notify = step;
+                        }
+                        step();
+                    });
+                },
+            };
+        };
+    }
     Readable.fromWeb = function (webStream: any): any {
         const r = new Readable({ read: function (): void {} });
         const reader = webStream.getReader();
@@ -992,6 +1021,7 @@ if (!g.__nodeBuiltins.stream) {
     function Transform(opts?: any) {
         Readable.call(this, opts);
         this._transformFn = (opts && opts.transform) || function (c: any, e: any, cb: any): void { cb(null, c); };
+        this._flushFn = opts && opts.flush;
     }
     Transform.prototype = Object.create(Readable.prototype);
     Transform.prototype.constructor = Transform;
@@ -1006,10 +1036,20 @@ if (!g.__nodeBuiltins.stream) {
     };
     Transform.prototype.end = function (chunk?: any, enc?: any, cb?: any): any {
         if (chunk !== undefined && chunk !== null) this.write(chunk, enc);
-        this.push(null);
+        const self = this;
+        if (this._flushFn) {
+            this._flushFn(function (err: any, out: any): void {
+                if (err) self.emit("error", err);
+                else if (out !== undefined && out !== null) self.push(out);
+                self.push(null);
+            });
+        } else {
+            this.push(null);
+        }
         if (typeof cb === "function") cb();
         return this;
     };
+    Transform.prototype.flush = function (): any { return this; };
     function PassThrough(opts?: any) { Transform.call(this, opts); }
     PassThrough.prototype = Object.create(Transform.prototype);
     PassThrough.prototype.constructor = PassThrough;
