@@ -30,6 +30,7 @@ qzjs                       # 交互式 REPL（Ctrl-D 退出）
 qzjs --help                # 用法
 qzjs --version             # 版本字符串
 qzjs --seed=42 script.js   # 确定性随机种子（Math.random() 可复现）
+qzjs --gc-threshold=0 app.js  # 关掉阈值 GC 安全网（只保留确定性 GC）
 ```
 
 ### 脚本模式
@@ -117,6 +118,11 @@ qzjs --bytecode app.bc arg1 arg2
 - **确定性随机** — `--seed=<u64>` 钉住 `Math.random()` 背后的种子（以及引擎的
   hash seed——它决定哈希表支撑对象的属性枚举顺序）。同一种子跨运行给出同一序列；
   `0`（缺省）用时钟播种。见分层设计文档 `docs/architecture/qzvm-qzjs-layering.md` 约束 ③。
+- **GC 安全网** — 库默认关掉引擎的阈值 GC，回收只发生在宿主显式驱动的点
+  （`qz_gc()` / 控制面 `"gc"`）。CLI 是长跑宿主，从不驱动回收，故默认启用
+  阈值 GC（`--gc-threshold`，16 MiB）：streams / promise / 事件处理器产生的
+  引用环在分配压力下被回收，而不是一直累积到 OOM。传 `--gc-threshold=0`
+  恢复库的确定性缺省。
 
 ## 控制面（`qzjs-ctl`）
 

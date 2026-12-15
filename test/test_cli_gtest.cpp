@@ -9,6 +9,7 @@
 //   - 未知 flag → 退出码 2
 //   - globalThis.arguments 注入（WinterCG proposal-cli-api 方向）
 #include <gtest/gtest.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -135,3 +136,58 @@ TEST(CliTest, UnknownFlag) {
     auto r = run_cli({"--bogus"});
     EXPECT_EQ(2, r.exit_code);
 }
+
+#ifdef __linux__
+/* 子进程峰值 RSS（KiB）：wait4 的 ru_maxrss 由内核记账，进程退出后仍可读，
+ * 不用采样（qzjs 只有一两秒，采样器会漏）。 */
+static long run_cli_peak_rss_kb(const std::vector<std::string>& args,
+                                std::string* out_all) {
+    int out_pipe[2];
+    if (pipe(out_pipe) != 0) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(out_pipe[1], STDERR_FILENO);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        std::vector<std::string> argv0 = {QZ_CLI_BIN};
+        argv0.insert(argv0.end(), args.begin(), args.end());
+        std::vector<char*> cargv;
+        for (auto& a : argv0) cargv.push_back(const_cast<char*>(a.c_str()));
+        cargv.push_back(nullptr);
+        execv(QZ_CLI_BIN, cargv.data());
+        _exit(127);
+    }
+    close(out_pipe[1]);
+    /* 排干输出，避免子进程写满管道阻塞 */
+    char buf[4096];
+    ssize_t n;
+    while ((n = read(out_pipe[0], buf, sizeof buf)) > 0) out_all->append(buf, n);
+    close(out_pipe[0]);
+    int status = 0;
+    struct rusage ru;
+    memset(&ru, 0, sizeof ru);
+    wait4(pid, &status, 0, &ru);
+    EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << *out_all;
+    EXPECT_NE(std::string::npos, out_all->find("done 200000"));
+    return ru.ru_maxrss;   /* Linux 上单位是 KiB */
+}
+
+/* 长跑宿主不再无界累积：CLI 默认开启引擎阈值 GC 安全网（--gc-threshold）。
+ * 判据是峰值 RSS：纯确定性 GC（--gc-threshold=0）下，含引用环的垃圾只能在
+ * 宿主显式驱动点回收，CLI 从不驱动 → 线性增长（实测 20 万轮 1.2GB）；安全网
+ * 开启后同一负载稳定在 ~25MB。预算 256MB：修复后余量 10 倍，无修复时超 4
+ * 倍，allocator 抖动吃不掉它。 */
+TEST(CliTest, CyclicGarbageDoesNotAccumulate) {
+    std::string out;
+    long rss_kb = run_cli_peak_rss_kb({script("gc_cycles.js")}, &out);
+    ASSERT_GT(rss_kb, 0);
+    EXPECT_LE(rss_kb, 256 * 1024)
+        << "20 万轮含环负载峰值 RSS " << rss_kb << " KiB（预算 256 MiB）"
+           "——CLI 的阈值 GC 安全网没有生效，引用环在无界累积。";
+}
+#else
+TEST(CliTest, CyclicGarbageDoesNotAccumulate) {
+    GTEST_SKIP() << "RSS 判据只覆盖 Linux（wait4 ru_maxrss）";
+}
+#endif

@@ -63,6 +63,10 @@ static void usage(FILE *out) {
         "  --seed=<u64>        deterministic RNG seed: Math.random() and object\n"
         "                      property enumeration order become reproducible\n"
         "                      (0 = seed from the clock, the default)\n"
+        "  --gc-threshold=<bytes>\n"
+        "                      engine threshold-GC safety net for long-running\n"
+        "                      hosts (default 16MiB; 0 = off, deterministic\n"
+        "                      GC only via qz_gc / control-plane \"gc\")\n"
         "  --control-plane=<off|in-proc|local>\n"
         "                      control-plane tier (default off); local exposes\n"
         "                      an AF_UNIX endpoint (see qzjs-ctl)\n"
@@ -446,6 +450,19 @@ static void apply_random_seed(qz_config_t *cfg) {
     if (g_random_seed) cfg->random_seed = g_random_seed;
 }
 
+/* 阈值 GC 安全网（--gc-threshold=N → qz_config_t.gc_threshold）。
+ *
+ * 库默认 gc_threshold == 0 = 关掉引擎的隐式 GC（确定性内存的默认，见
+ * qzjs.h）：回收只发生在宿主显式驱动的点。但 CLI 是长跑宿主（server /
+ * REPL），它从不调用 qz_gc()，于是引用环只会累积：实测 5 万次空 pipeTo
+ * 后堆 235MB，强跑一次 GC 全部可回收（→1.1MB）——不是真泄漏，是缺回收点。
+ * CLI 默认启用阈值 GC 作安全网（引擎在分配压力处回收，阈值随存活集 ×1.5
+ * 自适应）；嵌入方仍保持库默认。--gc-threshold=0 显式关掉，恢复确定性。 */
+static size_t g_gc_threshold = 16 * 1024 * 1024;
+static void apply_gc_safety_net(qz_config_t *cfg) {
+    cfg->gc_threshold = g_gc_threshold;
+}
+
 /* strict 模式应用（--strict-sandbox 解析于 main，run_code 应用到 config）。
  * env 白名单：QZ_STRICT_ENV 逗号分隔覆盖缺省 {PATH,HOME,LANG}。 */
 static const char *const *strict_env_allow(void) {
@@ -525,6 +542,7 @@ static int run_code(const char *code, const char *file,
     apply_worker_backend(&cfg);
     apply_control_plane(&cfg);
     apply_random_seed(&cfg);
+    apply_gc_safety_net(&cfg);
     apply_strict_mode(&cfg);
     /* strict 下 env 白名单非 NULL（可能为空表 {NULL} → 注入 {}）；非 strict 传
      * NULL → build_bootstrap 保留现状的全量 environ 注入。 */
@@ -642,6 +660,7 @@ static int repl_loop(void) {
     apply_worker_backend(&cfg);
     apply_control_plane(&cfg);
     apply_random_seed(&cfg);
+    apply_gc_safety_net(&cfg);
     apply_strict_mode(&cfg);
 
     qz_t *rt = qz_create(&cfg);
@@ -788,6 +807,7 @@ static int run_bytecode(const char *bc_path, const char *const *args, int nargs)
     apply_worker_backend(&cfg);
     apply_control_plane(&cfg);
     apply_random_seed(&cfg);
+    apply_gc_safety_net(&cfg);
     apply_strict_mode(&cfg);
 
     qz_t *rt = qz_create(&cfg);
@@ -839,6 +859,10 @@ int cli_main(int argc, char **argv) {
         }
         if (!strncmp(argv[i], "--seed=", 7)) {
             g_random_seed = strtoull(argv[i] + 7, NULL, 10);
+            continue;
+        }
+        if (!strncmp(argv[i], "--gc-threshold=", 15)) {
+            g_gc_threshold = (size_t)strtoull(argv[i] + 15, NULL, 10);
             continue;
         }
         if (!strncmp(argv[i], "--control-plane=", 16)) {
