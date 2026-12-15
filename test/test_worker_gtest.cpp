@@ -348,7 +348,8 @@ TEST(worker_, transfer_messageport_multihop) {
         "var ch = new MessageChannel();\n"
         "globalThis.w = new Worker('file://" TEST_DIR "/worker_multihop.js');\n"
         "globalThis.p2 = ch.port2;\n"
-        "p2.onmessage = function(e){ postMessage({p2: e.data}); };\n"
+        "globalThis.p2got = null; globalThis.pgot = null;\n"
+        "p2.onmessage = function(e){ globalThis.p2got = e.data; };\n"
         "w.onmessage = function(e){ if (e.ports && e.ports[0]) { globalThis.p = e.ports[0]; postMessage({fwd: e.data, p1detached: ch.port1._detached}); } };\n"
         "w.postMessage('init', [ch.port1]);\n"
         "'started'", &out));
@@ -360,19 +361,17 @@ TEST(worker_, transfer_messageport_multihop) {
     EXPECT_NE(std::string::npos, out.find("forwarding")) << "got: " << out;
     EXPECT_NE(std::string::npos, out.find("\"p1detached\":true")) << "got: " << out;
 
-    /* 多跳 port 与父侧 port2 同线程纠缠：p.postMessage('ping') 同步分发到
-       p2.onmessage → 宿主 {p2:'ping'}（先于 eval 响应到达 inbox） */
+    /* 多跳 port 与父侧 port2 同线程纠缠：p.postMessage('ping') 的投递是异步
+       task（微任务），不再同步跑 p2.onmessage，故轮询 p2got 而不是在 eval
+       响应里同步读结果（与 test_polyfill_gtest.cpp 的 MessageChannel 改法一致）。 */
     ASSERT_TRUE(host_eval(h, "p.postMessage('ping'); 'sent'", &out));
-    EXPECT_NE(std::string::npos, out.find("\"p2\":\"ping\"")) << "got: " << out;
-    /* 清掉残留的 eval 响应 {ok,v:'"sent"'} */
-    ASSERT_TRUE(host_wait_msg(h, &out));
+    ASSERT_TRUE(host_poll_until_value(h, "p2got", "ping", &out)) << "got: " << out;
 
-    /* 反向：p2.postMessage('pong') → p.onmessage → 宿主 {back:'pong'} */
+    /* 反向：p2.postMessage('pong') → p.onmessage → 轮询 pgot */
     ASSERT_TRUE(host_eval(h,
-        "globalThis.p.onmessage = function(e){ postMessage({back: e.data}); };\n"
+        "p.onmessage = function(e){ globalThis.pgot = e.data; };\n"
         "p2.postMessage('pong'); 'sent'", &out));
-    EXPECT_NE(std::string::npos, out.find("\"back\":\"pong\"")) << "got: " << out;
-    ASSERT_TRUE(host_wait_msg(h, &out));   /* 清掉 eval 响应残留 */
+    ASSERT_TRUE(host_poll_until_value(h, "pgot", "pong", &out)) << "got: " << out;
 
     /* 多跳 port 应与 port2 重建同线程纠缠（_peerThread === 'local'） */
     ASSERT_TRUE(host_value(h,
