@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-15T08:32:35"
+updated: "2026-12-15T10:22:08"
 ---
 
 <!-- compiled_truth -->
@@ -102,4 +102,10 @@ updated: "2026-12-15T08:32:35"
   kind: decision
   summary: "Engine-level async context landed (see async-context-propagation); the remaining Next failure is a render-pipeline hang, no longer an AsyncLocalStorage invariant"
   source: next-app experiment 2026-12-15
+  affects: [node-compat-layer]
+
+- time: 2026-12-15T10:22:08
+  kind: decision
+  summary: "Stream layer switched to readable-stream (OSS) instead of the hand-written shim; buffer module gains isUtf8/isAscii"
+  source: user decision 2026-12-15
   affects: [node-compat-layer]
