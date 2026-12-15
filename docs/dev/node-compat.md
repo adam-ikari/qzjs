@@ -1,113 +1,118 @@
-# Node 兼容层
+---
+title: Node compatibility layer
+description: How the compatibility layer runs a Next project on qzjs using only qzjs's public JS API.
+---
 
-qzjs 本身不兼容 Node，也不会兼容 Node。Node 兼容是 **qzjs + 兼容层** 的效果：兼容层是一个可替换的消费者，运行在 qzjs 之上，不进入 qzjs 内核。
+# Node compatibility layer
 
-## 契约
+qzjs itself is not Node-compatible, and will not be. Node compatibility is the effect of **qzjs + a compatibility layer**: the layer is a replaceable consumer that runs on top of qzjs and does not enter the qzjs kernel.
 
-- 兼容层只使用 qzjs 的 **JS API**：`globalThis.qzjs`（fs、storage、http2 等）、`navigator`、`fetch` / `serve`、`sqlite`、`Worker`、timer，以及 W3C File System。
-- qzjs 不提供公开的 C ABI 给兼容层；C 侧接口属于宿主嵌入与内部实现。
-- 兼容层不使用内部头文件。
-- 只有 qzjs 的公共 C ABI（`qz_config_t` / `QZ_ABI_VERSION`）有版本承诺；兼容层自己的约定（模块面、事件循环语义）属于兼容层的承诺，与 qzjs 的 ABI 无关。
+## Contract
 
-## 兼容范围
+- The layer uses only qzjs's **JS API**: `globalThis.qzjs` (fs, storage, http2, ...), `navigator`, `fetch` / `serve`, `sqlite`, `Worker`, timers, and the W3C File System.
+- qzjs exposes no public C ABI to the layer; the C side belongs to host embedding and internal implementation.
+- The layer does not use internal headers.
+- Only qzjs's public C ABI (`qz_config_t` / `QZ_ABI_VERSION`) carries a version promise; the layer's own conventions (module surface, event-loop semantics) are the layer's promises, unrelated to qzjs's ABI.
 
-只兼容 Node 的 **JS API 面**，不承诺完全兼容 Node。判据是 Node 文档里 JS 可见的内建模块与行为：模块导出、参数、返回值、错误码、事件顺序。
+## Compatibility scope
 
-不承诺的部分：V8 内部与 `v8` 的堆统计细节、C++ 绑定与 `process.binding`、进程/线程模型、性能特征、未文档化行为。兼容度按模块计分，结论由同一产物在 qzjs 上回归得出，不用「兼容 Node」作为整体表述。
+Only Node's **JS API surface** is compatible; full Node compatibility is not promised. The criterion is the built-in modules and behavior visible to JS in Node's documentation: module exports, arguments, return values, error codes, event ordering.
 
-## 不提供的能力
+Not promised: V8 internals and `v8` heap-statistics details, C++ bindings and `process.binding`, the process/thread model, performance characteristics, undocumented behavior. Compatibility is scored per module, and conclusions come from regressing the same artifact on qzjs, never from an overall claim of "Node-compatible".
 
-- **不提供加载 `.so` / `.node` 的 API**。原生 addon 依赖平台与架构，违反 qzjs 跨平台的定位。
-- N-API 是 C ABI，在只有 JS API 的公开面上无法实现；它不在兼容层范围内。
-- `require("./x.node")` 必须响亮失败（`ERR_DLOPEN_FAILED`），不静默返回空模块。
-- V8/NAN addon、inspector、`vm` 的 V8 专属行为、`v8` 堆统计同样不支持，调用即报错。
+## Not provided
 
-## 兼容层覆盖范围
+- **No API for loading `.so` / `.node`**. Native addons depend on platform and architecture, which violates qzjs's cross-platform positioning.
+- N-API is a C ABI and cannot be implemented on a public surface that only has a JS API; it is out of the layer's scope.
+- `require("./x.node")` must fail loudly (`ERR_DLOPEN_FAILED`), not silently return an empty module.
+- V8/NAN addons, inspector, `vm`'s V8-specific behavior, and `v8` heap statistics are likewise unsupported and throw when called.
 
-纯 JS 的 Node 语义，全部基于 qzjs JS API 实现：
+## Compat layer coverage
 
-| Node 面 | 实现来源 |
+Pure-JS Node semantics, all implemented on the qzjs JS API:
+
+| Node surface | Implementation source |
 |---|---|
-| `fs` / `path` / `url` / `util` / `events` / `stream` | 纯 JS；fs 建在 `qzjs.fs` 上：异步面转调 W3C File System，同步面用 qzjs 的同步原语 |
-| `http` / `https` / `net` / `dns` | `fetch` / `serve` / `qzjs.http2` / TCP 能力 |
-| `crypto` | WebCrypto 与 qzjs 哈希能力 |
-| `sqlite` | `sqlite` 全局 |
+| `fs` / `path` / `url` / `util` / `events` / `stream` | Pure JS; fs is built on `qzjs.fs`: the async surface forwards to the W3C File System, the sync surface uses qzjs's sync primitives |
+| `http` / `https` / `net` / `dns` | `fetch` / `serve` / `qzjs.http2` / TCP capabilities |
+| `crypto` | WebCrypto and qzjs hash capabilities |
+| `sqlite` | the `sqlite` global |
 | `worker_threads` | `Worker` + MessagePort |
-| `timers` / `setImmediate` / `process.nextTick` | 兼容层事件队列与微任务语义 |
-| `AsyncLocalStorage` / `async_hooks` | 兼容层上下文栈 |
-| `require` / ESM 加载器 / `node_modules` 解析 | 基于 `qzjs.fs` 的运行时模块系统 |
-| `process` / `Buffer` / `global` | 纯 JS 补齐 |
+| `timers` / `setImmediate` / `process.nextTick` | the layer's event queue and microtask semantics |
+| `AsyncLocalStorage` / `async_hooks` | the layer's context stack |
+| `require` / ESM loader / `node_modules` resolution | a runtime module system over `qzjs.fs` |
+| `process` / `Buffer` / `global` | filled in by pure JS |
 
-## 真实目标：Next 工程
+## Real target: a Next project
 
-验收目标是仓库里的 `examples/next-app`（真实 Next 脚手架工程）。
+The acceptance target is `examples/next-app` in this repository (a real Next scaffold project).
 
-对 Next 工程只做最小修改：
+Only minimal changes to the Next project:
 
 ```js
 // next.config.mjs
-output: "standalone",              // 纯 JS 的独立服务端入口
-images: { unoptimized: true },      // 运行期不加载 sharp（原生模块）
+output: "standalone",              // pure-JS standalone server entry
+images: { unoptimized: true },      // no sharp (native module) at runtime
 ```
 
-- `next build` 在 Node 里执行（构建期使用 `@next/swc`）。
-- 运行期由 qzjs 承担：`.next/standalone/server.js` 是纯 JS，产物中没有 `.node` 文件。
-- 后续适配全部在兼容层内完成，不再修改 Next 工程源码。
+- `next build` runs in Node (the build uses `@next/swc`).
+- qzjs handles the runtime: `.next/standalone/server.js` is pure JS and the artifact contains no `.node` file.
+- All further adaptation happens inside the compatibility layer; Next project sources are not modified again.
 
-## 工作方法
+## Method
 
-1. 用 esbuild 预打包 `.next/standalone/server.js`，`--external:node:*`，得到完整静态依赖清单。
-2. 在 qzjs 上运行同一份产物，第一处失败就是下一个要实现的能力。
-3. 每补一个模块，用同一份 Next 产物回归。
-4. 兼容度按模块计分，不拿“看起来能跑”当结论。
+1. Pre-bundle `.next/standalone/server.js` with esbuild, `--external:node:*`, to get the full static dependency list.
+2. Run the same artifact on qzjs; the first failure is the next capability to implement.
+3. After each module is filled in, regress with the same Next artifact.
+4. Score compatibility per module; "it seems to run" is not a conclusion.
 
-已知的服务端入口直接依赖（采样自 Next 16.5.1 standalone 产物）：
+Known direct server-entry dependencies (sampled from the Next 16.5.1 standalone artifact):
 
 ```
 crypto, node:stream, node:zlib, path, util
 ```
 
-运行期还会动态 require 更多内建模块（`http`、`fs`、`events`、`buffer`、`process` 等），因此完整清单以预打包结果为准。
+At runtime more built-ins are dynamically required (`http`, `fs`, `events`, `buffer`, `process`, etc.), so the bundling result is the authoritative list.
 
-## 同步 fs
+## Synchronous fs
 
-Node 的模块加载、配置读取和大量服务端代码在调用点需要同步文件访问（`readFileSync`、`existsSync`、`openSync` 等）。W3C File System 只有异步打开句柄，同步访问句柄的获取本身是异步的，兼容层不能从异步 API 造出同步语义。
+Node's module loading, config reading, and a lot of server code need synchronous file access at the call site (`readFileSync`, `existsSync`, `openSync`, ...). The W3C File System only has async handles, and obtaining a sync access handle is itself async: the layer cannot manufacture sync semantics from async APIs.
 
-因此 qzjs 公开一组同步原语（`qzjs.fs` 的 sync 面），C 层只提供能力：
+So qzjs exposes a set of sync primitives (the sync surface of `qzjs.fs`), with the C layer providing only capabilities:
 
-- 路径级：`statSync` / `lstatSync` / `mkdirSync` / `readdirSync` / `unlinkSync` / `rmdirSync` / `renameSync` / `realpathSync` / `chmodSync` / `accessSync` / `existsSync`
-- 内容级：`readFileSync` / `readFileBinarySync` / `writeFileSync`
-- fd 级：`openSync`（flags 字符串或数字、mode）/ `closeSync` / `readSync` / `writeSync` / `preadSync` / `pwriteSync` / `ftruncateSync` / `fsyncSync` / `fstatSync` / `sizeSync`
+- Path level: `statSync` / `lstatSync` / `mkdirSync` / `readdirSync` / `unlinkSync` / `rmdirSync` / `renameSync` / `realpathSync` / `chmodSync` / `accessSync` / `existsSync`
+- Content level: `readFileSync` / `readFileBinarySync` / `writeFileSync`
+- fd level: `openSync` (flags string or number, mode) / `closeSync` / `readSync` / `writeSync` / `preadSync` / `pwriteSync` / `ftruncateSync` / `fsyncSync` / `fstatSync` / `sizeSync`
 
-Node 的参数形状、默认值和错误码由兼容层实现，qzjs 不提供 Node 语义。
+Node's argument shapes, defaults, and error codes are implemented by the layer; qzjs does not provide Node semantics.
 
-## JS 栈深度
+## JS stack depth
 
-QuickJS 的 JS 栈预算是 `JS_DEFAULT_STACK_SIZE`（1MB），每次 JS 调用都从这段预算里扣。普通递归约 1064 层就抛 `RangeError: Maximum call stack size exceeded`，Node 在同一台机器上约 12288 层。最小复现与度量是 `examples/node-compat/stack-depth-probe.js`（二分出最大深度）：
+QuickJS's JS stack budget is `JS_DEFAULT_STACK_SIZE` (1MB), deducted on every JS call. Ordinary recursion throws `RangeError: Maximum call stack size exceeded` at about 1064 frames, while Node reaches about 12288 on the same machine. The minimal reproduction and measurement is `examples/node-compat/stack-depth-probe.js` (binary-searches the maximum depth):
 
 ```sh
 build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): RangeError / max depth 1064
 node      examples/node-compat/stack-depth-probe.js   # r(1200): ok        / max depth 12288
 ```
 
-qzjs 的 JS 线程由 libuv 创建，线程栈默认取 `RLIMIT_STACK`（本机 8MB），所以 1MB 预算只用了线程栈的 1/8。要用更深的递归（Next 的渲染管线），配置 `-DQZ_JS_STACK_SIZE=<bytes>`（CMake 选项，Release 默认不变）：
+qzjs's JS thread is created by libuv, and the thread stack defaults to `RLIMIT_STACK` (8MB on this machine), so the 1MB budget uses only 1/8 of the thread stack. For deeper recursion (Next's render pipeline), configure `-DQZ_JS_STACK_SIZE=<bytes>` (a CMake option; the Release default is unchanged):
 
 ```sh
 cmake -S . -B build -DQZ_JS_STACK_SIZE=4194304 && ninja -C build qzjs
 build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): ok / max depth 4341
 ```
 
-代价：预算只是引擎的检查上限，**不预留内存**。线程栈在提高预算之前就按 `RLIMIT_STACK` 预留好了，空闲线程的 RSS 不变；只有真正递归更深的线程才会多提交栈页（4MB 对 1MB 最坏多约 3MB RSS）。前提是预算必须明显小于线程栈（原生帧也占同一段栈）：`RLIMIT_STACK` 较小（或 musl 的 2MB 回退）时不要提高，或先用 `uv_thread_create_ex(UV_THREAD_HAS_STACK_SIZE)` 显式指定线程栈。sanitizer 构建已在 `qz_runtime_init` 里固定 4MB。
+Cost: the budget is only the engine's check limit and **does not reserve memory**. The thread stack was already reserved per `RLIMIT_STACK` before the budget was raised, so an idle thread's RSS is unchanged; only threads that actually recurse deeper commit more stack pages (at worst about 3MB more RSS for 4MB vs 1MB). The premise is that the budget must stay clearly below the thread stack (native frames share the same stack): do not raise it when `RLIMIT_STACK` is small (or musl's 2MB fallback), or first specify the thread stack explicitly with `uv_thread_create_ex(UV_THREAD_HAS_STACK_SIZE)`. Sanitizer builds already pin 4MB in `qz_runtime_init`.
 
-## 当前进度（2026-12-15）
+## Current status (2026-12-15)
 
-- `examples/next-app` 用 Next 16.5.1 构建出 `.next/standalone`。
-- 可重复回归入口：`node examples/node-compat/next-standalone-smoke.mjs`（esbuild 打包 + 在 qzjs 上启动，看到 Next `Ready` 即通过；失败打印第一处错误与诊断）。
-- 兼容层与 Next 的加载顺序已固定：`require` 在兼容层最前面安装，readable-stream 推迟到 stream 段加载（它在加载期 require buffer/events/string_decoder/process/stream）。
-- standalone server 已在 qzjs 上启动：`/`、`/about`（预渲染页面）与 `/api/hello`（动态 route handler）都返回 200。剩余缺口按同一产物继续回归。
-- 兼容层已覆盖：Buffer（hex/base64/latin1）、path、url、util、assert、string_decoder、os、timers、module、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。
+- `examples/next-app` builds `.next/standalone` with Next 16.5.1.
+- Repeatable regression entry point: `node examples/node-compat/next-standalone-smoke.mjs` (esbuild bundle + start on qzjs; it passes once Next prints `Ready`, and on failure it prints the first error and diagnostics).
+- Compat layer and Next load order are now fixed: `require` is installed first in the layer, and readable-stream is loaded lazily at the stream section (it requires buffer/events/string_decoder/process/stream at load time).
+- The standalone server starts on qzjs: `/`, `/about` (prerendered pages) and `/api/hello` (dynamic route handler) all return 200. Remaining gaps are addressed by continuing to regress the same artifact.
+- The layer covers: Buffer (hex/base64/latin1), path, url, util, assert, string_decoder, os, timers, module, process events and stream fields, the sync and async fs surfaces, stream, http/https, net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks shapes, OpenTelemetry no-op, and a minimal require.
 
-## 相关
+## Related
 
-- `examples/node-compat/`：兼容层的种子实现。
-- `examples/next-app/`：真实 Next 工程与本文档的最小修改。
+- `examples/node-compat/`: seed implementation of the compat layer.
+- `examples/next-app/`: the real Next project and the minimal changes described here.

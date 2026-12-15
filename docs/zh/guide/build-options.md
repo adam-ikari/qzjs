@@ -81,6 +81,12 @@ amalgamation 编成独立静态库，不套 qzjs 的 `-Werror`。
 |--------|---------|-------------|
 | `QZ_PROCESS_MODEL` | ISOLATED | `ISOLATED`：宿主与主运行时跑在独立进程（默认，目标形态）。`THREAD`：单进程，每个运行时一个内部线程（回退档）。 |
 
+## JS 栈预算（`QZ_JS_STACK_SIZE`）
+
+| 选项 | 默认 | 描述 |
+|------|------|------|
+| `QZ_JS_STACK_SIZE` | 空 | QuickJS 的 JS 栈预算（字节）。空 = 引擎默认（1MB，约 1064 层递归）。需要深递归时调高（例如 Next 的渲染管线）：4MB 约 4341 层。预算必须明显小于线程栈，线程栈由 libuv 按 `RLIMIT_STACK` 决定。它只是检查上限、不预留内存，空闲线程 RSS 不变。 |
+
 ## Polyfill 内嵌方式（`QZ_POLYFILL_MODE`）
 
 WinterTC polyfill 字节码如何内嵌，默认 `rodata`。

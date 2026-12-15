@@ -1,0 +1,118 @@
+---
+title: Node 兼容层
+description: 兼容层如何只用 qzjs 公开的 JS API 在 qzjs 上运行 Next 工程。
+---
+
+# Node 兼容层
+
+qzjs 本身不兼容 Node，也不会兼容 Node。Node 兼容是 **qzjs + 兼容层** 的效果：兼容层是一个可替换的消费者，运行在 qzjs 之上，不进入 qzjs 内核。
+
+## 契约
+
+- 兼容层只使用 qzjs 的 **JS API**：`globalThis.qzjs`（fs、storage、http2 等）、`navigator`、`fetch` / `serve`、`sqlite`、`Worker`、timer，以及 W3C File System。
+- qzjs 不提供公开的 C ABI 给兼容层；C 侧接口属于宿主嵌入与内部实现。
+- 兼容层不使用内部头文件。
+- 只有 qzjs 的公共 C ABI（`qz_config_t` / `QZ_ABI_VERSION`）有版本承诺；兼容层自己的约定（模块面、事件循环语义）属于兼容层的承诺，与 qzjs 的 ABI 无关。
+
+## 兼容范围
+
+只兼容 Node 的 **JS API 面**，不承诺完全兼容 Node。判据是 Node 文档里 JS 可见的内建模块与行为：模块导出、参数、返回值、错误码、事件顺序。
+
+不承诺的部分：V8 内部与 `v8` 的堆统计细节、C++ 绑定与 `process.binding`、进程/线程模型、性能特征、未文档化行为。兼容度按模块计分，结论由同一产物在 qzjs 上回归得出，不用「兼容 Node」作为整体表述。
+
+## 不提供的能力
+
+- **不提供加载 `.so` / `.node` 的 API**。原生 addon 依赖平台与架构，违反 qzjs 跨平台的定位。
+- N-API 是 C ABI，在只有 JS API 的公开面上无法实现；它不在兼容层范围内。
+- `require("./x.node")` 必须响亮失败（`ERR_DLOPEN_FAILED`），不静默返回空模块。
+- V8/NAN addon、inspector、`vm` 的 V8 专属行为、`v8` 堆统计同样不支持，调用即报错。
+
+## 兼容层覆盖范围
+
+纯 JS 的 Node 语义，全部基于 qzjs JS API 实现：
+
+| Node 面 | 实现来源 |
+|---|---|
+| `fs` / `path` / `url` / `util` / `events` / `stream` | 纯 JS；fs 建在 `qzjs.fs` 上：异步面转调 W3C File System，同步面用 qzjs 的同步原语 |
+| `http` / `https` / `net` / `dns` | `fetch` / `serve` / `qzjs.http2` / TCP 能力 |
+| `crypto` | WebCrypto 与 qzjs 哈希能力 |
+| `sqlite` | `sqlite` 全局 |
+| `worker_threads` | `Worker` + MessagePort |
+| `timers` / `setImmediate` / `process.nextTick` | 兼容层事件队列与微任务语义 |
+| `AsyncLocalStorage` / `async_hooks` | 兼容层上下文栈 |
+| `require` / ESM 加载器 / `node_modules` 解析 | 基于 `qzjs.fs` 的运行时模块系统 |
+| `process` / `Buffer` / `global` | 纯 JS 补齐 |
+
+## 真实目标：Next 工程
+
+验收目标是仓库里的 `examples/next-app`（真实 Next 脚手架工程）。
+
+对 Next 工程只做最小修改：
+
+```js
+// next.config.mjs
+output: "standalone",              // 纯 JS 的独立服务端入口
+images: { unoptimized: true },      // 运行期不加载 sharp（原生模块）
+```
+
+- `next build` 在 Node 里执行（构建期使用 `@next/swc`）。
+- 运行期由 qzjs 承担：`.next/standalone/server.js` 是纯 JS，产物中没有 `.node` 文件。
+- 后续适配全部在兼容层内完成，不再修改 Next 工程源码。
+
+## 工作方法
+
+1. 用 esbuild 预打包 `.next/standalone/server.js`，`--external:node:*`，得到完整静态依赖清单。
+2. 在 qzjs 上运行同一份产物，第一处失败就是下一个要实现的能力。
+3. 每补一个模块，用同一份 Next 产物回归。
+4. 兼容度按模块计分，不拿“看起来能跑”当结论。
+
+已知的服务端入口直接依赖（采样自 Next 16.5.1 standalone 产物）：
+
+```
+crypto, node:stream, node:zlib, path, util
+```
+
+运行期还会动态 require 更多内建模块（`http`、`fs`、`events`、`buffer`、`process` 等），因此完整清单以预打包结果为准。
+
+## 同步 fs
+
+Node 的模块加载、配置读取和大量服务端代码在调用点需要同步文件访问（`readFileSync`、`existsSync`、`openSync` 等）。W3C File System 只有异步打开句柄，同步访问句柄的获取本身是异步的，兼容层不能从异步 API 造出同步语义。
+
+因此 qzjs 公开一组同步原语（`qzjs.fs` 的 sync 面），C 层只提供能力：
+
+- 路径级：`statSync` / `lstatSync` / `mkdirSync` / `readdirSync` / `unlinkSync` / `rmdirSync` / `renameSync` / `realpathSync` / `chmodSync` / `accessSync` / `existsSync`
+- 内容级：`readFileSync` / `readFileBinarySync` / `writeFileSync`
+- fd 级：`openSync`（flags 字符串或数字、mode）/ `closeSync` / `readSync` / `writeSync` / `preadSync` / `pwriteSync` / `ftruncateSync` / `fsyncSync` / `fstatSync` / `sizeSync`
+
+Node 的参数形状、默认值和错误码由兼容层实现，qzjs 不提供 Node 语义。
+
+## JS 栈深度
+
+QuickJS 的 JS 栈预算是 `JS_DEFAULT_STACK_SIZE`（1MB），每次 JS 调用都从这段预算里扣。普通递归约 1064 层就抛 `RangeError: Maximum call stack size exceeded`，Node 在同一台机器上约 12288 层。最小复现与度量是 `examples/node-compat/stack-depth-probe.js`（二分出最大深度）：
+
+```sh
+build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): RangeError / max depth 1064
+node      examples/node-compat/stack-depth-probe.js   # r(1200): ok        / max depth 12288
+```
+
+qzjs 的 JS 线程由 libuv 创建，线程栈默认取 `RLIMIT_STACK`（本机 8MB），所以 1MB 预算只用了线程栈的 1/8。要用更深的递归（Next 的渲染管线），配置 `-DQZ_JS_STACK_SIZE=<bytes>`（CMake 选项，Release 默认不变）：
+
+```sh
+cmake -S . -B build -DQZ_JS_STACK_SIZE=4194304 && ninja -C build qzjs
+build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): ok / max depth 4341
+```
+
+代价：预算只是引擎的检查上限，**不预留内存**。线程栈在提高预算之前就按 `RLIMIT_STACK` 预留好了，空闲线程的 RSS 不变；只有真正递归更深的线程才会多提交栈页（4MB 对 1MB 最坏多约 3MB RSS）。前提是预算必须明显小于线程栈（原生帧也占同一段栈）：`RLIMIT_STACK` 较小（或 musl 的 2MB 回退）时不要提高，或先用 `uv_thread_create_ex(UV_THREAD_HAS_STACK_SIZE)` 显式指定线程栈。sanitizer 构建已在 `qz_runtime_init` 里固定 4MB。
+
+## 当前进度（2026-12-15）
+
+- `examples/next-app` 用 Next 16.5.1 构建出 `.next/standalone`。
+- 可重复回归入口：`node examples/node-compat/next-standalone-smoke.mjs`（esbuild 打包 + 在 qzjs 上启动，看到 Next `Ready` 即通过；失败打印第一处错误与诊断）。
+- 兼容层与 Next 的加载顺序已固定：`require` 在兼容层最前面安装，readable-stream 推迟到 stream 段加载（它在加载期 require buffer/events/string_decoder/process/stream）。
+- standalone server 已在 qzjs 上启动：`/`、`/about`（预渲染页面）与 `/api/hello`（动态 route handler）都返回 200。剩余缺口按同一产物继续回归。
+- 兼容层已覆盖：Buffer（hex/base64/latin1）、path、url、util、assert、string_decoder、os、timers、module、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。
+
+## 相关
+
+- `examples/node-compat/`：兼容层的种子实现。
+- `examples/next-app/`：真实 Next 工程与本文档的最小修改。

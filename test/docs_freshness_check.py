@@ -77,7 +77,9 @@ def scan_files_for_paths():
     files = [f for f in md_files("docs") if not skipped(f) and "/zh/" not in "/" + rel(f)]
     files.append(os.path.join(ROOT, "README.md"))
     for pattern in ("src/**/README.md", "bench/**/README.md", "examples/**/README.md", "vscode/**/README.md"):
-        files += glob.glob(os.path.join(ROOT, pattern), recursive=True)
+        # LEGACY_DIRS 同样适用于组件 README：examples/next-app/node_modules 下
+        # 第三方包的 README 不是本仓库文档，其相对路径也不该按仓库根解析。
+        files += [f for f in glob.glob(os.path.join(ROOT, pattern), recursive=True) if not skipped(f)]
     return sorted(set(os.path.normpath(f) for f in files if os.path.exists(f)))
 
 

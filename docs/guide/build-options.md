@@ -94,6 +94,12 @@ build directory when mixing presets with explicit overrides.
 |--------|---------|-------------|
 | `QZ_PROCESS_MODEL` | ISOLATED | `ISOLATED`: host and main runtime run in separate processes (default, target shape). `THREAD`: single process, one internal thread per runtime (fallback). |
 
+## JS Stack Budget (`QZ_JS_STACK_SIZE`)
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `QZ_JS_STACK_SIZE` | empty | QuickJS JS stack budget in bytes. Empty keeps the engine default (1MB, about 1064 recursion frames). Raise it for deep recursion (e.g. Next's render pipeline): 4MB reaches about 4341 frames. The budget must stay clearly below the thread stack, which libuv sizes from `RLIMIT_STACK`. It is a check limit, not a reservation: idle-thread RSS does not change. |
+
 ## Polyfill Embedding (`QZ_POLYFILL_MODE`)
 
 How the WinterTC polyfill bytecode is embedded; default `rodata`.
