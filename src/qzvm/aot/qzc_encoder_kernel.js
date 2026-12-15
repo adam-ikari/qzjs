@@ -47,6 +47,11 @@ function makeHost(memoryRef) {
             return 0;
         },
         fd_close() { return 0; },
+        // kernel wasm 的固定 qz_host 导入集包含 sqlite；编码器本身不应该用数据库，
+        // 真被调用时响亮失败而不是静默返回错误数据。
+        sqlite_open() { throw new Error("sqlite is not available in the qzc encoder kernel"); },
+        sqlite_call() { throw new Error("sqlite is not available in the qzc encoder kernel"); },
+        sqlite_close() { throw new Error("sqlite is not available in the qzc encoder kernel"); },
         fd_write(fd, iovs, count, written) {
             const view = new DataView(mem().buffer);
             let size = 0;

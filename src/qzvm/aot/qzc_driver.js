@@ -53,13 +53,14 @@ function buildQzc(input, wasmName, moduleName, moduleVersion) {
         compilerOptions: { noLib: true, noCheck: true },
     });
     const funcs = result.funcMeta || [];
-    if (!funcs.some(f => f.name === "main")) throw new Error("TS entry function 'main' was not emitted from " + input + "; exports: " + funcs.map(f => f.name).join(","));
+    // main 可选：事件驱动的应用可以只导出处理器，由宿主按事件调用。
     const interpNames = [...new Set([
         ...funcs.filter(f => f.mode === "interp").map(f => f.name),
         ...(result.modInterpBindings || []),
         ...(result.interpFragNames || []),
     ])];
-    const imports = ["fs_read", "drain", "clock_time_get", "fd_close", "fd_write", "fd_seek", "fd_fdstat_get"]
+    const imports = ["fs_read", "drain", "clock_time_get", "fd_close", "fd_write", "fd_seek", "fd_fdstat_get",
+        "sqlite_open", "sqlite_call", "sqlite_close"]
         .map(name => ({ module: "qz_host", name, kind: "function" }));
     /* The loader must execute bytecode, not generated JS source. Wrap the interp
      * bindings here; qzc compiles this wrapper with qz_compile and stores only the
@@ -83,7 +84,7 @@ function buildQzc(input, wasmName, moduleName, moduleVersion) {
         version: 1,
         module: moduleName || path.basename(input).replace(/\.(ts|js)$/, ""),
         moduleVersion: moduleVersion || null,
-        entry: "main",
+        entry: entryInfo ? "main" : null,
         target: "wasm32-qzjs",
         contentHash: "",
         imports,

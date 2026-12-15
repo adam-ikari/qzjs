@@ -168,6 +168,12 @@ void uv_io_fs_read(qz_t *rt, const char *path,
 void uv_io_fs_write(qz_t *rt, const char *path,
                     const char *data, size_t data_len,
                     qz_io_done_t cb, void *cb_data);
+void uv_io_fs_mkdir(qz_t *rt, const char *path,
+                    qz_io_done_t cb, void *cb_data);
+void uv_io_fs_stat(qz_t *rt, const char *path,
+                   qz_io_done_t cb, void *cb_data);
+void uv_io_fs_rmdir(qz_t *rt, const char *path,
+                    qz_io_done_t cb, void *cb_data);
 void uv_io_fs_exists(qz_t *rt, const char *path,
                      qz_io_done_t cb, void *cb_data);
 void uv_io_http_abort(qz_t *rt);

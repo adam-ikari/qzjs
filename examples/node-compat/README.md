@@ -15,4 +15,4 @@ Import it for side effects (`import "../node-compat/index";`) before the code
 that expects Node globals. Everything is guarded (`if (!g.process)`), so on a
 host that already provides an API the native one wins.
 
-Used by `examples/next-style-site`.
+Used by the Next standalone experiment: import it before the server bundle.

@@ -26,7 +26,46 @@ module.exports = String.raw`(async function () {
         return 12 + count;
     }
 
+    // sqlite 桥：句柄 → 宿主 qzjs 原生连接（内部约定，无 ABI 承诺）。
+    const sqliteDbs = new Map();
+    let nextSqliteDb = 1;
+
     const qzHost = {
+        sqlite_open(ptr, len) {
+            const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+            const db = globalThis.sqlite.open(path);
+            const handle = nextSqliteDb++;
+            sqliteDbs.set(handle, db);
+            return handle;
+        },
+        sqlite_call(db, op, sqlPtr, sqlLen, paramsPtr, paramsLen, outPtr, outCap) {
+            const sql = decoder.decode(new Uint8Array(memory.buffer, sqlPtr, sqlLen));
+            const params = paramsLen > 0
+                ? JSON.parse(decoder.decode(new Uint8Array(memory.buffer, paramsPtr, paramsLen)))
+                : [];
+            let payload;
+            try {
+                const conn = sqliteDbs.get(db);
+                if (!conn) throw new Error("sqlite: unknown database handle " + db);
+                if (op === 0) { conn.exec(sql); payload = { ok: true, value: null }; }
+                else if (op === 1) payload = { ok: true, value: conn.run(sql, params) };
+                else if (op === 2) { const row = conn.get(sql, params); payload = { ok: true, value: row === undefined ? null : row }; }
+                else if (op === 3) payload = { ok: true, value: conn.all(sql, params) };
+                else throw new Error("sqlite: unknown op " + op);
+            } catch (e) {
+                payload = { ok: false, error: String((e && e.message) || e) };
+            }
+            const text = utf8.encode(JSON.stringify(payload));
+            if (text.length > outCap) return -text.length;
+            new Uint8Array(memory.buffer, outPtr, text.length).set(text);
+            return text.length;
+        },
+        sqlite_close(db) {
+            const conn = sqliteDbs.get(db);
+            if (!conn) return;
+            sqliteDbs.delete(db);
+            try { conn.close(); } catch (_) { /* 已关闭的句柄不再报错 */ }
+        },
         fs_read(ptr, len) {
             const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
             const id = nextOp++;
@@ -173,14 +212,17 @@ module.exports = String.raw`(async function () {
     const rt = ex.qz_create(0, 0);
     if (!rt) throw new Error("qz_create failed");
 
+    // JS 数字 → wasm 侧 tagged 值：i64 是 float64 位型（JS_NAN_BOXING），不是整数本身。
+    const numBits = new Float64Array(1), numInt = new BigInt64Array(numBits.buffer);
+    function fromJSNumber(n) { numBits[0] = n; return numInt[0]; }
+
     function alloc(size) {
         const ptr = ex.alloc(size);
         if (!ptr) throw new Error("guest allocation failed");
         return ptr;
     }
 
-    function setStrings(names) {
-        if (!names || !names.length) return;
+    function writeStrings(names) {
         const blobs = names.map(name => utf8.encode(name));
         const table = 4 + blobs.length * 8;
         const base = alloc(table + blobs.reduce((n, b) => n + b.length, 0) + 16);
@@ -194,6 +236,34 @@ module.exports = String.raw`(async function () {
             cur += blob.length;
         });
         ex.__set_strtab(base);
+        return base;
+    }
+
+    function setStrings(names) {
+        if (!names || !names.length) return;
+        writeStrings(names);
+    }
+
+    function errorText(handle) {
+        try {
+            const u = BigInt.asUintN(64, BigInt(handle));
+            if (Number(u >> 48n) === 0x7FFA) return readGuestString(handle);
+            if (Number(u >> 48n) === 0x7FFD || Number(u >> 48n) === 0x7FF9) {
+                // 宿主承载的对象（如抛出的 Error）：guest 的 ToString 给出 "Error: ..."。
+                const text = ex.to_string(handle);
+                if (Number(BigInt.asUintN(64, BigInt(text)) >> 48n) === 0x7FFA) return readGuestString(text);
+            }
+            return "handle 0x" + u.toString(16);
+        } catch (e) { return String(e); }
+    }
+
+    // guest 返回的字符串句柄：0x7FFA|off，内存 [len:u32][utf8]
+    function readGuestString(handle) {
+        const u = BigInt.asUintN(64, BigInt(handle));
+        const off = Number(u & 0xFFFFFFFFn);
+        const view = new DataView(memory.buffer);
+        const len = view.getUint32(off, true);
+        return decoder.decode(new Uint8Array(memory.buffer, off + 4, len));
     }
 
     function setFields(fields) {
@@ -347,18 +417,66 @@ module.exports = String.raw`(async function () {
                 throw new Error("module initialization failed");
         }
         if (ex.__bump_reset) ex.__bump_reset();
-        const entryMeta = (meta.funcs || []).find(f => f.name === meta.entry);
-        if (!entryMeta) throw new Error("entry metadata is missing");
-        if (entryMeta.mode === "interp") {
+        // entry 可选：没有 main 的模块只做初始化，事件由宿主调用导出的处理器。
+        const entryMeta = meta.entry ? (meta.funcs || []).find(f => f.name === meta.entry) : null;
+        if (meta.entry && !entryMeta) throw new Error("entry metadata is missing");
+        if (entryMeta && entryMeta.mode === "interp") {
             if (!meta.entryBc) throw new Error("qzc.meta has an interp entry but no entryBc");
             evalGuestBytecode(meta.entryBc);
-        } else ex[meta.entry]();
+        } else if (entryMeta) ex[meta.entry]();
         // 入口未捕获的错误落在 guest 的 __err 里：不查就会“什么都没发生”地正常退出。
-        if (typeof ex.__take_err === "function" && BigInt(ex.__take_err()) !== 0n)
-            throw new Error("entry execution failed");
+        if (typeof ex.__take_err === "function") {
+            const err = BigInt(ex.__take_err());
+            if (err !== 0n) throw new Error("entry execution failed: " + errorText(err));
+        }
 
+        // 宿主拥有 HTTP：每请求把事件串写进 guest 线性内存，调 wasm 导出的
+        // dispatch(ptr, len)，再把返回的 JSON 转成 qzjs 的响应形状。AOT 与 wasm 走同一条路。
+        const serveFn = typeof serve === "function" ? serve : null;
+        /* 请求边界快照：dispatch 是请求作用域的，arena 与 handle 表在每请求后回滚。
+         * 跨请求存活的 guest 状态必须落在快照之前（模块初始化期）或宿主句柄里。 */
+        const handleMark = typeof ex.save_handles === "function" ? ex.save_handles() : null;
+        const arenaMark = typeof ex.__bump_mark === "function" ? ex.__bump_mark() : null;
+        if (serveFn && typeof ex.dispatch === "function") {
+            const port = Number((globalThis.env && globalThis.env.PORT) || 18080);
+            serveFn({ port: port }, (req) => {
+                try {
+                    const event = utf8.encode(JSON.stringify({
+                        method: req.method, pathname: req.pathname, search: req.search,
+                        headers: req.headers || {},
+                    }));
+                    const ptr = ex.malloc ? ex.malloc(event.length + 1) : alloc(event.length + 1);
+                    new Uint8Array(memory.buffer, ptr, event.length).set(event);
+                    const out = ex.dispatch(fromJSNumber(ptr), fromJSNumber(event.length));
+                    if (typeof ex.__take_err === "function") {
+                        const err = BigInt(ex.__take_err());
+                        if (err !== 0n) throw new Error("dispatch: " + errorText(err));
+                    }
+                    const raw = readGuestString(out);
+                    {   // 释放本次请求在 guest 里的临时分配，再把 arena/handle 表回滚到快照
+                        const u = BigInt.asUintN(64, BigInt(out));
+                        if (ex.free && Number(u >> 48n) === 0x7FFA) ex.free(Number(u & 0xFFFFFFFFn));
+                        if (ex.free) ex.free(ptr);
+                        if (handleMark !== null) ex.restore_handles(handleMark);
+                        if (arenaMark !== null) ex.__bump_unwind(arenaMark);
+                    }
+                    let res;
+                    try { res = JSON.parse(raw); }
+                    catch (e) { res = { status: 200, headers: { "Content-Type": "text/plain" }, body: raw }; }
+                    return { status: res.status || 200, headers: res.headers || {}, _body: res.body || "" };
+                } catch (e) {
+                    console.error("qzc dispatch error: " + e);
+                    return { status: 500, headers: { "Content-Type": "text/plain" }, _body: "dispatch error: " + e };
+                }
+            });
+            console.log("serving on " + port);
+        }
+
+        // 服务模式下 tick 循环常驻：HTTP 请求随时会回到 guest，销毁运行时会让
+        // g_current_rt 变 NULL、所有 qz.* 原语静默退化为 0。一次性脚本仍按静默计数退出。
+        const serving = !!(serveFn && typeof ex.dispatch === "function");
         let quiet = 0;
-        while (quiet < 4) {
+        while (serving || quiet < 4) {
             const work = ex.qz_tick(rt);
             quiet = work > 0 ? 0 : quiet + 1;
             await new Promise(resolve => setTimeout(resolve, 0));

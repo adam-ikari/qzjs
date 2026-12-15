@@ -1,0 +1,117 @@
+---
+id: node-compat-layer
+title: "Node 兼容层：只用 qzjs JS API，不加载原生 addon"
+category: decision
+status: active
+tags: [node, compat, next, abi]
+created: "2026-12-14T14:28:50"
+updated: "2026-12-15T11:13:08"
+---
+
+<!-- compiled_truth -->
+兼容层是 qzjs 之上的可替换消费者，只用 qzjs 的 JS API（qzjs.*、navigator、fetch/serve、sqlite、Worker、W3C fs），不用内部头文件，不进入内核。
+
+不提供加载 .so/.node 的 API：原生 addon 依赖平台与架构，违反跨平台定位。N-API 是 C ABI，在只有 JS API 的公开面上无法实现，不在兼容层范围。require(".node") 必须响亮失败（ERR_DLOPEN_FAILED）。V8/NAN addon、inspector、vm 的 V8 专属行为、v8 堆统计同样不支持。
+
+兼容范围（用户裁决 2026-12-14）：只兼容 Node 的 JS API 面，不承诺完全兼容 Node。判据是 Node 文档里 JS 可见的内建模块与行为；不追求 V8 内部、C++ 绑定、进程/线程模型、性能特征与未文档化细节的等价。兼容度按模块计分，结论必须由同一产物在 qzjs 上回归得出。
+
+验收目标是 examples/next-app（真实 Next 工程）。对 Next 工程的最小修改：next.config.mjs 设 output:"standalone" 与 images:{unoptimized:true}，消除运行期 sharp。next build 仍在 Node 执行；运行期由 qzjs 承担，.next/standalone/server.js 是纯 JS，产物无 .node 文件。
+
+方法：esbuild 预打包 server.js（--external:node:*）得到静态依赖清单，在 qzjs 上跑同一产物，第一处失败即下一个实现项，逐项补齐并用同一产物回归。文档见 docs/dev/node-compat.md。
+
+同步 fs（用户裁决 2026-12-14）：qzjs 公开同步能力。PAL 提供路径级同步操作（stat/lstat/mkdir/readdir/unlink/rmdir/rename/realpath/chmod/access）与 fd 操作（open 带 flags/mode、read/write、pread/pwrite、ftruncate/fsync/close/fstat），qzjs.fs 的同步面直接映射；Node 的参数与错误语义由兼容层实现。理由：Next standalone 在 require 阶段就调用 readFileSync，而 W3C 面只有 async（sync access handle 的打开本身是 async），兼容层无法从 async 造出同步，也不允许依赖内部 __native__。qzjs 同时公开 qzjs.evalScript(code, filename)，字符串来源的模块代码在栈帧与断点里保留真实文件名。
+
+实测（2026-12-14 更新）：examples/next-app 用 Next 16.5.1 构建出 .next/standalone，esbuild 预打包 server.js 后静态依赖 38 个 Node 内建模块。standalone server 已在 qzjs 上启动：/、/about（预渲染页面）与 /api/hello（动态 route handler）都返回 200。兼容层当前覆盖：Buffer、url、util、assert、string_decoder、os、crypto（含同步 sha1/sha256）、process、fs、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。文件/包加载器（node_modules + exports 解析）目前在实验脚手架里，尚未移入兼容层。
+
+
+## Timeline
+
+- time: 2026-12-14T14:28:50
+  kind: decision
+  summary: "Created this page: Node 兼容层：只用 qzjs JS API，不加载原生 addon"
+  source: created via brain create-page
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T14:28:50
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T15:41:35
+  kind: decision
+  summary: Recorded the public sync fs decision and the Next standalone findings
+  source: "user decision 2026-12-14 + next-app experiment"
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T15:41:35
+  kind: decision
+  summary: "Public sync fs primitives decided and implemented; Next standalone now blocks on Node http/stream"
+  source: "user decision 2026-12-14 + next-app experiment"
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T17:01:17
+  kind: decision
+  summary: "Next standalone server boots on qzjs; record the compat surface added"
+  source: next-app experiment 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T17:01:17
+  kind: decision
+  summary: "Next standalone server boots on qzjs; compat surface expanded (stream/http/module shims)"
+  source: next-app experiment 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T17:13:51
+  kind: decision
+  summary: "Scope: Node JS API only, no promise of full Node compatibility"
+  source: user decision 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T17:13:51
+  kind: decision
+  summary: "Scope fixed: Node JS API surface only, no promise of full Node compatibility"
+  source: user decision 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T18:37:04
+  kind: decision
+  summary: "Next standalone: render server initialize succeeds; failure is an anonymous Turbopack frame inside the render request, not attributable with the current stack"
+  source: next-app experiment 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T21:47:53
+  kind: decision
+  summary: Next standalone now serves pages and route handlers on qzjs
+  source: next-app experiment 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-14T21:47:53
+  kind: decision
+  summary: "Next standalone serves /, /about and /api/hello with 200 on qzjs; qzjs.evalScript gives string evals real filenames"
+  source: next-app experiment 2026-12-14
+  affects: [node-compat-layer]
+
+- time: 2026-12-15T03:13:07
+  kind: decision
+  summary: "App-page dynamic SSR blocked on async context propagation: qzjs has no engine-level AsyncLocalStorage, and a JS approximation cannot satisfy Next's workStore/workUnit invariants"
+  source: next-app experiment 2026-12-15
+  affects: [node-compat-layer]
+
+- time: 2026-12-15T08:32:35
+  kind: decision
+  summary: "Engine-level async context landed (see async-context-propagation); the remaining Next failure is a render-pipeline hang, no longer an AsyncLocalStorage invariant"
+  source: next-app experiment 2026-12-15
+  affects: [node-compat-layer]
+
+- time: 2026-12-15T10:22:08
+  kind: decision
+  summary: "Stream layer switched to readable-stream (OSS) instead of the hand-written shim; buffer module gains isUtf8/isAscii"
+  source: user decision 2026-12-15
+  affects: [node-compat-layer]
+
+- time: 2026-12-15T11:13:08
+  kind: decision
+  summary: "Stream lifecycle invariants hold in isolation (PassThrough->pipe->Writable->async iterator, and late iterator after end both complete); readable-stream is not the defect. Remaining Next SSR hang is suspected event-loop ordering/context restoration or web<->node stream composition; next step is a minimal tee/pipe repro extracted from Next's render pipeline."
+  source: minimal repro 2026-12-15
+  affects: [node-compat-layer]

@@ -65,6 +65,16 @@ extern int32_t qz_host_fs_read_sync(const char *path, int32_t len,
                                     uint8_t *out, int32_t cap);
 __attribute__((import_module("qz_host"), import_name("post_message")))
 extern int32_t qz_host_post_message(const char *data, int32_t len);
+/* SQLite 由宿主 qzjs 提供（原生扩展），guest 不编 sqlite：open 返回句柄，
+ * call 把结果 JSON 写进 out（返回长度；缓冲区不足返回负的所需长度），close 释放。 */
+__attribute__((import_module("qz_host"), import_name("sqlite_open")))
+extern int32_t qz_host_sqlite_open(const char *path, int32_t len);
+__attribute__((import_module("qz_host"), import_name("sqlite_call")))
+extern int32_t qz_host_sqlite_call(int32_t db, int32_t op, const char *sql, int32_t sql_len,
+                                   const char *params, int32_t params_len,
+                                   char *out, int32_t cap);
+__attribute__((import_module("qz_host"), import_name("sqlite_close")))
+extern void qz_host_sqlite_close(int32_t db);
 #endif
 
 /* M6b: TLS current_rt — qz_guest_eval 进入设, qz_guest_add（被 emitter 产物经
@@ -105,6 +115,113 @@ static int g_throw_set = 0;
 
 static qz_t *rt_from(uint32_t h) { return (qz_t *)(uintptr_t)h; }
 
+/* 事件桥：从线性内存 [ptr,len) 取事件串（宿主每请求写入）。 */
+static JSValue js_guest_event_arg(JSContext *ctx, JSValueConst this_val,
+                                  int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    int64_t raw_ptr = 0, raw_len = 0;
+    if (argc < 2 || JS_ToInt64Ext(ctx, &raw_ptr, argv[0]) != 0
+        || JS_ToInt64Ext(ctx, &raw_len, argv[1]) != 0) return JS_EXCEPTION;   // 接受 BigInt（wasm i64 实参）
+    if (raw_ptr < 0 || raw_len < 0) return JS_ThrowRangeError(ctx, "__qzEventArg: bad range");
+    return JS_NewStringLen(ctx, (const char *)(uintptr_t)raw_ptr, (size_t)raw_len);
+}
+
+#ifdef QZ_QZJS_GUEST
+/* ── sqlite 桥（内部约定，无 ABI 承诺）─────────────────────────────────
+ * 宿主 qzjs 有原生 sqlite 扩展，guest 不编 sqlite。数据面统一 JSON：
+ * 参数与结果都是 JSON 串，避免自定义二进制协议；错误也用 JSON 信封带回，
+ * 由 guest 侧 shim 抛成 SqliteError。 */
+static JSValue js_guest_sqlite_open(JSContext *ctx, JSValueConst this_val,
+                                    int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    const char *path = ":memory:";
+    int owned = argc > 0 && !JS_IsUndefined(argv[0]);
+    if (owned) {
+        path = JS_ToCString(ctx, argv[0]);
+        if (!path) return JS_EXCEPTION;
+    }
+    int32_t h = qz_host_sqlite_open(path, (int32_t)strlen(path));
+    if (owned) JS_FreeCString(ctx, path);
+    if (h < 0) return JS_ThrowTypeError(ctx, "sqlite open failed");
+    return JS_NewInt32(ctx, h);
+}
+
+static JSValue js_guest_sqlite_call(JSContext *ctx, JSValueConst this_val,
+                                    int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    int32_t db = 0, op = 0;
+    if (argc < 4 || JS_ToInt32(ctx, &db, argv[0]) != 0 || JS_ToInt32(ctx, &op, argv[1]) != 0)
+        return JS_EXCEPTION;
+    size_t sql_len = 0, params_len = 0;
+    const char *sql = JS_ToCStringLen(ctx, &sql_len, argv[2]);
+    if (!sql) return JS_EXCEPTION;
+    const char *params = "";
+    if (!JS_IsUndefined(argv[3])) {
+        params = JS_ToCStringLen(ctx, &params_len, argv[3]);
+        if (!params) { JS_FreeCString(ctx, sql); return JS_EXCEPTION; }
+    }
+    JSValue out = JS_EXCEPTION;
+    int32_t cap = 65536;
+    for (int tries = 0; tries < 4; tries++) {
+        char *buf = (char *)malloc((size_t)cap);
+        if (!buf) break;
+        int32_t n = qz_host_sqlite_call(db, op, sql, (int32_t)sql_len,
+                                        params, (int32_t)params_len, buf, cap);
+        if (n >= 0) { out = JS_NewStringLen(ctx, buf, (size_t)n); free(buf); break; }
+        free(buf);
+        cap = -n;   /* 宿主返回所需长度：扩容重试 */
+    }
+    if (!JS_IsUndefined(argv[3])) JS_FreeCString(ctx, params);
+    JS_FreeCString(ctx, sql);
+    if (JS_IsException(out)) return JS_ThrowRangeError(ctx, "sqlite: result too large");
+    return out;
+}
+
+static JSValue js_guest_sqlite_close(JSContext *ctx, JSValueConst this_val,
+                                     int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    int32_t db = 0;
+    if (argc < 1 || JS_ToInt32(ctx, &db, argv[0]) != 0) return JS_EXCEPTION;
+    qz_host_sqlite_close(db);
+    return JS_UNDEFINED;
+}
+
+/* sqlite 全局 shim：native 扩展的 API 形状（open → exec/run/get/all/close）。 */
+static const char qz_sqlite_shim[] =
+    "(function () {\n"
+    "    var g = globalThis;\n"
+    "    if (g.sqlite) return;\n"
+    "    function mkerr(msg) { var e = new Error(msg); e.name = \"SqliteError\"; return e; }\n"
+    "    function call(h, op, sql, params) {\n"
+    "        var r = JSON.parse(__qzSqliteCall(h, op, String(sql), JSON.stringify(params === undefined ? [] : params)));\n"
+    "        if (!r.ok) throw mkerr(r.error);\n"
+    "        return r.value;\n"
+    "    }\n"
+    "    function makeDb(h) {\n"
+    "        return {\n"
+    "            exec: function (sql) { call(h, 0, sql, []); },\n"
+    "            run: function (sql, params) { return call(h, 1, sql, params); },\n"
+    "            get: function (sql, params) { var v = call(h, 2, sql, params); return v === null ? undefined : v; },\n"
+    "            all: function (sql, params) { return call(h, 3, sql, params); },\n"
+    "            close: function () { __qzSqliteClose(h); }\n"
+    "        };\n"
+    "    }\n"
+    "    g.sqlite = {\n"
+    "        open: function (p) {\n"
+    "            var h = __qzSqliteOpen(p === undefined ? \":memory:\" : String(p));\n"
+    "            if (h < 0) throw mkerr(\"sqlite open failed\");\n"
+    "            return makeDb(h);\n"
+    "        }\n"
+    "    };\n"
+    "})()\n";
+#endif /* QZ_QZJS_GUEST */
+
+void qz_guest_destroy(uint32_t h);   /* 定义在下方，shim 失败时清理 */
+
 /* qz_create：建 JSRuntime + 主 realm（内核 qz_ctx_create）+ 注册 M5 原语
  * （fsRead / __qz_set_result）为 global。完整 polyfill/pal 属 M6。 */
 __attribute__((export_name("qz_create")))
@@ -129,7 +246,16 @@ uint32_t qz_guest_create(uint32_t cfg_ptr, uint32_t cfg_len)
         JS_NewCFunction(jctx, js_guest_fs_read, "fsRead", 1));
     JS_SetPropertyStr(jctx, g, "__qz_set_result",
         JS_NewCFunction(jctx, js_set_result, "__qz_set_result", 1));
+    /* 事件桥（内部约定，无 ABI 承诺）：宿主把事件串写进线性内存，按 (ptr,len) 取。 */
+    JS_SetPropertyStr(jctx, g, "__qzEventArg",
+        JS_NewCFunction(jctx, js_guest_event_arg, "__qzEventArg", 2));
 #ifdef QZ_QZJS_GUEST
+    JS_SetPropertyStr(jctx, g, "__qzSqliteOpen",
+        JS_NewCFunction(jctx, js_guest_sqlite_open, "__qzSqliteOpen", 1));
+    JS_SetPropertyStr(jctx, g, "__qzSqliteCall",
+        JS_NewCFunction(jctx, js_guest_sqlite_call, "__qzSqliteCall", 4));
+    JS_SetPropertyStr(jctx, g, "__qzSqliteClose",
+        JS_NewCFunction(jctx, js_guest_sqlite_close, "__qzSqliteClose", 1));
     JSValue console_obj = JS_NewObject(jctx);
     const char *console_methods[] = {"log", "info", "warn", "error"};
     for (size_t i = 0; i < sizeof(console_methods) / sizeof(console_methods[0]); i++) {
@@ -141,6 +267,12 @@ uint32_t qz_guest_create(uint32_t cfg_ptr, uint32_t cfg_len)
         JS_NewCFunction(jctx, js_qzc_read_file_sync, "__qzcReadFileSync", 1));
     JS_SetPropertyStr(jctx, g, "__qzcPostMessage",
         JS_NewCFunction(jctx, js_qzc_post_message, "__qzcPostMessage", 1));
+    /* shim 失败 = sqlite 面不可用：不静默留空，整个 guest 创建失败（loader 报 qz_create failed）。 */
+    JSValue shim = JS_Eval(jctx, qz_sqlite_shim, sizeof(qz_sqlite_shim) - 1,
+                           "<sqlite-shim>", JS_EVAL_TYPE_GLOBAL);
+    int shim_ok = !JS_IsException(shim);
+    JS_FreeValue(jctx, shim);
+    if (!shim_ok) { JS_FreeValue(jctx, g); qz_guest_destroy((uint32_t)(uintptr_t)rt); return 0; }
 #endif
     JS_FreeValue(jctx, g);
     g_current_rt = rt;  /* M6b: 宿主驱动原语（emitter 产物经 multi-module 调 qz.*）需活动 rt */
@@ -1633,11 +1765,22 @@ void qz_guest_object_set(int64_t obj, int32_t keyId, int64_t val)
 /* 取属性（缺失即 undefined，不抛异常）。*/
 static JSValue qz_get_prop_key(JSContext *ctx, JSValue obj, JSValue key)
 {
-    if (!JS_IsObject(obj) || JS_IsSymbol(key)) return JS_UNDEFINED;
+    if (JS_IsSymbol(key)) return JS_UNDEFINED;
+    /* 原始值按 JS 语义装箱后再读属性：字符串下标/长度、数字方法等。
+     * 直接拒绝会让 "?x"[0] 静默变 undefined（与 JS 宿主档分叉）。*/
+    JSValue target = obj;
+    int boxed = 0;
+    if (!JS_IsObject(obj)) {
+        if (JS_IsNull(obj) || JS_IsUndefined(obj)) return JS_UNDEFINED;
+        target = JS_ToObject(ctx, obj);
+        if (JS_IsException(target)) { JS_FreeValue(ctx, JS_GetException(ctx)); return JS_UNDEFINED; }
+        boxed = 1;
+    }
     const char *ks = JS_ToCString(ctx, key);
-    if (!ks) return JS_UNDEFINED;
-    JSValue v = JS_GetPropertyStr(ctx, obj, ks);
+    if (!ks) { if (boxed) JS_FreeValue(ctx, target); return JS_UNDEFINED; }
+    JSValue v = JS_GetPropertyStr(ctx, target, ks);
     JS_FreeCString(ctx, ks);
+    if (boxed) JS_FreeValue(ctx, target);
     return v;
 }
 
@@ -1913,6 +2056,32 @@ void qz_guest_set_index(int64_t obj, int64_t key, int64_t val)
     if (!ctx) return;
     if (qz_clsvalue_of(obj) >= 0) {
         qz_clsval_loud(ctx, "按索引写属性（下标键不是静态名）");
+        return;
+    }
+    /* POJO 内存块：物化副本写回不去，必须按全局字段表写块。
+     * 未命中字段表时没有 extras 机制（JS 宿主档有）：loud，不静默丢弃。*/
+    uint32_t moff = 0;
+    if ((uint16_t)((uint64_t)obj >> 48) == 0x7FF9 && qz_mem_block_of(obj, &moff)) {
+        JSValue k0 = qz_tojs(ctx, key);
+        size_t knlen = 0;
+        const char *knm = JS_ToCStringLen(ctx, &knlen, k0);
+        char nmbuf[128];
+        int32_t fi = -1;
+        if (knm) {
+            size_t cp = knlen < sizeof(nmbuf) - 1 ? knlen : sizeof(nmbuf) - 1;
+            memcpy(nmbuf, knm, cp); nmbuf[cp] = '\0';
+            fi = qz_field_index_named(nmbuf, cp);
+        }
+        JS_FreeCString(ctx, knm);
+        JS_FreeValue(ctx, k0);
+        int32_t sz = 0;
+        memcpy(&sz, (const void *)(uintptr_t)(moff + 4), 4);
+        uint32_t foff = (uint32_t)(fi + 1) * 8u;
+        if (fi >= 0 && foff + 8u <= (uint32_t)sz) {
+            memcpy((void *)(uintptr_t)(moff + foff), &val, 8);
+            return;
+        }
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "dynamic key write: field '%s' is not in the field table", nmbuf));
         return;
     }
     JSValue o = qz_tojs(ctx, obj), k = qz_tojs(ctx, key);

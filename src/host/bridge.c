@@ -34,6 +34,9 @@
 #include <stdbool.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <unistd.h>   /* pread/pwrite/ftruncate/fsync/close — SyncAccessHandle 底层 */
+#include <fcntl.h>    /* open() */
+#include <dirent.h>   /* opendir/readdir/closedir — 同步 readdir 原语 */
 #include <libgen.h>   /* dirname() — strict 模式解析不存在路径的父目录 */
 #include <limits.h>   /* PATH_MAX — strict 模式 realpath 缓冲 */
 /* ipc_envelope.h 是纯 C99（无 uv 依赖），mock 构建也要它——THREAD 路径的
@@ -59,6 +62,31 @@ static JSValue js_pal_http_request_abort(JSContext *ctx, JSValueConst this_val, 
 static JSValue js_pal_fs_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_read_binary(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_write(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_mkdir(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_stat(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_rmdir(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_open_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_pread_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_pwrite_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_ftruncate_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_fsync_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_size_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_close_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_stat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_exists_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_mkdir_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_readdir_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_remove_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_rmdir_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_rename_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_realpath_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_chmod_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_read_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_write_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static int bridge_mkdir_p(const char *dir);
+static JSValue bridge_throw_fs(JSContext *ctx, int err, const char *syscall, const char *path);
 static JSValue js_pal_fs_exists(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_remove(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_list(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -267,6 +295,32 @@ static JSValue js_pal_native_eval_script(JSContext *ctx, JSValueConst this_val,
     JS_FreeCString(ctx, code);
     if (file) JS_FreeCString(ctx, file);
     return ret;   /* JS_EXCEPTION 原样上抛：调用方 try/catch 拿到同一个 Error */
+}
+
+/* pal.asyncContextGet() -> 当前异步上下文（引擎在 promise reaction 间传播）。
+ * 值存在 global 的隐藏槽里，qzjs 的 JS 层再包成 qzjs.asyncContext。 */
+static JSValue js_pal_async_context_get(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue v = JS_GetPropertyStr(ctx, global, "__qz_async_context__");
+    JS_FreeValue(ctx, global);
+    return v;
+}
+
+static JSValue js_pal_async_context_set(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "asyncContextSet requires a value");
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue prev = JS_GetPropertyStr(ctx, global, "__qz_async_context__");
+    if (JS_SetPropertyStr(ctx, global, "__qz_async_context__", JS_DupValue(ctx, argv[0])) < 0) {
+        JS_FreeValue(ctx, prev);
+        JS_FreeValue(ctx, global);
+        return JS_EXCEPTION;
+    }
+    JS_FreeValue(ctx, global);
+    return prev;
 }
 
 static JSValue js_pal_time_now(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
@@ -1111,6 +1165,513 @@ static JSValue js_pal_fs_write(JSContext *ctx, JSValueConst this_val, int argc, 
     if (data) JS_FreeCString(ctx, data);
 
     return promise;
+}
+
+/* fsMkdir(path) -> Promise<void>。单目录创建（非递归）：父目录必须已存在，
+ * 已存在报 "already exists"，权限不足报 "permission denied"。 */
+static JSValue js_pal_fs_mkdir(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    return pal_path_promise_op(ctx, argc, argv, "fs_mkdir", "path", 1,
+                               uv_io_fs_mkdir, bridge_io_done);
+}
+
+/* fsStat(path) -> Promise<{type:"file"|"directory"|"other", size}>. */
+static JSValue js_pal_fs_stat(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    return pal_path_promise_op(ctx, argc, argv, "fs_stat", "path", 1,
+                               uv_io_fs_stat, bridge_io_done);
+}
+
+/* fsRmdir(path) -> Promise<void>：删除空目录。 */
+static JSValue js_pal_fs_rmdir(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    return pal_path_promise_op(ctx, argc, argv, "fs_rmdir", "path", 1,
+                               uv_io_fs_rmdir, bridge_io_done);
+}
+
+/* ── fd 级同步访问（createSyncAccessHandle 的底层）─────────────────
+ * 内部约定：fd 是宿主进程的 POSIX 描述符，guest 只透传；读写走
+ * pread/pwrite（带偏移、无共享文件位置），truncate/fsync/close 一一对应。
+ * 数据面：pread 返回 ArrayBuffer，pwrite 只接受 ArrayBuffer。 */
+static JSValue js_pal_fs_open_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsOpenSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    /* 省略 flags 时保持旧行为（读写 + 不存在则创建），供 W3C handle 使用；
+       Node 兼容层传 "r"/"w"/"a" 等字符串或数字 flags。 */
+    int flags = O_RDWR | O_CREAT;
+    int mode = 0644;
+    if (argc >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) {
+        if (JS_IsNumber(argv[1])) {
+            int32_t num = 0;
+            if (JS_ToInt32(ctx, &num, argv[1])) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
+            flags = num;
+        } else {
+            const char *f = JS_ToCString(ctx, argv[1]);
+            if (!f) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
+            if (strcmp(f, "r") == 0) flags = O_RDONLY;
+            else if (strcmp(f, "r+") == 0) flags = O_RDWR;
+            else if (strcmp(f, "w") == 0) flags = O_WRONLY | O_CREAT | O_TRUNC;
+            else if (strcmp(f, "w+") == 0) flags = O_RDWR | O_CREAT | O_TRUNC;
+            else if (strcmp(f, "a") == 0) flags = O_WRONLY | O_CREAT | O_APPEND;
+            else if (strcmp(f, "a+") == 0) flags = O_RDWR | O_CREAT | O_APPEND;
+            else if (strcmp(f, "wx") == 0 || strcmp(f, "xw") == 0) flags = O_WRONLY | O_CREAT | O_TRUNC | O_EXCL;
+            else if (strcmp(f, "wx+") == 0 || strcmp(f, "xw+") == 0) flags = O_RDWR | O_CREAT | O_TRUNC | O_EXCL;
+            else if (strcmp(f, "ax") == 0 || strcmp(f, "xa") == 0) flags = O_WRONLY | O_CREAT | O_APPEND | O_EXCL;
+            else if (strcmp(f, "ax+") == 0 || strcmp(f, "xa+") == 0) flags = O_RDWR | O_CREAT | O_APPEND | O_EXCL;
+            else if (strcmp(f, "rs") == 0) flags = O_RDONLY | O_SYNC;
+            else if (strcmp(f, "rs+") == 0) flags = O_RDWR | O_SYNC;
+            else {
+                JS_FreeCString(ctx, f);
+                JS_FreeCString(ctx, path);
+                return JS_ThrowTypeError(ctx, "fsOpenSync: unknown flags");
+            }
+            JS_FreeCString(ctx, f);
+        }
+    }
+    if (argc >= 3 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2])) {
+        int32_t m = 0;
+        if (JS_ToInt32(ctx, &m, argv[2])) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
+        mode = m;
+    }
+    int fd = open(path, flags, mode);
+    int open_err = errno;
+    if (fd < 0) {
+        JSValue e = bridge_throw_fs(ctx, open_err, "open", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_NewInt32(ctx, fd);
+}
+
+static JSValue js_pal_fs_pread_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd, len;
+    int64_t offset;
+    if (argc < 3) return JS_ThrowTypeError(ctx, "fsPreadSync requires fd, offset, length");
+    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToInt64(ctx, &offset, argv[1]) ||
+        JS_ToInt32(ctx, &len, argv[2])) return JS_EXCEPTION;
+    if (len < 0) return JS_ThrowRangeError(ctx, "fsPreadSync: bad length");
+    char *buf = (char *)js_malloc(ctx, len ? (size_t)len : 1);
+    if (!buf) return JS_EXCEPTION;
+    ssize_t got = pread(fd, buf, (size_t)len, (off_t)offset);
+    if (got < 0) {
+        js_free(ctx, buf);
+        return JS_ThrowTypeError(ctx, "fsPreadSync: read failed");
+    }
+    JSValue ret = JS_NewArrayBufferCopy(ctx, (const uint8_t *)buf, (size_t)got);
+    js_free(ctx, buf);
+    return ret;
+}
+
+static JSValue js_pal_fs_pwrite_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd;
+    int64_t offset;
+    size_t len = 0;
+    if (argc < 3) return JS_ThrowTypeError(ctx, "fsPwriteSync requires fd, data, offset");
+    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToInt64(ctx, &offset, argv[2])) return JS_EXCEPTION;
+    uint8_t *data = JS_GetArrayBuffer(ctx, &len, argv[1]);
+    if (!data) return JS_ThrowTypeError(ctx, "fsPwriteSync: data must be an ArrayBuffer");
+    ssize_t wrote = pwrite(fd, data, len, (off_t)offset);
+    if (wrote < 0) return JS_ThrowTypeError(ctx, "fsPwriteSync: write failed");
+    return JS_NewInt64(ctx, (int64_t)wrote);
+}
+
+static JSValue js_pal_fs_ftruncate_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd;
+    int64_t size;
+    if (argc < 2) return JS_ThrowTypeError(ctx, "fsFtruncateSync requires fd, size");
+    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToInt64(ctx, &size, argv[1])) return JS_EXCEPTION;
+    if (ftruncate(fd, (off_t)size) != 0) return JS_ThrowTypeError(ctx, "fsFtruncateSync: truncate failed");
+    return JS_UNDEFINED;
+}
+
+static JSValue js_pal_fs_fsync_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsFsyncSync requires fd");
+    if (JS_ToInt32(ctx, &fd, argv[0])) return JS_EXCEPTION;
+    if (fsync(fd) != 0) return JS_ThrowTypeError(ctx, "fsFsyncSync: fsync failed");
+    return JS_UNDEFINED;
+}
+
+static JSValue js_pal_fs_size_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd;
+    struct stat st;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsSizeSync requires fd");
+    if (JS_ToInt32(ctx, &fd, argv[0])) return JS_EXCEPTION;
+    if (fstat(fd, &st) != 0) return JS_ThrowTypeError(ctx, "fsSizeSync: fstat failed");
+    return JS_NewInt64(ctx, (int64_t)st.st_size);
+}
+
+static JSValue js_pal_fs_close_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsCloseSync requires fd");
+    if (JS_ToInt32(ctx, &fd, argv[0])) return JS_EXCEPTION;
+    if (close(fd) != 0) return JS_ThrowTypeError(ctx, "fsCloseSync: close failed");
+    return JS_UNDEFINED;
+}
+
+/* ── 路径级同步 fs ─────────────────────────────────────────────────
+ * qzjs.fs 的 sync 面：C 只给能力原语，Node 的参数与错误语义由兼容层实现。
+ * 失败统一 TypeError，消息带 strerror 与路径。 */
+
+/* Node 形状的 fs 错误：code/errno/syscall/path 可判，调用方按 code 分支。 */
+static JSValue bridge_throw_fs(JSContext *ctx, int err, const char *syscall, const char *path)
+{
+    const char *code = "EIO";
+    switch (err) {
+    case ENOENT: code = "ENOENT"; break;
+    case EACCES: code = "EACCES"; break;
+    case EPERM: code = "EPERM"; break;
+    case EEXIST: code = "EEXIST"; break;
+    case ENOTDIR: code = "ENOTDIR"; break;
+    case EISDIR: code = "EISDIR"; break;
+    case ENOTEMPTY: code = "ENOTEMPTY"; break;
+    case EBADF: code = "EBADF"; break;
+    case EINVAL: code = "EINVAL"; break;
+    default: break;
+    }
+    char msg[PATH_MAX + 160];
+    if (path) snprintf(msg, sizeof msg, "%s: %s, %s '%s'", code, strerror(err), syscall, path);
+    else snprintf(msg, sizeof msg, "%s: %s, %s", code, strerror(err), syscall);
+    JSValue e = JS_NewError(ctx);
+    JS_SetPropertyStr(ctx, e, "message", JS_NewString(ctx, msg));
+    JS_SetPropertyStr(ctx, e, "code", JS_NewString(ctx, code));
+    JS_SetPropertyStr(ctx, e, "errno", JS_NewInt32(ctx, -err));
+    JS_SetPropertyStr(ctx, e, "syscall", JS_NewString(ctx, syscall));
+    if (path) JS_SetPropertyStr(ctx, e, "path", JS_NewString(ctx, path));
+    return JS_Throw(ctx, e);
+}
+
+static JSValue bridge_stat_object(JSContext *ctx, const struct stat *st)
+{
+    const char *type = S_ISDIR(st->st_mode) ? "directory"
+                     : S_ISREG(st->st_mode) ? "file"
+                     : S_ISLNK(st->st_mode) ? "symlink" : "other";
+    JSValue obj = JS_NewObject(ctx);
+    if (JS_IsException(obj)) return obj;
+    JS_SetPropertyStr(ctx, obj, "type", JS_NewString(ctx, type));
+    JS_SetPropertyStr(ctx, obj, "size", JS_NewInt64(ctx, (int64_t)st->st_size));
+    JS_SetPropertyStr(ctx, obj, "mode", JS_NewInt32(ctx, (int32_t)(st->st_mode & 07777)));
+    JS_SetPropertyStr(ctx, obj, "mtimeMs", JS_NewFloat64(ctx, (double)st->st_mtime * 1000.0));
+    JS_SetPropertyStr(ctx, obj, "ctimeMs", JS_NewFloat64(ctx, (double)st->st_ctime * 1000.0));
+    JS_SetPropertyStr(ctx, obj, "ino", JS_NewInt64(ctx, (int64_t)st->st_ino));
+    return obj;
+}
+
+static JSValue js_pal_fs_stat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsStatSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    int follow = (argc < 2) || JS_ToBool(ctx, argv[1]);
+    struct stat st;
+    int rc = follow ? stat(path, &st) : lstat(path, &st);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "stat", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return bridge_stat_object(ctx, &st);
+}
+
+static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd;
+    struct stat st;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsFstatSync requires fd");
+    if (JS_ToInt32(ctx, &fd, argv[0])) return JS_EXCEPTION;
+    if (fstat(fd, &st) != 0) return bridge_throw_fs(ctx, errno, "fstat", NULL);
+    return bridge_stat_object(ctx, &st);
+}
+
+static JSValue js_pal_fs_exists_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsExistsSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    int ok = (access(path, F_OK) == 0);
+    JS_FreeCString(ctx, path);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_pal_fs_mkdir_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsMkdirSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    int recursive = (argc >= 2) && JS_ToBool(ctx, argv[1]);
+    int rc = recursive ? bridge_mkdir_p(path) : mkdir(path, 0755);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "mkdir", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_pal_fs_readdir_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsReaddirSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    DIR *d = opendir(path);
+    if (!d) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "scandir", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    JSValue arr = JS_NewArray(ctx);
+    if (JS_IsException(arr)) { closedir(d); return arr; }
+    struct dirent *ent;
+    uint32_t i = 0;
+    while ((ent = readdir(d)) != NULL) {
+        JS_SetPropertyUint32(ctx, arr, i++, JS_NewString(ctx, ent->d_name));
+    }
+    closedir(d);
+    return arr;
+}
+
+static JSValue js_pal_fs_remove_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsRemoveSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    int rc = unlink(path);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "unlink", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_pal_fs_rmdir_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsRmdirSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    int rc = rmdir(path);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "rmdir", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_pal_fs_rename_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 2) return JS_ThrowTypeError(ctx, "fsRenameSync requires from, to");
+    const char *from = JS_ToCString(ctx, argv[0]);
+    if (!from) return JS_EXCEPTION;
+    const char *to = JS_ToCString(ctx, argv[1]);
+    if (!to) { JS_FreeCString(ctx, from); return JS_EXCEPTION; }
+    if (!bridge_validate_path(rt, from) || !bridge_validate_path(rt, to)) {
+        JS_FreeCString(ctx, from);
+        JS_FreeCString(ctx, to);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    int rc = rename(from, to);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "rename", from);
+        JS_FreeCString(ctx, from);
+        JS_FreeCString(ctx, to);
+        return e;
+    }
+    JS_FreeCString(ctx, from);
+    JS_FreeCString(ctx, to);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_pal_fs_realpath_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsRealpathSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    char buf[PATH_MAX];
+    char *res = realpath(path, buf);
+    if (!res) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "realpath", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_NewString(ctx, res);
+}
+
+static JSValue js_pal_fs_chmod_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    int32_t mode = 0;
+    if (argc < 2) return JS_ThrowTypeError(ctx, "fsChmodSync requires path, mode");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    if (JS_ToInt32(ctx, &mode, argv[1])) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
+    int rc = chmod(path, (mode_t)mode);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "chmod", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_UNDEFINED;
+}
+
+/* mode：数字按 POSIX（F_OK=0, X_OK=1, W_OK=2, R_OK=4），字符串按 "rwx" 组合。 */
+static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsAccessSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    int mode = F_OK;
+    if (argc >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) {
+        if (JS_IsString(argv[1])) {
+            const char *s = JS_ToCString(ctx, argv[1]);
+            if (!s) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
+            if (strchr(s, 'r')) mode |= R_OK;
+            if (strchr(s, 'w')) mode |= W_OK;
+            if (strchr(s, 'x')) mode |= X_OK;
+            JS_FreeCString(ctx, s);
+        } else {
+            int32_t m = 0;
+            if (JS_ToInt32(ctx, &m, argv[1])) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
+            mode = m;
+        }
+    }
+    int rc = access(path, mode);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "access", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_pal_fs_read_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd, len;
+    if (argc < 2) return JS_ThrowTypeError(ctx, "fsReadFdSync requires fd, length");
+    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToInt32(ctx, &len, argv[1])) return JS_EXCEPTION;
+    if (len < 0) return JS_ThrowRangeError(ctx, "fsReadFdSync: bad length");
+    char *buf = (char *)js_malloc(ctx, len ? (size_t)len : 1);
+    if (!buf) return JS_EXCEPTION;
+    ssize_t got = read(fd, buf, (size_t)len);
+    if (got < 0) {
+        js_free(ctx, buf);
+        return bridge_throw_fs(ctx, errno, "read", NULL);
+    }
+    JSValue ret = JS_NewArrayBufferCopy(ctx, (const uint8_t *)buf, (size_t)got);
+    js_free(ctx, buf);
+    return ret;
+}
+
+static JSValue js_pal_fs_write_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd;
+    size_t len = 0;
+    if (argc < 2) return JS_ThrowTypeError(ctx, "fsWriteFdSync requires fd, data");
+    if (JS_ToInt32(ctx, &fd, argv[0])) return JS_EXCEPTION;
+    uint8_t *data = JS_GetArrayBuffer(ctx, &len, argv[1]);
+    if (!data) return JS_ThrowTypeError(ctx, "fsWriteFdSync: data must be an ArrayBuffer");
+    ssize_t wrote = write(fd, data, len);
+    if (wrote < 0) return bridge_throw_fs(ctx, errno, "write", NULL);
+    return JS_NewInt64(ctx, (int64_t)wrote);
 }
 
 static JSValue js_pal_fs_exists(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
@@ -2283,6 +2844,8 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     }
 
     /* Sync functions */
+    JS_SetPropertyStr(jsctx, pal, "asyncContextGet", JS_NewCFunction(jsctx, js_pal_async_context_get, "asyncContextGet", 0));
+    JS_SetPropertyStr(jsctx, pal, "asyncContextSet", JS_NewCFunction(jsctx, js_pal_async_context_set, "asyncContextSet", 1));
     JS_SetPropertyStr(jsctx, pal, "timeNow", JS_NewCFunction(jsctx, js_pal_time_now, "timeNow", 0));
     JS_SetPropertyStr(jsctx, pal, "hrtime", JS_NewCFunction(jsctx, js_pal_hrtime, "hrtime", 0));
     /* 带源名的 eval（栈帧 / 断点匹配用，见 js_pal_native_eval_script） */
@@ -2303,6 +2866,29 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "fsReadSync", JS_NewCFunction(jsctx, js_pal_fs_read_sync, "fsReadSync", 1));
     JS_SetPropertyStr(jsctx, pal, "fsWriteSync", JS_NewCFunction(jsctx, js_pal_fs_write_sync, "fsWriteSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsWrite", JS_NewCFunction(jsctx, js_pal_fs_write, "fsWrite", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsMkdir", JS_NewCFunction(jsctx, js_pal_fs_mkdir, "fsMkdir", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsStat", JS_NewCFunction(jsctx, js_pal_fs_stat, "fsStat", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsRmdir", JS_NewCFunction(jsctx, js_pal_fs_rmdir, "fsRmdir", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsOpenSync", JS_NewCFunction(jsctx, js_pal_fs_open_sync, "fsOpenSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsPreadSync", JS_NewCFunction(jsctx, js_pal_fs_pread_sync, "fsPreadSync", 3));
+    JS_SetPropertyStr(jsctx, pal, "fsPwriteSync", JS_NewCFunction(jsctx, js_pal_fs_pwrite_sync, "fsPwriteSync", 3));
+    JS_SetPropertyStr(jsctx, pal, "fsFtruncateSync", JS_NewCFunction(jsctx, js_pal_fs_ftruncate_sync, "fsFtruncateSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsFsyncSync", JS_NewCFunction(jsctx, js_pal_fs_fsync_sync, "fsFsyncSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsSizeSync", JS_NewCFunction(jsctx, js_pal_fs_size_sync, "fsSizeSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsCloseSync", JS_NewCFunction(jsctx, js_pal_fs_close_sync, "fsCloseSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsStatSync", JS_NewCFunction(jsctx, js_pal_fs_stat_sync, "fsStatSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsFstatSync", JS_NewCFunction(jsctx, js_pal_fs_fstat_sync, "fsFstatSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsExistsSync", JS_NewCFunction(jsctx, js_pal_fs_exists_sync, "fsExistsSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsMkdirSync", JS_NewCFunction(jsctx, js_pal_fs_mkdir_sync, "fsMkdirSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsReaddirSync", JS_NewCFunction(jsctx, js_pal_fs_readdir_sync, "fsReaddirSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsRemoveSync", JS_NewCFunction(jsctx, js_pal_fs_remove_sync, "fsRemoveSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsRmdirSync", JS_NewCFunction(jsctx, js_pal_fs_rmdir_sync, "fsRmdirSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsRenameSync", JS_NewCFunction(jsctx, js_pal_fs_rename_sync, "fsRenameSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsRealpathSync", JS_NewCFunction(jsctx, js_pal_fs_realpath_sync, "fsRealpathSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsChmodSync", JS_NewCFunction(jsctx, js_pal_fs_chmod_sync, "fsChmodSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsAccessSync", JS_NewCFunction(jsctx, js_pal_fs_access_sync, "fsAccessSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsReadFdSync", JS_NewCFunction(jsctx, js_pal_fs_read_fd_sync, "fsReadFdSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsWriteFdSync", JS_NewCFunction(jsctx, js_pal_fs_write_fd_sync, "fsWriteFdSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsExists", JS_NewCFunction(jsctx, js_pal_fs_exists, "fsExists", 1));
     JS_SetPropertyStr(jsctx, pal, "fsRemove", JS_NewCFunction(jsctx, js_pal_fs_remove, "fsRemove", 1));
     JS_SetPropertyStr(jsctx, pal, "fsList", JS_NewCFunction(jsctx, js_pal_fs_list, "fsList", 1));
