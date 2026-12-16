@@ -41,7 +41,13 @@ new Uint8Array(bytes); // 原始文件内容的 ArrayBuffer
 
 ### `qzjs.fs.readFileSync(path)`
 
-抛出 `Error: 'Synchronous fs operations not supported in qzjs'`。请用 `read` / `readFileBinary`。
+同步读取文件内容为字符串。同步面还包括 `readFileBinarySync`、`writeFileSync`、
+`existsSync`、`statSync`、`lstatSync`、`mkdirSync`、`readdirSync`、`unlinkSync`、
+`rmdirSync`、`renameSync`、`realpathSync`、`chmodSync`、`accessSync`、
+`openSync` / `closeSync`、`readSync` / `writeSync`、`preadSync` / `pwriteSync`、
+`fstatSync`、`ftruncateSync`、`fsyncSync` 与 `sizeSync`。
+
+在事件循环代码里优先用异步方法：同步调用会阻塞事件循环。
 
 ### `qzjs.fs.write(path, data)`
 

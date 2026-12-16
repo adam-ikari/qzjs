@@ -129,7 +129,7 @@ port1.postMessage('接收这个端口', [port2]);
 // port2 现在已失效；发送者无法使用
 ```
 
-只有 `MessagePort` 对象可以被转移。不支持 `ArrayBuffer` 转移。
+`MessagePort` 与 `ArrayBuffer` 对象都可以转移（参见 [structuredClone](/zh/js-api/structured-clone)）；被转移的对象在发送方失效，传输列表里的其他对象会抛 `DataCloneError`。
 
 ## 注意事项
 

@@ -129,7 +129,7 @@ port1.postMessage('take this port', [port2]);
 // port2 is now neutered; can't be used by sender
 ```
 
-Only `MessagePort` objects can be transferred. `ArrayBuffer` transfer is not supported.
+`MessagePort` and `ArrayBuffer` objects can be transferred (see [structuredClone](/js-api/structured-clone)); a transferred object is neutered in the sender, and anything else in the transfer list throws `DataCloneError`.
 
 ## Notes
 

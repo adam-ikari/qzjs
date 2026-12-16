@@ -41,7 +41,14 @@ Returns: `Promise<ArrayBuffer>`.
 
 ### `qzjs.fs.readFileSync(path)`
 
-Throws `Error: 'Synchronous fs operations not supported in qzjs'`. Use `readFile` / `readFileBinary`.
+Read a file synchronously as a string. The synchronous surface also covers
+`readFileBinarySync`, `writeFileSync`, `existsSync`, `statSync`, `lstatSync`,
+`mkdirSync`, `readdirSync`, `unlinkSync`, `rmdirSync`, `renameSync`,
+`realpathSync`, `chmodSync`, `accessSync`, `openSync` / `closeSync`,
+`readSync` / `writeSync`, `preadSync` / `pwriteSync`, `fstatSync`,
+`ftruncateSync`, `fsyncSync` and `sizeSync`.
+
+Prefer the async methods in event-loop code: a synchronous call blocks the loop.
 
 ### `qzjs.fs.writeFile(path, data)`
 
