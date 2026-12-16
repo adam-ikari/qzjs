@@ -1723,6 +1723,152 @@ def test_websocket_fragments_too_big(qz_bin):
     finally:
         srv.stop()
 
+@test
+def test_websocket_client_ping_pong(qz_bin):
+    """RFC 6455 §5.5.2/§5.5.3：收到 PING 必须回 PONG（载荷原样回显），
+    PONG 不得打断数据消息。裸 socket 服务端发 ping → 等客户端 pong → 再发
+    text；客户端若把 ping 当消息或吞掉 pong，这里就会挂住/断言失败。"""
+    p = free_port()
+    result = {}
+
+    def server(port):
+        try:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(1)
+            c, _ = s.accept()
+            c.settimeout(5)
+            _raw_ws_handshake(c)
+            c.sendall(b"\x89\x05hello")          # FIN + PING, len 5
+            hdr = c.recv(2)
+            ln = hdr[1] & 0x7F
+            masked = (hdr[1] & 0x80) != 0
+            mask = c.recv(4) if masked else b""
+            payload = b""
+            while len(payload) < ln:
+                d = c.recv(ln - len(payload))
+                if not d:
+                    break
+                payload += d
+            if masked:
+                payload = bytes([payload[i] ^ mask[i % 4] for i in range(len(payload))])
+            result["opcode"] = hdr[0] & 0x0F
+            result["payload"] = payload
+            c.sendall(b"\x81\x04data")           # 之后的 text 消息仍正常送达
+            time.sleep(0.5)
+            c.close()
+            s.close()
+        except Exception as e:
+            result["err"] = repr(e)
+
+    t = threading.Thread(target=server, args=(p,), daemon=True)
+    t.start()
+    js = (
+        "const ws = new WebSocket('ws://127.0.0.1:%d/');"
+        "ws.onmessage = (ev) => console.log('PING-DATA:' + ev.data);"
+        "ws.onerror = () => console.log('PING-ERR');"
+        % p)
+    text, rc = _run_js_until(qz_bin, js, (b"PING-DATA:data",), settle=3)
+    assert "PING-DATA:data" in text, "no data after ping; rc=%d out=%s" % (rc, text[:400])
+    assert result.get("opcode") == 0xA, "client did not answer ping with pong: %r" % result
+    assert result.get("payload") == b"hello", "pong payload not echoed: %r" % result
+
+@test
+def test_websocket_client_ping_interleaves_fragments(qz_bin):
+    """RFC 6455 §5.4：控制帧（PING）可夹在分片消息中间，不得清掉分片状态。
+    服务端发 TEXT(FIN=0,"ab") → PING → CONT(FIN=1,"cd")：正确实现重组出
+    "abcd" 并回 pong；把控制帧当消息终结的实现会丢分片或报协议错。"""
+    p = free_port()
+    result = {}
+
+    def server(port):
+        try:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(1)
+            c, _ = s.accept()
+            c.settimeout(5)
+            _raw_ws_handshake(c)
+            c.sendall(b"\x01\x02ab")             # TEXT, FIN=0
+            c.sendall(b"\x89\x01p")              # PING in the middle
+            c.sendall(b"\x80\x02cd")             # CONT, FIN=1
+            hdr = c.recv(2)
+            ln = hdr[1] & 0x7F
+            mask = c.recv(4) if (hdr[1] & 0x80) else b""
+            payload = c.recv(ln) if ln else b""
+            result["opcode"] = hdr[0] & 0x0F
+            time.sleep(0.3)
+            c.close()
+            s.close()
+        except Exception as e:
+            result["err"] = repr(e)
+
+    t = threading.Thread(target=server, args=(p,), daemon=True)
+    t.start()
+    js = (
+        "const ws = new WebSocket('ws://127.0.0.1:%d/');"
+        "ws.onmessage = (ev) => console.log('FRAG-MSG:' + ev.data);"
+        "ws.onerror = () => console.log('FRAG-ERR');"
+        % p)
+    text, rc = _run_js_until(qz_bin, js, (b"FRAG-MSG:abcd",), settle=3)
+    assert "FRAG-MSG:abcd" in text, "fragmented message across ping lost; rc=%d out=%s" % (rc, text[:400])
+    assert result.get("opcode") == 0xA, "no pong for interleaved ping: %r" % result
+
+@test
+def test_websocket_client_close_handshake(qz_bin):
+    """客户端 close(4001, reason) → 线上 close 帧带该 code/reason；服务端回
+    close echo 后客户端以同一 code/reason 派发 close 事件（wasClean true）。
+    同时断言 CLOSING 期间仍处理入站帧（_parseFrames 的 CLOSING 分支）。"""
+    p = free_port()
+    result = {}
+
+    def server(port):
+        try:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(1)
+            c, _ = s.accept()
+            c.settimeout(5)
+            _raw_ws_handshake(c)
+            hdr = c.recv(2)
+            ln = hdr[1] & 0x7F
+            masked = (hdr[1] & 0x80) != 0
+            mask = c.recv(4) if masked else b""
+            payload = b""
+            while len(payload) < ln:
+                d = c.recv(ln - len(payload))
+                if not d:
+                    break
+                payload += d
+            if masked:
+                payload = bytes([payload[i] ^ mask[i % 4] for i in range(len(payload))])
+            result["opcode"] = hdr[0] & 0x0F
+            result["code"] = (payload[0] << 8) | payload[1] if len(payload) >= 2 else None
+            result["reason"] = payload[2:].decode() if len(payload) > 2 else ""
+            c.sendall(bytes([0x88, ln]) + payload)   # close echo（未掩码）
+            time.sleep(0.3)
+            c.close()
+            s.close()
+        except Exception as e:
+            result["err"] = repr(e)
+
+    t = threading.Thread(target=server, args=(p,), daemon=True)
+    t.start()
+    js = (
+        "const ws = new WebSocket('ws://127.0.0.1:%d/');"
+        "ws.onopen = () => ws.close(4001, 'bye');"
+        "ws.onclose = (ev) => console.log('CLOSE-EV:' + ev.code + ':' + ev.reason + ':' + ev.wasClean);"
+        "ws.onerror = () => console.log('CLOSE-ERR');"
+        % p)
+    text, rc = _run_js_until(qz_bin, js, (b"CLOSE-EV:4001:bye:true",), settle=3)
+    assert result.get("opcode") == 0x8, "client did not send close frame: %r" % result
+    assert result.get("code") == 4001, "close frame code: %r" % result
+    assert result.get("reason") == "bye", "close frame reason: %r" % result
+    assert "CLOSE-EV:4001:bye:true" in text, "no close event echo; rc=%d out=%s" % (rc, text[:400])
+
 
 def main():
     ap = argparse.ArgumentParser()
