@@ -32,3 +32,17 @@ TEST_F(CacheStorageTest, CacheKeysReturnsRequests) {
     ASSERT_TRUE(host_poll_until_value(h, "_keys", "https://x/a", &got)) << got;
     EXPECT_NE(std::string::npos, got.find("[1,true,")) << got;
 }
+
+/* WHATWG: only GET requests may be stored; the old code stored anything. */
+TEST_F(CacheStorageTest, PutRejectsNonGetRequest) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _put = null;\n"
+        "caches.open('m').then(function(c){\n"
+        "  return c.put(new Request('https://x/a', { method: 'POST' }), new Response('x'))\n"
+        "    .then(function(){ _put = 'resolved'; }, function(e){ _put = e.name; });\n"
+        "});\n"
+        "0", &out));
+    std::string got;
+    ASSERT_TRUE(host_poll_until_value(h, "_put", "TypeError", &got)) << got;
+}

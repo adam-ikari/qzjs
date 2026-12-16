@@ -51,6 +51,10 @@ export function setupCacheStorage() {
       if (!(response instanceof Response)) {
         return Promise.reject(new TypeError('Cache.put: response must be a Response'));
       }
+      /* WHATWG: only GET requests may be stored. */
+      if (request instanceof Request && request.method !== 'GET') {
+        return Promise.reject(new TypeError('Cache.put: request method must be GET'));
+      }
       var key = urlKey(request);
       /* WHATWG: put stores a clone — the caller keeps its own body.
        * Buffer via clone; the caller's response stays consumable. */
