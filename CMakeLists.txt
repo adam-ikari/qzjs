@@ -447,8 +447,17 @@ set(QZVM_PATCHES
     "engine-seed.patch"               # #3: JS_SetRandomSeed（确定性 Math.random/Map 序）——须在 #1/#2 之后（上下文依赖）
     "engine-qz-annotations.patch"     # #4: 字节码携带 TS 标注 side table（AOT 纯路径拆分用）
 )
+# async-context：promise reaction / microtask 携带 qzjs.asyncContext。源补丁在
+# deps/（与子模块工作区镜像同一文件），故路径单独给出；必须最后应用（与上面
+# 各补丁的上下文有重叠）。缺了它 qzjs.asyncContext 退化为普通全局槽，续体看不到
+# 注册时的 context（AsyncContextAcrossPromiseAndMicrotask 失败）。
+list(APPEND QZVM_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/deps/quickjs-ng-async-context.patch")
 foreach(_qz_patch IN LISTS QZVM_PATCHES)
-    set(_qz_patch_file "${CMAKE_CURRENT_SOURCE_DIR}/src/qzvm/patches/${_qz_patch}")
+    if(IS_ABSOLUTE "${_qz_patch}")
+        set(_qz_patch_file "${_qz_patch}")
+    else()
+        set(_qz_patch_file "${CMAKE_CURRENT_SOURCE_DIR}/src/qzvm/patches/${_qz_patch}")
+    endif()
     execute_process(
         COMMAND patch -p1 --dry-run -f -i "${_qz_patch_file}"
         WORKING_DIRECTORY "${QUICKJS_DIR}"
