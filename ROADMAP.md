@@ -195,3 +195,13 @@ fetch 拦截 + Cache + update，2026-09 合入 master，见 D6）。
 - `brain/pages/` — 各领域决策（worker-transferable、wintertc-byob-streams、wasm-engine-integration、service-worker-stack 等 36 页）
 - `examples/httpserver/` — 应用层完整 HTTP 服务器示例
 - `test/` — gtest 套件 + e2e + mock_libuv
+
+## 九、待确认的已知缺陷
+
+### K1 PROCESS worker 内首次访问 Web Storage 即挂死（待设计确认）
+
+- **现象**：PROCESS 后端 worker 内首次访问 `localStorage`/`sessionStorage`（如 `localStorage.length`、`setItem`）后，worker 不再继续执行，父线程收不到后续 `postMessage`；THREAD 后端 worker 不挂 storage（基线，符合设计）。
+- **最小复现**：worker 脚本 `onmessage = function(){ postMessage('a'); localStorage.length; postMessage('b'); }`，主线程 `new Worker(...)` 并保持 `setInterval` 存活；`QZ_WORKER_BACKEND=process ./build-modes/qzjs main.js` 只输出 `a` 后卡住。若主线程先访问过一次 `localStorage`，则 worker 内访问正常 → 指向 lazy 单元物化顺序。
+- **涉及**：`src/polyfill/src/index.js`（lazy 单元注册顺序：LS 单元与 W/M 单元）、`src/polyfill/src/local-storage.js`（worker 分支依赖 `pal.storageSync` 与 `__qz_storage_dispatch__`）。
+- **e2e 复现命令**：`bash test/test_worker_builtins_parity_e2e.sh <qzjs>`（真实 I/O 构建，如 `./build-modes/qzjs`）→ `FAIL: thread backend exit 124`。
+- **状态**：根因待设计确认；修复需修改上述两个带未提交改动的共享文件。
