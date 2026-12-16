@@ -134,7 +134,7 @@ port1.postMessage('take this port', [port2]);
 ## Notes
 
 - Messages are cloned via structured clone algorithm (see [structuredClone](/js-api/structured-clone))
-- No `BroadcastChannel` — use `MessageChannel` for 1:1, or build your own pub/sub
+- `BroadcastChannel` is also available for many-to-many pub/sub; `MessageChannel` is for 1:1
 - Ports are garbage collected when unreferenced
 - There's no concept of "origin" or "source" on received messages
 - `event.ports` is always populated (empty array if no ports transferred)
