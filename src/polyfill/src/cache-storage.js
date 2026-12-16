@@ -89,7 +89,7 @@ export function setupCacheStorage() {
       var key = request ? urlKey(request) : null;
       var results = [];
       this._map.forEach(function (v, k) {
-        if (!key || k === key) results.push(k);
+        if (!key || k === key) results.push(new Request(k));
       });
       return Promise.resolve(results);
     }

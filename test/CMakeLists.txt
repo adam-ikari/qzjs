@@ -63,6 +63,7 @@ endif()
 add_qz_gtest(test_bridge_stream_gtest)
 add_qz_gtest(test_fetch_stream_gtest)
 add_qz_gtest(test_polyfill_gtest)
+add_qz_gtest(test_cache_storage_gtest)
 add_qz_gtest(test_polyfill_lazy_gtest)
 add_qz_gtest(test_host_messaging_gtest)   # host-messaging 边界直接测试（P2-10）
 add_qz_gtest(test_ipc_envelope_gtest)
