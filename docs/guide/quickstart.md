@@ -45,7 +45,8 @@ int main(void) {
     // drains on its own thread, at its own time, via qz_recv_message.
 
     // Create the runtime — blocks until JS is ready (evals initial_script)
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script = "console.log('Hello from qzjs!'); postMessage(1 + 1);";
     qz_t *rt = qz_create(&cfg);
     if (!rt) {
@@ -96,11 +97,16 @@ Compile and link with pkg-config (pulls the full static link line — all vendor
 cc -std=c99 -o hello hello.c $(pkg-config --cflags --libs qzjs)
 ```
 
-For an in-tree build, point pkg-config at the build directory first:
+The generated `build/qzjs.pc` carries the configure-time install prefix
+(`/usr/local` by default), so pkg-config is meant for an installed tree;
+pointing `PKG_CONFIG_PATH` at `build/` only helps if the files are installed
+there. To link against the build tree directly, add `-Iinclude` and link
+`build/libqz_full.a`, `build/libqzjs.a` and the vendored archives under
+`build/deps/`.
 
-```bash
-export PKG_CONFIG_PATH="$PWD/build"
-```
+Under the default ISOLATED process model `qz_create` spawns `qzjs-rt`; if it
+is not installed next to your binary, set `QZ_RT_SERVER=/path/to/qzjs-rt`
+(e.g. `build/qzjs-rt`).
 
 ## Compile TypeScript to Wasm
 
