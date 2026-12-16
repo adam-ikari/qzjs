@@ -250,9 +250,11 @@ export function setupBlobFileFormData() {
 
     _normalizeValue(value, filename) {
       if (value instanceof Blob) {
-        if (!(value instanceof File) && filename) {
-          // Wrap Blob as File with the given filename
-          return new File([value], filename, { type: value.type });
+        if (!(value instanceof File)) {
+          /* WHATWG FormData: a Blob entry becomes a File; an explicit
+           * filename wins, otherwise its name is "blob". */
+          return new File([value], filename === undefined ? 'blob' : String(filename),
+                          { type: value.type });
         }
         return value;
       }
