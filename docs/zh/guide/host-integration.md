@@ -28,7 +28,8 @@ mainRT 的 `CONTROL{ready}` 回执；ready 前到达的帧已被重放进邮箱�
 两种形态下它都阻塞到就绪才返回，这时运行时已活、`initial_script` 已跑完。失败返回 `NULL`。
 
 ```c
-qz_config_t cfg = {0};
+qz_config_t cfg;
+qz_config_init(&cfg);
 cfg.initial_script = "postMessage({ready: true});";
 qz_t *rt = qz_create(&cfg);   // 阻塞直到就绪
 ```
@@ -174,7 +175,8 @@ static void dispatch_message(const char *json) {
 }
 
 int main(void) {
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script = "/* 上面的 JS 转发器 */";
     qz_t *rt = qz_create(&cfg);          // 线程与 loop 归库所有
 

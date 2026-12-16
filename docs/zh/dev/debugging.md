@@ -43,7 +43,9 @@ QZ_DEBUG=1 ./myapp app.js
 
 const char *src = "debugger;\n";   /* 在入口处暂停，然后在断点处暂停 */
 
-qz_config_t cfg = {};
+qz_config_t cfg;
+
+qz_config_init(&cfg);
 cfg.debug = 0x2;            /* 位 1 = 启用调试（或直接以 QZ_DEBUG=1 运行） */
 cfg.initial_script = src;
 qz_t *rt = qz_create(&cfg);

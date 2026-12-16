@@ -77,7 +77,8 @@ cmake --build build -j$(nproc)
 #include <stdio.h>
 
 int main(void) {
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script = "globalThis.onmessage = function (e) { postMessage(e.data); };";
     qz_t *rt = qz_create(&cfg);   /* no callback, no loop injection */
     if (!rt) return 1;

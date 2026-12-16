@@ -22,11 +22,11 @@ of four ways:
 thread/process) before it returns. A throw makes `qz_create` return `NULL`:
 
 ```c
-qz_config_t cfg = {
-    .initial_script =
-        "console.log('hello from qzjs');"
-        "globalThis.onmessage = function (e) { postMessage('got: ' + e.data); };",
-};
+qz_config_t cfg;
+qz_config_init(&cfg);
+cfg.initial_script =
+    "console.log('hello from qzjs');"
+    "globalThis.onmessage = function (e) { postMessage('got: ' + e.data); };";
 qz_t *rt = qz_create(&cfg);   // NULL if initial_script threw
 ```
 

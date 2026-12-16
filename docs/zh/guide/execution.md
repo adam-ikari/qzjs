@@ -20,11 +20,11 @@ description: qzjs 如何执行 JavaScript — initial_script、消息驱动求�
 `qz_create` 返回 `NULL`：
 
 ```c
-qz_config_t cfg = {
-    .initial_script =
-        "console.log('hello from qzjs');"
-        "globalThis.onmessage = function (e) { postMessage('got: ' + e.data); };",
-};
+qz_config_t cfg;
+qz_config_init(&cfg);
+cfg.initial_script =
+    "console.log('hello from qzjs');"
+    "globalThis.onmessage = function (e) { postMessage('got: ' + e.data); };";
 qz_t *rt = qz_create(&cfg);   // initial_script 抛错时为 NULL
 ```
 

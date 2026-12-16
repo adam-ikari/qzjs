@@ -37,7 +37,8 @@ when it returns, the runtime is live and `initial_script` has run. On failure
 it returns `NULL`.
 
 ```c
-qz_config_t cfg = {0};
+qz_config_t cfg;
+qz_config_init(&cfg);
 cfg.initial_script = "postMessage({ready: true});";
 qz_t *rt = qz_create(&cfg);   // blocks until ready
 ```
@@ -217,7 +218,8 @@ static void dispatch_message(const char *json) {
 }
 
 int main(void) {
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script = "/* the JS dispatcher above */";
     qz_t *rt = qz_create(&cfg);          // library owns its threads/loop
 

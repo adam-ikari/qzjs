@@ -63,7 +63,9 @@ existing verbose-log flag):
 
 const char *src = "debugger;\n";   /* pauses at entry, then at breakpoints */
 
-qz_config_t cfg = {};
+qz_config_t cfg;
+
+qz_config_init(&cfg);
 cfg.debug = 0x2;            /* bit 1 = debug-enable (or just run with QZ_DEBUG=1) */
 cfg.initial_script = src;
 qz_t *rt = qz_create(&cfg);
