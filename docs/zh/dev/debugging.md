@@ -203,6 +203,80 @@ program 再写一遍。
 也避免 PAL 驱动的 JS 重入已停止的运行时（`debugger.c` 另有重入保护作
 第二道防线）。
 
+## 调试 WebAssembly 模块（WAMR debug-interp）
+
+上面的 DAP 调试器调试的是 **QuickJS 字节码**（宿主作为 JS 求值的程序）。它无法调试经
+`WebAssembly.instantiate` 加载的**原始 wasm 模块**——那个对象是指令，不是 JS。为此 qzjs
+提供第二条独立通道：WAMR 自带的 debug-interp，走 TCP 上的 **GDB remote serial protocol
+(RSP)**。
+
+在**构建时**启用（它会强制用 WAMR 的经典解释器并关掉 Fast Interp——调试器与 Fast Interp
+不兼容）：
+
+```bash
+cmake -B build-dbg -DQZ_WITH_WAMR=ON -DQZ_WITH_WAMR_DEBUG_INTERP=ON
+cmake --build build-dbg --target qzjs -j$(nproc)
+```
+
+**运行时**，每个由字节码模块创建的 `WebAssembly.Instance` 都会把它的 cluster 绑定到调试
+实例并打开一个监听 socket。端口与地址来自环境变量：
+
+| 环境变量 | 默认值 | 含义 |
+| --- | --- | --- |
+| `QZ_WAMR_DEBUG_PORT` | `0` | TCP 端口；`0` = 由 OS 分配。启动时打印到 stderr。 |
+| `QZ_WAMR_DEBUG_HOST` | `127.0.0.1` | 绑定地址。 |
+
+```bash
+QZ_WAMR_DEBUG_PORT=33445 ./build-dbg/qzjs app.glue.js
+# [qzjs] wasm debug server listening on port 33445 (GDB RSP)
+```
+
+用 GDB-RSP 客户端连到该端口。GDB 的 `wasm` target **不**在原生 GDB 里——WAMR 的源码级流程
+用打过补丁的 lldb（见 `deps/wamr/doc/source_debugging_interpreter.md`）。普通 GDB 12
+客户端仍可做指令级调试，只要能忽略它的 `vMustReplyEmpty` 探测警告（WAMR 不应答该包）：
+
+```bash
+gdb -q -ex 'set remotetimeout 20' -ex 'target remote 127.0.0.1:33445'
+```
+
+幕后：`wasm_debug_engine_init` 只在 `wasm_runtime_full_init` 且 `ip_addr` 非空时运行，
+所以该构建把 `wamr_ensure_runtime` 引到 `wasm_runtime_full_init`（见
+`src/qzvm/ext_wamr.c` 的 `wamr_runtime_init_once`）。
+
+**边界——AOT 不能这样调试。** `wasm_runtime_start_debug_instance*` 会直接拒绝 AOT
+模块实例（`Attempt to create a debug instance for an AOT module`）并返回 0。glue 路径
+（`build.js` → `<name>.glue.js`）在存在 `.aot` 产物时优先用它，所以调试运行必须走普通
+`.wasm`/字节码路径（不带 `options.aot`，或强制只加载 `.wasm`）。源码级断点：
+`build.js ... --debug` 现在会在 `name` 段之外生成 **DWARF** custom sections
+（`.debug_info/.debug_line/.debug_abbrev/.debug_str`，DWARF4，addr_size=4）——
+`aot/wasm-dwarf.js`，带语句级行标记（`emitter.markLine`）。打过补丁的 lldb 消费这些
+信息（WAMR 的 debug-engine **不**解析 DWARF，只报 PC）。
+
+**地址约定（已验证）。** DWARF 地址是**相对于 `code` 段 payload 起点**的（与 clang 的
+wasm 后端一致：`low_pc 0x2` → code 内容起点 63 时文件偏移 65）。WAMR 的 GDB server 把 PC
+报成指令的**绝对文件偏移**，编码为 `WasmObj<<62 | offset`——所以 `lldb` 把 code 段的文件
+偏移加到 DWARF 地址上得到断点地址。端到端证明（`strWork`，code 内容起点 542）：DWARF 行
+`0x216`(L4)/`0x34d`(L5) → 断点地址 `0x434`/`0x56b` → 两者都**命中**
+`T05 reason:breakpoint`。
+
+**回归测试。** `test/test_wamr_debug_rsp.sh` 把整条链固定在仓库里（以前是一次性 `/tmp`
+脚本）：配置 `-DQZ_WITH_WAMR_DEBUG_INTERP=ON` → 用 `--debug` 编译 `strw` → 经
+`build.js ... --no-aot` 加载普通 `.wasm`（WAMR 拒绝 AOT 实例）→ 从 DWARF 读行地址
+（`llvm-dwarfdump --debug-line`）→ 裸 GDB-RSP 客户端（`test/wamr-debug-e2e/rsp_break.py`）
+设 `Z0` 断点并断言 `reason:breakpoint`。这守住了 DWARF 地址↔文件偏移的约定：emitter 或
+`ext_wamr.c` 任一处漂移，断点就会落空。注意最初的 `reason:trace` 停止已经越过模块入口，
+所以 harness 在**每个**行记录上设断点——已经落在停止 PC 之后的入口行地址永远不可能命中。
+CI job：`wamr-debug-rsp`。
+
+**源码级消费（lldb）。** 真实前端消费 DWARF 的端到端证明：
+`test/test_wamr_debug_source.sh` 用预编译的 WAMR `wamr-lldb`
+（`process connect -p wasm connect://…`，然后 `b strwork.ts:4`）连到调试构建，断言
+`stop reason = breakpoint`——lldb 经 RSP 读模块的 DWARF，把 file:line 解析成地址并停下。
+lldb **不是**构建/运行时依赖；缺失时脚本**跳过**（退出 0）。获取方式：从 WAMR releases
+取 `wamr-lldb-<ver>-x86_64-ubuntu-<os>.tar.gz` 解压到 `$ROOT/.tools/wamr-lldb`
+（gitignored）——预编译二进制是原生 lldb **加上** `lldb_wasm.patch`（LLVM D78801，
+`WasmProcess` 插件）；原生 lldb 无法调试 wasm。
+
 ## 测试
 
 ```bash

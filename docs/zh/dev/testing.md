@@ -58,6 +58,28 @@ ctest -L offline --output-on-failure
 ctest -N -L offline | tail -1     # 本构建注册了多少个测试
 ```
 
+## 覆盖率范围 —— 设计上不覆盖
+
+gtest + 覆盖率门控构建用 `-DQZ_BUILD_TESTS=ON`，此时核心库链接的是
+`mock_libuv`（进程内的 libuv 假实现）。因此绑定**真实** libuv 原语
+（`uv_pipe`、`SO_PEERCRED`、真实 socket、`qzjs-rt`/`qzjs-ctl` 可执行文件）
+的模块**不计入 gtest 与 gcov 分母**——它们只在 `QZ_BUILD_TESTS=OFF`
+（真实 libuv）构建里链接，完全由 e2e 覆盖：
+
+| 模块 | 文件 | 为何被 mock 掉 | 真实覆盖 |
+|---|---|---|---|
+| IPC 进程通道 | `src/ipc/ipc_process.c` | 真实 `uv_pipe` | e2e（`test_mp*_e2e.sh`、`test_ctl_e2e.sh`） |
+| CTL-2 本地端点 | `src/control/control_endpoint.c` | `uv_pipe` + `SO_PEERCRED` | e2e（`test_ctl_e2e.sh`） |
+| 宿主↔主RT 进程拆分 | `src/host/rt_host.c` | fork+exec `qzjs-rt` | e2e（`test_mp2_host_split_e2e.sh`） |
+| TCP I/O | `src/io/tcp_io.c` | 真实 socket | e2e（HTTPServer、WS、gRPC 套件） |
+| 主RT 入口 | `src/host/rt_main.c`（`qzjs-rt`） | 独立可执行文件 | e2e（每次 ISOLATED 运行） |
+| CTL CLI 入口 | `src/cli/ctl_cli.c`（`qzjs-ctl`） | 独立可执行文件 | e2e（`test_ctl_e2e.sh`） |
+
+这是有意为之，不是缺口：mock PAL 无法覆盖进程隔离、真实 IPC 或真实 socket
+——这些语义由 ASan+LSan 下的 e2e（`asan`/`ubsan` job 的真实 ISOLATED 构建与
+`e2e` job）断言。因此 gcov 50% 门限衡量的是可 mock 的测试面；多进程层由
+e2e 全绿把关，而不是行覆盖率。
+
 ## 内存安全
 
 所有离线测试在 AddressSanitizer（`ASAN_OPTIONS=detect_leaks=1`）和 UndefinedBehaviorSanitizer（UBSan）下通过。Valgrind 确认零字节 definite lost。

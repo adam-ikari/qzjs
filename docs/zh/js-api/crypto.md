@@ -163,13 +163,57 @@ let derived = await crypto.subtle.deriveBits(
 );
 ```
 
+### 密钥导出、包装与派生
+
+当 `QZ_WITH_CRYPTO_EXT=ON` 时可用 `exportKey` / `wrapKey` / `unwrapKey` / `deriveKey`。
+
+`exportKey` 支持 `"raw"` 与 `"jwk"` 格式，且要求密钥以 `extractable: true` 创建：
+
+```js
+let key = await crypto.subtle.generateKey(
+    { name: 'HMAC', hash: 'SHA-256' },
+    true, ['sign', 'verify']      // 可提取
+);
+
+let raw = await crypto.subtle.exportKey('raw', key);   // ArrayBuffer
+let jwk = await crypto.subtle.exportKey('jwk', key);   // { kty, k, alg, ext, key_ops }
+```
+
+`wrapKey` / `unwrapKey` 用 `AES-GCM` 或 `AES-CBC` 加密密钥字节，便于安全存储或传输密钥：
+
+```js
+let kek = await crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 }, false, ['wrapKey', 'unwrapKey']
+);
+let iv = crypto.getRandomValues(new Uint8Array(12));
+
+let wrapped = await crypto.subtle.wrapKey(
+    'raw', key, kek, { name: 'AES-GCM', iv: iv }
+);
+let unwrapped = await crypto.subtle.unwrapKey(
+    'raw', wrapped, kek, { name: 'AES-GCM', iv: iv },
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']
+);
+```
+
+`deriveKey` 从 PBKDF2 派生的位串派生密钥（参数与 `deriveBits` 相同）：
+
+```js
+let baseKey = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode('password'), 'PBKDF2', false, ['deriveKey']
+);
+let derived = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: salt, iterations: 100000, hash: 'SHA-256' },
+    baseKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+);
+```
+
 ## 无 CRYPTO_EXT 时
 
 当 `QZ_WITH_CRYPTO_EXT=OFF` 时，只有 `crypto.getRandomValues()` 可用。`crypto.subtle` 为 `undefined` — 无 JS 回退。
 
 ## 注意事项
 
-- 密钥提取（`extractable: true`）不被支持——所有密钥均不可提取
-- `AES-GCM` 尚不支持
+- 密钥默认 `extractable: false`；给 `generateKey`/`importKey` 传 `extractable: true` 才能使用 `exportKey`/`wrapKey`
 - `ECDH`/`ECDSA`（非对称）尚不支持
-- 不支持 `crypto.randomUUID()` —— 请使用 `getRandomValues` 手动构建 UUID
+- `crypto.randomUUID()` 可用（RFC 4122 v4，基于 `getRandomValues`）

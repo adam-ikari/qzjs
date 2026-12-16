@@ -99,6 +99,27 @@ int qz_compile(const char *source, size_t len, const char *filename,
 `SyntaxError: invalid version` 失败。请分发源码并在部署环境按目标构建编译。
 见[字节码编译](/zh/guide/bytecode)。
 
+## `qz_add_ca_pem`
+
+```c
+int qz_add_ca_pem(qz_t *rt, const char *pem);
+```
+
+把 PEM CA 证书追加到本运行时的信任库。系统 CA 仍会加载；该库在系统 CA
+**之后**解析，因此只增加信任根，绝不替换或削弱系统信任。证书校验本身不变：
+始终 `VERIFY_REQUIRED` 加主机名校验，没有跳过校验的开关。可对多张证书重复
+调用；PEM 会被拷贝。成功返回 `0`，参数非法或 OOM 返回 `-1`。
+
+- 在 `qz_create` 之后、启动脚本运行之前调用：该函数无锁，握手进行中的并发
+  调用不受保护。
+- **ISOLATED**（默认）：宿主与主运行时是两个进程。在宿主侧 `qz_t` 上调用，
+  写入的是*宿主*进程的信任库，而 TLS 握手发生在 `qzjs-rt` 子进程里，子进程
+  的库仍为空——调用会静默失效，`fetch` 以 `X509 verification failed` 失败。
+  请用 `QZ_CA_FILE` 环境变量把根证书传给子进程（值为 PEM 文件路径；
+  `qzjs --ca` 是它的 CLI 前端）。
+- **THREAD**：直接生效，无需环境变量。
+- `QZ_WITH_TLS=OFF` 时调用仍成功；只是没有消费者。
+
 ## 消息
 
 ### `qz_post_message`
