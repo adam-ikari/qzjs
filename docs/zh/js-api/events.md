@@ -97,7 +97,7 @@ event.eventPhase;      // 0（NONE）、1（CAPTURING）、2（AT_TARGET）、3�
 event.target;          // 分发事件的 EventTarget
 event.currentTarget;   // 当前正在处理的 EventTarget（在监听器中）
 event.srcElement;      // target 的别名
-event.timeStamp;       // 自 timeOrigin 以来的毫秒数
+event.timeStamp;       // Unix 纪元毫秒（与 Date.now() 同钟），不是相对 timeOrigin
 ```
 
 ### 方法
