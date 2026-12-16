@@ -1047,6 +1047,15 @@ TEST_F(PolyfillTest, TextDecoderEdgeCases) {
         "var d2 = new TextDecoder('utf-8', {ignoreBOM:true});\n"
         "JSON.stringify([d.decode(bom).charCodeAt(0), d2.decode(bom).charCodeAt(0)])", &v));
     EXPECT_NE(std::string::npos, v.find("[65,65279]")) << "got: " << v;  /* 'A', U+FEFF */
+
+    /* 6. any BufferSource: DataView / a typed-array view decode the bytes they
+       view (offset and length respected), and a plain ArrayBuffer decodes all */
+    ASSERT_TRUE(host_value(h,
+        "var buf = new Uint8Array([0x41,0x42,0x43]).buffer;\n"
+        "JSON.stringify([new TextDecoder().decode(new DataView(buf, 1, 1)),\n"
+        "               new TextDecoder().decode(new Uint8Array(buf, 0, 2)),\n"
+        "               new TextDecoder().decode(buf)])", &v));
+    EXPECT_NE(std::string::npos, v.find("[\"B\",\"AB\",\"ABC\"]")) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, TextDecoderWindows1252) {

@@ -196,7 +196,17 @@ export function setupTextEncoding(pal) {
 
   TextDecoder.prototype.decode = function decode(input, options) {
     var streamMode = options && options.stream;
-    var bytes = (input instanceof Uint8Array) ? input : new Uint8Array(input || new Uint8Array(0));
+    /* WebIDL BufferSource: any ArrayBufferView (DataView, Uint16Array, ...)
+     * must decode the bytes it views, respecting byteOffset/byteLength; the
+     * old code coerced non-Uint8Array views as array-likes and got nothing. */
+    var bytes;
+    if (input instanceof Uint8Array) {
+      bytes = input;
+    } else if (ArrayBuffer.isView(input)) {
+      bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    } else {
+      bytes = new Uint8Array(input || new Uint8Array(0));
+    }
 
     /* Non-UTF-8 decoders */
     if (this._decoder === 'windows-1252') {
