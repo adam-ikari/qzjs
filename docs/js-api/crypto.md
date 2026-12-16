@@ -216,5 +216,5 @@ When `QZ_WITH_CRYPTO_EXT=OFF`, only `crypto.getRandomValues()` is available. `cr
 ## Notes
 
 - Keys are `extractable: false` by default; pass `extractable: true` to `generateKey`/`importKey` to enable `exportKey`/`wrapKey`
-- `ECDH`/`ECDSA` (asymmetric) are not yet supported
+- `ECDSA` (P-256/P-384/P-521) supports `generateKey`/`importKey`/`exportKey`/`sign`/`verify`; `ECDH` supports `generateKey`/`importKey`/`exportKey`/`deriveBits`/`deriveKey`
 - `crypto.randomUUID()` is available (RFC 4122 v4, built on `getRandomValues`)

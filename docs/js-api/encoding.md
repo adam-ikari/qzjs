@@ -146,7 +146,6 @@ let hash = await crypto.subtle.digest('SHA-256', keyData);
 ## Notes
 
 - `TextEncoder` only supports UTF-8 output (per spec)
-- `TextDecoder` supports `utf-8`, `ascii`, `latin1`, `hex`, `base64`
-- `TextDecoderStream` (transform stream) is not yet implemented
-- `TextEncoderStream` (transform stream) is not yet implemented
+- `TextDecoder` supports `utf-8` by default; `latin1` / `windows-1252` labels require `QZ_WITH_NONUTF_ENCODINGS`. Unknown labels fall back to UTF-8 unless `{ fatal: true }`, which throws `RangeError`
+- `TextEncoderStream` and `TextDecoderStream` are available (backed by the Streams implementation)
 - BOM handling: UTF-8 BOM (0xEF 0xBB 0xBF) is stripped by default unless `ignoreBOM: true`

@@ -146,7 +146,6 @@ let hash = await crypto.subtle.digest('SHA-256', keyData);
 ## 注意事项
 
 - `TextEncoder` 仅支持 UTF-8 输出（符合规范）
-- `TextDecoder` 支持 `utf-8`、`ascii`、`latin1`、`hex`、`base64`
-- `TextDecoderStream`（转换流）尚未实现
-- `TextEncoderStream`（转换流）尚未实现
+- `TextDecoder` 默认支持 `utf-8`；`latin1` / `windows-1252` 标签需要 `QZ_WITH_NONUTF_ENCODINGS`。未知标签在非 fatal 时回退到 UTF-8，`{ fatal: true }` 时抛 `RangeError`
+- `TextEncoderStream` 与 `TextDecoderStream` 可用（基于 Streams 实现）
 - BOM 处理：UTF-8 BOM（0xEF 0xBB 0xBF）默认被去除，除非设置 `ignoreBOM: true`

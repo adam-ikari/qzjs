@@ -215,5 +215,5 @@ let derived = await crypto.subtle.deriveKey(
 ## 注意事项
 
 - 密钥默认 `extractable: false`；给 `generateKey`/`importKey` 传 `extractable: true` 才能使用 `exportKey`/`wrapKey`
-- `ECDH`/`ECDSA`（非对称）尚不支持
+- `ECDSA`（P-256/P-384/P-521）支持 `generateKey`/`importKey`/`exportKey`/`sign`/`verify`；`ECDH` 支持 `generateKey`/`importKey`/`exportKey`/`deriveBits`/`deriveKey`
 - `crypto.randomUUID()` 可用（RFC 4122 v4，基于 `getRandomValues`）
