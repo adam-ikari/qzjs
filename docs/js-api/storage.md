@@ -122,6 +122,13 @@ methods and `length` / `key(i)` enumeration. Use `localStorage` for state
 that should outlive the runtime; use `qzjs.storage` for ephemeral,
 in-process key-value pairs.
 
+### Workers
+
+Inside a PROCESS worker both globals are synchronous proxies onto the main
+runtime's storage areas (the main runtime is the single owner); a THREAD
+worker does not get them, matching the conservative no-DOM default. See
+[Workers](/js-api/worker) for the backend split.
+
 ## Notes
 
 - Storage is **per-runtime** (shared by every context of that runtime), not per-context

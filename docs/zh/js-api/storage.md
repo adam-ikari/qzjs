@@ -116,6 +116,10 @@ sessionStorage.setItem('temp', 'x');        // 运行时销毁后消失
 `length` / `key(i)` 枚举。需要跨越运行时生命周期的状态用 `localStorage`；
 临时的进程内键值对用 `qzjs.storage`。
 
+### Worker 内
+
+PROCESS 后端 worker 里这两个全局是主运行时存储区的同步代理（主运行时是唯一所有者）；THREAD 后端 worker 不挂载它们，符合保守的无 DOM 默认。后端差异见 [Workers](/zh/js-api/worker)。
+
 ## 注意事项
 
 - 存储是**每个运行时独立的**（同一运行时的所有上下文共享），不是每个上下文独立
