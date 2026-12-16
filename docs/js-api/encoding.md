@@ -46,7 +46,7 @@ console.log(result.read);    // 5 (characters read)
 console.log(result.written); // 5 (bytes written)
 ```
 
-Returns `{ read: number, written: number }`. If the buffer is too small, `written` will be less than `read` — the string is partially encoded.
+Returns `{ read: number, written: number }`, where `read` counts UTF-16 code units and `written` bytes. If the buffer is too small, encoding stops at the last character that fits and both numbers cover only that prefix.
 
 ### encoding Property
 
@@ -61,10 +61,8 @@ console.log(encoder.encoding); // "utf-8"
 ```js
 let decoder = new TextDecoder();             // UTF-8 (default)
 let decoder2 = new TextDecoder('utf-8');     // explicitly UTF-8
-let decoder3 = new TextDecoder('ascii');     // ASCII only
-let decoder4 = new TextDecoder('latin1');    // ISO-8859-1
-let decoder5 = new TextDecoder('hex');       // hex string
-let decoder6 = new TextDecoder('base64');    // base64
+let decoder3 = new TextDecoder('ascii');     // windows-1252 alias (needs QZ_WITH_NONUTF_ENCODINGS)
+let decoder4 = new TextDecoder('latin1');    // windows-1252 alias (needs QZ_WITH_NONUTF_ENCODINGS)
 ```
 
 ### Options
@@ -103,10 +101,9 @@ console.log(decoder.encoding); // "utf-8"
 | Encoding | TextEncoder | TextDecoder | Notes |
 |----------|------------|-------------|-------|
 | `utf-8` | ✅ | ✅ | Default, full Unicode |
-| `ascii` | ❌ | ✅ | 7-bit ASCII, U+FFFD for >127 |
-| `latin1` | ❌ | ✅ | ISO-8859-1, direct byte mapping |
-| `hex` | ❌ | ✅ | "48656c6c6f" → "Hello" |
-| `base64` | ❌ | ✅ | Base64 encoded strings |
+| `windows-1252` (`ascii`, `latin1`, `iso-8859-1`, …) | ❌ | ✅ only with `QZ_WITH_NONUTF_ENCODINGS` | The WHATWG label set; `ascii` and `latin1` are aliases of windows-1252, not separate encodings |
+
+There is no `hex` or `base64` TextDecoder.
 
 ## Common Patterns
 

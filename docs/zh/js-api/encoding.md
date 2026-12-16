@@ -46,7 +46,7 @@ console.log(result.read);    // 5（已读取的字符数）
 console.log(result.written); // 5（已写入的字节数）
 ```
 
-返回 `{ read: number, written: number }`。如果缓冲区太小，`written` 将小于 `read`——字符串被部分编码。
+返回 `{ read: number, written: number }`，其中 `read` 计 UTF-16 代码单元、`written` 计字节。缓冲区太小时，编码在最后一个放得下的字符处停止，两个数字都只覆盖这段前缀。
 
 ### encoding 属性
 
@@ -61,10 +61,8 @@ console.log(encoder.encoding); // "utf-8"
 ```js
 let decoder = new TextDecoder();             // UTF-8（默认）
 let decoder2 = new TextDecoder('utf-8');     // 显式 UTF-8
-let decoder3 = new TextDecoder('ascii');     // 仅 ASCII
-let decoder4 = new TextDecoder('latin1');    // ISO-8859-1
-let decoder5 = new TextDecoder('hex');       // 十六进制字符串
-let decoder6 = new TextDecoder('base64');    // base64
+let decoder3 = new TextDecoder('ascii');     // windows-1252 别名（需 QZ_WITH_NONUTF_ENCODINGS）
+let decoder4 = new TextDecoder('latin1');    // windows-1252 别名（需 QZ_WITH_NONUTF_ENCODINGS）
 ```
 
 ### 选项
@@ -103,10 +101,9 @@ console.log(decoder.encoding); // "utf-8"
 | 编码 | TextEncoder | TextDecoder | 备注 |
 |----------|------------|-------------|-------|
 | `utf-8` | ✅ | ✅ | 默认，完整 Unicode |
-| `ascii` | ❌ | ✅ | 7 位 ASCII，>127 替换为 U+FFFD |
-| `latin1` | ❌ | ✅ | ISO-8859-1，直接字节映射 |
-| `hex` | ❌ | ✅ | "48656c6c6f" → "Hello" |
-| `base64` | ❌ | ✅ | Base64 编码字符串 |
+| `windows-1252`（`ascii`、`latin1`、`iso-8859-1` 等标签） | ❌ | ✅ 仅在 `QZ_WITH_NONUTF_ENCODINGS` 下 | WHATWG 标签集合；`ascii` 与 `latin1` 都是 windows-1252 的别名，不是独立编码 |
+
+没有 `hex` 或 `base64` 的 TextDecoder。
 
 ## 常见模式
 
