@@ -61,7 +61,7 @@ Run `qzjs` with no arguments for an interactive session:
 
 ```text
 $ qzjs
-qzjs 0.2.0 (WinterTC runtime) — type JS, Ctrl-D to exit
+qzjs 0.4.0 (WinterTC runtime) — type JS, Ctrl-D to exit
 1 + 2
 3
 ```

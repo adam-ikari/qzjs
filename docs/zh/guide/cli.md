@@ -61,7 +61,7 @@ qzjs --gc-threshold=0 app.js  # 关掉阈值 GC 安全网（只保留确定性 G
 
 ```text
 $ qzjs
-qzjs 0.2.0 (WinterTC runtime) — type JS, Ctrl-D to exit
+qzjs 0.4.0 (WinterTC runtime) — type JS, Ctrl-D to exit
 1 + 2
 3
 ```
