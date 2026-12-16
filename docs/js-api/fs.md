@@ -87,7 +87,7 @@ List the contents of a directory.
 
 ```js
 let entries = await qzjs.fs.readdir('/app');
-// entries: ["main.js", "lib", ...]  — 字符串数组
+// entries: ["main.js", "lib", ...]  — array of strings
 
 for (let name of entries) {
     console.log('entry:', name);

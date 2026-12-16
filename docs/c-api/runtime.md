@@ -364,17 +364,18 @@ size_t len = 0;
 int r;
 while ((r = qz_recv_message(rt, &json, &len, 1000)) == 0) {
     if (strstr(json, "\"type\":\"error\"")) {
-        /* 库的错误帧：记录后**继续**排干，不要 break —— 后面可能还有正常消息 */
+        /* Error frame from the library: log it and **keep** draining, do not
+         * break -- normal messages may still follow */
         fprintf(stderr, "qzjs error frame: %.*s\n", (int)len, json);
     } else {
-        printf("my protocol: %.*s\n", (int)len, json);   /* 你自己的协议 */
+        printf("my protocol: %.*s\n", (int)len, json);   /* your own protocol */
     }
-    qz_free_message(json);             /* 每条都要放，循环里别漏 */
+    qz_free_message(json);             /* free every message, do not skip in the loop */
 }
 if (r < 0)
-    fprintf(stderr, "recv failed: 参数/状态错误（不是「没消息」）\n");
+    fprintf(stderr, "recv failed: argument/state error (not \"no message\")\n");
 else
-    fprintf(stderr, "idle: 1s 内没有新消息\n");
+    fprintf(stderr, "idle: no new message within 1s\n");
 ```
 
 Treat it as an error-visibility contract the host must implement, not as one

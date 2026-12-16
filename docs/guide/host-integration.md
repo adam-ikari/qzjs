@@ -121,17 +121,18 @@ Rules:
   with `qz_post_message` not draining instantly.
 
 ```c
-/* 你自己的消息处理器（按事件类型分发）。 */
+/* Your own message handler (dispatch by event type). */
 static void handle_json(char *json, size_t len) {
-    (void)json; (void)len;   /* 真实实现里解析并分发 */
+    (void)json; (void)len;   /* parse and dispatch in a real implementation */
 }
 
 static void host_drain(qz_t *rt, int timeout_ms) {
     for (;;) {
         char *json = NULL; size_t len = 0;
         int r = qz_recv_message(rt, &json, &len, timeout_ms);
-        /* 三态分开看：0 = 取到；1 = 窗口内无消息（正常收工）；-1 = 参数/状态
-         * 错误。把 -1 和 1 一起 break 等于把错误当「没消息了」。 */
+        /* Keep the three states apart: 0 = got a message; 1 = no message within
+         * the window (normal shutdown); -1 = argument/state error. Breaking on
+         * -1 and 1 together treats an error as "no more messages". */
         if (r < 0) { fprintf(stderr, "qz_recv_message failed\n"); break; }
         if (r == 1) break;
         handle_json(json, len);

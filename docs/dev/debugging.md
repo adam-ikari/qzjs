@@ -371,7 +371,7 @@ against a debugger-enabled binary (default `build/dbg/qzjs`, override with
 `QZJS_RUNTIME`):
 
 ```bash
-cmake --preset dbg && cmake --build build/dbg -j$(nproc)  # 统一 build/ 下，取代旧 build_dbg
+cmake --preset dbg && cmake --build build/dbg -j$(nproc)  # under the unified build/, replaces the old build_dbg
 cd vscode/qzjs-debug && npm run compile && npm test
 ```
 
