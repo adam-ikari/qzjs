@@ -1037,6 +1037,28 @@ TEST_F(PolyfillTest, TextDecoderEdgeCases) {
     EXPECT_NE(std::string::npos, v.find("[65,65279]")) << "got: " << v;  /* 'A', U+FEFF */
 }
 
+TEST_F(PolyfillTest, TextDecoderWindows1252) {
+    std::string v;
+
+    /* QZ_WITH_NONUTF_ENCODINGS has no C++ define, so probe at runtime: with the
+       option off non-UTF labels fall back to utf-8 and the test skips. */
+    ASSERT_TRUE(host_value(h,
+        "var on = new TextDecoder('iso-8859-1').encoding === 'windows-1252';\n"
+        "if (!on) { JSON.stringify('nonutf-off'); } else {\n"
+        "  var labels = ['ascii','us-ascii','windows-1252','cp1252','x-cp1252',\n"
+        "                'latin1','l1','iso-8859-1','iso_8859-1','iso8859-1'];\n"
+        "  var all = labels.every(function(l) { return new TextDecoder(l).encoding === 'windows-1252'; });\n"
+        "  var s = new TextDecoder('windows-1252').decode(new Uint8Array([0x80,0x91,0x92,0x9F,0xE9]));\n"
+        "  JSON.stringify([all, [s.charCodeAt(0), s.charCodeAt(1), s.charCodeAt(2), s.charCodeAt(3), s.charCodeAt(4)]]);\n"
+        "}", &v));
+    if (v.find("nonutf-off") != std::string::npos) {
+        GTEST_SKIP() << "QZ_WITH_NONUTF_ENCODINGS is off";
+    }
+    /* ascii/iso-8859-1/latin1 are all windows-1252 labels; 0x80 -> U+20AC,
+       0x91 -> U+2018, 0x92 -> U+2019, 0x9F -> U+0178, 0xE9 -> U+00E9 */
+    EXPECT_NE(std::string::npos, v.find("[true,[8364,8216,8217,376,233]]")) << "got: " << v;
+}
+
 TEST_F(PolyfillTest, UrlSearchParamsEdgeCases) {
     std::string v;
 

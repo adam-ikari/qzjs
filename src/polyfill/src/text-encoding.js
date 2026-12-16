@@ -9,6 +9,23 @@
  */
 
 export function setupTextEncoding(pal) {
+  /* windows-1252 labels per the WHATWG Encoding Standard. ascii, iso-8859-1
+   * and latin1 are all windows-1252 labels, not distinct encodings. */
+  var WINDOWS_1252_LABELS = {
+    'ansi_x3.4-1968': 1, 'ascii': 1, 'cp1252': 1, 'cp819': 1,
+    'csisolatin1': 1, 'ibm819': 1, 'iso-8859-1': 1, 'iso-ir-100': 1,
+    'iso8859-1': 1, 'iso88591': 1, 'iso_8859-1': 1, 'iso_8859-1:1987': 1,
+    'l1': 1, 'latin1': 1, 'us-ascii': 1, 'windows-1252': 1, 'x-cp1252': 1
+  };
+  /* Code points for bytes 0x80..0x9F (the only range where windows-1252
+   * differs from ISO-8859-1; the WHATWG index keeps the control code points
+   * at 0x81 0x8D 0x8F 0x90 0x9D). */
+  var WINDOWS_1252_HIGH =
+    '\u20AC\u0081\u201A\u0192\u201E\u2026\u2020\u2021' +
+    '\u02C6\u2030\u0160\u2039\u0152\u008D\u017D\u008F' +
+    '\u0090\u2018\u2019\u201C\u201D\u2022\u2013\u2014' +
+    '\u02DC\u2122\u0161\u203A\u0153\u009D\u017E\u0178';
+
   function TextEncoder() {
     this.encoding = 'utf-8';
   }
@@ -123,11 +140,9 @@ export function setupTextEncoding(pal) {
         /* 'replacement' is a fatal-only encoding per WHATWG spec */
         throw new RangeError('The "replacement" label is not a valid encoding label');
       } else if (QZ_WITH_NONUTF_ENCODINGS) {
-      if (label === 'iso-8859-1' || label === 'iso_8859-1' || label === 'latin1' ||
-          label === 'l1' || label === 'ibm819' || label === 'cp819' ||
-          label === 'csisolatin1' || label === 'iso-ir-100' || label === 'windows-28591') {
+      if (WINDOWS_1252_LABELS[label]) {
         this.encoding = 'windows-1252';
-        this._decoder = 'latin1';
+        this._decoder = 'windows-1252';
       } else if (this.fatal) {
         throw new RangeError('Encoding "' + encoding + '" not supported');
       } else {
@@ -161,10 +176,13 @@ export function setupTextEncoding(pal) {
     var bytes = (input instanceof Uint8Array) ? input : new Uint8Array(input || new Uint8Array(0));
 
     /* Non-UTF-8 decoders */
-    if (this._decoder === 'latin1') {
+    if (this._decoder === 'windows-1252') {
       var str = '';
       for (var i = 0; i < bytes.length; i++) {
-        str += String.fromCharCode(bytes[i] & 0xFF);
+        var b = bytes[i];
+        str += (b >= 0x80 && b <= 0x9F)
+          ? WINDOWS_1252_HIGH.charAt(b - 0x80)
+          : String.fromCharCode(b);
       }
       return str;
     }
