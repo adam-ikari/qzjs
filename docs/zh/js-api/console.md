@@ -75,7 +75,7 @@ console.debug('请求头:', JSON.stringify(headers));
 
 ## 格式化
 
-参数转换为字符串后用空格连接：字符串和原始类型走 `String()`，对象走 `JSON.stringify()`。无法序列化的值（如循环引用对象）回退到 `String()`。复杂对象最好逐个属性记录。
+参数转换为字符串后用空格连接：字符串和原始类型走 `String()`，对象走 `JSON.stringify()`。`Error` 对象打印 `"Error: message"` 头部加堆栈帧，函数和 symbol 走 `String()`。JSON 无法序列化的值（如循环引用对象）回退到 `String()`。复杂对象最好逐个属性记录。
 
 ## 注意事项
 

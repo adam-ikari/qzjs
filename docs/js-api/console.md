@@ -78,7 +78,7 @@ node/deno output). There is no host callback for console.
 
 ## Formatting
 
-Arguments are converted to strings and joined with spaces: strings and primitives via `String()`, objects via `JSON.stringify()`. Values it cannot serialize (e.g. circular objects) fall back to `String()`. Complex objects are best logged one property at a time.
+Arguments are converted to strings and joined with spaces: strings and primitives via `String()`, objects via `JSON.stringify()`. `Error` objects print their `"Error: message"` head plus stack frames, and functions/symbols print via `String()`. Values JSON cannot serialize (e.g. circular objects) fall back to `String()`. Complex objects are best logged one property at a time.
 
 ## Notes
 

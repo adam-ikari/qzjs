@@ -26,6 +26,18 @@ export function setupConsole(pal) {
       if (arg === undefined) return 'undefined';
       if (typeof arg === 'string') return arg;
       if (typeof arg === 'number' || typeof arg === 'boolean') return String(arg);
+      /* Errors, functions and symbols have no useful JSON form:
+       * JSON.stringify(new Error('x')) is {}, and a function/symbol becomes
+       * undefined (an empty field once joined). Print them as text instead.
+       * This runtime's Error.stack holds frames only, so keep the
+       * "Error: message" head when the stack does not already contain it. */
+      if (arg instanceof Error) {
+        var head = String(arg);
+        var st = arg.stack;
+        if (!st) return head;
+        return st.indexOf(arg.message) >= 0 ? st : head + '\n' + st;
+      }
+      if (typeof arg === 'function' || typeof arg === 'symbol') return String(arg);
       try {
         return JSON.stringify(arg);
       } catch (e) {
