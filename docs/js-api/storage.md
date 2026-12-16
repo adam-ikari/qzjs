@@ -50,7 +50,7 @@ Remove a key-value pair.
 await qzjs.storage.delete('auth_token');
 ```
 
-Returns: `Promise<void>`. No error if the key doesn't exist.
+Returns: `Promise<void>`. Rejects with the string `'not found'` if the key doesn't exist.
 
 ## Complete Example
 
@@ -124,8 +124,10 @@ in-process key-value pairs.
 
 ## Notes
 
-- Storage is **per-context** — different contexts can have different key-value stores
+- Storage is **per-runtime** (shared by every context of that runtime), not per-context
 - No TTL / expiry on keys (implement your own with timestamps)
-- Maximum key length: 256 bytes
+- Keys have no fixed length limit (stored as C strings)
 - Values are strings — serialize objects with `JSON.stringify()`
+- Errors reject with plain strings (`'not found'`, `'storage full'`, `'invalid key'`), not `Error` objects
+- `set` rejects with `'storage full'` once the store holds its capacity (128 entries by default)
 - Storage is NOT encrypted at rest (use `crypto.subtle.encrypt` if needed)
