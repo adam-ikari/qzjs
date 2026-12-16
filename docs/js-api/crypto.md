@@ -32,7 +32,7 @@ crypto.getRandomValues(ints);
 let id = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 ```
 
-Supported array types: `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`.
+Supported array types: `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `BigInt64Array`, `BigUint64Array`.
 
 Throws `QuotaExceededError` if more than 65536 bytes requested.
 

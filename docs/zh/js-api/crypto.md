@@ -32,7 +32,7 @@ crypto.getRandomValues(ints);
 let id = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 ```
 
-支持的数组类型：`Int8Array`、`Uint8Array`、`Uint8ClampedArray`、`Int16Array`、`Uint16Array`、`Int32Array`、`Uint32Array`。
+支持的数组类型：`Int8Array`、`Uint8Array`、`Uint8ClampedArray`、`Int16Array`、`Uint16Array`、`Int32Array`、`Uint32Array`、`BigInt64Array`、`BigUint64Array`。
 
 如果请求超过 65536 字节，抛出 `QuotaExceededError`。
 
