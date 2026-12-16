@@ -85,7 +85,7 @@ onmessage = (ev) => {
 
 ## Error handling
 
-- A top-level exception in the worker script dispatches an `ErrorEvent` (triggering `onerror` in the worker) and then reports to the parent, whose `onerror` fires with `event.data = { type: 'error', error: <message> }`.
+- In the in-process (THREAD) backend, a top-level exception in the worker script dispatches an `ErrorEvent` (triggering `onerror` in the worker) and then reports to the parent, whose `onerror` fires with `event.data = { type: 'error', error: <message> }`. In the default PROCESS backend (ISOLATED), the exception is printed to stderr as `qzjs-rt: script error: ...` and neither the worker's nor the parent's `onerror` is notified.
 - A message from the worker that fails to deserialize dispatches `messageerror` on the parent Worker instance (`w.onmessageerror` or `addEventListener('messageerror', …)`).
 - Workers are independent runtimes: an uncaught error does not crash the parent.
 

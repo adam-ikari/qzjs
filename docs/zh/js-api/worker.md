@@ -60,7 +60,7 @@ worker 侧 `postMessage` 的 `data` 同样经 structured clone 传递。
 
 ## 错误处理
 
-- worker 脚本顶层抛错 → 主线程 `onerror`，`event.data` 携带消息。
+- worker 脚本顶层抛错：THREAD（进程内）后端会先触发 worker 自己的 `onerror`，再通知主线程的 `onerror`（`event.data = { type: 'error', error: <message> }`）；默认的 PROCESS 后端（ISOLATED）只把错误打到 stderr（`qzjs-rt: script error: ...`），两侧 `onerror` 都不会触发。
 - 反序列化失败 → `onmessageerror`。
 - worker 崩溃/终止 → 相关的 `error` 事件（若已注册）。
 
