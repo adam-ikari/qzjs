@@ -440,26 +440,22 @@ module.exports = String.raw`(async function () {
         if (serveFn && typeof ex.dispatch === "function") {
             const port = Number((globalThis.env && globalThis.env.PORT) || 18080);
             serveFn({ port: port }, (req) => {
+                /* 请求结束必回滚（成功、抛错、响应 JSON 解析失败都一样）：错误路径
+                 * 若不回滚，handle 表与 bump arena 每请求净增长，迟早 heap exhaust。 */
+                let ptr = 0, out = null;
                 try {
                     const event = utf8.encode(JSON.stringify({
                         method: req.method, pathname: req.pathname, search: req.search,
                         headers: req.headers || {},
                     }));
-                    const ptr = ex.malloc ? ex.malloc(event.length + 1) : alloc(event.length + 1);
+                    ptr = ex.malloc ? ex.malloc(event.length + 1) : alloc(event.length + 1);
                     new Uint8Array(memory.buffer, ptr, event.length).set(event);
-                    const out = ex.dispatch(fromJSNumber(ptr), fromJSNumber(event.length));
+                    out = ex.dispatch(fromJSNumber(ptr), fromJSNumber(event.length));
                     if (typeof ex.__take_err === "function") {
                         const err = BigInt(ex.__take_err());
                         if (err !== 0n) throw new Error("dispatch: " + errorText(err));
                     }
                     const raw = readGuestString(out);
-                    {   // 释放本次请求在 guest 里的临时分配，再把 arena/handle 表回滚到快照
-                        const u = BigInt.asUintN(64, BigInt(out));
-                        if (ex.free && Number(u >> 48n) === 0x7FFA) ex.free(Number(u & 0xFFFFFFFFn));
-                        if (ex.free) ex.free(ptr);
-                        if (handleMark !== null) ex.restore_handles(handleMark);
-                        if (arenaMark !== null) ex.__bump_unwind(arenaMark);
-                    }
                     let res;
                     try { res = JSON.parse(raw); }
                     catch (e) { res = { status: 200, headers: { "Content-Type": "text/plain" }, body: raw }; }
@@ -467,6 +463,19 @@ module.exports = String.raw`(async function () {
                 } catch (e) {
                     console.error("qzc dispatch error: " + e);
                     return { status: 500, headers: { "Content-Type": "text/plain" }, _body: "dispatch error: " + e };
+                } finally {
+                    // 释放本次请求在 guest 里的临时分配，再把 arena/handle 表回滚到快照
+                    try {
+                        if (out !== null) {
+                            const u = BigInt.asUintN(64, BigInt(out));
+                            if (ex.free && Number(u >> 48n) === 0x7FFA) ex.free(Number(u & 0xFFFFFFFFn));
+                        }
+                        if (ptr && ex.free) ex.free(ptr);
+                        if (handleMark !== null) ex.restore_handles(handleMark);
+                        if (arenaMark !== null) ex.__bump_unwind(arenaMark);
+                    } catch (cleanupError) {
+                        console.error("qzc dispatch cleanup error: " + cleanupError);
+                    }
                 }
             });
             console.log("serving on " + port);

@@ -108,6 +108,9 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
     add_test(NAME test_qzc_instruction_split
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_qzc_instruction_split.sh
                 $<TARGET_FILE_DIR:qz_qzc>)
+    add_test(NAME test_qzc_guest_serve_errors
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_qzc_guest_serve_errors.sh
+                $<TARGET_FILE_DIR:qz_qzc>)
     add_test(NAME test_encoder_kernel_equivalence
         COMMAND ${CMAKE_COMMAND} -E env NODE_PATH=${CMAKE_SOURCE_DIR}/node_modules
                 node ${CMAKE_CURRENT_SOURCE_DIR}/test_encoder_kernel_equivalence.cjs)
@@ -122,6 +125,7 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
         list(APPEND _qzc_test_env "WASM_MERGE=${WASM_MERGE}")
     endif()
     set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e test_qzc_instruction_split
+        test_qzc_guest_serve_errors
         test_encoder_kernel_equivalence test_encoder_kernel_aot test_encoder_kernel_module
         PROPERTIES LABELS "offline" TIMEOUT 600
         ENVIRONMENT "${_qzc_test_env}")
@@ -130,8 +134,8 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
     # 让 `ctest -L offline` 失败（同 ipc_envelope_fbcheck 的缺依赖惯例）。
     if(NOT WASM_MERGE)
         set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e
-            test_qzc_instruction_split test_encoder_kernel_aot
-            test_encoder_kernel_module
+            test_qzc_instruction_split test_qzc_guest_serve_errors
+            test_encoder_kernel_aot test_encoder_kernel_module
             PROPERTIES SKIP_REGULAR_EXPRESSION
             "wasm-merge not found|wasm-merge is required")
         message(STATUS "wasm-merge (Binaryen) missing — qzc AOT tests will be skipped")
