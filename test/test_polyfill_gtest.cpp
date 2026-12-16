@@ -53,6 +53,18 @@ TEST_F(PolyfillTest, Encoding) {
 #endif
 }
 
+/* WebIDL USVString: unpaired surrogates become U+FFFD (EF BF BD) before
+ * encoding, never CESU-8/WTF-8. The native encoder copies QuickJS's internal
+ * WTF-8, so it must be skipped when the string has a lone surrogate. */
+TEST_F(PolyfillTest, TextEncoderLoneSurrogate) {
+    std::string v;
+    ASSERT_TRUE(host_value(h,
+        "var e = new TextEncoder();\n"
+        "function hex(s) { return Array.prototype.map.call(e.encode(s), function(b) { return b.toString(16); }).join(' '); }\n"
+        "JSON.stringify([hex('\\uD800'), hex('\\uDC00'), hex('a\\uD800b'), hex('\\uD800\\uDC00')])", &v));
+    EXPECT_NE(std::string::npos, v.find("[\"ef bf bd\",\"ef bf bd\",\"61 ef bf bd 62\",\"f0 90 80 80\"]")) << "got: " << v;
+}
+
 TEST_F(PolyfillTest, Url) {
     std::string v;
     ASSERT_TRUE(host_value(h,

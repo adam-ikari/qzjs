@@ -26,13 +26,30 @@ export function setupTextEncoding(pal) {
     '\u0090\u2018\u2019\u201C\u201D\u2022\u2013\u2014' +
     '\u02DC\u2122\u0161\u203A\u0153\u009D\u017E\u0178';
 
+  /* An unpaired surrogate must encode as U+FFFD. The native path copies
+   * QuickJS's internal WTF-8, which keeps the surrogate bytes, so it is only
+   * safe when every surrogate is paired. */
+  function hasLoneSurrogate(str) {
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF) {
+        var next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+        if (next < 0xDC00 || next > 0xDFFF) return true;
+        i++;
+      } else if (c >= 0xDC00 && c <= 0xDFFF) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function TextEncoder() {
     this.encoding = 'utf-8';
   }
 
   TextEncoder.prototype.encode = function encode(input) {
     var str = input === undefined ? '' : String(input);
-    if (typeof pal.nativeEncodeUtf8 === 'function') {
+    if (typeof pal.nativeEncodeUtf8 === 'function' && !hasLoneSurrogate(str)) {
       return pal.nativeEncodeUtf8(str);
     }
     var bytes = [];
@@ -43,15 +60,21 @@ export function setupTextEncoding(pal) {
       } else if (code < 0x800) {
         bytes.push(0xC0 | (code >> 6), 0x80 | (code & 0x3F));
       } else if (code >= 0xD800 && code <= 0xDBFF) {
-        var hi = code;
-        var lo = str.charCodeAt(++i);
-        var codePoint = ((hi - 0xD800) << 10) + (lo - 0xDC00) + 0x10000;
-        bytes.push(
-          0xF0 | (codePoint >> 18),
-          0x80 | ((codePoint >> 12) & 0x3F),
-          0x80 | ((codePoint >> 6) & 0x3F),
-          0x80 | (codePoint & 0x3F)
-        );
+        var lo = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+          i++;
+          var codePoint = ((code - 0xD800) << 10) + (lo - 0xDC00) + 0x10000;
+          bytes.push(
+            0xF0 | (codePoint >> 18),
+            0x80 | ((codePoint >> 12) & 0x3F),
+            0x80 | ((codePoint >> 6) & 0x3F),
+            0x80 | (codePoint & 0x3F)
+          );
+        } else {
+          bytes.push(0xEF, 0xBF, 0xBD);  /* lone high surrogate -> U+FFFD */
+        }
+      } else if (code >= 0xDC00 && code <= 0xDFFF) {
+        bytes.push(0xEF, 0xBF, 0xBD);    /* lone low surrogate -> U+FFFD */
       } else {
         bytes.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
       }
