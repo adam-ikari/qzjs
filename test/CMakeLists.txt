@@ -125,6 +125,17 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
         test_encoder_kernel_equivalence test_encoder_kernel_aot test_encoder_kernel_module
         PROPERTIES LABELS "offline" TIMEOUT 600
         ENVIRONMENT "${_qzc_test_env}")
+    # qzc 产出可执行 AOT 模块时必须合并 guest 与 emitter wasm（wasm-merge）。
+    # 没有 Binaryen 的机器上这些用例本就无法验证，标 SKIP 并给原因，而不是
+    # 让 `ctest -L offline` 失败（同 ipc_envelope_fbcheck 的缺依赖惯例）。
+    if(NOT WASM_MERGE)
+        set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e
+            test_qzc_instruction_split test_encoder_kernel_aot
+            test_encoder_kernel_module
+            PROPERTIES SKIP_REGULAR_EXPRESSION
+            "wasm-merge not found|wasm-merge is required")
+        message(STATUS "wasm-merge (Binaryen) missing — qzc AOT tests will be skipped")
+    endif()
 endif()
 
 # IPC Envelope wire-format cross-verification (M-P0): the CLI helper is pure

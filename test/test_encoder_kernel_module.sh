@@ -12,7 +12,16 @@ path = sys.argv[1]
 text = 'export const v = "' + 'x' * (300 * 1024) + '";\nexport function main(): void { console.log(v.length); }\n'
 open(path, 'w').write(text)
 PY
-QZC_TRACE_KERNEL=1 "$qzc" "$work/main.ts" -o "$work/out" >"$work/out.log" 2>"$work/err.log"
+QZC_TRACE_KERNEL=1 "$qzc" "$work/main.ts" -o "$work/out" >"$work/out.log" 2>"$work/err.log" || {
+    # 缺 Binaryen(wasm-merge)时 qzc 无法合并 guest/emitter 模块:本机无法验证,
+    # 明确 SKIP 并给原因,不算失败(CTest 按 SKIP_REGULAR_EXPRESSION 识别)。
+    if grep -q 'wasm-merge not found' "$work/err.log"; then
+        echo 'SKIP: wasm-merge is required for the AOT kernel module test (install Binaryen or set WASM_MERGE)'
+        exit 0
+    fi
+    cat "$work/err.log" >&2
+    exit 1
+}
 grep -q 'encoder kernel AOT active' "$work/err.log"
 test -f "$work/out.js"
 test -f "$work/out.wasm"
