@@ -17,12 +17,10 @@ WinterTC `navigator` 全局对象，提供运行时标识和硬件并发数。�
 
 ### `navigator.hardwareConcurrency`
 
-可用的逻辑 CPU 核心数。
+目前恒为 `1`：该值在 polyfill（`src/polyfill/src/navigator.js`）中硬编码，尚未查询操作系统。
 
 ```js
-console.log('CPU 核心数:', navigator.hardwareConcurrency);
-// 在 Linux/macOS 上通常为 4、8、16 等
-// 在 ESP32 上返回 1
+console.log('CPU 核心数:', navigator.hardwareConcurrency); // 1
 ```
 
 用于确定工作线程池的大小：
@@ -45,38 +43,33 @@ console.log(navigator.userAgent);
 
 这是有意精简的——不是类似浏览器的 user agent 字符串。确切的格式可能在不同 qzjs 版本之间变化。
 
-## 方法
+## 错误上报
 
-### `navigator.reportError(error)`
+### `reportError(error)`
 
-向 `globalThis` 分发一个 `ErrorEvent`。用于手动报告错误。
+全局函数（不是 `navigator` 上的方法）。向 `globalThis` 分发一个 `ErrorEvent`，触发所有 `error` 事件监听器：
 
 ```js
 try {
     throw new Error('出了点问题');
 } catch (err) {
-    navigator.reportError(err);
+    reportError(err);
 }
 ```
-
-这会触发 `globalThis` 上的任何 `error` 事件监听器。
 
 ## 不包含的内容
 
 以下浏览器特定的 `navigator` 属性**不可用**：
 
-- `navigator.language` / `navigator.languages`
-- `navigator.onLine`
+- `navigator.languages`
 - `navigator.cookieEnabled`
-- `navigator.platform`
 - `navigator.geolocation`
 - `navigator.clipboard`
 - `navigator.mediaDevices`
-- `navigator.serviceWorker`
-- `navigator.storage`
+
+以下属性存在：`navigator.language`（`'en-US'`）、`navigator.platform`（`'wintercg'`）、`navigator.onLine`（`true`）、`navigator.serviceWorker`、`navigator.storage`。
 
 ## 注意事项
 
-- `hardwareConcurrency` 在运行时从操作系统读取（不是编译时常量）
-- 在 ESP32 上，`hardwareConcurrency` 返回 `1`（单核 FreeRTOS）或 `2`（双核）
+- `hardwareConcurrency` 是硬编码的 `1`，不从操作系统读取
 - 不支持 `navigator.sendBeacon()` —— 请手动使用 `fetch()` 实现 `keepalive` 语义
