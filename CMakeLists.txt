@@ -1247,14 +1247,17 @@ if(QZ_BUILD_CLI)
     endif()
 
     if(QZ_QZC_TS)
-    target_compile_definitions(qz_qzc PRIVATE QZ_QZC_KERNEL=1)
     if(DEFINED ENV{WASM_MERGE})
         set(WASM_MERGE "$ENV{WASM_MERGE}" CACHE FILEPATH "wasm-merge used by qzc")
     else()
         find_program(WASM_MERGE NAMES wasm-merge
             HINTS "$ENV{EMSDK}/upstream/bin")
     endif()
+    # kernel 产物（encoder kernel wasm/AOT + driver bytecode）只在 wasm-merge
+    # 可用时生成；QZ_QZC_KERNEL 控制 qzc.c 是否引用这些资源，二者必须一致，
+    # 否则链接期 undefined reference。
     if(WASM_MERGE)
+        target_compile_definitions(qz_qzc PRIVATE QZ_QZC_KERNEL=1)
         target_compile_definitions(qz_qzc PRIVATE QZC_WASM_MERGE="${WASM_MERGE}")
         target_compile_definitions(qz_qzc_bootstrap PRIVATE QZC_WASM_MERGE="${WASM_MERGE}")
     endif()
@@ -1329,29 +1332,50 @@ if(QZ_BUILD_CLI)
 
     set(QZC_KERNEL_WASM "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.wasm")
     set(QZC_KERNEL_AOT "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.aot")
-    add_custom_command(OUTPUT "${QZC_KERNEL_WASM}"
-        COMMAND "$<TARGET_FILE:qz_qzc_bootstrap>"
-            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts" -o "${QZC_KERNEL_WASM}"
-        DEPENDS qz_qzc_bootstrap
-            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts"
-        COMMENT "Compiling encoder kernel with qzc"
-        VERBATIM)
-    add_custom_command(OUTPUT "${QZC_KERNEL_AOT}"
-        COMMAND "${WAMRC}" -o "${QZC_KERNEL_AOT}" "${QZC_KERNEL_WASM}"
-        DEPENDS "${QZC_KERNEL_WASM}"
-        COMMENT "AOT-compiling qzc encoder kernel"
-        VERBATIM)
+    # qzc 产出可执行 AOT 模块必须先用 wasm-merge 合并 guest 与 emitter wasm。
+    # 缺 Binaryen 时不生成 kernel 产物（qzc 无 kernel 也能编 TS），给出原因，
+    # 而不是让全量构建在该 custom command 处失败；ctest 侧对应用例同时 SKIP。
+    if(WASM_MERGE)
+        add_custom_command(OUTPUT "${QZC_KERNEL_WASM}"
+            COMMAND "$<TARGET_FILE:qz_qzc_bootstrap>"
+                "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts" -o "${QZC_KERNEL_WASM}"
+            DEPENDS qz_qzc_bootstrap
+                "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts"
+            COMMENT "Compiling encoder kernel with qzc"
+            VERBATIM)
+        add_custom_command(OUTPUT "${QZC_KERNEL_AOT}"
+            COMMAND "${WAMRC}" -o "${QZC_KERNEL_AOT}" "${QZC_KERNEL_WASM}"
+            DEPENDS "${QZC_KERNEL_WASM}"
+            COMMENT "AOT-compiling qzc encoder kernel"
+            VERBATIM)
+    else()
+        set(QZC_KERNEL_WASM "")
+        set(QZC_KERNEL_AOT "")
+        message(STATUS
+            "wasm-merge (Binaryen) missing — qzc encoder kernel is not built "
+            "(install Binaryen or set WASM_MERGE)")
+    endif()
 
     set(QZC_RESOURCE_C "${CMAKE_CURRENT_BINARY_DIR}/qzc_resources.c")
-    add_custom_command(OUTPUT "${QZC_RESOURCE_C}"
-        COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
-            "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}" "${QZC_RESOURCE_C}"
-            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
-        DEPENDS "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}"
-            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
-            "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
-        COMMENT "Embedding qzc driver, guest and encoder kernel"
-        VERBATIM)
+    if(WASM_MERGE)
+        add_custom_command(OUTPUT "${QZC_RESOURCE_C}"
+            COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+                "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}" "${QZC_RESOURCE_C}"
+                "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
+            DEPENDS "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}"
+                "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
+                "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+            COMMENT "Embedding qzc driver, guest and encoder kernel"
+            VERBATIM)
+    else()
+        add_custom_command(OUTPUT "${QZC_RESOURCE_C}"
+            COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+                "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}" "${QZC_RESOURCE_C}"
+            DEPENDS "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}"
+                "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+            COMMENT "Embedding qzc driver and guest (no encoder kernel: wasm-merge missing)"
+            VERBATIM)
+    endif()
     target_sources(qz_qzc PRIVATE "${QZC_RESOURCE_C}")
     else()
         set(QZC_RESOURCE_C "${CMAKE_CURRENT_BINARY_DIR}/qzc_resources_disabled.c")
