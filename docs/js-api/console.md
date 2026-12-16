@@ -27,7 +27,7 @@ console.log({ key: 'value' });  // objects serialized
 
 ### `console.info(...args)`
 
-Alias for `console.log`.
+Same output as `console.log` (both use the INFO level).
 
 ```js
 console.info('Server started on port 8080');
@@ -35,16 +35,15 @@ console.info('Server started on port 8080');
 
 ### `console.warn(...args)`
 
-Log a warning message. Prefixed with `[WARN]` in output.
+Log a warning message (written to stderr).
 
 ```js
 console.warn('Deprecated API called');
-console.warn('Memory usage:', process.memoryUsage());
 ```
 
 ### `console.error(...args)`
 
-Log an error message. Prefixed with `[ERROR]` in output.
+Log an error message (written to stderr).
 
 ```js
 console.error('Failed to connect to database');
@@ -53,7 +52,7 @@ console.error('Error details:', err.message, err.stack);
 
 ### `console.debug(...args)`
 
-Log a debug message. Prefixed with `[DEBUG]` in output.
+Log a debug message.
 
 ```js
 console.debug('Request headers:', JSON.stringify(headers));
@@ -61,7 +60,7 @@ console.debug('Request headers:', JSON.stringify(headers));
 
 ## Log Levels
 
-Each method maps to a numeric log level included in the output prefix:
+Each method maps to a numeric log level, used only to choose the output stream (`>= 2` → stderr); the level itself is not printed:
 
 | Method | Level | Value |
 |--------|-------|-------|
@@ -72,18 +71,17 @@ Each method maps to a numeric log level included in the output prefix:
 
 ## Implementation
 
-`console.*` runs on the runtime's own loop (the `qzjs-rt` process under
-ISOLATED, the internal `qzjs` thread under THREAD) and writes to standard
-error, formatted as `[qzjs:<level>] <message>`. There is no host
-callback for console — output goes straight to stderr.
+`console.*` goes through the runtime's `pal.log(level, message)` primitive,
+which writes `log` / `info` / `debug` to standard output and `warn` / `error`
+to standard error, one message per line with no level prefix (matching
+node/deno output). There is no host callback for console.
 
 ## Formatting
 
-Arguments are converted to strings via `String()`. Objects serialized with `JSON.stringify` may truncate circular references. Complex objects are best logged one property at a time.
+Arguments are converted to strings and joined with spaces: strings and primitives via `String()`, objects via `JSON.stringify()`. Values it cannot serialize (e.g. circular objects) fall back to `String()`. Complex objects are best logged one property at a time.
 
 ## Notes
 
-- **No** `console.table()`, `console.group()`, `console.time()`, `console.trace()`
-- **No** `console.assert()` — use an `if` guard with `console.error`
+- `console.trace()`, `console.dir()`, `console.time()` / `timeEnd()`, `console.assert()`, `console.count()`, `console.group()` / `groupEnd()`, `console.table()` and `console.clear()` also exist (`table` prints indented JSON, `group` does not indent, `clear` is a no-op)
 - Stack traces from `console.error` are not automatically included — pass `err.stack` explicitly
-- The log level prefix is fixed by the runtime, not configurable from JS
+- Log levels are internal: output carries no `[WARN]` / `[ERROR]` / `[DEBUG]` prefix
