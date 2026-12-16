@@ -84,6 +84,7 @@ build directory when mixing presets with explicit overrides.
 | `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI (`build/qzjs`, `build/qzjs-ctl`, `build/qzjs-rt`) and `qzc`. |
 | `QZ_BUILD_DEBUGGER` | OFF | Build the DAP step-debugger (adds `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` to `libqzjs`). |
 | `QZ_QZC_TS` | ON | Add TypeScript-to-wasm mode to `qzc`. Needs Node/npm, `wamrc`, and clang with a WASI sysroot; when any of them is missing, configure warns and builds `qzc` without TypeScript support instead of failing. `qzc` runs Binaryen `wasm-merge` when compiling TypeScript. See [TypeScript to Wasm](/qzc/). |
+| `QZ_QZJS_GUEST` | OFF | Build the no-WASI qzjs guest used by `qzc`. |
 
 > **Note:** `QZ_BUILD_DEBUGGER` and `QZ_WITH_NONUTF_ENCODINGS` are gate-checked
 > by the `QZ_WITH_*` feature matrix in CI — see `.github/workflows/ci.yml`.
