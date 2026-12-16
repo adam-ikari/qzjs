@@ -241,8 +241,8 @@ TEST(control_, interrupt_without_correl_emits_no_orphan_receipt) {
         if (f.find("\"correl\":\"\"") != std::string::npos) orphan = true;
     }
     EXPECT_FALSE(orphan)
-interrupt without correl produced an orphan correl="" receipt
-(unattributable to any command, impossible to discard, only waiting for timeout)
+        << "interrupt without correl produced an orphan correl=\"\" receipt "
+           "(unattributable to any command, impossible to discard, only waiting for timeout)";
 
     // Also confirm interrupt did not break the runtime: normal commands still get receipts.
     EXPECT_EQ(0, host_control(h, ctl_eval_json("k1", "1+1")));
@@ -303,8 +303,8 @@ TEST(control_, mailbox_single_consumer_is_enforced) {
         if (!refused) nap_ms(10);
     }
     EXPECT_TRUE(refused)
-second thread's qz_recv_message must be rejected while one is consuming (-1);
-allowing it means concurrently popping a lock-free MPSC queue -> double free
+        << "second thread's qz_recv_message must be rejected while one is consuming (-1); "
+           "allowing it means concurrently popping a lock-free MPSC queue -> double free";
 
     a.join();
 
@@ -315,7 +315,7 @@ allowing it means concurrently popping a lock-free MPSC queue -> double free
         size_t l = 0;
         int r = qz_recv_message(h->rt, &j, &l, 0);
         if (j) qz_free_message(j);
-A should have handed the consumption right back after exiting (sequential handoff must work): r=
+        EXPECT_GE(r, 0) << "A should have handed the consumption right back after exiting (sequential handoff must work): r=" << r;
     }
     host_destroy(h);
 }
@@ -406,8 +406,8 @@ TEST(control_, interrupt_actually_aborts_running_script) {
         ASSERT_NE(nullptr, h);
         post_go(h->rt);
         EXPECT_TRUE(wait_done(h->rt, kBudget))
-control group: the 3s busy-wait script did not finish within the same budget -- the experiment group's criterion is meaningless
-(either the script is broken or the budget is too small)
+            << "control group: the 3s busy-wait script did not finish within the same budget -- the experiment group's criterion is meaningless "
+               "(either the script is broken or the budget is too small)";
         host_destroy(h);
     }
     // Experiment group: send interrupt (without correl), done **never** appears within the same budget
@@ -417,19 +417,19 @@ control group: the 3s busy-wait script did not finish within the same budget -- 
         post_go(h->rt);
         nap_ms(150);                      /* let the JS thread really enter the loop */
         static const char kInt[] = R"({"op":"interrupt"})";
-interrupt without correl must not be rejected
+        EXPECT_EQ(0, host_control(h, kInt)) << "interrupt without correl must not be rejected";
         EXPECT_FALSE(wait_done(h->rt, kBudget))
-interrupt did not interrupt the busy-wait script: the interrupt handler at the engine's instruction boundary had no effect
-(the receipt is still sent anyway, so checking only the receipt cannot detect this; and the budget already exceeds the script's
-natural duration, so "done never appeared" can only mean it was interrupted)
+            << "interrupt did not interrupt the busy-wait script: the interrupt handler at the engine's instruction boundary had no effect "
+               "(the receipt is still sent anyway, so checking only the receipt cannot detect this; and the budget already exceeds the script's "
+               "natural duration, so \"done never appeared\" can only mean it was interrupted)";
         /* after interrupting, the runtime must still be usable: interrupt pauses, it does not break */
         EXPECT_EQ(0, host_control(h, ctl_eval_json("k2", "6*7")))
-the runtime is unusable after interrupt
+            << "the runtime is unusable after interrupt";
         std::string out;
         if (host_wait_ctl(h, "k2", &out))
             EXPECT_NE(std::string::npos, out.find("\"result\":42")) << out;
         else
-no receipt for a normal command after interrupt:
+            ADD_FAILURE() << "no receipt for a normal command after interrupt: " << out;
         host_destroy(h);
     }
 }
@@ -468,7 +468,7 @@ TEST(control_, interrupt_then_destroy_does_not_accumulate_across_cycles) {
     // prerequisite for reading RSS. Platforms without /proc/self/statm (e.g. macOS) skip rather than fail falsely --
     // this criterion relies on Linux's process memory view and has no equivalent elsewhere.
     if (rss_kb() < 0) {
-/proc/self/statm unavailable, this criterion only covers Linux
+        GTEST_SKIP() << "/proc/self/statm unavailable, this criterion only covers Linux";
     }
 
     const int kCycles = 8;
@@ -477,7 +477,7 @@ TEST(control_, interrupt_then_destroy_does_not_accumulate_across_cycles) {
 
     for (int i = 0; i < kCycles; i++) {
         HostCtx *h = host_create_ctl_with_script(kBusyScript);
-failed to create the runtime in cycle
+        ASSERT_NE(nullptr, h) << "failed to create the runtime in cycle " << i;
         post_go(h->rt);
         nap_ms(150);                        /* let the JS thread really enter the busy-wait */
         EXPECT_EQ(0, host_control(h, R"({"op":"interrupt"})"));
@@ -490,14 +490,14 @@ failed to create the runtime in cycle
         // From cycle 1 RSS is steady, so the verdict starts at cycle 2.
         if (i < 2) { if (i == 1) baseline = now; continue; }
         EXPECT_LE(now - baseline, kBudgetKb)
-after interrupt+destroy in cycle
-KB above baseline (budget
-KB) -- accumulating leak at destroy time. Without the fix it grows ~160 KB per cycle, linearly; this gate is here to catch that.
+            << "after interrupt+destroy in cycle " << i << " RSS is " << (now - baseline)
+            << " KB above baseline (budget " << kBudgetKb << " KB) -- accumulating leak at destroy time. "
+               "Without the fix it grows ~160 KB per cycle, linearly; this gate is here to catch that.";
     }
 }
 #else
 TEST(control_, interrupt_then_destroy_does_not_accumulate_across_cycles) {
-Debug builds are covered by the gc_obj_list assert, the RSS criterion is Release-only
+    GTEST_SKIP() << "Debug builds are covered by the gc_obj_list assert, the RSS criterion is Release-only";
 }
 #endif
 
@@ -548,7 +548,7 @@ TEST(control_, gc_reclaims_cycle_heap) {
     ASSERT_TRUE(host_wait_ctl(h, "g-mk", &out)) << out;
 
     long long after_alloc = heap_of("g-alloc");
-cycles should raise the heap significantly; a too-small measured difference = the script did not create cycles
+    EXPECT_GT(after_alloc, base + (1 << 20)) << "cycles should raise the heap significantly; a too-small measured difference = the script did not create cycles";
 
     ASSERT_EQ(0, host_control(h, R"({"op":"gc","correl":"g-run"})"));
     ASSERT_TRUE(host_wait_ctl(h, "g-run", &out)) << out;
@@ -560,7 +560,7 @@ cycles should raise the heap significantly; a too-small measured difference = th
 
     long long after_gc = heap_of("g-after");
     // back to baseline order (2MB slack absorbs engine-internal caches/fragmentation).
-gc should drop the heap back near baseline; not dropping = the cycles were not reclaimed
+    EXPECT_LT(after_gc, base + (2 << 20)) << "gc should drop the heap back near baseline; not dropping = the cycles were not reclaimed";
     host_destroy(h);
 }
 
@@ -595,7 +595,7 @@ TEST(control_, gc_counters_track_explicit_drives) {
         return atoll(out.c_str() + p + k.size());
     };
 
-a freshly created runtime should have no explicit GC
+    EXPECT_EQ(0, metric("c0", "gc_runs")) << "a freshly created runtime should have no explicit GC";
 
     /* create cycles to raise the heap (same as gc_reclaims_cycle_heap) but without driving collection. This asserts
      * * "no accounting": gc_runs counts only the drives we did ourselves, and the heap growing does not move it.
@@ -605,25 +605,25 @@ a freshly created runtime should have no explicit GC
     ASSERT_EQ(0, host_control(h, ctl_eval_json(
         "c-mk", "for(let i=0;i<3000;i++){const o={buf:new Array(256).fill(1)};o.self=o;};1")));
     ASSERT_TRUE(host_wait_ctl(h, "c-mk", &out)) << out;
-no count without a drive
+    EXPECT_EQ(0, metric("c1", "gc_runs")) << "no count without a drive";
 
     long long runs1 = gc_op("c-gc1", "gc_runs");
-one gc op run should count 1
+    EXPECT_EQ(1, runs1) << "one gc op run should count 1";
     long long last1 = metric("c2", "gc_last_us");
     long long total1 = metric("c3", "gc_total_us");
     EXPECT_GE(last1, 0);
-ran only once -> total == last
+    EXPECT_EQ(last1, total1) << "ran only once -> total == last";
 
     EXPECT_EQ(2, gc_op("c-gc2", "gc_runs"));
-metrics and gc receipts must share the same source
+    EXPECT_EQ(2, metric("c4", "gc_runs")) << "metrics and gc receipts must share the same source";
     EXPECT_GE(metric("c5", "gc_total_us"), metric("c6", "gc_last_us"))
-after two runs the total should be >= the last
+        << "after two runs the total should be >= the last";
 
     /* qz_gc() (the public C API) goes through a **different** drive path: msgq GC_RUN -> wake
      * * safety point -> qz_gc_drive. It shares the same inbound FIFO as control commands, so the
      * * metrics command after it is necessarily processed after it. All three call sites must account, a missed one makes the count too small. */
     ASSERT_EQ(0, qz_gc(h->rt));
-qz_gc() should count too (another drive path)
+    EXPECT_EQ(3, metric("c7", "gc_runs")) << "qz_gc() should count too (another drive path)";
 
     host_destroy(h);
 }

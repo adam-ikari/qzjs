@@ -186,7 +186,7 @@ TEST(mailbox_oom, documented_consumption_loop_holds) {
                                                       ? (int)(deadline - now_ms()) : 1);
             if (rr < 0) {                    // (c) error: not "no messages"
                 free(json);
-                FAIL() << "the documented loop treated -1 (error) as "no messages" -- exactly what this guards against";
+                FAIL() << "the documented loop treated -1 (error) as \"no messages\" -- exactly what this guards against";
             }
             if (rr == 1) break;              // timeout: the normal exit condition
             std::string f(json, len);
