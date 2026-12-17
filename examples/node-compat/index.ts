@@ -16,18 +16,157 @@ if (!g.__nodeBuiltins) g.__nodeBuiltins = {};
 // 必须早于任何在加载期 require 内建模块的库（readable-stream 就是）。Node 允许
 // 带尾斜杠的内建名（"stream/"、"process/"），与 "node:stream" 一起归一化。
 if (!g.require) {
+    // 真正的模块加载器（qzjs 内建 require）：先固定引用，下面的 g.require
+    // 会替换它（包装层），动态 chunk 仍需要原始加载器。
+    const qzRequire: any = g.require;
+    // 当前被加载文件所在目录：动态 chunk 内的相对 require 以此为基准。
+    // 存全局：本文件会被重复 require，新闭包不能丢掉外层正在加载的目录。
+    let requireDir: string | undefined = g.__qzRequireDir;
+    // 模块缓存放全局：调用方（以及本文件被重复 require 时的新闭包）共享同一份，
+    // 否则同一 chunk（如 turbopack runtime）会被二次执行，顶层 let/const 重声明。
+    if (!g.__qzModuleCache) g.__qzModuleCache = {};
+    const moduleCache: Record<string, any> = g.__qzModuleCache;
+    // 规范化为绝对路径：消除 "." / ".." 段（宿主 fs 的路径守卫拒绝 ".."，
+    // 即使它并未逃出目录）。
+    function resolveNodeModules(from: string, spec: string): string {
+        let dir = from;
+        while (dir.length > 1) {
+            const cand = dir + "/node_modules/" + spec;
+            if (g.qzjs.fs.existsSync(cand)) return cand;
+            if (g.qzjs.fs.existsSync(cand + ".js")) return cand + ".js";
+            if (g.qzjs.fs.existsSync(cand + "/index.js")) return cand + "/index.js";
+            dir = dir.slice(0, dir.lastIndexOf("/")) || "/";
+        }
+        return spec;
+    }
+    function resolvePath(p: string): string {
+        const out: string[] = [];
+        for (const seg of p.split("/")) {
+            if (seg === "" || seg === ".") continue;
+            if (seg === "..") out.pop();
+            else out.push(seg);
+        }
+        return "/" + out.join("/");
+    }
+    // 按 Node 语义加载一个 CJS 文件：模块对象先入缓存（循环依赖看到未完成的
+    // exports），注入 module/exports，以真实文件名 eval，失败时移出缓存。
+    function loadFile(file: string): any {
+        if (moduleCache[file]) return moduleCache[file].exports;
+        const mod: any = { exports: {} };
+        moduleCache[file] = mod;
+        const saved = [g.module, g.exports, requireDir];
+        g.module = mod; g.exports = mod.exports;
+        const dir = file.slice(0, file.lastIndexOf("/")) || "/";
+        // 只在最外层加载文件时更新：嵌套加载的 chunk 结束后不能把外层目录覆盖掉。
+        const outerDir = saved[2];
+        requireDir = g.__qzRequireDir = dir;
+        try {
+            // 与 Node 的 CJS 包装一致：在函数作用域里执行，而不是全局脚本作用域。
+            // 全局 eval 的顶层 let/const/class 会成为跨脚本共享的全局词法绑定，
+            // 两个 chunk 同名声明就会 "redeclaration"（turbopack chunk 很常见）。
+            // 包装前缀只有函数头，源码的第一条语句仍是 "use strict" 指令本身。
+            const fnSrc = "(function (exports, require, module, __filename, __dirname) {"
+                + g.qzjs.fs.readFileSync(file) + "\n})";
+            const fn: any = g.qzjs.evalScript(fnSrc, file);
+            fn.call(mod.exports, mod.exports, g.require, mod, file, dir);
+        } catch (e) { delete moduleCache[file]; console.log("LOAD-FAIL " + file + "\n  " + (e && e.name) + ": " + (e && e.message) + "\n" + String(e && e.stack).split("\n").slice(0,10).join("\n  ")); throw e; } finally { g.module = saved[0]; g.exports = saved[1]; requireDir = g.__qzRequireDir = outerDir; }
+        return mod.exports;
+    }
     g.require = function (spec: unknown): unknown {
         const name = String(spec).replace(/^node:/, "").replace(/\/$/, "");
         if (g.__nodeBuiltins[name]) return g.__nodeBuiltins[name];
+        // 包名（非 ./ ../ 绝对路径）先按 node_modules 解析再交给调用方；
+        // 打包进去的模块由调用方自己的 require 处理。
+        if (name.charAt(0) !== "/" && name.charAt(0) !== "." && g.require.rootDir) {
+            const resolved = resolveNodeModules(g.require.rootDir, name);
+            if (resolved !== name) return loadFile(resolved);
+        }
+        // Next 在运行期按绝对路径 require JSON 清单（middleware-manifest 等）。
+        // 静态依赖已被 esbuild 打进 bundle，这里只补动态的文件读取：JSON 走
+        // 同步 fs，形状与 Node 的 require('.json') 一致（每次都重新解析，不缓存）。
+        if (name.charAt(0) === "/" && /\.json$/.test(name) && g.qzjs.fs.existsSync(name)) {
+            return JSON.parse(g.qzjs.fs.readFileSync(name));
+        }
+        // Next 的服务端代码按绝对路径 require 页面/路由 chunk（运行时才拼出的路径）。
+        // 静态依赖已打进 bundle，这里只补动态加载：JSON 清单走同步 fs；
+        // 页面 chunk 是 turbopack CJS，注入 module/exports 后用带源名的 eval 执行，
+        // 相对 require 按引用者所在目录解析（与 Node 一致）。
+        var file = name;
+        if (file.charAt(0) !== "/" && requireDir) file = resolvePath(requireDir + "/" + file);
+        // 无扩展名的相对 require（'./work-async-storage-instance'）按 Node 规则补全。
+        if (file.charAt(0) === "/" && !g.qzjs.fs.existsSync(file)) {
+            for (const ext of [".js", ".json", "/index.js", ".mjs", ".cjs", "/index.mjs", "/index.cjs"]) {
+                if (g.qzjs.fs.existsSync(file + ext)) { file = file + ext; break; }
+            }
+        }
+        if (file.charAt(0) === "/" && g.qzjs.fs.existsSync(file)) {
+            if (/\.json$/.test(file)) return JSON.parse(g.qzjs.fs.readFileSync(file));
+            // 同一文件只加载一次（Node 的 require 缓存）：turbopack runtime 等 chunk
+            // 重复执行会因顶层 let/const 重声明而 SyntaxError。
+            if (/\.js$/.test(file) && typeof g.qzjs.evalScript === "function") return loadFile(file);
+        }
         const e: any = new Error("Cannot find module '" + spec + "'");
         e.code = "MODULE_NOT_FOUND";
         throw e;
     };
-    g.require.resolve = function (spec: unknown): string { return String(spec); };
-    g.require.cache = {};
+    // esbuild 的 CJS 包装为每个模块传 (exports, module, require)，模块被动态
+    // 加载时这三个全局必须指向该模块（turbopack chunk 依赖它）。
+    g.module = { exports: {} };
+    g.exports = g.module.exports;
+    // require.resolve 必须返回真实存在的路径：Next 的 require-hook 在加载期
+    // 把 path.dirname(resolve("styled-jsx/package.json")) 之类的值当目录用。
+    g.require.resolve = function (spec: unknown): string { return resolveNodeModules(g.require.rootDir || "/", String(spec)); };
+    // Node 的 require.resolve 带 filename 字段（turbopack runtime 用
+    // path.resolve(__filename, ...) 求自己的根目录）。没有真实文件它会解析到 "/"，
+    // 让按 chunk 路径 require 的页面/路由 chunk 全部找错地方。
+    (g.require.resolve as any).filename = String(g.__qzEntryDir || (g.process && g.process.cwd ? g.process.cwd() : "/")) + "/.qz-entry.js";
+    g.require.cache = moduleCache;
+    // 包名解析的根：standalone 产物以入口所在目录为根（server.js 会 chdir 到它）。
+    // 必须在 require 定义之后赋值：上面的闭包读的是 g.require.rootDir。
+    g.require.rootDir = String(g.__qzEntryDir || (typeof __dirname !== "undefined" ? __dirname
+        : (g.process && g.process.cwd ? g.process.cwd() : "/")));
 }
-// Next 的 config/TS 钩子读写 require.extensions（见 next-config-ts/require-hook）。
+// rootDir 也要在全局 require 上可见：本文件会被重复 require，旧闭包 / 其它包装层
+// 读的是同一个对象。
+g.require.rootDir = g.require.rootDir || String(g.__qzEntryDir || "/");
+// Next 的 config/TS 钩子读写 require.extensions（见 next-config-ts/require-hook）：
+// 它在加载期就读取 require.extensions['.js'] 作为 oldJSHook，卸载钩子时还会
+// `delete require.extensions[ext]`。兼容层的 require 不走 extensions 机制，
+// 这里给出 Node 默认的三项；真有人经由它们加载时明确报错，而不是静默成功。
+//
+// 注意：deregisterHook 的 delete 会真的删掉这些键，而宿主 require 的
+// extensions 属性本身删不掉（delete 静默失败）且没人重新填充它，于是下一次
+// 读取就是 undefined。所以不能靠“启动时填一次”：每次 deregisterHook 之后
+// 把缺的键补回来。
 if (!g.require.extensions) g.require.extensions = {};
+// 用访问器保存钩子值：deregisterHook 的 `delete require.extensions['.js']` 只删
+// 访问器，默认钩子值仍在下面的闭包里，被删后立即重新安装（删不掉的键上 delete
+// 仍返回 true，所以不能等 “下次加载再补”）。
+const requireHooks: Record<string, any> = g.__qzRequireHooks || (g.__qzRequireHooks = {});
+function installExtensionAccessor(ext: string): void {
+    Object.defineProperty(g.require.extensions, ext, {
+        configurable: true, enumerable: true,
+        get: function (): any { return requireHooks[ext]; },
+        set: function (v: any): void { requireHooks[ext] = v; },
+    });
+}
+// 入口文件本身也是模块：兼容层的 require 由调用方的模块系统提供，而宿主
+// 加载器的默认 exports 是空的，所以这里把入口真正的导出对象补到 module 上
+// （require(".js") 的真实消费者靠它拿到 API）。
+if (g.module && g.exports && g.exports !== g.module.exports) g.module.exports = g.exports;
+function seedRequireExtensions(): void {
+    for (const ext of [".js", ".json", ".node"]) {
+        if (typeof requireHooks[ext] !== "function") {
+            requireHooks[ext] = function (_mod: unknown, filename: string): never {
+                throw new Error("require.extensions['" + ext + "'] is not supported by the qzjs node-compat layer: " + filename);
+            };
+        }
+        installExtensionAccessor(ext);
+    }
+}
+seedRequireExtensions();
+// 宿主模块加载器每次 require 都会重跑本文件，deregisterHook 删掉的键在下一次
+// 加载时补回（见上）。
 
 // readable-stream 的加载推迟到 stream 段（见那里的注释）：它在加载期就
 // require buffer / events / string_decoder / process / stream，这些必须已注册。
@@ -341,24 +480,71 @@ if (!g.process.chdir) {
 
 // ── EventEmitter ─────────────────────────────────────────────────────────
 if (!g.EventEmitter) {
-    class EventEmitter {
-        _events: any;
-        constructor() { this._events = {}; }
-        on(name: string, fn: any) { (this._events[name] = this._events[name] || []).push(fn); return this; }
-        once(name: string, fn: any) {
-            const wrap = (...args: any[]) => { this.off(name, wrap); fn(...args); };
-            return this.on(name, wrap);
-        }
-        off(name: string, fn: any) {
-            const list = this._events[name] || [];
-            this._events[name] = list.filter((x: any) => x !== fn);
-            return this;
-        }
-        emit(name: string, ...args: any[]) {
-            for (const fn of (this._events[name] || []).slice()) fn(...args);
-            return true;
-        }
+    // 必须是 ES5 风格的函数构造器：readable-stream 的 Stream 用
+    // `EE.call(this, opts)` 调父类，ES class 不能这样调用
+    // （TypeError: class constructors must be invoked with 'new'）。
+    type Listener = (...args: unknown[]) => void;
+    interface EmitterLike {
+        _events: Record<string, Listener[]>;
+        _maxListeners?: number;
+        on(name: string, fn: Listener): EmitterLike;
+        prependListener(name: string, fn: Listener): EmitterLike;
+        off(name: string, fn: Listener): EmitterLike;
     }
+    function EventEmitter(this: EmitterLike): void {
+        this._events = {};
+    }
+    EventEmitter.prototype.on = function (this: EmitterLike, name: string, fn: Listener): EmitterLike {
+        (this._events[name] = this._events[name] || []).push(fn);
+        return this;
+    };
+    EventEmitter.prototype.addListener = EventEmitter.prototype.on;
+    EventEmitter.prototype.prependListener = function (this: EmitterLike, name: string, fn: Listener): EmitterLike {
+        (this._events[name] = this._events[name] || []).unshift(fn);
+        return this;
+    };
+    EventEmitter.prototype.once = function (this: EmitterLike, name: string, fn: Listener): EmitterLike {
+        const self: EmitterLike = this;
+        const wrap = function (...args: unknown[]): void { self.off(name, wrap); fn(...args); };
+        return this.on(name, wrap);
+    };
+    EventEmitter.prototype.prependOnceListener = function (this: EmitterLike, name: string, fn: Listener): EmitterLike {
+        const self: EmitterLike = this;
+        const wrap = function (...args: unknown[]): void { self.off(name, wrap); fn(...args); };
+        return this.prependListener(name, wrap);
+    };
+    EventEmitter.prototype.off = function (this: EmitterLike, name: string, fn: Listener): EmitterLike {
+        const list = this._events[name] || [];
+        this._events[name] = list.filter((x: Listener) => x !== fn);
+        return this;
+    };
+    EventEmitter.prototype.removeListener = EventEmitter.prototype.off;
+    EventEmitter.prototype.removeAllListeners = function (this: EmitterLike, name?: string): EmitterLike {
+        if (name === undefined) this._events = {};
+        else delete this._events[name];
+        return this;
+    };
+    EventEmitter.prototype.listenerCount = function (this: EmitterLike, name: string): number {
+        return (this._events[name] || []).length;
+    };
+    EventEmitter.prototype.listeners = function (this: EmitterLike, name: string): Listener[] {
+        return (this._events[name] || []).slice();
+    };
+    EventEmitter.prototype.rawListeners = EventEmitter.prototype.listeners;
+    EventEmitter.prototype.eventNames = function (this: EmitterLike): string[] {
+        return Object.keys(this._events);
+    };
+    EventEmitter.prototype.setMaxListeners = function (this: EmitterLike, n: number): EmitterLike {
+        this._maxListeners = n;
+        return this;
+    };
+    EventEmitter.prototype.getMaxListeners = function (this: EmitterLike): number {
+        return this._maxListeners === undefined ? 10 : this._maxListeners;
+    };
+    EventEmitter.prototype.emit = function (this: EmitterLike, name: string, ...args: unknown[]): boolean {
+        for (const fn of (this._events[name] || []).slice()) fn(...args);
+        return true;
+    };
     g.EventEmitter = EventEmitter;
 }
 
@@ -714,6 +900,21 @@ registerBuiltin("timers", {
     setTimeout: g.setTimeout, clearTimeout: g.clearTimeout,
     setInterval: g.setInterval, clearInterval: g.clearInterval,
     setImmediate: g.setImmediate, clearImmediate: g.clearImmediate,
+});
+
+// Node 的 worker_threads：单线程宿主里永远是主线程（Next 的 turbopack runtime
+// 只用它转发 workerData 里的全局）。没有真正起线程的能力，就不假装有：
+// Worker 构造器抛错，而不是静默起一个假 worker。
+registerBuiltin("worker_threads", {
+    isMainThread: true,
+    parentPort: null,
+    workerData: undefined,
+    threadId: 0,
+    MessageChannel: g.MessageChannel,
+    MessagePort: g.MessagePort,
+    Worker: function Worker(): never {
+        throw new Error("worker_threads.Worker is not supported by the qzjs node-compat layer");
+    },
 });
 
 
