@@ -364,7 +364,7 @@ size_t len = 0;
 int r;
 while ((r = qz_recv_message(rt, &json, &len, 1000)) == 0) {
     if (strstr(json, "\"type\":\"error\"")) {
-        /* Error frame from the library: log it and **keep** draining, do not
+        /* Error frame from the library: log it and **keep draining**, do not
          * break -- normal messages may still follow */
         fprintf(stderr, "qzjs error frame: %.*s\n", (int)len, json);
     } else {
