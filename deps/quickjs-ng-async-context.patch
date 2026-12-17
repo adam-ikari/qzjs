@@ -183,3 +183,13 @@
          for(i = 0; i < 2; i++)
              promise_reaction_data_free(ctx->rt, rd_array[i]);
      }
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -56265,6 +56265,6 @@
+     bool is_reject;
+ 
+-    assert(argc == 5);
++    assert(argc == 6);
+     handler = argv[2];
+     is_reject = JS_ToBool(ctx, argv[3]);
+     arg = argv[4];

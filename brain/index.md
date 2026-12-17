@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-15T14:44:53.165Z._
+_Auto-generated. Last updated 2026-12-17T02:40:22.236Z._
 
 - [a2-worker-robustness](pages/a2-worker-robustness.md) — category: decision | tags: [worker, suspend, transferable, robustness, gtest] | - **范围**：ROADMAP A2「多上下文 / Worker 健壮性」= 软挂起恢复边界、transferable 泄漏、worker 错误事件流全覆盖，交付 gtest + 压力。
 - [agent-notify-protocol](pages/agent-notify-protocol.md) — category: concept | tags: [agent-ops, protocol] | 汇报协议（用户裁决 2026-11-13，绑定 agent-ops）：
@@ -87,7 +87,7 @@ _Auto-generated. Last updated 2026-12-15T14:44:53.165Z._
 - [standard-source-policy](pages/standard-source-policy.md) — category: decision | tags: [standard, policy, wintertc, webrtc, w3c] | # qzjs 标准来源策略（用户拍板 2026-09-09）
 - [startup-memory-benchmark](pages/startup-memory-benchmark.md) — category: decision | tags: [f3, benchmark, memory] | ### F3 启动/内存基准（2026-08-27，commit 1ff03860）
 - [streams-b3-semantics](pages/streams-b3-semantics.md) — category: decision | tags: [streams, wintertc, ecma-429] | - **背景**：ROADMAP B3（streams 覆盖）对照 WHATWG Streams 语义审计 polyfill/src/streams.js，发现 pipeTo/tee/pipeThrough/releaseLock 四处真实缺口。
-- [streams-throughput-vs-node](pages/streams-throughput-vs-node.md) — category: finding | tags: [streams, web-streams-polyfill, performance, benchmark] | **结论：非 qzjs 自身 bug。** Streams 吞吐低于 Node 定位到 wsp 的 promise 链与 QuickJS 微任务开销。
+- [streams-throughput-vs-node](pages/streams-throughput-vs-node.md) — category: finding | tags: [streams, web-streams-polyfill, performance, benchmark] | **结论：非 qzjs 自身 bug。
 - [strict-mode-sandbox](pages/strict-mode-sandbox.md) — category: decision | tags: [security, sandbox, P2] | ## 定位裁决
 - [test262-ctest-fix](pages/test262-ctest-fix.md) — category: decision | tags: [test262, ctest, cmake] | ## 现象
 - [tls-ca-trust-store](pages/tls-ca-trust-store.md) — category: decision | tags: [tls, security, api, mbedtls] | ## 是什么

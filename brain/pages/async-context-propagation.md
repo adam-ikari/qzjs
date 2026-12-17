@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [quickjs, async_hooks, AsyncLocalStorage, promise, engine]
 created: "2026-12-15T08:32:09"
-updated: "2026-12-15T08:32:09"
+updated: "2026-12-17T10:40:22"
 ---
 
 <!-- compiled_truth -->
@@ -40,4 +40,10 @@ qzjs 公开 API：qzjs.asyncContext.get() / set(value)（polyfill 包装 pal.asy
   kind: decision
   summary: Engine-level async context implemented in quickjs-ng promise reactions and microtasks
   source: user decision 2026-12-15
+  affects: [async-context-propagation]
+
+- time: 2026-12-17T10:40:22
+  kind: note
+  summary: "The 6-arg promise reaction job left the renamed impl's upstream assert(argc == 5) stale. Asserts are compiled out in Release, so only Debug test builds aborted -- on the first promise reaction (test_polyfill_gtest died in PolyfillTest.Timer). Fixed in deps/quickjs-ng-async-context.patch (assert 6). Lesson: arg-count drift in engine patches is only visible in Debug builds; Release green proves nothing about asserts."
+  source: "agent session 2026-12-17, main tree"
   affects: [async-context-propagation]
