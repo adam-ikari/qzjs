@@ -15,17 +15,6 @@ module.exports = String.raw`(async function () {
         return decoder.decode(bytes.subarray(0, end));
     }
 
-    function writeEvent(ptr, max, event) {
-        const data = event.data || new Uint8Array();
-        const count = Math.min(data.length, Math.max(0, max - 12));
-        const view = new DataView(memory.buffer);
-        view.setInt32(ptr, event.id, true);
-        view.setInt32(ptr + 4, event.status, true);
-        view.setInt32(ptr + 8, count, true);
-        new Uint8Array(memory.buffer, ptr + 12, count).set(data.subarray(0, count));
-        return 12 + count;
-    }
-
     // sqlite bridge: handle -> host qzjs native connection (internal convention, no ABI promise).
     const sqliteDbs = new Map();
     let nextSqliteDb = 1;
@@ -93,8 +82,25 @@ module.exports = String.raw`(async function () {
             return 0;
         },
         drain(ptr, max) {
-            const event = completed.shift();
-            return event ? writeEvent(ptr, max, event) : 0;
+            // One chunk per call: the guest pulls into a 512-byte buffer, so a
+            // larger read is split. A negative length marks a continuation
+            // chunk; the guest reassembles by op id and the last chunk carries
+            // the real length.
+            const event = completed[0];
+            if (!event) return 0;
+            const data = event.data || new Uint8Array();
+            const offset = event.offset || 0;
+            const count = Math.min(data.length - offset, Math.max(0, max - 12));
+            const more = offset + count < data.length;
+            if (more && count === 0) return 0;
+            const view = new DataView(memory.buffer);
+            view.setInt32(ptr, event.id, true);
+            view.setInt32(ptr + 4, event.status, true);
+            view.setInt32(ptr + 8, more ? -count : count, true);
+            new Uint8Array(memory.buffer, ptr + 12, count).set(data.subarray(offset, offset + count));
+            if (more) event.offset = offset + count;
+            else completed.shift();
+            return 12 + count;
         },
         clock_time_get(_clock, _precision, ptr) {
             new DataView(memory.buffer).setBigUint64(ptr, BigInt(Date.now()) * 1000000n, true);

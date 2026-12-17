@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [decision, build, wasm, in-module, aot]
 created: "2026-10-13T03:49:29"
-updated: "2026-12-13T20:33:43"
+updated: "2026-12-17T15:02:15"
 ---
 
 <!-- compiled_truth -->
@@ -226,4 +226,10 @@ M1 qz_t/qz_ctx_t 切分 → M2 context.c 拆分（含边界接线移出）→ M3
 - time: 2026-12-13T20:33:43
   kind: decision
   summary: "事件桥（2026-12-13）：宿主拥有 HTTP，guest 只做计算。loader 每请求把事件串写进 guest 线性内存并调 wasm 导出的 dispatch(ptr, len)；guest 侧 __qzEventArg(ptr, len) 是内部约定、无 ABI 承诺（无版本化结构、无公开头）。服务模式下 tick 循环常驻，不得在首个请求前 qz_destroy（否则 g_current_rt 为 NULL，所有 qz.* 原语静默返回 0）。"
+  affects: [in-module-design]
+
+- time: 2026-12-17T15:02:15
+  kind: decision
+  summary: "§10.4 drain 事件协议扩展：len<0 表示续块（值为本块长度），宿主按 512B drain 缓冲分片，guest 按 op_id 累积重组后再 resolve/reject；大文件 fsRead 不再被静默截断。测试：test/inmodule-e2e/host.mjs 2000B 文件长度+哈希断言。"
+  source: "src/qzvm/guest_entry.c + src/qzvm/aot/qzc_loader_source.js + test/inmodule-e2e/host.mjs"
   affects: [in-module-design]

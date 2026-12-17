@@ -16,8 +16,10 @@
  * M5 异步回流（§10.4）：guest 持 resolve(JSValue)，qz_host_fs_read 发起 → host
  * 完成入队 → qz_tick → qz_host_drain 拉 {op_id,status,len,data} → 按 op_id 找
  * resolve → JS_Call。**去自旋**：tick 每轮 drain 一批后 return，宿主下轮再调。
+ * 事件大于 drain 缓冲（512B）时按续块分片（len<0 = 本续块长度），guest 按
+ * op_id 重组完再 resolve/reject。
  *
- * M5 限制（M6 消除）：单 rt（op 表为 static）；单事件/批 ≤ 512B；无 pal 全量
+ * M5 限制（M6 消除）：单 rt（op 表为 static）；单次 drain ≤ 512B（大事件分片）；无 pal 全量
  * 移植（只 fsRead 一个原语作 proof）；reject 仅传错误串。完整 import 面 + js_pal_*
  * 移 guest 属 M6（§10.5）。
  */
@@ -37,7 +39,8 @@ static int64_t qz_new_arr_from_js(JSContext *ctx, JSValue arr);
 /* ── 宿主能力 import（§10.3/§10.4）────────────────────────────────── */
 /* §10.4 import 拉：拉 host 侧完成队列，返回写入 [buf] 的字节数（0=无）。
  * 事件格式：[op_id:i32][status:i32][len:i32][data...status==0 为文件内容，
- * status!=0 为错误串]。qz_tick 每轮 drain 一批 → dispatch → return（去自旋）。 */
+ * status!=0 为错误串；len<0 表示还有续块，值为本块长度]。
+ * qz_tick 每轮 drain 一批 → dispatch → return（去自旋）。 */
 
 /* M5 proof 原语（定义在文末；qz_guest_create 先引用）。 */
 static JSValue js_guest_fs_read(JSContext *ctx, JSValueConst this_val,
@@ -94,6 +97,10 @@ struct qz_guest_op {
     int32_t   op_id;
     JSValue   resolve;
     JSValue   reject;
+    /* 大于 drain 缓冲的事件分片送回：累积数据与已收长度。 */
+    char     *acc;
+    int       acc_len;
+    int       acc_cap;
 };
 static struct qz_guest_op g_ops[QZ_GUEST_MAX_OPS];
 static int32_t g_next_op_id = 1;
@@ -110,6 +117,45 @@ static JSValue g_throw_val;
 static int g_throw_set = 0;
 
 #define QZ_GUEST_DRAIN_BUF 512
+
+/* 事件分片重组：宿主 drain 缓冲只有 QZ_GUEST_DRAIN_BUF 字节，大于它的事件
+ * 按 dlen<0（续块，长度为 -dlen）分多次送回；按 op_id 累积到 op 槽。
+ * 返回 0 成功，-1 内存不足。 */
+static int guest_op_append(struct qz_guest_op *op, const char *data, int len)
+{
+    if (op->acc_len + len > op->acc_cap) {
+        int cap = op->acc_cap ? op->acc_cap : 256;
+        while (cap < op->acc_len + len) cap *= 2;
+        char *p = (char *)realloc(op->acc, (size_t)cap);
+        if (!p) return -1;
+        op->acc = p;
+        op->acc_cap = cap;
+    }
+    memcpy(op->acc + op->acc_len, data, (size_t)len);
+    op->acc_len += len;
+    return 0;
+}
+
+/* 结束一个 op 槽：用累积数据 resolve（ok）或 reject，然后释放回调与缓冲。 */
+static void guest_op_finish(JSContext *jctx, struct qz_guest_op *op, int ok,
+                            const char *data, int len)
+{
+    JSValue val = JS_NewStringLen(jctx, data, (size_t)len);
+    JSValue fn = ok ? op->resolve : op->reject;
+    JSValue other = ok ? op->reject : op->resolve;
+    JSValue ret = JS_Call(jctx, fn, JS_UNDEFINED, 1, &val);
+    JS_FreeValue(jctx, ret);
+    JS_FreeValue(jctx, val);
+    JS_FreeValue(jctx, fn);
+    JS_FreeValue(jctx, other);
+    free(op->acc);
+    op->acc = NULL;
+    op->acc_len = 0;
+    op->acc_cap = 0;
+    op->resolve = JS_UNDEFINED;
+    op->reject = JS_UNDEFINED;
+    op->in_use = 0;
+}
 
 /* ── 内核导出包装 ────────────────────────────────────────────────── */
 
@@ -293,6 +339,10 @@ void qz_guest_destroy(uint32_t h)
                 JS_FreeValue(jctx, g_ops[i].resolve);
                 JS_FreeValue(jctx, g_ops[i].reject);
             }
+            free(g_ops[i].acc);
+            g_ops[i].acc = NULL;
+            g_ops[i].acc_len = 0;
+            g_ops[i].acc_cap = 0;
             g_ops[i].in_use = 0;
         }
     }
@@ -360,27 +410,32 @@ int qz_guest_tick(uint32_t h)
         for (;;) {
             char buf[QZ_GUEST_DRAIN_BUF];
             int n = qz_host_drain(buf, (int)sizeof(buf));
-            if (n < 12) break;  /* 0 = 无事件；< 12 = 不完整，丢弃（M5 不做分片） */
+            if (n < 12) break;  /* 0 = 无事件；< 12 = 不完整，丢弃 */
             int32_t op_id, status, dlen;
             memcpy(&op_id,  buf,     4);
             memcpy(&status, buf + 4, 4);
             memcpy(&dlen,   buf + 8, 4);
             int avail = n - 12;
-            if (dlen < avail) avail = dlen;  /* 实际写入量 = min(dlen, n-12) */
+            /* dlen<0 = 续块（长度 -dlen），>=0 = 末块。 */
+            int more = dlen < 0;
+            int chunk = more ? -dlen : dlen;
             /* 按 op_id 找 op 表槽 */
             int slot = -1;
             for (int i = 0; i < QZ_GUEST_MAX_OPS; i++) {
                 if (g_ops[i].in_use && g_ops[i].op_id == op_id) { slot = i; break; }
             }
             if (slot < 0) continue;  /* 未知 op_id（已销毁？），丢 */
-            JSValue val = JS_NewStringLen(jctx, buf + 12, (size_t)avail);
-            JSValue fn = (status == 0) ? g_ops[slot].resolve : g_ops[slot].reject;
-            JSValue ret = JS_Call(jctx, fn, JS_UNDEFINED, 1, &val);
-            JS_FreeValue(jctx, ret);
-            JS_FreeValue(jctx, val);
-            JS_FreeValue(jctx, g_ops[slot].resolve);
-            JS_FreeValue(jctx, g_ops[slot].reject);
-            g_ops[slot].in_use = 0;
+            struct qz_guest_op *op = &g_ops[slot];
+            if (chunk > avail || guest_op_append(op, buf + 12, chunk) != 0) {
+                /* 协议错误/内存不足：拒绝，绝不把截断数据当成功 resolve。 */
+                const char *msg = chunk > avail ? "fsRead: host event truncated"
+                                               : "fsRead: out of memory";
+                guest_op_finish(jctx, op, 0, msg, (int)strlen(msg));
+                dispatched++;
+                continue;
+            }
+            if (more) continue;  /* 还有续块，等下一次 drain */
+            guest_op_finish(jctx, op, status == 0, op->acc ? op->acc : "", op->acc_len);
             dispatched++;
         }
     }

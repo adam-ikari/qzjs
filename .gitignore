@@ -81,6 +81,8 @@ docs/api/
 
 # Agent session artifacts
 .workflow/
+# Local agenthub state (default DB path when AGENTHUB_DB is unset)
+data/
 
 # Python
 __pycache__/

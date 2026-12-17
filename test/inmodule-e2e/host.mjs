@@ -7,7 +7,8 @@
 //
 // Proves: the guest holds resolve(JSValue), the host has no JSContext, and the reply flows back through the queue.
 // Usage: node host.mjs --wasm <libqzvm.wasm> --data <dir-with-fixtures>
-import { readFileSync, readFile as readFileAsync } from 'node:fs';
+import { readFileSync, readFile as readFileAsync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { WASI } from 'node:wasi';
 import path from 'node:path';
 
@@ -47,16 +48,22 @@ const imports = {
       return op;
     },
     drain: (bufPtr, max) => {
-      if (!queue.length || max < 12) return 0;
-      const e = queue.shift();
-      const body = e.data.subarray(0, Math.max(0, max - 12));
+      const e = queue[0];
+      if (!e || max < 12) return 0;
+      const offset = e.offset || 0;
+      const count = Math.min(e.data.length - offset, max - 12);
+      const more = offset + count < e.data.length;
+      if (more && count === 0) return 0;
       const hdr = Buffer.alloc(12);
       hdr.writeInt32LE(e.op_id, 0);
       hdr.writeInt32LE(e.status, 4);
-      hdr.writeInt32LE(e.data.length, 8);
+      // A negative length marks a continuation chunk; the guest reassembles by op_id.
+      hdr.writeInt32LE(more ? -count : count, 8);
       guestWrite(bufPtr, hdr);
-      guestWrite(bufPtr + 12, body);
-      return 12 + body.length;
+      guestWrite(bufPtr + 12, e.data.subarray(offset, offset + count));
+      if (more) e.offset = offset + count;
+      else queue.shift();
+      return 12 + count;
     },
   },
   wasi_snapshot_preview1: wasi.wasiImport,
@@ -135,6 +142,29 @@ const missing = path.join(dataDir, 'NOPE.txt');
   `);
   check('two concurrent ops', await pumpUntilResult(rt), 'OK a33,bENOENT');
   ex.qz_destroy(rt);
+}
+
+// -- 4: an event larger than the 512-byte drain buffer is reassembled, not truncated --
+{
+  const dir = mkdtempSync(path.join(tmpdir(), 'qz-guest-e2e-'));
+  const big = Buffer.from(Array.from({ length: 2000 }, (_, i) => 65 + (i % 26)));
+  const bigFile = path.join(dir, 'big.txt');
+  writeFileSync(bigFile, big);
+  let hash = 0;
+  for (const byte of big) hash = (hash * 31 + byte) | 0;
+
+  const rt = ex.qz_create(0, 0);
+  evalGuest(rt, `
+    fsRead(${JSON.stringify(bigFile)}).then(txt => {
+      var h = 0;
+      for (var i = 0; i < txt.length; i++) h = (h * 31 + txt.charCodeAt(i)) | 0;
+      __qz_set_result('OK len=' + txt.length + ' hash=' + h);
+    }, e => __qz_set_result('ERR ' + e));
+  `);
+  check('read large (drain chunking)', await pumpUntilResult(rt),
+        `OK len=${big.length} hash=${hash}`);
+  ex.qz_destroy(rt);
+  rmSync(dir, { recursive: true, force: true });
 }
 
 if (failures) fail(`${failures} check(s) failed`);
