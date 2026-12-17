@@ -128,6 +128,10 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
     if(WASM_MERGE)
         list(APPEND _qzc_test_env "WASM_MERGE=${WASM_MERGE}")
     endif()
+    if(QZ_POLYFILL_MODE STREQUAL "external")
+        list(APPEND _qzc_test_env
+            "QZ_POLYFILL_FILE=${CMAKE_BINARY_DIR}/generated/polyfill/polyfill_default.polyfill")
+    endif()
     set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e test_qzc_instruction_split
         test_qzc_guest_serve_errors
         test_encoder_kernel_equivalence test_encoder_kernel_aot test_encoder_kernel_module

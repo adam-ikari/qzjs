@@ -20,13 +20,14 @@
 #   make clean      删除全部构建目录
 
 BUILD_DIR   ?= build
+EXTERNAL_DIR?= build_external
 GRPC_DIR    ?= build_grpc
 DOCS_DIR    ?= docs
 CMAKE       ?= cmake
 BUILD_TYPE  ?= Release
 QZC_TS_OPT  = $(if $(filter %.ts,$(SRC)),-DQZ_QZC_TS=ON,)
 
-.PHONY: all build build-qzc qzjs run qzc bc example grpc test test-offline test-qzc \
+.PHONY: all build build-qzc qzjs run qzc bc example grpc test test-offline test-external test-qzc \
         docs docs-dev verify asan asan-rt ubsan gates clean
 
 all: build
@@ -81,6 +82,14 @@ test-offline:
 	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON
 	$(CMAKE) --build $(BUILD_DIR) --parallel
 	cd $(BUILD_DIR) && ctest -L offline --output-on-failure
+
+## polyfill external 模式：bytecode 运行时从 QZ_POLYFILL_FILE 加载（与 ci.yml 的 polyfill-external job 对齐）
+## 独立构建目录，避免覆盖默认的 rodata 构建。
+test-external:
+	$(CMAKE) -B $(EXTERNAL_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
+	  -DQZ_BUILD_TESTS=ON -DQZ_POLYFILL_MODE=external
+	$(CMAKE) --build $(EXTERNAL_DIR) --parallel
+	cd $(EXTERNAL_DIR) && ctest -L offline --output-on-failure
 
 ## 配置、构建并跑 qzc TypeScript 测试（需要 wamrc/wasm-merge）
 test-qzc:
@@ -184,6 +193,7 @@ verify: gates
 	done
 	$(MAKE) asan
 	$(MAKE) ubsan
+	$(MAKE) test-external
 
 ## 清理构建产物
 clean:
