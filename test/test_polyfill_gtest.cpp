@@ -3021,21 +3021,21 @@ TEST_F(PolyfillTest, CloneTruncatedLengthGuard) {
  * ================================================================ */
 #if QZ_POLYFILL_MODE == QZ_POLYFILL_MODE_EXTERNAL
 
-/* 篡改方式：翻转一个比特位。任何位变化都会改变 SHA-256，故加载器必拒。 */
+/* tamper method: flip one bit. Any bit change alters SHA-256, so the loader must reject it. */
 static const uint8_t kTamperFlipMask = 0x01;
 
-/* 合法 polyfill bytecode 的下界；短于此说明基线产物异常、测试无意义。 */
+/* lower bound for valid polyfill bytecode; shorter means the baseline artifact is broken and the test meaningless. */
 static const size_t kMinPlausibleBytecodeBytes = 64;
 
-/* 把 QZ_POLYFILL_FILE 指向 path 后再加载一次——加载器只从环境变量取路径，
- * 用例三处（官方 / 篡改副本 / 恢复官方）共用此入口，免得重复 setenv 样板。
- * 返回 qz_polyfill_load 的状态码；setenv 失败（仅 ENOMEM/EINVAL 可能）先记
- * 一条断言失败，再由调用点按状态码判定。 */
+/* point QZ_POLYFILL_FILE at path and load once more -- the loader only takes the path from the env var,
+ * and all three cases (official / tampered copy / restored official) share this entry point, avoiding repeated setenv boilerplate.
+ * Returns qz_polyfill_load's status code; a setenv failure (only ENOMEM/EINVAL possible) first records
+ * an assertion failure, then the caller judges by the status code. */
 static int load_polyfill_at(const char *path, const uint8_t **out_bytes,
                             size_t *out_len, void **out_owner)
 {
     EXPECT_EQ(0, setenv("QZ_POLYFILL_FILE", path, 1))
-        << "setenv(QZ_POLYFILL_FILE) 失败，路径: " << path;
+        << "setenv(QZ_POLYFILL_FILE) failed, path: " << path;
     return qz_polyfill_load(out_bytes, out_len, out_owner);
 }
 
@@ -3043,40 +3043,40 @@ TEST(PolyfillExternalTest, TamperRejectedAndIntactAccepted)
 {
     const char *intact_path = getenv("QZ_POLYFILL_FILE");
     ASSERT_NE(nullptr, intact_path)
-        << "QZ_POLYFILL_FILE 未设置：ctest 为其注入官方 bytecode 路径 "
-           "(test/CMakeLists.txt external 分支)";
+        << "QZ_POLYFILL_FILE not set: ctest injects the official bytecode path "
+           "(test/CMakeLists.txt external branch)";
 
-    /* 1) 未篡改：官方 bytecode 正常装载。 */
+    /* 1) untampered: the official bytecode loads normally. */
     const uint8_t *intact_bytes = nullptr;
     size_t intact_len = 0;
     void *intact_owner = nullptr;
     ASSERT_EQ(0, load_polyfill_at(intact_path, &intact_bytes, &intact_len,
                                   &intact_owner))
-        << "官方 bytecode 装载失败，路径: " << intact_path;
+        << "official bytecode failed to load, path: " << intact_path;
     ASSERT_NE(nullptr, intact_bytes)
-        << "装载成功必须交出字节码指针，路径: " << intact_path;
+        << "a successful load must hand out a bytecode pointer, path: " << intact_path;
     ASSERT_GE(intact_len, kMinPlausibleBytecodeBytes)
-        << "官方 bytecode 只有 " << intact_len << " 字节（下界 "
-        << kMinPlausibleBytecodeBytes << "），基线产物可疑，路径: " << intact_path;
+        << "official bytecode is only " << intact_len << " bytes (lower bound "
+        << kMinPlausibleBytecodeBytes << "), baseline artifact suspicious, path: " << intact_path;
     qz_polyfill_unload(intact_owner);
 
-    /* 2) 篡改副本：翻转中间一比特后写入临时文件，仓库内的官方文件不被改动。
-     * 临时路径的命名与唯一性交给 mkstemp（本文件其余临时文件用例同款）。 */
+    /* 2) tampered copy: flip one bit in the middle and write it to a temp file; the official file in the repo is untouched.
+     * Naming and uniqueness of the temp path are left to mkstemp (same as the other temp-file cases in this file). */
     std::string tampered_bytes;
     ASSERT_TRUE(host_read_file(intact_path, &tampered_bytes))
-        << "读取官方 bytecode 失败，路径: " << intact_path;
+        << "reading the official bytecode failed, path: " << intact_path;
     ASSERT_GE(tampered_bytes.size(), kMinPlausibleBytecodeBytes)
-        << "官方 bytecode 只有 " << tampered_bytes.size() << " 字节（下界 "
-        << kMinPlausibleBytecodeBytes << "），篡改点无意义，路径: " << intact_path;
+        << "official bytecode is only " << tampered_bytes.size() << " bytes (lower bound "
+        << kMinPlausibleBytecodeBytes << "), tampering point meaningless, path: " << intact_path;
     tampered_bytes[tampered_bytes.size() / 2] ^= kTamperFlipMask;
 
     char tampered_path_template[] = "/tmp/qz_polyfill_tampered_XXXXXX";
     const int tampered_fd = ::mkstemp(tampered_path_template);
-    ASSERT_GE(tampered_fd, 0) << "mkstemp 失败，模板: " << tampered_path_template;
+    ASSERT_GE(tampered_fd, 0) << "mkstemp failed, template: " << tampered_path_template;
     ::close(tampered_fd);
     const std::string tampered_path = tampered_path_template;
     ASSERT_TRUE(host_write_file(tampered_path, tampered_bytes))
-        << "写入篡改副本失败，路径: " << tampered_path;
+        << "writing the tampered copy failed, path: " << tampered_path;
 
     const uint8_t *rejected_bytes = nullptr;
     size_t rejected_len = 0;
@@ -3085,23 +3085,23 @@ TEST(PolyfillExternalTest, TamperRejectedAndIntactAccepted)
                                                  &rejected_bytes, &rejected_len,
                                                  &rejected_owner);
     EXPECT_EQ(QZ_ERR_PERMISSION, tampered_status)
-        << "哈希不匹配的 bytecode 必须拒绝（期望 QZ_ERR_PERMISSION="
-        << (int)QZ_ERR_PERMISSION << "），实际 " << tampered_status
-        << "，文件: " << tampered_path;
+        << "bytecode with a mismatched hash must be rejected (expected QZ_ERR_PERMISSION="
+        << (int)QZ_ERR_PERMISSION << "), actual " << tampered_status
+        << ", file: " << tampered_path;
     EXPECT_EQ(nullptr, rejected_bytes)
-        << "被拒时不得交出字节码指针，文件: " << tampered_path;
+        << "a rejected load must not hand out a bytecode pointer, file: " << tampered_path;
     EXPECT_EQ(nullptr, rejected_owner)
-        << "被拒时不得交出 ownership 指针，文件: " << tampered_path;
+        << "a rejected load must not hand out an ownership pointer, file: " << tampered_path;
     EXPECT_EQ(0u, rejected_len)
-        << "被拒时不得报告字节数，文件: " << tampered_path;
+        << "a rejected load must not report a byte count, file: " << tampered_path;
 
-    /* 3) 恢复官方路径再装载一次：负例不得残留 env / 缓存状态。 */
+    /* 3) restore the official path and load again: the negative case must not leave env / cache state behind. */
     const uint8_t *restored_bytes = nullptr;
     size_t restored_len = 0;
     void *restored_owner = nullptr;
     EXPECT_EQ(0, load_polyfill_at(intact_path, &restored_bytes, &restored_len,
                                   &restored_owner))
-        << "恢复官方 bytecode 后应重新可装载，路径: " << intact_path;
+        << "restoring the official bytecode should make loading possible again, path: " << intact_path;
     qz_polyfill_unload(restored_owner);
 
     remove(tampered_path.c_str());

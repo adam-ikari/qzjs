@@ -1,4 +1,4 @@
-// M6b e2e：类静态字段（lazy 初始化 + 读写）+ 对象字面量访问器。
+// M6b e2e: class static fields (lazy init + read/write) + object literal accessors.
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)
 wasi.initialize(li);
 const L = li.exports, mem = L.memory;
 const rt = L.qz_create(0, 0);
-if (!rt) { console.error('FAIL: qz_create 返回 0'); process.exit(1); }
+if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const box = (x) => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, x); return d.getBigInt64(0); };
 const unbox = (b) => { const d = new DataView(new ArrayBuffer(8)); d.setBigInt64(0, BigInt.asIntN(64, b)); return d.getFloat64(0); };
 let failed = 0;
@@ -91,20 +91,20 @@ for (const im of WebAssembly.Module.imports(prod)) {
   if (typeof L[im.name] === 'function') qz[im.name] = L[im.name];
   else missing.push(im.name);
 }
-if (missing.length) { console.error('FAIL: libqzvm 缺原语 ' + missing.join(' ')); process.exit(1); }
+if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
 
-chk('statRead() 静态字段初值', unbox(P.statRead()), 7);
-chk('statIncTwice() 静态字段写回', unbox(P.statIncTwice()), 9);
+chk('statRead() static field initial value', unbox(P.statRead()), 7);
+chk('statIncTwice() static field write-back', unbox(P.statIncTwice()), 9);
 chk('accRead() getter', unbox(P.accRead()), 30);
 chk('accWriteThenRead() setter+getter', unbox(P.accWriteThenRead()), 50);
-chk('keyedRead() 后置类静态 this.x（类键 = clsId）', unbox(P.keyedRead()), 5);
-chk('keyedDerivedRead() 派生类读父类静态', unbox(P.keyedDerivedRead()), 5);
-chk('keyedDerivedWrite() this.x 写接收者自有', unbox(P.keyedDerivedWrite()), 309);
-chk('keyedInc() 派生类静态 this.x++', unbox(P.keyedInc()), 3);
-chk('privRead() this.#n 私有静态', unbox(P.privRead()), 5);
-chk('privWriteRead() this.#n 写后再读', unbox(P.privWriteRead()), 8);
-chk('aliasClassExprRead() 模块顶层类表达式静态', unbox(P.aliasClassExprRead()), 6);
+chk('keyedRead() postfix class static this.x (class key = clsId)', unbox(P.keyedRead()), 5);
+chk('keyedDerivedRead() derived class reads parent static', unbox(P.keyedDerivedRead()), 5);
+chk('keyedDerivedWrite() this.x writes to the receiver own', unbox(P.keyedDerivedWrite()), 309);
+chk('keyedInc() derived class static this.x++', unbox(P.keyedInc()), 3);
+chk('privRead() this.#n private static', unbox(P.privRead()), 5);
+chk('privWriteRead() this.#n write then read', unbox(P.privWriteRead()), 8);
+chk('aliasClassExprRead() module-level class expression static', unbox(P.aliasClassExprRead()), 6);
 chk('inStaticField() "sf" in InBase', unbox(P.inStaticField()), 1);
 chk('inStaticMethod() "sm" in InBase', unbox(P.inStaticMethod()), 1);
 chk('inStaticGetter() "sg" in InBase', unbox(P.inStaticGetter()), 1);
@@ -113,5 +113,5 @@ chk('inStaticAbsent() "zzz" in InBase', unbox(P.inStaticAbsent()), 0);
 chk('inFnInherent() prototype/name/length in C', unbox(P.inFnInherent()), 1);
 
 L.qz_destroy(rt);
-if (failed) { console.error(`FAIL: ${failed} 项`); process.exit(1); }
-console.log('PASS: 类静态字段 + 对象访问器经 C 侧静态/访问器表');
+if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
+console.log('PASS: class static fields + object accessors via C-side static/accessor tables');
