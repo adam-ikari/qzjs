@@ -192,3 +192,11 @@ function arrSpliceSpread(): any {
   const d = a.splice(...[1, 2, 8] as any);
   return d.join(",") + "|" + a.join(",");
 }
+
+// toSpliced 带插入项：与 splice 同病，doArrMethod 的 toSpliced 只看 a2、a3，
+// 第 4 个实参起落溢出槽 ex 被忽略 → a.toSpliced(1,2,8,9,10) 得 [1,8,9,4] 而非 [1,8,9,10,4]。
+function arrToSplicedExtra(): string {
+  const a = [1, 2, 3, 4];
+  const r = (a as number[] & { toSpliced(...xs: number[]): number[] }).toSpliced(1, 2, 8, 9, 10);
+  return r.join(",") + "|" + a.join(",");
+}

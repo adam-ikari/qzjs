@@ -156,6 +156,7 @@ async function runTagged() {
     check("mix.arrLengthSet()", call("arrLengthSet", []), 112);  // a.length= 截断/扩容
     check("mix.arrUnshiftSpread()", call("arrUnshiftSpread", []), "4:1,2,3,9");   // unshift 展开实参不丢参
     check("mix.arrSpliceSpread()", call("arrSpliceSpread", []), "2,3|1,8,4");     // splice 展开实参的插入项不丢参
+    check("mix.arrToSplicedExtra()", call("arrToSplicedExtra", []), "1,8,9,10,4|1,2,3,4");   // toSpliced 第 4 个实参起不丢
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径

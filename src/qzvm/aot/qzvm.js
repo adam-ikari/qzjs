@@ -973,7 +973,7 @@ function makeQzvm(strings, opts) {
       case "at":           { const a2 = arr(); const idx0 = toJS(a0); const i = Math.trunc(idx0 === undefined ? 0 : Number(idx0)); r = a2[i < 0 ? a2.length + i : i]; break; }
       case "toReversed":   r = arr().slice().reverse(); break;
       case "toSpliced":   { const src = arr(); const st2 = toJS(a0);                     // 原数组不变（返回新数组）
-                            const items = [a2, a3].slice(0, 2).filter(givenSlot).map(toJS);
+                            const items = [a2, a3].slice(0, 2).filter(givenSlot).map(toJS).concat(ex || []);
                             r = src.slice(); r.splice(st2, givenSlot(a1) ? toJS(a1) : src.length - (st2 < 0 ? Math.max(0, src.length + st2) : Math.min(st2, src.length)), ...items); break; }
       case "with":         r = toJS(a0) < 0 ? arr().slice(0, arr().length + toJS(a0)).concat([toJS(a1)], arr().slice(arr().length + toJS(a0) + 1)) : arr().slice(0, toJS(a0)).concat([toJS(a1)], arr().slice(toJS(a0) + 1)); break;
       case "entries":      return liveIter(recv, "entries");   // 惰性读内存：迭代期间的 push/length 变化可见（JS 迭代活数组）
