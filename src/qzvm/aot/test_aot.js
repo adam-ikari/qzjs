@@ -154,6 +154,7 @@ async function runTagged() {
     check("mix.splitIndex()", call("splitIndex", []), "z3");
     check("mix.literals()", call("literals", []), 5);       // null/undefined/true/false 字面量
     check("mix.arrLengthSet()", call("arrLengthSet", []), 112);  // a.length= 截断/扩容
+    check("mix.arrUnshiftSpread()", call("arrUnshiftSpread", []), "4:1,2,3,9");   // unshift 展开实参不丢参
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径

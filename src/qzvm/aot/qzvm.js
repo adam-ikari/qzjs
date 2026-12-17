@@ -941,7 +941,8 @@ function makeQzvm(strings, opts) {
       case "join":        r = arr().map(x => x === undefined || x === null ? "" : String(x)).join(toJS(a0) === undefined ? "," : String(toJS(a0))); break;
       case "reverse":     r = arrSetInPlace(recv, arr().reverse()); return recv;
       case "shift":       { const a = arr(); r = a.length ? a.shift() : undefined; arrSetInPlace(recv, a); return ret(r); }
-      case "unshift":     { const a = arr(); a.unshift(toJS(a0)); arrSetInPlace(recv, a); return box(a.length); }
+      // unshift 同 push：a1..a3/溢出槽都必须插入（JS 语义插入全部实参），只插 a0 会静默丢参
+      case "unshift":     { const a = arr(); a.unshift(...[a0, a1, a2, a3].filter(givenSlot).map(toJS).concat(ex || [])); arrSetInPlace(recv, a); return box(a.length); }
       case "push":        { const a = arr(); a.push(...[a0, a1, a2, a3].filter(givenSlot).map(toJS).concat(ex || [])); arrSetInPlace(recv, a); return box(a.length); }   // 展开/动态路径的 push（快路径见发射器）
       case "map":         r = arr().map((v, i) => cbv(a0, v, i)); break;
       case "filter":      r = arr().filter((v, i) => !!cbv(a0, v, i)); break;

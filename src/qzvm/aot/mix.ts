@@ -174,3 +174,12 @@ function delAccessor(): any {
   return (before === 5 ? 1 : 0) + (after === undefined ? 10 : 0)
        + (("gv" in o) ? 100 : 0);                                           // V8: 11
 }
+
+// unshift 展开实参：非标识符接收者 + spread 不走 arr_apply 快分支，落通用 method_call →
+// doArrMethod，此前只插 a0，其余实参静默丢失（o.a.unshift(...[1,2,3]) → [1,9] 而非 [1,2,3,9]）。
+function arrUnshiftSpread(): any {
+  const o: any = { a: [9] };
+  const xs: any[] = [1, 2, 3];
+  const n = o.a.unshift(...xs);
+  return n + ":" + o.a.join(",");
+}
