@@ -960,7 +960,7 @@ function makeQzvm(strings, opts) {
       case "some":        r = arr().some((v, i) => !!cbv(a0, v, i)); break;
       case "every":       r = arr().every((v, i) => !!cbv(a0, v, i)); break;
       case "sort":        return sortArrBits(recv, a0, false);   // 稳定归并自实现（勿交宿主 sort，见 sortArrBits）
-      case "splice":      { const a = arr(); const del = a.splice(toJS(a0), toJS(a1) === undefined ? a.length : toJS(a1)); arrSetInPlace(recv, a); r = del; break; }
+      case "splice":      { const a = arr(); const del = a.splice(toJS(a0), toJS(a1) === undefined ? a.length : toJS(a1), ...[a2, a3].filter(givenSlot).map(toJS).concat(ex || [])); arrSetInPlace(recv, a); r = del; break; }
       case "flat":         r = arr().flat(toJS(a0) === undefined ? 1 : toJS(a0)); break;
       case "flatMap":      r = arr().flatMap((v, i) => cbv(a0, v, i)); break;   // cbv 已返回 JS 值，勿再 toJS
       case "reduceRight$i": { const a = arr().slice();   // 同上（显式 undefined 初值）

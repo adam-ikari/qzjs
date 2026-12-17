@@ -183,3 +183,12 @@ function arrUnshiftSpread(): any {
   const n = o.a.unshift(...xs);
   return n + ":" + o.a.join(",");
 }
+
+// splice 带插入项：method_spread 的溢出槽传整个实参数组（ovf[0] = 实参 0），而宿主约定
+// ovf[0] 是已在 a3 的实参 3 的哑元，doArrMethod 的 splice 又完全不看溢出槽 →
+// 第 3 个参数起（插入项）静默丢失：splice(...[1,2,8]) 得 [1,4] 而非 [1,8,4]。
+function arrSpliceSpread(): any {
+  const a: any = [1, 2, 3, 4];
+  const d = a.splice(...[1, 2, 8] as any);
+  return d.join(",") + "|" + a.join(",");
+}
