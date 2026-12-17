@@ -1,23 +1,26 @@
 /**
- * qzjs polyfill: Service Worker — SW-1/2/3（注册 / 生命周期 / 消息 + fetch 拦截）
+ * qzjs polyfill: Service Worker -- SW-1/2/3 (registration / lifecycle / messages + fetch interception)
  *
- * SW 脚本跑在独立 worker 线程（复用 Worker）。主线程状态机由 worker 侧
- * 控制消息驱动（协议见 worker-boot.js）：
- *   register → new Worker(url)（同步 spawn + 脚本顶层 eval）
+ * The SW script runs on its own worker thread (reusing Worker). The main-thread state
+ * machine is driven by control messages from the worker side (protocol in worker-boot.js):
+ *   register → new Worker(url) (synchronous spawn + top-level script eval)
  *     → {__qz_sw__:'enter'} → {__qz_sw_lifecycle__:'install'} → installing
- *   ← {__sw_event__,phase:'install_done'} → installed →（零等待）activating
+ *   ← {__sw_event__,phase:'install_done'} → installed → (zero wait) activating
  *     → {__qz_sw_lifecycle__:'activate'}
  *   ← {__sw_event__,phase:'activate_done'} → activated → controller + controllerchange
- *   带 error 的 *_done / worker 'error' 事件 → redundant。
- * 与浏览器差异（设计已拍板）：全局唯一注册；scope 接受但忽略；
- * install 完成即自动 skipWaiting + 激活；register() 在 install 成功即 resolve。
+ *   *_done with error / worker 'error' event → redundant.
+ * Differences from browsers (by design, already decided): a single global
+ * registration; scope accepted but ignored; install completion auto skipWaiting +
+ * activation; register() resolves as soon as install succeeds.
  *
- * SW-3 更新机制：register()/update() 每次同步读脚本（pal.fsReadSync）做字节
- * 对比——最新槽位（installing > waiting > active）字节未变 → 跳过安装直接
- * resolve 现有 registration；字节变化 → 走 install（在途 installing 若字节
- * 与 active 相同即回滚场景 → 先取消在途安装再沿用 active）。多版本切换：
- * controller/active 在 activate_done 才切（此前旧 SW 保持 controller 继续
- * 拦截 fetch，无控制真空），activate 完成才 kill 旧 SW。
+ * SW-3 update mechanism: register()/update() synchronously reads the script
+ * (pal.fsReadSync) every time and compares bytes -- if the latest slot (installing >
+ * waiting > active) has unchanged bytes → skip install and resolve the existing
+ * registration; if bytes changed → go through install (an in-flight installing with
+ * bytes equal to active is a rollback scenario → cancel the in-flight install first,
+ * keep active). Multi-version switch: controller/active only switch at
+ * activate_done (until then the old SW stays controller and keeps intercepting
+ * fetch, no control vacuum), and the old SW is killed only after activate completes.
  */
 
 export function setupServiceWorker(pal) {
@@ -28,22 +31,26 @@ export function setupServiceWorker(pal) {
   var readyResolve = null;
   var readyPromise = new Promise(function (resolve) { readyResolve = resolve; });
 
-  /* ---- SW-1：fetch 拦截状态 ----
-   * fetchSeq/pendingFetches：主线程 fetch() 被 SW 接管的在途表。
-   * entry.resolve/reject = fetch promise 的 settle 钩子；onFallback(bytes)
-   * = SW 回退/超时/SW 终止时续走网络（bytes 复用，流式 body 不可重读）；
-   * onSettle = 成功响应后移除 abort 监听（回退路径保持监听交回网络）。 */
+  /* ---- SW-1: fetch interception state ----
+   * fetchSeq/pendingFetches: in-flight table of main-thread fetch() calls taken over
+   * by the SW.
+   * entry.resolve/reject = settle hooks of the fetch promise; onFallback(bytes)
+   * = continue over the network when the SW falls back/times out/dies (bytes reused;
+   * a streaming body cannot be re-read); onSettle = remove the abort listener after a
+   * successful response (the fallback path keeps it listening and hands back to the
+   * network). */
   var fetchSeq = 0;
   var pendingFetches = new Map();
 
-  /* dispatchEvent + onX 属性（EventTarget 类不调 onX，这里统一补） */
+  /* dispatchEvent + onX properties (EventTarget does not call onX; added uniformly here) */
   function fire(target, event) {
     target.dispatchEvent(event);
     var h = target['on' + event.type];
     if (typeof h === 'function') h.call(target, event);
   }
-  /* SW-3：同步读 SW 脚本源码（pal.fsReadSync，与 worker.js loadScript 同路径）。
-   * 每次 register/update 都重读当前文件内容做字节对比。 */
+  /* SW-3: synchronously read the SW script source (pal.fsReadSync, same path as
+   * worker.js loadScript). Every register/update re-reads the current file content
+   * for byte comparison. */
   function loadSWScript(url) {
     if (typeof url !== 'string' || url.indexOf('file://') !== 0) {
       throw new Error('serviceWorker.register: only file:// script URLs are supported in SW-3');
@@ -57,11 +64,12 @@ export function setupServiceWorker(pal) {
       super();
       this._url = url;
       this._state = 'parsed';
-      this._worker = null;    /* worker.js 的真 Worker 实例 */
-      this._settled = false;  /* activated / redundant 即终态 */
-      this._onok = null;      /* register() resolve/reject 钩子 */
+      this._worker = null;    /* the real Worker instance from worker.js */
+      this._settled = false;  /* activated / redundant are terminal */
+      this._onok = null;      /* register() resolve/reject hooks */
       this._onfail = null;
-      /* SW-3：脚本字节（无传入时同步读取），作为同 URL 更新的字节对比基准 */
+      /* SW-3: script bytes (read synchronously when not passed in), the byte
+       * comparison baseline for same-URL updates */
       this._scriptBytes = (scriptBytes !== undefined) ? scriptBytes : loadSWScript(url);
     }
     get state() { return this._state; }
@@ -82,7 +90,7 @@ export function setupServiceWorker(pal) {
       if (!this._worker) return;
       var w = this._worker;
       this._worker = null;
-      try { w.terminate(); } catch (err) { /* 已终止 */ }
+      try { w.terminate(); } catch (err) { /* already terminated */ }
     }
   }
 
@@ -100,7 +108,8 @@ export function setupServiceWorker(pal) {
     get waiting() { return this._waiting; }
     get active() { return this._active; }
     get scope() { return this._scope; }
-    /* SW-3：update() = 同 URL 重跑 register 的字节对比流程（相同跳过/不同 install） */
+    /* SW-3: update() = re-run register's byte comparison for the same URL (skip if
+     * identical / install if different) */
     update() { return container.register(this._url, { scope: this._scope }); }
     unregister() {
       var slots = [this._installing, this._waiting, this._active];
@@ -120,7 +129,7 @@ export function setupServiceWorker(pal) {
     }
   }
 
-  /* ---- 状态机 ---- */
+  /* ---- State machine ---- */
   function failSW(sw, registration, reason) {
     if (sw._settled) return;
     sw._kill();
@@ -131,13 +140,16 @@ export function setupServiceWorker(pal) {
     var f = sw._onfail;
     sw._onok = sw._onfail = null;
     if (f) f(reason instanceof Error ? reason : new Error(String(reason)));
-    /* SW 挂了：在途被拦截 fetch 全部回退网络（设计 §7.2 预期行为）。
-     * SW-3：仅当挂掉的就是当前 controller 才 flush——新 SW install/activate
-     * 失败时旧 SW 仍是 controller，在途 fetch 仍由旧 SW 应答，flush 会与之竞态。 */
+    /* SW died: fall all intercepted in-flight fetches back to the network
+     * (expected behavior per design §7.2).
+     * SW-3: flush only if the one that died is the current controller -- when a new
+     * SW fails install/activate the old SW is still controller, its in-flight fetches
+     * are still answered by it, and flushing would race it. */
     if (sw === controller) flushPendingFetches();
   }
 
-  /* SW 终止/替换时把所有在途 fetch 回退网络（计时器一并清掉） */
+  /* On SW termination/replacement fall all in-flight fetches back to the network
+   * (clearing timers too) */
   function flushPendingFetches() {
     if (!pendingFetches.size) return;
     var entries = Array.from(pendingFetches.values());
@@ -148,13 +160,15 @@ export function setupServiceWorker(pal) {
     }
   }
 
-  /* install 完成 → 零等待激活。SW-3：controller/active 切换延到 activate_done
-   * 才做——新 SW install/activating 期间旧 SW 保持 controller 继续拦截
-   * （无控制真空），activate 完成才替换并 kill 旧 SW。 */
+  /* install done → zero-wait activation. SW-3: the controller/active switch is
+   * deferred to activate_done -- the old SW stays controller and keeps intercepting
+   * during the new SW's install/activating (no control vacuum); replaced and killed
+   * only after activate completes. */
   function activateSW(sw, registration) {
-    /* C2：activating worker 留在 _waiting 槽（不清空）——重叠更新才能
-     * supersede 它；旧 controller 快照延到 activate_done 按当时真实
-     * controller 重算（见 handleControl）。 */
+    /* C2: an activating worker stays in the _waiting slot (not cleared) -- only then
+     * can an overlapping update supersede it; the old controller snapshot is
+     * recomputed at activate_done from the real controller at that time (see
+     * handleControl). */
     sw._setState('activating');
     try {
       sw._worker.postMessage({ __qz_sw_lifecycle__: 'activate' });
@@ -164,16 +178,17 @@ export function setupServiceWorker(pal) {
   }
 
   function handleControl(sw, registration, d) {
-    /* fetch 回话与生命周期无关，先处理：activated 的 controller 是终态，
-     * 不能被下面的终态守卫挡掉。 */
+    /* The fetch reply is unrelated to lifecycle, handle it first: an activated
+     * controller is terminal and must not be blocked by the terminal guard below. */
     if (d.phase === 'fetch_response' || d.phase === 'fetch_fallback') {
       var entry = pendingFetches.get(d.fetchId);
       if (!entry) return;
       pendingFetches.delete(d.fetchId);
       if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
       if (d.phase === 'fetch_response' && d.response) {
-        /* SW 回话：Response 重建（body 为对端 structuredClone 的 Uint8Array）。
-         * onSettle 移除 abort 监听（promise 已 settle，不再需要）。 */
+        /* SW reply: rebuild the Response (body is the Uint8Array structuredCloned
+         * from the peer). onSettle removes the abort listener (the promise has
+         * settled, no longer needed). */
         var res = new Response(d.response.body != null ? d.response.body : null, {
           status: d.response.status || 200,
           statusText: d.response.statusText || '',
@@ -183,14 +198,15 @@ export function setupServiceWorker(pal) {
         if (entry.onSettle) entry.onSettle();
         entry.resolve(res);
       } else {
-        /* SW 回退（无监听器/respondWith reject/serialize 失败）：
-         * abort 监听保持（交回网络路径），续走网络。 */
+        /* SW fallback (no listener/respondWith rejected/serialize failed):
+         * keep the abort listener (hand back to the network path) and continue over
+         * the network. */
         entry.onFallback(entry.bytes);
       }
       return;
     }
-    /* C2：终态守卫——被 supersede/kill 的 SW 的迟到 install_done/activate_done
-     * （terminate 前已投递到主线程队列）不得复活它。 */
+    /* C2: terminal guard -- a late install_done/activate_done (delivered to the main
+     * thread queue before terminate) from a superseded/killed SW must not revive it. */
     if (sw._settled) return;
     var failed = typeof d.error === 'string' && d.error !== '';
     if (d.phase === 'install_done') {
@@ -205,9 +221,11 @@ export function setupServiceWorker(pal) {
     } else if (d.phase === 'activate_done') {
       if (failed) { failSW(sw, registration, new Error('activate failed: ' + d.error)); return; }
       sw._setState('activated');
-      /* SW-3：activate 完成 → 新 SW 成为 controller/active（旧 SW 自此被替换）。
-       * C2：previous 按 activate_done 时刻的真实 controller 重算（非 activateSW
-       * 快照），重叠激活时不会杀错旧 SW；activating worker 从 _waiting 槽摘除。 */
+      /* SW-3: activate complete → the new SW becomes controller/active (the old SW is
+       * replaced from now on).
+       * C2: previous is recomputed from the real controller at activate_done (not the
+       * activateSW snapshot), so overlapping activations never kill the wrong old SW;
+       * the activating worker is removed from the _waiting slot. */
       registration._active = sw;
       if (registration._waiting === sw) registration._waiting = null;
       var previous = (controller !== sw) ? controller : null;
@@ -215,7 +233,8 @@ export function setupServiceWorker(pal) {
       if (previous && previous !== sw) {
         previous._kill();
         previous._setState('redundant');
-        /* 旧 SW 已终止：其未回话的在途 fetch 全部回退网络（新 SW 不认旧 id） */
+        /* Old SW terminated: all its unanswered in-flight fetches fall back to the
+         * network (the new SW does not know the old ids) */
         flushPendingFetches();
       }
       fire(container, new Event('controllerchange'));
@@ -225,7 +244,7 @@ export function setupServiceWorker(pal) {
         r(registration);
       }
     }
-    /* phase === 'skipWaiting'：qzjs 本就零等待，忽略 */
+    /* phase === 'skipWaiting': qzjs waits zero anyway, ignore */
   }
 
   /* ---- navigator.serviceWorker ---- */
@@ -247,10 +266,11 @@ export function setupServiceWorker(pal) {
     configurable: true, enumerable: true,
   });
 
-  /* ---- SW-1：fetch.js 网络路径前的拦截入口 ----
-   * 返回 true = 已派发 FetchEvent 到 SW 线程（fetch promise 由回话消息驱动）；
-   * 返回 false = 无 activated 控制器，fetch.js 直接走网络。
-   * 30s 超时回退（设计 §5 SW-1，与浏览器一致）。 */
+  /* ---- SW-1: interception entry in front of fetch.js's network path ----
+   * Returns true = FetchEvent dispatched to the SW thread (the fetch promise is
+   * driven by the reply message); false = no activated controller, fetch.js goes
+   * straight to the network.
+   * 30s timeout fallback (design §5 SW-1, matching browsers). */
   container.__qz_sw_intercept__ = function (request, bytes, resolve, reject, onFallback, onSettle) {
     var sw = controller;
     if (!sw || sw._state !== 'activated' || !sw._worker) return false;
@@ -295,8 +315,9 @@ export function setupServiceWorker(pal) {
       : new ServiceWorkerRegistration(url, scope);
     registration._scope = scope;
 
-    /* SW-3：每次 register/update 同步读脚本（与 new Worker 同一文件），
-     * 与已记录字节对比。读失败 → reject（与 new Worker 加载失败语义一致）。 */
+    /* SW-3: register/update reads the script synchronously (same file as new
+     * Worker) and compares with the recorded bytes. Read failure → reject (same
+     * semantics as a new Worker load failure). */
     var bytes;
     try {
       bytes = loadSWScript(url);
@@ -304,17 +325,20 @@ export function setupServiceWorker(pal) {
       return Promise.reject(err);
     }
 
-    /* SW-3：同 URL 字节对比。取最新槽位优先（installing > waiting > active）。 */
+    /* SW-3: same-URL byte comparison. Latest slot first (installing > waiting > active). */
     var current = registration._installing || registration._waiting || registration._active;
     if (current) {
-      /* I2：并发同 URL register/update——在途/等待 worker 字节与本次一致 →
-       * 不杀不重装，直接 resolve 同一 registration（首个调用方不受影响）。 */
+      /* I2: concurrent register/update for the same URL -- if the in-flight/waiting
+       * worker's bytes equal this call's → kill nothing, reinstall nothing, resolve
+       * the same registration directly (the first caller is unaffected). */
       if (current._scriptBytes === bytes) {
         currentRegistration = registration;
         return Promise.resolve(registration);
       }
-      /* C1：回滚窗口——在途 installing 字节 ≠ 新字节，但 active 已持有新字节
-       * （文件回写成旧版本）→ 取消在途安装、沿用 active，否则回滚被吞。 */
+      /* C1: rollback window -- in-flight installing bytes ≠ new bytes, but active
+       * already holds the new bytes (the file was written back to the old version)
+       * → cancel the in-flight install and keep active, otherwise the rollback is
+       * swallowed. */
       if (current === registration._installing && registration._active &&
           registration._active._scriptBytes === bytes) {
         failSW(registration._installing, registration, new Error('superseded'));
@@ -329,7 +353,7 @@ export function setupServiceWorker(pal) {
       sw._onfail = reject;
     });
 
-    /* 同一 registration 上未完成的前一次安装尝试直接作废 */
+    /* An unfinished previous install attempt on the same registration is void */
     if (registration._installing) failSW(registration._installing, registration, new Error('superseded'));
     if (registration._waiting) failSW(registration._waiting, registration, new Error('superseded'));
     registration._installing = sw;
@@ -337,11 +361,13 @@ export function setupServiceWorker(pal) {
 
     var worker;
     try {
-      /* 同步：spawn worker 线程 + 跑完 SW 脚本顶层（install listener 就位） */
+      /* Synchronous: spawn the worker thread + run the SW script top level
+       * (install listener in place) */
       worker = new self.Worker(url);
     } catch (err) {
-      /* I1：统一走 failSW——它清 _installing 槽、置 redundant、调 sw._onfail
-       * 让构造 promise reject（手写状态行会漏 _onfail → 悬空未 settle promise）。 */
+      /* I1: always go through failSW -- it clears the _installing slot, sets
+       * redundant, and calls sw._onfail so the construction promise rejects (a
+       * hand-written state line would miss _onfail → a dangling unsettled promise). */
       failSW(sw, registration, err);
       return promise;
     }
@@ -354,14 +380,14 @@ export function setupServiceWorker(pal) {
         fire(sw, new MessageEvent('message', { data: ev.data }));
       }
     });
-    /* worker.js 把 C 侧 {type:'error'} 转成 ErrorEvent('error') */
+    /* worker.js turns the C-side {type:'error'} into an ErrorEvent('error') */
     worker.addEventListener('error', function (ev) {
       failSW(sw, registration, new Error(ev && ev.message ? ev.message : 'service worker script error'));
     });
 
     sw._setState('installing');
     try {
-      /* 1) 进入 SW 模式  2) 派发 install（见 worker-boot.js） */
+      /* 1) enter SW mode  2) dispatch install (see worker-boot.js) */
       worker.postMessage({ __qz_sw__: 'enter', url: url, scope: scope });
       worker.postMessage({ __qz_sw_lifecycle__: 'install' });
     } catch (err) {

@@ -247,7 +247,7 @@ test -f "$work/main.js"
 
 ! grep -q 'qzvm.js' "$work/main.js"
 
-# 显式模式：--bytecode 把 TS 擦类型后编字节码；--wasm 接受 JS（按 TS 解析）。
+# Explicit modes: --bytecode strips TS types then compiles bytecode; --wasm accepts JS (parsed as TS).
 cat > "$work/modes.ts" <<'TS'
 let t: number = 0;
 for (let i = 0; i < 10; i++) t = t + i;
@@ -276,8 +276,8 @@ test "$(cd "$work" && "$build/qzjs" --bytecode modes-types.bc)" = "3"
 printf 'type OnlyAType = number;\n' > "$work/modes-empty.ts"
 "$build/qzc" "$work/modes-empty.ts" --bytecode -o "$work/modes-empty.bc" >/dev/null
 test -f "$work/modes-empty.bc"
-# 函数值存进变量再调用：当前不支持（wasm 函数不是 JS 全局），但必须响亮失败，
-# 不能静默返回 0 或什么都不输出。支持后可删掉此断言。
+# Storing a function value in a variable and calling it: currently unsupported (wasm functions are not JS globals), but it must fail loudly,
+# never silently return 0 or print nothing. This assertion can be deleted once it is supported.
 cat > "$work/fnvalue.ts" <<'TS'
 function add1(x: number): number { return x + 1; }
 export function main(): void { const g: any = add1; console.log(g(41)); }
@@ -286,7 +286,7 @@ TS
 (cd "$work" && "$build/qzjs" fnvalue.js) >"$work/fnvalue.out" 2>&1 || true
 grep -q 'entry execution failed' "$work/fnvalue.out"
 
-# 同名文件（两个 route.ts）里的同名导出：内联重命名后仍须唯一，否则 wasm 导出重名。
+# Same-named export from same-named files (two route.ts): after inline renaming it must still be unique, or the wasm exports collide.
 mkdir -p "$work/r1" "$work/r2"
 printf 'export function GET(): number { return 1; }\n' > "$work/r1/route.ts"
 printf 'export function GET(): number { return 2; }\n' > "$work/r2/route.ts"
@@ -298,7 +298,7 @@ TS
 "$build/qzc" "$work/two-routes.ts" -o "$work/two-routes" >/dev/null
 test "$(cd "$work" && "$build/qzjs" two-routes.js)" = "1,2"
 
-# 没有 main 的事件驱动模块：只跑模块初始化，loader 不要求入口。
+# An event-driven module without main: only module init runs, the loader does not require an entry point.
 cat > "$work/nomain.ts" <<'TS'
 console.log("init-only");
 export function ping(): number { return 7; }

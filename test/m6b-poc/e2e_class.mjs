@@ -1,4 +1,4 @@
-// M6b e2e：类（继承 + super + 动态实例化）经 C 侧 classMeta 传表 + call_indirect。
+// M6b e2e: classes (inheritance + super + dynamic instantiation) via C-side classMeta table + call_indirect.
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)
 wasi.initialize(li);
 const L = li.exports, mem = L.memory;
 const rt = L.qz_create(0, 0);
-if (!rt) { console.error('FAIL: qz_create 返回 0'); process.exit(1); }
+if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const view = () => new DataView(mem.buffer);
 const box = (x) => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, x); return d.getBigInt64(0); };
 const unbox = (b) => { const d = new DataView(new ArrayBuffer(8)); d.setBigInt64(0, BigInt.asIntN(64, b)); return d.getFloat64(0); };
@@ -52,7 +52,7 @@ export function higherOrder(n: number): number {
 `);
 const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
 
-// strtab 注入（method name 已加进 strings）
+// strtab injection (method names already added to strings)
 {
   const names = info.strings;
   const blob = names.map((n) => Buffer.from(n, 'utf8'));
@@ -64,7 +64,7 @@ const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
     new Uint8Array(mem.buffer, cur, b.length).set(b); cur += b.length; });
   L.__set_strtab(base);
 }
-// classMeta 注入
+// classMeta injection
 if (info.trampSlots && info.lamMeta) serializeLamSynth(L, mem, info.lamMeta, info.trampSlots);
 serializeClassMeta(L, mem, info.classMeta);
 if (info.fields) serializeFields(L, mem, info.fields);
@@ -77,14 +77,14 @@ for (const im of WebAssembly.Module.imports(prod)) {
   if (typeof L[im.name] === 'function') qz[im.name] = L[im.name];
   else missing.push(im.name);
 }
-if (missing.length) { console.error('FAIL: libqzvm 缺原语 ' + missing.join(' ')); process.exit(1); }
+if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
 chk('mk(3,4)', unbox(P.mk(box(3), box(4))), 7);
-chk('mk2(3,4) 继承+super', unbox(P.mk2(box(3), box(4))), 14);
-chk('polyTotal() 多态虚分派', unbox(P.polyTotal()), 4);      // Sq(2).area=4 + Shape(9).area=0
-chk('higherOrder(5) 闭包+类共存', unbox(P.higherOrder(box(5))), 7);
-chk('classExprFactory() 工厂产出独立类', unbox(P.classExprFactory()), 0);   // new A() instanceof B === false
+chk('mk2(3,4) inheritance+super', unbox(P.mk2(box(3), box(4))), 14);
+chk('polyTotal() polymorphic virtual dispatch', unbox(P.polyTotal()), 4);      // Sq(2).area=4 + Shape(9).area=0
+chk('higherOrder(5) closure+class coexistence', unbox(P.higherOrder(box(5))), 7);
+chk('classExprFactory() factory yields independent class', unbox(P.classExprFactory()), 0);   // new A() instanceof B === false
 
 L.qz_destroy(rt);
-if (failed) { console.error(`FAIL: ${failed} 项`); process.exit(1); }
-console.log('PASS: 类（继承 + super + 多态虚分派）与闭包共存，经 C 侧 classMeta 传表');
+if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
+console.log('PASS: classes (inheritance + super + polymorphic virtual dispatch) coexist with closures, via C-side classMeta table');

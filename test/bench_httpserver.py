@@ -107,8 +107,9 @@ def main():
         "  return 'notfound';\n"
         "});" % port
     )
-    # stdout=DEVNULL: 服务端任何输出都不能回压到管道（PIPE 从不读会在 64 KiB
-    # 写满后阻塞 qzjs 的 write()，把「服务端偶发日志」变成测量死锁）。
+    # stdout=DEVNULL: no server output may back-pressure the pipe (an unread
+    # PIPE blocks qzjs's write() after 64 KiB, turning "occasional server logs"
+    # into a measurement deadlock).
     proc = subprocess.Popen([args.qzjs_bin, "-e", js],
                             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     try:

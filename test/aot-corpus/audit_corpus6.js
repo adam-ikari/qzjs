@@ -1,6 +1,6 @@
-// 差分审计语料（第六批）：标准库边界 / 迭代协议 / 类与闭包细节 / 控制流细节。
+// Differential audit corpus (batch 6): standard library edges / iteration protocol / class and closure details / control flow details.
 module.exports = [
-  // ---------- String 边界 ----------
+  // ---------- String edges ----------
   { name: "str-split-limit", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push("a,b,c,d".split(",", 2).join("|"));
@@ -51,7 +51,7 @@ module.exports = [
   out.push("q'z\\"w".length);
   return out.join("|");
 }` },
-  // ---------- Array 边界 ----------
+  // ---------- Array edges ----------
   { name: "arr-sort-comparator", fn: "f", ts: `export function f(): any {
   const a = [3, 1, 2];
   const out: any = [];
@@ -121,7 +121,7 @@ module.exports = [
   out.push(a.join(","));
   return out.join("|");
 }` },
-  // ---------- Object / 迭代 ----------
+  // ---------- Object / iteration ----------
   { name: "obj-assign-multi", fn: "f", ts: `export function f(): any {
   const t: any = { a: 1 };
   const o: any = Object.assign(t, { b: 2 }, { a: 3 }, { c: 4 });
@@ -161,7 +161,7 @@ module.exports = [
   out.push(Array.from(m.values()).join(""));
   return out.join("|");
 }` },
-  // ---------- 类与闭包细节 ----------
+  // ---------- class and closure details ----------
   { name: "class-method-super-param", fn: "f", ts: `class A { m(x: any): any { return "A" + x; } }
 class B extends A { m(x: any): any { return "B" + super.m(x) + x; } }
 export function f(): any { const b = new B(); const out: any = []; out.push(b.m(1)); out.push(b.m(2)); return out.join("|"); }` },
@@ -196,7 +196,7 @@ export function f(): any {
 export function f(): any { const c = new C(); return c.make() + "|" + c.deep(); }` },
   { name: "getter-with-sideeffect", fn: "f", ts: `class C { _n: any = 0; get v(): any { this._n++; return this._n; } }
 export function f(): any { const c = new C(); const out: any = []; out.push(c.v); out.push(c.v); out.push(c._n); return out.join("|"); }` },
-  // ---------- 控制流细节 ----------
+  // ---------- control flow details ----------
   { name: "loop-label-continue", fn: "f", ts: `export function f(): any {
   let out = "";
   outer: for (let i = 0; i < 3; i++) {

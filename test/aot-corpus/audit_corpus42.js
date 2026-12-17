@@ -1,7 +1,7 @@
-// 差分审计语料（第四十二批）：解构**赋值式**（[a,b]=、{x:…}=）与**形参式**全形状——嵌套模式、
-// 默认值、数组/对象 rest、成员/元素目标、计算键、可迭代源、表达式结果值。旧实现赋值式只吃
-// 「标识符 + {key: 标识符}」，形参计算键读错键名（`{ [k]: v }` 曾读成 undefined，静默错值）。
-// 现由 _emitDestructuringAssign + 统一键名分类发射。
+// Differential audit corpus (batch 42): every shape of destructuring **assignment** ([a,b]=, {x:...}=) and **parameter** forms -- nested patterns,
+// defaults, array/object rest, member/element targets, computed keys, iterable sources, expression result values. The old implementation's assignment form only accepted
+// "identifier + {key: identifier}", and parameter computed keys read the wrong key name (`{ [k]: v }` used to read undefined, a silent wrong value).
+// It is now emitted by _emitDestructuringAssign + unified key-name classification.
 module.exports = [
   { name: "assign-basic-swap", fn: "f", ts: `export function f(): any {
   let a = 1, b = 2;

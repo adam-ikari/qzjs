@@ -1,5 +1,5 @@
-// M6b e2e：真实负载 strwork.ts（字符串拼接/复合赋值/字符串方法）跑 in-module 档。
-// 断言集与 test_aot.js 字符串段一一对应；字符串是跨原语最重的路径。
+// M6b e2e: real workload strwork.ts (string concat/compound assignment/string methods) on the in-module tier.
+// Assertion set maps 1:1 to the string section of test_aot.js; strings are the heaviest cross-primitive path.
 import { readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os'; import { join } from 'node:path';
 import { WASI } from 'node:wasi';
@@ -31,7 +31,7 @@ const qz = { memory: mem, __indirect_function_table: L.__indirect_function_table
 const missing=[];
 for (const im of WebAssembly.Module.imports(prod)) if (im.module==='qz'&&im.kind==='function') {
   if (typeof L[im.name]==='function') qz[im.name]=L[im.name]; else missing.push(im.name); }
-if (missing.length) { console.error('缺原语', missing.join(' ')); process.exit(1); }
+if (missing.length) { console.error('missing primitives', missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
 const box = (x) => { const d=new DataView(new ArrayBuffer(8)); d.setFloat64(0,x); return d.getBigInt64(0); };
 const toJS = (b) => { const u=BigInt.asUintN(64,b), hi=u>>48n, off=Number(u&0xFFFFFFFFn);
@@ -47,5 +47,5 @@ chk('strWork(0)', call('strWork',[0]), '0');
 { let ref='0'; for(let i=0;i<2000;i++) ref+=i; chk('strWork(2000)', call('strWork',[2000]), ref); }
 chk('strWorkEq(5)', call('strWorkEq',[5]), '001234');
 chk('strMethods()', call('strMethods'), 'Hello|HELLO, WORLD|7|e|Hello, qz|ababab');
-if (bad) { console.error(`FAIL: ${bad} 项`); process.exit(1); }
-console.log('PASS: 真实负载 strwork.ts（字符串拼接/方法）经 in-module 档');
+if (bad) { console.error(`FAIL: ${bad} items`); process.exit(1); }
+console.log('PASS: real workload strwork.ts (string concat/methods) via in-module tier');

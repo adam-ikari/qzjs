@@ -22,13 +22,14 @@ import { setupGrpc } from './grpc.js';
 import { setupGrpcServer } from './grpc-server.js';
 
 /**
- * G 单元（lazy 注册式，设计 §3.4）：把 setupGrpcStack 职责从"执行"改为
- * "注册惰性组"。grpc / protobuf / qzjs.http2 三个挂载面共享一次 setup——
- * 首次访问其中任一触发 5 个子 setup（保持既有顺序）。
+ * G unit (lazy registration, design §3.4): changes setupGrpcStack's job from
+ * "execute" to "register a lazy group". The three mount points grpc / protobuf /
+ * qzjs.http2 share one setup -- first access to any of them triggers the 5
+ * sub-setups (keeping the existing order).
  *
- * QZ_WITH_GRPC=OFF 时 index.js 引的是 grpc-stack-stub.js（空函数）→ 本
- * 模块整体不进 bundle → 无任何 getter 注册 → grpc.xxx 直接 ReferenceError，
- * 与现状一致（OFF 零字节承诺不破）。
+ * With QZ_WITH_GRPC=OFF, index.js imports grpc-stack-stub.js (empty function),
+ * so this module never enters the bundle, no getter is registered, and
+ * grpc.xxx is a plain ReferenceError, as before (the zero-byte OFF promise holds).
  */
 export function setupGrpcStack() {
   lazyUnit(

@@ -1,6 +1,6 @@
-// M6b e2e：内建子类承载（class extends Map/Array/Error）经 C 侧 new_builtin_sub。
-// 宿主真内建实例 + __qzClsId 标记 → method_call/instanceof 沿 classMeta 查本类链；
-// 继承方法原生（Map.get / Array.push）、自有方法走 wasm 蹦床、字段默认值由 ctor 写宿主属性。
+// M6b e2e: builtin subclass hosting (class extends Map/Array/Error) via C-side new_builtin_sub.
+// real host builtin instance + __qzClsId tag -> method_call/instanceof walk the class chain via classMeta;
+// inherited methods stay native (Map.get / Array.push), own methods go through the wasm trampoline, field defaults are written as host properties by the ctor.
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +18,7 @@ const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)
 wasi.initialize(li);
 const L = li.exports, mem = L.memory;
 const rt = L.qz_create(0, 0);
-if (!rt) { console.error('FAIL: qz_create 返回 0'); process.exit(1); }
+if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const view = () => new DataView(mem.buffer);
 const box = (x) => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, x); return d.getBigInt64(0); };
 const unbox = (b) => { const d = new DataView(new ArrayBuffer(8)); d.setBigInt64(0, BigInt.asIntN(64, b)); return d.getFloat64(0); };
@@ -47,7 +47,7 @@ export function smTest(): number { const a = new SM(); a.bump(); a.bump(); retur
 `);
 const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
 
-// strtab 注入
+// strtab injection
 {
   const blob = info.strings.map((n) => Buffer.from(n, 'utf8'));
   const tbl = 4 + blob.length * 8;
@@ -70,17 +70,17 @@ for (const im of WebAssembly.Module.imports(prod)) {
   if (typeof L[im.name] === 'function') qz[im.name] = L[im.name];
   else missing.push(im.name);
 }
-if (missing.length) { console.error('FAIL: libqzvm 缺原语 ' + missing.join(' ')); process.exit(1); }
+if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
 
-chk('mTest() Map 子类（继承 get/set + 自有 get2 + 字段 + instanceof）', unbox(P.mTest()), 7 + 1 + 100 + 1000);
-chk('aTest() Array 子类（push/索引/length + 自有 sum + 字段 + instanceof）', unbox(P.aTest()), 3 + 20 + 500 + 1000 + 10000);
-chk('eTest() Error 子类（message + 字段 code + instanceof Error）', unbox(P.eTest()), 1 + 420 + 100 + 1000);
-chk('ctorTest() 实例 .constructor 回本类值（非内建）', unbox(P.ctorTest()), 1);
-chk('msTest() super.set/get（内建父方法）', unbox(P.msTest()), 5 + 10);
-chk('osTest() super.set（覆盖后越过覆写）', unbox(P.osTest()), 30 + 10);
-chk('smTest() 内建子类静态字段', unbox(P.smTest()), 2 + 0);
+chk('mTest() Map subclass (inherited get/set + own get2 + fields + instanceof)', unbox(P.mTest()), 7 + 1 + 100 + 1000);
+chk('aTest() Array subclass (push/index/length + own sum + fields + instanceof)', unbox(P.aTest()), 3 + 20 + 500 + 1000 + 10000);
+chk('eTest() Error subclass (message + field code + instanceof Error)', unbox(P.eTest()), 1 + 420 + 100 + 1000);
+chk('ctorTest() instance .constructor yields own class value (not builtin)', unbox(P.ctorTest()), 1);
+chk('msTest() super.set/get (builtin parent methods)', unbox(P.msTest()), 5 + 10);
+chk('osTest() super.set (bypasses the override from inside it)', unbox(P.osTest()), 30 + 10);
+chk('smTest() builtin subclass static field', unbox(P.smTest()), 2 + 0);
 
 L.qz_destroy(rt);
-if (failed) { console.error(`FAIL: ${failed} 项`); process.exit(1); }
-console.log('PASS: 内建子类承载（Map/Array/Error）经 C 侧 new_builtin_sub + __qzClsId 派发');
+if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
+console.log('PASS: builtin subclass hosting (Map/Array/Error) dispatched via C-side new_builtin_sub + __qzClsId');

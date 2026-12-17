@@ -1,6 +1,7 @@
-// 回归：single-source 模块绑定。clash 的 const 绑定走 host-backed（interpJs 副本唯一），
-// 交叉验证：wasm 侧读到的对象与 interp 侧 ===、Map 键命中，且初值只求值一次。
-//   运行：node src/qzvm/aot/test_ss_module_bindings.js
+// Regression: single-source module bindings. Clashing const bindings go host-backed (the
+// interpJs copy is the single source of truth); cross-check: the object read from the wasm side
+// is === the interp side's, Map keys hit, and the initial value is evaluated only once.
+//   Run: node src/qzvm/aot/test_ss_module_bindings.js
 const assert = require("assert");
 const path = require("path");
 const fs = require("fs");
@@ -13,7 +14,7 @@ const cfg = ((): { n: number } => {
   globalThis.__qzSSCount = (globalThis.__qzSSCount || 0) + 1;
   return { n: 1 };
 })();
-cfg.n = cfg.n + 1;   // 只触碰 host-backed 绑定：interp 侧单独执行，wasm 模块初始化不得重放
+cfg.n = cfg.n + 1;   // touches only the host-backed binding: runs on the interp side alone; wasm module init must not replay it
 export function wasmCfg(): any { return cfg; }
 export async function same(x: any): Promise<boolean> { return x === cfg; }
 export async function mapHit(x: any): Promise<number | undefined> {

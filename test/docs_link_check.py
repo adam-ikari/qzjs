@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
-"""文档站内部链接与锚点门。
+"""Internal link and anchor gate for the docs site.
 
-站内链接指向一个被改名/被删的章节时，VitePress 构建**不报错**——它照常生成
-页面，只是那个 `#anchor` 永远滚不到东西。读者点过去落在页顶，于是去找「那一段
-到底写了什么」，找不到就以为文档没写。这类腐化完全静默。
+When an in-site link points at a renamed/deleted section, the VitePress build
+does **not** fail - it generates the page as usual, only that `#anchor` never
+scrolls anywhere. Readers land at the top of the page, go looking for "what
+that section said", and, not finding it, assume the docs never covered it.
+This kind of rot is completely silent.
 
-本门按 VitePress 的 slug 规则把每篇的标题转成锚点集，再遍历全站站内链接
-（`](/path#anchor)` 与 `](/path)`），逐条核对：
-- 目标页面存在吗？
-- 带锚点时锚点存在吗？
+This gate turns each page's headings into an anchor set using VitePress's slug
+rules, then walks every in-site link (`](/path#anchor)` and `](/path)`) and
+checks each one:
+- does the target page exist?
+- if it has an anchor, does the anchor exist?
 
-slug 规则（与 VitePress/markdown-it-anchor 一致）：
-  去掉反引号与行内链接语法 → 去掉 `[^\w\u4e00-\u9fff\- ]` 的字符 → 小写 →
-  空格换成 `-`。
-注意 `&` 会被去掉但**两侧的空格保留**，于是 `## Workers & the Process Model`
-的 slug 是 `workers--the-process-model`（双连字符）——这是最容易写错的一类。
+Slug rules (same as VitePress/markdown-it-anchor):
+  strip backticks and inline-link syntax -> strip `[^\w\u4e00-\u9fff\- ]` ->
+  lowercase -> spaces to `-`.
+Note `&` is stripped but the **spaces around it are kept**, so
+`## Workers & the Process Model` slugs to `workers--the-process-model`
+(double hyphen) - the easiest kind to get wrong.
 
-用法：python3 test/docs_link_check.py        # 打印每条断链，退出码 1 = 有断链
+Usage: python3 test/docs_link_check.py    # prints each broken link, exit code 1 = broken links
 """
 
 import glob
@@ -26,7 +30,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SKIP = ("/.vitepress/", "/archive/", "/node_modules/")   # node_modules 是第三方，只读参考
+SKIP = ("/.vitepress/", "/archive/", "/node_modules/")   # node_modules is third-party, read-only reference
 LINK_RE = re.compile(r"\]\((/[^)\s]*?)(#[^)\s]*)?\)")
 HEAD_RE = re.compile(r"^(#{1,4})\s+(.*)$", re.M)
 
@@ -38,7 +42,7 @@ def slug(title: str) -> str:
 
 
 def page_body(f: str) -> str:
-    """VitePress 路由：docs/guide/cli.md → /guide/cli（index.md → 目录）"""
+    """VitePress route: docs/guide/cli.md -> /guide/cli (index.md -> directory)"""
     rel = os.path.relpath(f, ROOT).replace(os.sep, "/")
     if rel.startswith("docs/"):
         stem = rel[len("docs/"):].rsplit(".md", 1)[0]
@@ -75,12 +79,12 @@ def main():
             checked += 1
             tgt = path if path in anchors else path.rstrip("/") + "/index"
             if tgt not in anchors:
-                broken.append((rel, path, "目标页面不存在"))
+                broken.append((rel, path, "target page does not exist"))
             elif frag and frag[1:] not in anchors[tgt]:
-                broken.append((rel, path + frag, "锚点不存在"))
+                broken.append((rel, path + frag, "anchor does not exist"))
     for rel, link, why in broken:
-        print("BROKEN %s -> %s（%s）" % (rel, link, why))
-    print("站内链接 %d 条，断链 %d 条" % (checked, len(broken)))
+        print("BROKEN %s -> %s (%s)" % (rel, link, why))
+    print("%d in-site links, %d broken" % (checked, len(broken)))
     return 1 if broken else 0
 
 

@@ -1,17 +1,17 @@
 #!/bin/bash
-# CTL-1 / CTL-2 e2e — 控制面本地端点 + 跨进程树路由（control-plane-design §6）。
+# CTL-1 / CTL-2 e2e -- control-plane local endpoint + cross-process-tree routing (control-plane-design §6).
 #
-# 覆盖：
-#   1. LOCAL 端点：qzjs-ctl 连运行中 qzjs（ISOLATED，宿主→主RT）→ 四命令往返
-#      （eval / inspect / metrics / interrupt），回执 correl 与请求配对。
-#   2. 树路由到 worker（宿主 → 主RT → worker 槽位）：--target <worker 槽位 id>
-#      的命令确实在 worker runtime 上执行（用「worker 设的全局在主RT 不可见」
-#      证明），并回读同一标记；worker 的 metrics 与主RT 不同。
-#      —— 这一条同时验证「宿主视角 target = 主RT 子槽位 id」的映射无偏移：
-#      worker 进程的 --worker-id 就是父侧 spawn 登记的子槽位 id（polyfill
-#      worker.js 的 procWorkerSeq 从 1000 起，单 worker 场景 = 1001）。
-#   3. 无对应槽位的 target → NOT_FOUND 回执（不留无应答）。
-#   4. OFF 档恒拒：control_plane=off 不暴露端点，连接失败。
+# Covers:
+#   1. LOCAL endpoint: qzjs-ctl connects to a running qzjs (ISOLATED, host->main RT) -> round trip for four commands
+#      (eval / inspect / metrics / interrupt), with the reply's correl matched to the request.
+#   2. Tree routing to a worker (host -> main RT -> worker slot): a command with --target <worker slot id>
+#      really executes on the worker runtime (proved by "a global set in the worker is invisible in the main RT"),
+#      and reads the same marker back; the worker's metrics differ from the main RT's.
+#      -- this also verifies the mapping "host-side target = main RT child slot id" has no offset:
+#      the worker process's --worker-id is exactly the child slot id registered by the parent's spawn (the
+#      polyfill worker.js procWorkerSeq starts at 1000, so a single-worker scenario = 1001).
+#   3. A target with no matching slot -> NOT_FOUND reply (never left unanswered).
+#   4. OFF setting always refuses: control_plane=off exposes no endpoint and the connection fails.
 #
 # Usage: bash test/test_ctl_e2e.sh [path-to-qzjs] [path-to-qzjs-ctl]
 set -u
@@ -28,9 +28,9 @@ FIX="$(mktemp -d)"
 SOCK="$FIX/ctl.sock"
 QPID=""
 cleanup() {
-  # setsid 起的所有 qzjs（宿主 → 主RT → worker 树）同处一个进程组，QPID 即
-  # 组号。组杀收敛：只碰本测试的进程，不再用 pkill -f 全局匹配（避免误杀
-  # 并行跑的其它 e2e / 无关 qzjs-rt）。
+  # All qzjs started with setsid (host -> main RT -> worker tree) share one process group, and QPID is
+  # that group id. Group-kill convergence: touch only this test's processes, no more global pkill -f matching (avoid killing
+  # other e2e runs in parallel / unrelated qzjs-rt).
   [ -n "$QPID" ] && kill -TERM -- -"$QPID" 2>/dev/null
   sleep 0.3
   [ -n "$QPID" ] && kill -KILL -- -"$QPID" 2>/dev/null
@@ -40,9 +40,9 @@ trap cleanup EXIT
 
 fail() { echo "FAIL: $1"; [ -n "${2:-}" ] && { echo "--- got:"; printf '%s\n' "$2"; }; exit 1; }
 
-WORKER_ID=1001   # 单 worker：procWorkerSeq(1000) 的第一次 ++ —— 见文件头说明
+WORKER_ID=1001   # single worker: the first ++ of procWorkerSeq(1000) -- see the file header
 
-# ── 起一个 ISOLATED 运行中 qzjs：主RT 跑脚本并 spawn 一个 PROCESS worker ──
+# -- start a running ISOLATED qzjs: the main RT runs a script and spawns one PROCESS worker --
 setsid "$AM" --control-plane=local --control-pipe="$SOCK" -e "
 var w = new Worker('file://$ROOT/test/mp1-e2e/worker_echo.js');
 setInterval(function(){}, 100);
@@ -54,7 +54,7 @@ for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.1; done
 
 ctl() { timeout 10 "$QZCTL" --pipe "$SOCK" "$@"; }
 
-# ── 1: 四命令往返 + correl 配对 ──
+# -- 1: four-command round trip + correl pairing --
 OUT="$(ctl --correl e2e-eval eval '1+1')" || fail "1 eval rc" "$OUT"
 echo "$OUT" | grep -q '"correl":"e2e-eval"' || fail "1 eval correl pairing" "$OUT"
 echo "$OUT" | grep -q '"result":2' || fail "1 eval result" "$OUT"
@@ -70,23 +70,23 @@ echo "$OUT" | grep -q '"heap_bytes":' || fail "1 metrics fields" "$OUT"
 OUT="$(ctl --correl e2e-int interrupt)" || fail "1 interrupt rc" "$OUT"
 echo "$OUT" | grep -q '"interrupted":true' || fail "1 interrupt receipt" "$OUT"
 
-# ── 2: 树路由到 worker（target = 主RT 子槽位 id） ──
+# -- 2: tree routing to the worker (target = main RT child slot id) --
 OUT="$(ctl --correl e2e-wr --target "$WORKER_ID" eval 'globalThis.__ctlE2e = "worker"; "set"')" \
   || fail "2 worker eval rc" "$OUT"
 echo "$OUT" | grep -q '"ok":true' || fail "2 worker eval receipt" "$OUT"
 
-# worker 上设的全局在主RT 不可见（证明命令真的落在 worker runtime 上，
-# 而不是被主RT 本地执行 —— 即 target 映射无偏移）。
+# A global set in the worker is invisible in the main RT (proving the command really lands on the worker runtime
+# rather than being executed locally by the main RT -- i.e. the target mapping has no offset).
 OUT="$(ctl --correl e2e-main-read eval 'globalThis.__ctlE2e === undefined ? "absent" : "leaked"')" \
   || fail "2 mainRT read rc" "$OUT"
 echo "$OUT" | grep -q '"result":"absent"' || fail "2 worker/mainRT isolation" "$OUT"
 
-# worker 自己能读回该标记。
+# The worker itself can read the marker back.
 OUT="$(ctl --correl e2e-wr-read --target "$WORKER_ID" eval 'globalThis.__ctlE2e')" \
   || fail "2 worker read rc" "$OUT"
 echo "$OUT" | grep -q '"result":"worker"' || fail "2 worker readback" "$OUT"
 
-# worker 的 metrics 与主RT 不同（不同 runtime）。
+# The worker's metrics differ from the main RT's (different runtimes).
 WOUT="$(ctl --target "$WORKER_ID" metrics)" || fail "2 worker metrics rc" "$WOUT"
 MOUT="$(ctl metrics)" || fail "2 mainRT metrics rc" "$MOUT"
 WH="$(printf '%s' "$WOUT" | sed -n 's/.*"heap_bytes":\([0-9]*\).*/\1/p')"
@@ -94,11 +94,11 @@ MH="$(printf '%s' "$MOUT" | sed -n 's/.*"heap_bytes":\([0-9]*\).*/\1/p')"
 [ -n "$WH" ] && [ -n "$MH" ] || fail "2 metrics parse" "w=$WOUT m=$MOUT"
 [ "$WH" != "$MH" ] || fail "2 worker metrics identical to mainRT (no routing?)" "$WOUT"
 
-# ── 3: 无对应槽位 → NOT_FOUND（不留无应答） ──
-OUT="$(ctl --target 9999 metrics)"   # rc=1（ok:false）：回执本身必须到
+# -- 3: no matching slot -> NOT_FOUND (never left unanswered) --
+OUT="$(ctl --target 9999 metrics)"   # rc=1 (ok:false): the reply itself must arrive
 echo "$OUT" | grep -q '"code":"NOT_FOUND"' || fail "3 unknown target receipt" "$OUT"
 
-# ── 4: OFF 档恒拒（无端点） ──
+# -- 4: OFF setting always refuses (no endpoint) --
 kill -TERM -- -"$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; QPID=""
 rm -f "$FIX/off.sock"
 setsid "$AM" --control-plane=off --control-pipe="$FIX/off.sock" \
@@ -112,18 +112,18 @@ if timeout 5 "$QZCTL" --pipe "$FIX/off.sock" metrics >/dev/null 2>&1; then
   fail "4 OFF tier connect must fail"
 fi
 
-# ── 5: DAP 并存（§2.3「与 DAP 并存规则」） ──
-# DAP 在 runtime_init 内 attach 并阻塞到 configuration；端点必须在此之前建立，
-# 否则调试会话期间控制面完全不可用。旧顺序（端点在 runtime_init 之后）在这里
-# 会失败——该断言即回归护栏。DAP 暂停期间控制命令按 timeout_ms 作废（§2.3
-# 明示），故此处只验证两通道并存、互不抢占。
+# -- 5: coexistence with DAP (§2.3 "coexistence with DAP rules") --
+# DAP attaches inside runtime_init and blocks until configuration; the endpoint must be established before that,
+# otherwise the control plane is completely unavailable during a debug session. The old order (endpoint after runtime_init)
+# would fail here -- that assertion is the regression guard. While DAP is paused, control commands expire per timeout_ms (§2.3
+# states this explicitly), so here we only verify both channels coexist without preempting each other.
 kill -TERM -- -"$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; QPID=""
 rm -f "$FIX/dap.in" "$FIX/dap.sock"
 mkfifo "$FIX/dap.in"
 QZ_DEBUG=1 setsid "$AM" --control-plane=local --control-pipe="$FIX/dap.sock" \
   -e 'setInterval(function(){}, 100)' < "$FIX/dap.in" > "$FIX/dap.out" 2>&1 &
 QPID=$!
-exec 9> "$FIX/dap.in"      # 保持 DAP stdin 打开，会话不因 EOF 结束
+exec 9> "$FIX/dap.in"      # keep DAP stdin open so the session does not end on EOF
 for _ in $(seq 1 50); do [ -S "$FIX/dap.sock" ] && break; sleep 0.1; done
 if [ ! -S "$FIX/dap.sock" ]; then
   fail "5 endpoint missing while DAP attaches" "$(cat "$FIX/dap.out")"

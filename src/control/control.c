@@ -1,25 +1,30 @@
 /*
- * qzjs Control Plane — CTL-0 进程内基线
+ * qzjs Control Plane -- CTL-0 in-process baseline
  *
- * 控制命令消息（入队，flags=CONTROL）→ qzjs 线程 wake 分流点自主执行。
- * 外部只发「求」，运行时自主完成——与 idle safepoint 同哲学。
+ * Control command messages (enqueued, flags=CONTROL) → executed autonomously at
+ * the qzjs thread's wake fork point. Outside only sends the "request", the runtime
+ * completes it on its own -- same philosophy as the idle safepoint.
  *
- * 命令集（CTL-0 四命令）：eval / inspect / metrics / interrupt。
- * interrupt 唯一无安全点：原子标志投递即生效（§3.9）。
+ * Command set (the four CTL-0 commands): eval / inspect / metrics / interrupt.
+ * interrupt is the only one without a safepoint: an atomic flag takes effect the
+ * moment it is posted (§3.9).
  *
- * 回执表（§1.2）：登记先于入队（dispatch 必能命中）；消费与超时回收 qzjs
- * 线程独占，一把表内锁串行化（竞争面 = 命令入队频率）。过期条目两个回收点：
- * 主循环 reap（惰性扫描）与 dispatch 前 claim（fail-closed：到期未执行 →
- * 作废，发 TIMEOUT，绝不迟执行）。
+ * Receipt table (§1.2): registration precedes enqueue (dispatch is guaranteed to
+ * find the entry); consumption and timeout reaping are exclusive to the qzjs thread,
+ * serialized by one in-table lock (contention = command enqueue rate). Expired
+ * entries are reclaimed at two points: main-loop reap (lazy scan) and claim before
+ * dispatch (fail-closed: expired and not yet run → void it, send TIMEOUT, never run
+ * it late).
  *
- * 设计：docs/plans/2026-09-04-control-plane-design.md §1-§3、§6。
+ * Design: docs/plans/2026-09-04-control-plane-design.md §1-§3, §6.
  */
 
 #include "base/qz_rt.h"
-/* 无条件 include（早先这里是 #ifndef QZ_USE_MOCK_LIBUV 包着的）：qz_ipc_ctl_classify
- * 已从 ipc_process.c 迁到 ipc_ctl.c，而 ipc_ctl.c 始终编入，所以 classify 与
- * QZ_IPC_MAIN_ID 在 mock 构建下同样可得。那个条件 include 变成死代码，还顺带
- * 推翻了一处注释（见 qz_control_route 里 QZ_IPC_MAIN_ID 那行）。 */
+/* Unconditional include (it used to be wrapped in #ifndef QZ_USE_MOCK_LIBUV):
+ * qz_ipc_ctl_classify moved from ipc_process.c to ipc_ctl.c, and ipc_ctl.c is always
+ * compiled, so classify and QZ_IPC_MAIN_ID are available in mock builds too. The
+ * conditional include became dead code, which also invalidated one comment (see the
+ * QZ_IPC_MAIN_ID line in qz_control_route). */
 #include "ipc/ipc_process.h"
 #include <stdlib.h>
 #include <string.h>
@@ -28,39 +33,43 @@
 /* ── Receipt table ── */
 
 struct qz_ctl_recept_s {
-    char *correl;           /* strdup'd correl（简单 id：无转义字符） */
+    char *correl;           /* strdup'd correl (a simple id: no escape characters) */
     uint64_t deadline_ns;   /* uv_hrtime() + timeout_ms * 1e6 */
-    int32_t  reply_dir;     /* CTL-1 回程方向：-1 = 本地邮箱（qz_recv_message）；
-                             * >=0 = 回执信封 target（命令来源地址） */
-    void    *sink;          /* CTL-2 端点连接：非 NULL 时回执写回该连接 */
+    int32_t  reply_dir;     /* CTL-1 return direction: -1 = local mailbox (qz_recv_message);
+                             * >=0 = receipt envelope target (the command's origin address) */
+    void    *sink;          /* CTL-2 endpoint connection: when non-NULL the receipt is written back to it */
     struct qz_ctl_recept_s *next;
 };
-/* ── 控制命令字段提取（生产者线程，无 JSContext）──
+/* ── Control command field extraction (producer thread, no JSContext) ──
  *
- * 只在 qz_control（生产者线程）用于提取 correl/timeout_ms/op 三个顶层
- * 字段。JSRuntime 归 qzjs 线程所有，生产者线程无 JSContext 可用，且
- * interrupt 命令要求 runtime 暂停/未初始化时也能入队生效——JS_ParseJSON
- * 不可用，必须在 C 层做（裁决：docs/architecture/c-js-layering.md §6.6）。
- * 完整解析在 dispatch（qzjs 线程）用 JS_ParseJSON；此处用 vendored
- * cJSON（用户指令：不手写）。correl 约定为简单 id：无转义/嵌套。 */
+ * Used only by qz_control (producer thread) to extract the three top-level fields
+ * correl/timeout_ms/op. The JSRuntime belongs to the qzjs thread, so the producer
+ * thread has no JSContext available, and the interrupt command must be enqueued and
+ * take effect even when the runtime is paused/uninitialized -- JS_ParseJSON is not
+ * available, so it must be done in C (ruling: docs/architecture/c-js-layering.md §6.6).
+ * Full parsing happens in dispatch (qzjs thread) with JS_ParseJSON; here we use the
+ * vendored cJSON (user directive: don't hand-roll). correl is by convention a simple
+ * id: no escapes/nesting. */
 
 #include <cJSON.h>
 
 /* ── Receipt helpers (qzjs thread) ── */
 
-/* 本节点在父树中的槽位 id（宿主 0 / 主RT 1 / worker --worker-id）。不依赖
- * ipc 后端（mock 构建亦编入），供 CTL-1 路由与转发复用。 */
+/* This node's slot id in the parent tree (host 0 / main RT 1 / worker --worker-id).
+ * Independent of the ipc backend (compiled in mock builds too), reused by CTL-1
+ * routing and forwarding. */
 int32_t qz_ctl_local_id(qz_t *rt)
 {
     if (rt->worker_self)
         return (int32_t)((qz_worker_t *)rt->worker_self)->id;
-    return 1;                   /* QZ_IPC_MAIN_ID：主RT 通道上的本地标签 */
+    return 1;                   /* QZ_IPC_MAIN_ID: the local label on the main RT channel */
 }
 
 #ifndef QZ_USE_MOCK_LIBUV
-/* 回程发送：把回执 JSON 交给跨进程通道（CTL-1 §2.2「回执沿树回」）。
- * target = 回程地址（命令来源，逐跳相对寻址）：0/1 → 上行（父通道）；
- * >1 → 下行到本地子槽位。source 填本节点槽位 id（父视角的「来源」）。 */
+/* Return send: hand the receipt JSON to the cross-process channel (CTL-1 §2.2
+ * "receipts travel back along the tree"). target = return address (the command's
+ * origin, hop-by-hop relative addressing): 0/1 → up (parent channel); >1 → down to a
+ * local child slot. source is this node's slot id (the "origin" as seen by the parent). */
 
 static void ctl_emit_remote(qz_t *rt, int32_t target,
                             const uint8_t *json, size_t len)
@@ -81,7 +90,7 @@ static void ctl_emit_remote(qz_t *rt, int32_t target,
             return;
         }
     }
-    /* 无对应通道：回执丢弃（发起方靠自身 timeout 收束）。 */
+    /* No matching channel: the receipt is dropped (the initiator is bounded by its own timeout). */
 }
 #else
 static void ctl_emit_remote(qz_t *rt, int32_t target,
@@ -91,7 +100,8 @@ static void ctl_emit_remote(qz_t *rt, int32_t target,
 }
 #endif
 
-/* 查表取条目（回程方向 + 端点 sink）并移除（qzjs 线程独占；回执消费点）。 */
+/* Look up an entry (return direction + endpoint sink) and remove it (qzjs thread
+ * exclusive; the receipt consumption point). */
 static int32_t ctl_take_reply(qz_t *rt, const char *correl, void **sink_out)
 {
     if (sink_out) *sink_out = NULL;
@@ -115,8 +125,9 @@ static int32_t ctl_take_reply(qz_t *rt, const char *correl, void **sink_out)
     return dir;
 }
 
-/* 回执出口：序列化 obj（吞掉），按 sink/reply_dir 分发——端点连接优先
- * （CTL-2），其次跨进程信封（CTL-1），否则入本地邮箱（CTL-0 行为不变）。 */
+/* Receipt outlet: serialize obj (consuming it) and dispatch by sink/reply_dir --
+ * endpoint connection first (CTL-2), then cross-process envelope (CTL-1), otherwise
+ * the local mailbox (CTL-0 behavior unchanged). */
 static void ctl_emit_obj(qz_t *rt, JSContext *ctx, JSValue obj,
                          int32_t reply_dir, void *sink)
 {
@@ -134,13 +145,14 @@ static void ctl_emit_obj(qz_t *rt, JSContext *ctx, JSValue obj,
     } else if (reply_dir >= 0) {
         ctl_emit_remote(rt, reply_dir, (const uint8_t *)json, strlen(json));
     } else {
-        qz_post_to_host(rt, json, strlen(json));   /* 出站漏斗（M-P7） */
+        qz_post_to_host(rt, json, strlen(json));   /* outbound funnel (M-P7) */
     }
     JS_FreeCString(ctx, json);
 }
 
-/* 构建 JSValue 回执对象并经回程下发（吞掉 obj）。条目在回执生成时消费
- * （§1.2）：命中端点/跨进程命令 → 连接/信封；否则入宿主邮箱。 */
+/* Build a JSValue receipt object and send it along the return path (consuming
+ * obj). The entry is consumed when the receipt is produced (§1.2): endpoint /
+ * cross-process commands → connection/envelope; otherwise the host mailbox. */
 static void ctl_send_receipt(qz_t *rt, JSContext *ctx, JSValue receipt_obj)
 {
     int32_t reply_dir = -1;
@@ -174,7 +186,8 @@ static void ctl_error_receipt(qz_t *rt, JSContext *ctx, char *correl,
     ctl_send_receipt(rt, ctx, r);
 }
 
-/* 超时回执：条目已在 claim/reap 中移除，回程方向与端点 sink 随参数带入。 */
+/* Timeout receipt: the entry was already removed in claim/reap, so the return
+ * direction and endpoint sink are passed in. */
 static void ctl_timeout_receipt(qz_t *rt, JSContext *ctx, const char *correl,
                                 int32_t reply_dir, void *sink)
 {
@@ -191,7 +204,7 @@ void qz_ctl_register(qz_t *rt, const char *correl, uint64_t deadline_ns,
 {
     struct qz_ctl_recept_s *r =
         (struct qz_ctl_recept_s *)calloc(1, sizeof *r);
-    if (!r) return;             /* OOM：无条目，发起方靠超时（§6） */
+    if (!r) return;             /* OOM: no entry, the initiator relies on its timeout (§6) */
     r->correl = strdup(correl ? correl : "");
     if (!r->correl) { free(r); return; }
     r->deadline_ns = deadline_ns;
@@ -203,7 +216,8 @@ void qz_ctl_register(qz_t *rt, const char *correl, uint64_t deadline_ns,
     uv_mutex_unlock(&rt->ctl_lock);
 }
 
-/* CTL-2：端点连接关闭时清理其名下未完成回执条目（sink 悬垂防护）。 */
+/* CTL-2: when an endpoint connection closes, clear its outstanding receipt entries
+ * (guards against a dangling sink). */
 void qz_ctl_conn_drop(qz_t *rt, void *conn)
 {
     if (!rt || !conn) return;
@@ -224,7 +238,7 @@ void qz_ctl_conn_drop(qz_t *rt, void *conn)
 
 static void ctl_unregister(qz_t *rt, const char *correl)
 {
-    /* push 失败时回收刚登记的条目（§6：入队失败 → 表无条目）。 */
+    /* Reclaim the just-registered entry when push fails (§6: enqueue failure → no entry in the table). */
     if (!correl) return;
     uv_mutex_lock(&rt->ctl_lock);
     struct qz_ctl_recept_s **pp = &rt->ctl_pending;
@@ -242,12 +256,13 @@ static void ctl_unregister(qz_t *rt, const char *correl)
     uv_mutex_unlock(&rt->ctl_lock);
 }
 
-/* dispatch 前核验（fail-closed，§1.3）：命中且未过期 → 放行（1）；命中但
- * 已过期 → 移除 + TIMEOUT 回执（0，命令作废绝不迟执行）；未命中（已被
- * reap 回收/从未登记）→ 0（TIMEOUT 已由 reap 发出，静默跳过）。 */
+/* Verify before dispatch (fail-closed, §1.3): found and not expired → allow (1);
+ * found but expired → remove + TIMEOUT receipt (0, the command is voided and never
+ * runs late); not found (already reaped / never registered) → 0 (TIMEOUT already
+ * sent by reap, skip silently). */
 static int ctl_claim(qz_t *rt, const char *correl)
 {
-    if (!correl) return 1;      /* 无 correl：无法核验，放行（回执本就不可配对） */
+    if (!correl) return 1;      /* no correl: nothing to verify, allow (the receipt could not be paired anyway) */
     uint64_t now = uv_hrtime();
     struct qz_ctl_recept_s *dead = NULL;
     int live = 0;
@@ -275,9 +290,10 @@ static int ctl_claim(qz_t *rt, const char *correl)
     }
     return live;
 }
-/* 命令顶层字段提取（生产者/路由路径，无 JSContext；用 vendored cJSON）。
- * buf 须 NUL 结尾。缺失字段留 NULL/缺省；target_out 非 NULL 时提取
- * "target"（CTL-1 寻址字段，缺省 1 = 接收方自身）。 */
+/* Command top-level field extraction (producer/routing paths, no JSContext; uses the
+ * vendored cJSON). buf must be NUL-terminated. Missing fields stay NULL/default;
+ * when target_out is non-NULL, "target" is extracted (the CTL-1 addressing field,
+ * default 1 = the receiver itself). */
 static void ctl_extract(const char *buf, char **op_out, char **correl_out,
                         int *timeout_ms_out, int32_t *target_out)
 {
@@ -298,9 +314,11 @@ static void ctl_extract(const char *buf, char **op_out, char **correl_out,
     cJSON_Delete(j);
 }
 
-/* §8.2/CTL-1 扩展：命令 JSON 可选 "target_path"（root-relative path 链，元素
- * 为各级父分配的槽位 id）。返回元素数（0 = 无此字段 → 走旧 int32 单跳相对
- * 语义，扁平拓扑不变）。路由器本已解析 JSON（回执判定），此处沿用同一裁决。 */
+/* §8.2/CTL-1 extension: the command JSON may carry "target_path" (a root-relative
+ * path chain whose elements are slot ids allocated by each level's parent). Returns
+ * the element count (0 = field absent → fall back to the old int32 single-hop
+ * relative semantics, flat topologies unchanged). The router already parses JSON
+ * (for receipt detection), so the same ruling is reused here. */
 static int ctl_extract_path(const uint8_t *payload, uint32_t len,
                             int32_t *out, int cap)
 {
@@ -329,11 +347,12 @@ static int ctl_extract_path(const uint8_t *payload, uint32_t len,
 int32_t qz_ctl_cmd_target(const char *json, size_t len)
 {
     QZ_UNUSED(len);
-    int32_t target = 1;         /* 缺省：接收方自身（QZ_IPC_MAIN_ID） */
+    int32_t target = 1;         /* default: the receiver itself (QZ_IPC_MAIN_ID) */
     if (!json) return target;
     ctl_extract(json, NULL, NULL, NULL, &target);
-    /* 带 target_path 时，本跳信封 target = 路径首元素（根的直接子槽位）；
-     * 后续各跳由 qz_control_route 按各节点自身深度重写。 */
+    /* With target_path, this hop's envelope target = the path's first element (the
+     * root's direct child slot); later hops are rewritten by qz_control_route
+     * according to each node's own depth. */
     {
         int32_t p[QZ_SELF_PATH_MAX];
         int pn = ctl_extract_path((const uint8_t *)json, (uint32_t)len, p,
@@ -343,22 +362,29 @@ int32_t qz_ctl_cmd_target(const char *json, size_t len)
     return target;
 }
 
-/* 两个生产者入口（qz_control_sink / qz_control_endpoint_cmd）共用的拒收判据。
+/* The rejection verdict shared by the two producer entries (qz_control_sink /
+ * qz_control_endpoint_cmd).
  *
- * 为什么要抽出来：早先两个入口各写各的，而且**顺序相反**——sink 是
- * 「保留命名空间 → correl」，端点是「correl → 保留命名空间」。同一份字节
- * （既没 correl、又用了保留键）在 sink 被报成「保留命名空间」、在端点被报成
- * 「缺 correl」，而同两处注释都写着「两处必须同步」。顺序也必须共用：判据
- * 相同但先后不同，诊断照样分叉。
+ * Why it was factored out: the two entries used to each have their own copy, and
+ * in the **opposite order** -- sink did "reserved namespace → correl", the
+ * endpoint did "correl → reserved namespace". The same bytes (no correl and a
+ * reserved key) were reported as "reserved namespace" at sink and "missing correl"
+ * at the endpoint, while both comments said "the two places must stay in sync".
+ * The order must be shared too: same criteria in a different order still forks the
+ * diagnostics.
  *
- * 顺序定为「保留命名空间 → correl」：保留命名空间是**契约层**问题（这条命令
- * 根本不该以用户命令的身份进入通道层），correl 是**记账层**问题。先问契约，
- * 再问记账。 */
-/* qz_control_sink / qz_control_endpoint_cmd 共用的返回码。公共 API（qz_control）
- * 把非 0 一律归一化成 -1，所以这些是纯内部约定；端点按码决定回不回帧。
- *   CTL_RC_ENQUEUE_FAILED  命令没能进队列 ⇒ 不会有回执，必须当场告诉客户端
- *   CTL_RC_FORWARD_DONE    前投失败，但 NOT_FOUND 回执已由本函数写出，端点别再写
- * 其余 -2/-3 见 base/qz_rt.h 的契约注释。 */
+ * The order is fixed as "reserved namespace → correl": reserved namespace is a
+ * **contract-level** problem (this command should never enter the channel layer as
+ * a user command), correl is an **accounting-level** problem. Ask the contract
+ * first, then the accounting. */
+/* Return codes shared by qz_control_sink / qz_control_endpoint_cmd. The public API
+ * (qz_control) normalizes every non-zero to -1, so these are purely internal
+ * conventions; the endpoint uses them to decide whether to send a frame.
+ *   CTL_RC_ENQUEUE_FAILED  the command could not be enqueued ⇒ no receipt will come,
+ *                          the client must be told right away
+ *   CTL_RC_FORWARD_DONE    forwarding failed, but the NOT_FOUND receipt was already
+ *                          written by this function, the endpoint must not write another
+ * Other -2/-3 codes: see the contract comment in base/qz_rt.h. */
 #define CTL_RC_ENQUEUE_FAILED  -4
 #define CTL_RC_FORWARD_DONE    -5
 
@@ -374,14 +400,16 @@ static ctl_verdict_t ctl_check_accept(const uint8_t *bytes, size_t len,
     int sys_val = 0;
     if (qz_ipc_ctl_classify(bytes, (uint32_t)len, &sys_val) != QZ_IPC_CTL_NONE)
         return CTL_REJECT_RESERVED;
-    /* interrupt 豁免 correl：它是唯一不依赖回执配对的命令（入队只为回执），
-     * 详见 qz_control_sink 里那段说明。 */
+    /* interrupt is exempt from correl: it is the only command that does not depend
+     * on receipt pairing (it is enqueued only for the receipt), see the explanation
+     * in qz_control_sink. */
     if ((!correl || !correl[0]) && !is_interrupt)
         return CTL_REJECT_NO_CORREL;
     return CTL_ACCEPT;
 }
 
-/* 判据 → 内部返回码。端点按码决定回哪一帧（见 base/qz_rt.h 的契约注释）。 */
+/* Verdict → internal return code. The endpoint picks the frame to send from the code
+ * (see the contract comment in base/qz_rt.h). */
 static int ctl_verdict_to_code(ctl_verdict_t v)
 {
     switch (v) {
@@ -393,9 +421,11 @@ static int ctl_verdict_to_code(ctl_verdict_t v)
 
 int qz_control(qz_t *rt, const char *bytes, size_t len)
 {
-    /* 公共契约：非 0 即失败，一律返回 -1。内部 sink 用 -2/-3 区分两种拒收
-     * （端点要据此回不同的帧），那是**内部**约定，不许从公共 API 漏出去——
-     * 按 `== -1` 判断成败的宿主会突然看到 -2/-3。 */
+    /* Public contract: non-zero means failure, always -1. The internal sink uses
+     * -2/-3 to distinguish the two rejections (the endpoint replies with different
+     * frames accordingly); that is an **internal** convention and must not leak
+     * through the public API -- hosts testing success with `== -1` would suddenly
+     * see -2/-3. */
     int rc = qz_control_sink(rt, bytes, len, NULL);
     return rc == 0 ? 0 : -1;
 }
@@ -404,11 +434,12 @@ int qz_control_sink(qz_t *rt, const char *bytes, size_t len, void *sink)
 {
     if (!rt || rt->magic != QZ_MAGIC || !bytes)
         return -1;
-    /* OFF：控制面恒拒（§4.1 默认档）。 */
+    /* OFF: the control plane always rejects (§4.1, the default setting). */
     if (rt->config.control_plane == QZ_CONTROL_OFF)
         return -1;
-    /* 提取器按 NUL 结尾扫描，而 API 契约只保证 (bytes, len)——先拷贝补
-     * NUL（msgq 内部同样要拷，此处多一份短暂副本）。 */
+    /* The extractor scans for a NUL terminator, but the API contract only guarantees
+     * (bytes, len) -- copy first and append NUL (msgq copies internally anyway, so
+     * this is one extra short-lived copy). */
     char *buf = (char *)malloc(len + 1);
     if (!buf) return -1;
     memcpy(buf, bytes, len);
@@ -420,12 +451,15 @@ int qz_control_sink(qz_t *rt, const char *bytes, size_t len, void *sink)
 
     int is_interrupt = op && strcmp(op, "interrupt") == 0;
 
-    /* 「qzjs」数字键是通道层系统 CONTROL 的保留命名空间——qz_ipc_ctl_classify
-     * 据此把 ready/idle/shutdown/ping/pong/pfail 与未知系统消息从用户命令里
-     * 分出来，rt_main 收到时会就地消费、不路由、不进 JS。用户命令带这个键
-     * 就等于静默消失：没有回执、没有错误、看不出发生了什么。与其留个黑洞，
-     * 不如在入口显式拒收（§5.3 不静默降级：失败必须可诊断）。判据与 classify
-     * 同源，不另立一套，也不由本入口与端点各写一遍——见 ctl_check_accept。 */
+    /* The numeric "qzjs" key is the namespace reserved for channel-layer system
+     * CONTROL -- qz_ipc_ctl_classify uses it to separate ready/idle/shutdown/ping/
+     * pong/pfail and unknown system messages from user commands, which rt_main
+     * consumes in place, without routing or entering JS. A user command carrying
+     * this key would simply vanish silently: no receipt, no error, no way to tell
+     * what happened. Rather than leave a black hole, reject it explicitly at the
+     * entry (§5.3 no silent degradation: failures must be diagnosable). The
+     * criterion has the same source as classify, is not re-invented here, and is
+     * not written twice by this entry and the endpoint -- see ctl_check_accept. */
     ctl_verdict_t verdict =
         ctl_check_accept((const uint8_t *)bytes, len, correl, is_interrupt);
     if (verdict != CTL_ACCEPT) {
@@ -435,29 +469,36 @@ int qz_control_sink(qz_t *rt, const char *bytes, size_t len, void *sink)
         free(buf);
         return code;
     }
-    /* interrupt：投递即生效——原子标志在生产者线程置位（§1.1 唯一例外）。
-     * 命令消息入队**只为** correl 回执，所以 interrupt 是唯一不依赖 correl 的
-     * 命令：没有 correl 就已经生效（verdict 判据对它豁免 correl 要求），照样
-     * 走下面的入队与登记，回执配不上也无妨——没人会等它。
+    /* interrupt: effective the moment it is posted -- the atomic flag is set on the
+     * producer thread (§1.1, the only exception). The command message is enqueued
+     * **only** for the correl receipt, so interrupt is the only command that does
+     * not depend on correl: without one it has already taken effect (the verdict
+     * exempts it from the correl requirement) and it still goes through enqueue and
+     * registration below; an unpaired receipt is harmless -- nobody waits for it.
      *
-     * 置位排在判据之后是安全的，因为判据已把 interrupt 的 correl 缺口放行；
-     * 早先这里是「守卫在置位之前」，于是「不传 correl 的 interrupt」连原子标志
-     * 都置不上——那是对公共 API 的静默破坏，而 interrupt 恰恰是最不该被 correl
-     * 缺失拖住的那条命令。置位之后紧接着就是「无 correl 就收手」。 */
+     * Setting the flag after the verdict is safe because the verdict lets
+     * interrupt's missing correl through; earlier this was "guard before set", so an
+     * interrupt without correl could not even set the atomic flag -- a silent break
+     * of the public API, and interrupt is exactly the command that should least be
+     * held back by a missing correl. Right after setting, we stop if there is no
+     * correl. */
     if (is_interrupt)
         __atomic_store_n(&rt->ctl_interrupt, 1, __ATOMIC_RELEASE);
 
-    /* interrupt 且没有 correl：效果已达成（标志置位），且没有 correl 就没有可配对
-     * 的回执——**到此收手**，不登记、不入队。
+    /* interrupt without correl: the effect is achieved (flag set) and without a
+     * correl there is no receipt to pair -- **stop here**, no registration, no enqueue.
      *
-     * 这一步不是可有可无的。放行之后若继续往下走：
-     *   qz_ctl_register(rt, NULL, …) → r->correl = strdup("")，登记一个空键条目；
-     *   入队后 dispatch 走 interrupt 分支 → ctl_claim(rt, NULL) 第一行就是
-     *   `if (!correl) return 1`（压根不查表）→ 照样产一条 correl="" 的回执投进
-     *   宿主邮箱，而那个空键条目谁也 claim 不掉，只能等超时回收。
-     * 那正是「correl 必填」这道守卫当初要消灭的孤儿回执——我第一版豁免 interrupt
-     * 时只是把守卫挪到置位之后、没在这里收手，等于把它放回来了。收口的
-     * ctl_local_command 一直是对的（那边同样 free 后直接 return 0），只有这个入口漏了。 */
+     * This step is not optional. If we kept going after allowing it:
+     *   qz_ctl_register(rt, NULL, …) → r->correl = strdup(""), registering an
+     *   empty-key entry; after enqueue, dispatch takes the interrupt branch →
+     *   ctl_claim(rt, NULL) whose first line is `if (!correl) return 1` (never looks
+     *   at the table) → it still produces a correl="" receipt into the host mailbox,
+     *   and nobody can ever claim that empty-key entry, so it waits for the timeout.
+     * That is exactly the orphan receipt the "correl required" guard was meant to
+     * eliminate -- my first version exempted interrupt by moving the guard after the
+     * flag set without stopping here, which brought it back. ctl_local_command, the
+     * choke point, was always right (it frees and returns 0 too); only this entry
+     * missed it. */
     if (is_interrupt && (!correl || !correl[0])) {
         free(op);
         free(correl);
@@ -465,45 +506,50 @@ int qz_control_sink(qz_t *rt, const char *bytes, size_t len, void *sink)
         return 0;
     }
 
-    /* 登记先于入队（§1.2）：dispatch 必能命中条目。本条命令在本进程产生
-     * 回执（进程内 dispatch 或本进程邮箱回执）→ reply_dir = -1。 */
+    /* Registration precedes enqueue (§1.2): dispatch is guaranteed to find the
+     * entry. This command's receipt is produced in this process (in-process dispatch
+     * or a local mailbox receipt) → reply_dir = -1. */
     uint64_t deadline = uv_hrtime() + (uint64_t)timeout_ms * 1000000ULL;
     qz_ctl_register(rt, correl, deadline, -1, sink);
 
-    /* ISOLATED 宿主：入队后由 host_wake_cb 装 CONTROL 信封发主RT（target
-     * 取自命令 "target" 字段）；THREAD：由 qz_wake_cb 就地 dispatch。 */
+    /* ISOLATED host: after enqueue, host_wake_cb wraps it in a CONTROL envelope and
+     * sends it to the main RT (target from the command's "target" field); THREAD:
+     * qz_wake_cb dispatches it in place. */
     int rc = qz_msg_push(rt, buf, len, QZ_MSG_SRC_HOST,
                            QZ_MSG_FLAG_CONTROL);
     free(buf);
     if (rc != 0) {
-        ctl_unregister(rt, correl);   /* §6：入队失败 → 表无条目 */
+        ctl_unregister(rt, correl);   /* §6: enqueue failure → no entry in the table */
         free(op);
         free(correl);
         return -1;
     }
-    uv_async_send(&rt->wake);   /* 唤醒与容器解耦（M-P7） */
+    uv_async_send(&rt->wake);   /* wakeup decoupled from the container (M-P7) */
     free(op);
     free(correl);
     return 0;
 }
 
-/* ── CTL-1：信封 CONTROL 命令树路由（§2.2 / 多进程 §4.3、§7.2）──
+/* ── CTL-1: tree routing of envelope CONTROL commands (§2.2 / multi-process §4.3, §7.2) ──
  *
- * 逐跳相对寻址：target 由当前持有信封的节点相对解释——等于本地槽位 id 即
- * 命中本地（入 msgq flags=CONTROL）；0/1 为朝根方向（上行）；>1 为本地子
- * 槽位（下行）。source 承载回程方向，转发时保持不变（只有 target 逐跳改写）。 */
+ * Hop-by-hop relative addressing: target is interpreted relative to the node
+ * currently holding the envelope -- equal to the local slot id means local (into
+ * msgq with flags=CONTROL); 0/1 is toward the root (up); >1 is a local child slot
+ * (down). source carries the return direction and is unchanged by forwarding (only
+ * target is rewritten hop by hop). */
 
 qz_ctl_route_t qz_ctl_route_decide(int32_t local_id, int32_t target)
 {
     if (target == local_id) return QZ_CTL_ROUTE_LOCAL;
     if (target == 0 || target == 1) return QZ_CTL_ROUTE_UP;
     if (target > 1) return QZ_CTL_ROUTE_DOWN;
-    return QZ_CTL_ROUTE_DROP;     /* target < 0：无此地址 */
+    return QZ_CTL_ROUTE_DROP;     /* target < 0: no such address */
 }
 
-/* 本地执行一条命令：登记回执条目（回程 = reply_dir 信封方向 / sink 端点
- * 连接）→ 入 msgq（flags=CONTROL）交 dispatch。interrupt 在入队前置原子
- * 标志（§3.9 投递即生效）。 */
+/* Execute one command locally: register the receipt entry (return = reply_dir
+ * envelope direction / sink endpoint connection) → push into msgq
+ * (flags=CONTROL) for dispatch. interrupt sets the atomic flag before enqueue
+ * (§3.9: effective the moment it is posted). */
 static int ctl_local_command(qz_t *rt, const uint8_t *payload, uint32_t len,
                              int32_t reply_dir, void *sink)
 {
@@ -519,13 +565,14 @@ static int ctl_local_command(qz_t *rt, const uint8_t *payload, uint32_t len,
     if (is_interrupt)
         __atomic_store_n(&rt->ctl_interrupt, 1, __ATOMIC_RELEASE);
 
-    /* correl 必填的判据落在这里（收口），而不是每个生产者入口各写一遍。
-     * ctl_local_command 是 qz_control_route 在「target 命中本地」时的落地，
-     * 两个生产者入口（qz_control_sink / qz_control_endpoint_cmd）最终都汇到
-     * 它，而 wire 路径（rt_main → qz_control_route → 本函数）同样从这里过。
-     * 只在上游两个入口拦，wire 上来的帧照样能造出 correl="" 的孤儿回执——
-     * 那正是这道守卫要消灭的东西。
-     * interrupt 例外，理由见 qz_control_sink 里同一段注释。 */
+    /* The correl-required check lives here (the choke point), not once per
+     * producer entry. ctl_local_command is where qz_control_route lands on a local
+     * target; both producer entries (qz_control_sink / qz_control_endpoint_cmd)
+     * converge here, and the wire path (rt_main → qz_control_route → this function)
+     * passes through too. Blocking only at the two upstream entries would still let
+     * wire frames create orphan correl="" receipts -- exactly what this guard is
+     * for.
+     * interrupt is the exception, see the same comment in qz_control_sink. */
     if (!correl || !correl[0]) {
         free(buf);
         free(op);
@@ -538,19 +585,23 @@ static int ctl_local_command(qz_t *rt, const uint8_t *payload, uint32_t len,
                            QZ_MSG_FLAG_CONTROL);
     free(buf);
     if (rc != 0) ctl_unregister(rt, correl);
-    else uv_async_send(&rt->wake);   /* 唤醒与容器解耦（M-P7） */
+    else uv_async_send(&rt->wake);   /* wakeup decoupled from the container (M-P7) */
     free(op);
     free(correl);
-    /* 入队失败要给**专用**码：这一支与「参数非法 / 缺 correl」是完全不同的故障
-     * ——命令没进队列、回执永远不会来，调用方必须能据此告诉客户端「失败了」，
-     * 而不是让它干等到超时。原来两种原因都压成 -1，端点那边再一映射就彻底
-     * 分辨不出来，只能静默（这正是同函数里转发失败会回 NOT_FOUND、而入队失败
-     * 却一声不吭的自相矛盾）。 */
+    /* Enqueue failure needs its **own** code: it is a completely different fault
+     * from "invalid argument / missing correl" -- the command never entered the
+     * queue and no receipt will ever come, so the caller must be able to tell the
+     * client "it failed" instead of letting it wait for the timeout. Previously
+     * both causes were squashed into -1 and the endpoint's mapping could no longer
+     * tell them apart, so it went silent (the very contradiction that forwarding
+     * failure returns NOT_FOUND in this function while enqueue failure says
+     * nothing). */
     return rc == 0 ? 0 : CTL_RC_ENQUEUE_FAILED;
 }
 
-/* 逐跳转发一条 CONTROL 信封：target>1 下行到本地子槽位，否则上行；source
- * 保持（承载回程方向），payload 字节原样透传。 */
+/* Forward one CONTROL envelope hop by hop: target>1 goes down to a local child
+ * slot, otherwise up; source is preserved (it carries the return direction) and
+ * the payload bytes are passed through verbatim. */
 static int ctl_forward(qz_t *rt, int32_t source, int32_t target,
                        const uint8_t *payload, uint32_t len)
 {
@@ -565,7 +616,7 @@ static int ctl_forward(qz_t *rt, int32_t source, int32_t target,
                 return 0;
             }
         }
-        return -1;              /* 无对应子槽位 */
+        return -1;              /* no matching child slot */
     }
     qz_ipc_child_emit(source, target, IPC_ENV_KIND_CONTROL, 0,
                         payload, len);
@@ -577,7 +628,8 @@ static int ctl_forward(qz_t *rt, int32_t source, int32_t target,
 #endif
 }
 
-/* 回执判定：payload 顶层 "ctl":true（命令 JSON 用 op/correl/…，字段不重叠）。 */
+/* Receipt detection: top-level "ctl":true in the payload (command JSON uses
+ * op/correl/…, the fields do not overlap). */
 static int ctl_is_receipt(const uint8_t *payload, uint32_t len)
 {
     char buf[512];
@@ -604,11 +656,11 @@ int qz_ctl_deliver_receipt(qz_t *rt, const uint8_t *payload, uint32_t len)
     void *sink = NULL;
     int32_t dir = ctl_take_reply(rt, correl, &sink);
     if (sink) {
-        qz_ctl_conn_write(sink, buf, len);          /* 端点控制器 */
+        qz_ctl_conn_write(sink, buf, len);          /* endpoint controller */
     } else if (dir >= 0) {
-        ctl_emit_remote(rt, dir, payload, len);       /* 沿树继续上行 */
+        ctl_emit_remote(rt, dir, payload, len);       /* keep going up the tree */
     } else {
-        qz_post_to_host(rt, buf, len);               /* 出站漏斗（M-P7） */
+        qz_post_to_host(rt, buf, len);               /* outbound funnel (M-P7) */
     }
     free(correl);
     free(buf);
@@ -619,14 +671,19 @@ int qz_control_route(qz_t *rt, int32_t local_id, int32_t source,
                        int32_t target, const uint8_t *payload, uint32_t len)
 {
     if (!rt || rt->magic != QZ_MAGIC || !payload) return -1;
-    /* OFF：信封 CONTROL 命令类入站即丢弃（§4.1）。系统级 CONTROL（握手/
-     * idle/shutdown）由调用方先行分流，不受本档影响。 */
+    /* OFF: inbound envelope CONTROL commands are dropped immediately (§4.1).
+     * System-level CONTROL (handshake/idle/shutdown) is split off by the caller
+     * beforehand and is unaffected by this setting. */
     if (rt->config.control_plane == QZ_CONTROL_OFF) return -1;
-    /* §8.2 path 链寻址（CTL-1 单跳相对的扩展）：命令 JSON 带 target_path 时，
-     * 按「本节点深度 + 前缀比较」决定投递方向——本节点深度 == 路径长度且前缀
-     * 吻合 → 目的地即本节点；本节点是目的地严格祖先 → 下投路径中本层那座
-     * 槽位（信封 target 重写为该槽位，非本层子槽位）；否则上行（祖先再判）。
-     * 无 target_path → 走下方旧 int32 单跳相对语义（扁平拓扑零改动）。 */
+    /* §8.2 path chain addressing (an extension of CTL-1 single-hop relative): when
+     * the command JSON carries target_path, the delivery direction is decided by
+     * "this node's depth + prefix comparison" -- depth == path length and prefix
+     * matches → the destination is this node; this node is a strict ancestor of the
+     * destination → send down to the slot at this level in the path (the envelope
+     * target is rewritten to that slot, not to this level's child); otherwise send up
+     * (an ancestor decides again).
+     * No target_path → the old int32 single-hop relative semantics below (zero
+     * change for flat topologies). */
     {
         int32_t p[QZ_SELF_PATH_MAX];
         int pn = ctl_extract_path(payload, len, p, QZ_SELF_PATH_MAX);
@@ -648,7 +705,7 @@ int qz_control_route(qz_t *rt, int32_t local_id, int32_t source,
 
     switch (qz_ctl_route_decide(local_id, target)) {
     case QZ_CTL_ROUTE_LOCAL:
-        /* 命中本地的可能是「命令」（下发执行）或「回执」（沿树回程）。 */
+        /* A local hit may be a "command" (to execute) or a "receipt" (returning along the tree). */
         if (ctl_is_receipt(payload, len))
             return qz_ctl_deliver_receipt(rt, payload, len);
         return ctl_local_command(rt, payload, len, source, NULL);
@@ -664,10 +721,12 @@ int qz_control_route(qz_t *rt, int32_t local_id, int32_t source,
 int qz_control_endpoint_cmd(qz_t *rt, const char *bytes, size_t len,
                               void *sink, char **correl_out)
 {
-    /* correl_out（可传 NULL）：成功提取到 correl 时写入一份 strdup 副本，调用方负责
-     * free；没有 correl 时写 NULL。端点要靠它给 -3 的拒收帧回显 correl——协议本身
-     * 是按 correl 配对写回同一连接的，而 -3 这条命令的 correl 是**拿得到的**
-     * （先校验它非空、再判保留命名空间），一帧不带 correl 的回执对客户端毫无用处。 */
+    /* correl_out (may be NULL): on successful extraction, a strdup'd copy of the
+     * correl, freed by the caller; NULL if there is none. The endpoint needs it to
+     * echo correl in -3 reject frames -- the protocol itself pairs receipts back to
+     * the same connection by correl, and -3's command **does have** a correl
+     * (validated non-empty first, then the reserved namespace is checked), so a
+     * receipt frame without correl would be useless to the client. */
     if (correl_out) *correl_out = NULL;
     if (!rt || rt->magic != QZ_MAGIC || !bytes) return -1;
     if (rt->config.control_plane != QZ_CONTROL_LOCAL) return -1;
@@ -679,36 +738,44 @@ int qz_control_endpoint_cmd(qz_t *rt, const char *bytes, size_t len,
     int32_t target = 1;
     int timeout_ms = 5000;
     char *op = NULL, *correl = NULL;
-    /* op 也要取：interrupt 是唯一不依赖 correl 的命令（命令入队只为回执），
-     * 所以判 correl 时必须知道 op 是什么。这条路径原先传的是 NULL，代价是端点
-     * 上的 correl 守卫把不带 correl 的 interrupt 也拒了——收口那层的 interrupt
-     * 豁免根本没机会生效（探针 test/probe_ctl_reject_frames.c 第 4 项抓到）。
-     * 取了 op 就必须在每条 return 上 free 它。 */
+    /* op must be extracted too: interrupt is the only command that does not depend
+     * on correl (the command is enqueued only for the receipt), so judging correl
+     * requires knowing what op is. This path used to pass NULL, at the cost of the
+     * endpoint's correl guard also rejecting interrupt without correl -- the
+     * interrupt exemption at the choke point never got a chance to apply (probe
+     * test/probe_ctl_reject_frames.c item 4 caught it). Once op is extracted it must
+     * be freed on every return. */
     ctl_extract(buf, &op, &correl, &timeout_ms, &target);
     int is_interrupt = op && strcmp(op, "interrupt") == 0;
     if (correl_out && correl && correl[0]) {
         *correl_out = strdup(correl);
-        /* 复制失败就当没有：回执帧少一个字段仍远好过整帧丢失。 */
+        /* If the copy fails, treat it as absent: a receipt frame missing one field
+         * is far better than losing the whole frame. */
     }
 
-    /* 判据与 qz_control_sink **共用** ctl_check_accept——包括顺序。
+    /* The verdict **shares** ctl_check_accept with qz_control_sink -- order included.
      *
-     * 为什么要共用：端点是本地控制面（ctl 客户端）的生产入口，走「回执写回这条
-     * 连接」的路子，但命令本体同样以 CONTROL 信封进主RT，同样会被 rt_main 的
-     * classify 判成系统消息就地吞掉。只堵一个入口就留下「从 qz_control 拒、从端点
-     * 静默吞」这种凭调用方式决定行为的安全洞。
-     * 早先两个入口各写各的，而且**顺序相反**：sink 是「保留命名空间 → correl」，
-     * 端点是「correl → 保留命名空间」。同一份字节（既没 correl 又用了保留键）在
-     * sink 报「保留命名空间」、在端点报「缺 correl」——判据相同但先后不同，诊断
-     * 照样分叉，而两处注释都写着「两处必须同步」。gtest 的
-     * both_entries_agree_on_verdict_order 就是这条的回归锁。
+     * Why share it: the endpoint is the producer entry of the local control plane
+     * (ctl client), going the "receipt written back to this connection" way, but the
+     * command itself also enters the main RT as a CONTROL envelope and would also be
+     * swallowed in place by rt_main's classify as a system message. Blocking only one
+     * entry leaves a security hole where behavior depends on how you call it: rejected
+     * from qz_control, silently swallowed from the endpoint.
+     * Earlier both entries had their own copy, in the **opposite order**: sink did
+     * "reserved namespace → correl", the endpoint "correl → reserved namespace". The
+     * same bytes (no correl and a reserved key) were reported as "reserved namespace"
+     * at sink and "missing correl" at the endpoint -- same criteria, different order,
+     * diagnostics still forked, while both comments said "the two must stay in sync".
+     * The gtest both_entries_agree_on_verdict_order is the regression lock for this.
      *
-     * interrupt 豁免 correl 的理由见 sink 里那段。
+     * Why interrupt is exempt from correl: see the passage in sink.
      *
-     * 两种拒收用**专用**返回码（-2 缺 correl / -3 保留命名空间），端点据此回不同
-     * 的错误帧。必须专用：下面 path 前投那步的 ctl_forward 对「无此槽位」也返回
-     * -1，而那不是拒收（本函数内部已自行回 NOT_FOUND），端点若按「非零即拒收」
-     * 处理就会额外发一条误导性的错误帧。 */
+     * The two rejections use **dedicated** return codes (-2 missing correl / -3
+     * reserved namespace) so the endpoint can reply with different error frames.
+     * They must be dedicated: ctl_forward in the path-forward step below also returns
+     * -1 for "no such slot", which is not a rejection (this function already replied
+     * NOT_FOUND itself), and if the endpoint treated "non-zero = rejected" it would
+     * send an extra misleading error frame. */
     {
         ctl_verdict_t verdict =
             ctl_check_accept((const uint8_t *)bytes, len, correl, is_interrupt);
@@ -720,9 +787,10 @@ int qz_control_endpoint_cmd(qz_t *rt, const char *bytes, size_t len,
         }
     }
 
-    /* §8.2 path 链寻址：target_path 指向孙及更深（本节点 depth 0 = 根）→
-     * 登记回执（sink 连接）后按路径首元素下投；回执沿树回来时按 correl 找到
-     * sink 写回。 */
+    /* §8.2 path chain addressing: target_path points to a grandchild or deeper
+     * (this node's depth 0 = root) → register the receipt (sink connection), then
+     * send down along the path's first element; when the receipt comes back along
+     * the tree it is matched by correl to find sink and written back. */
     {
         int32_t p[QZ_SELF_PATH_MAX];
         int pn = ctl_extract_path((const uint8_t *)bytes, (uint32_t)len, p,
@@ -734,19 +802,24 @@ int qz_control_endpoint_cmd(qz_t *rt, const char *bytes, size_t len,
             rc = ctl_forward(rt, qz_ctl_local_id(rt),
                              p[rt->self_path_len], (const uint8_t *)bytes,
                              (uint32_t)len);
-            /* 这条早返回以前既不 free(buf) 也不 free(correl)——nested e2e 的
-             * `ctl --target-path` 每次调用漏两份。它一直没被报出来，不是因为
-             * 不漏，而是因为宿主进程是被 SIGTERM 杀掉的：LSan 只在正常退出的
-             * atexit 里跑检查，收信号直接死就一封报告都不出。「测试没报」
-             * 不等于「没漏」。 */
+            /* This early return used to free neither buf nor correl -- the nested
+             * e2e `ctl --target-path` leaked two objects per call. It went
+             * unreported not because there was no leak but because the host process
+             * was killed by SIGTERM: LSan only runs its checks in the atexit of a
+             * normal exit, and dying on a signal produces no report at all.
+             * "The test didn't report it" does not mean "there is no leak". */
             if (rc != 0) {
-                /* 转发失败**必须**当场注销回执条目并回 NOT_FOUND。原来这条早
-                 * 返回直接 return rc：条目留在表里（既没有 ctl_unregister，也
-                 * 没有 qz_ctl_conn_drop 被触发）要挂到超时 reap 才回收，而客户端
-                 * 一个回执都收不到，只能干等到自己超时——正是这批改动声称要消灭
-                 * 的静默失败，只是换了个入口。探针实测过：target_path 指向不存
-                 * 在的槽位时收到的是 5s 后的 TIMEOUT，不是 NOT_FOUND。
-                 * 与下面非 path 远端分支（NOT_FOUND 那段）保持一致。 */
+                /* On forward failure we **must** unregister the receipt entry on
+                 * the spot and reply NOT_FOUND. This early return used to just
+                 * return rc: the entry stayed in the table (no ctl_unregister, no
+                 * qz_ctl_conn_drop triggered) until the timeout reap reclaimed it,
+                 * and the client got no receipt at all, only its own timeout --
+                 * exactly the silent failure this batch of changes claims to
+                 * eliminate, just through a different entry. Measured with a probe:
+                 * a target_path to a nonexistent slot yielded a TIMEOUT after 5s,
+                 * not NOT_FOUND.
+                 * Consistent with the non-path remote branch below (the NOT_FOUND
+                 * section). */
                 ctl_unregister(rt, correl);
                 char err[192];
                 int n = snprintf(err, sizeof err,
@@ -760,7 +833,8 @@ int qz_control_endpoint_cmd(qz_t *rt, const char *bytes, size_t len,
             free(buf);
             free(op);
             free(correl);
-            /* NOT_FOUND 帧已在本函数里写出，端点见到这个码不要再写一条。 */
+            /* The NOT_FOUND frame was already written by this function; the
+             * endpoint must not write another one for this code. */
             return rc == 0 ? 0 : CTL_RC_FORWARD_DONE;
         }
     }
@@ -772,15 +846,17 @@ int qz_control_endpoint_cmd(qz_t *rt, const char *bytes, size_t len,
         rc = ctl_local_command(rt, (const uint8_t *)bytes, (uint32_t)len,
                                -1, sink);
     } else {
-        /* 远端目标：条目留在本节点——回执沿树回来（target == local）时按
-         * correl 找回 sink 并写回该连接。 */
+        /* Remote target: the entry stays on this node -- when the receipt comes
+         * back along the tree (target == local) it is matched by correl to find
+         * sink and written back to that connection. */
         uint64_t deadline = uv_hrtime() + (uint64_t)timeout_ms * 1000000ULL;
         qz_ctl_register(rt, correl, deadline, -1, sink);
         rc = ctl_forward(rt, local, target, (const uint8_t *)bytes,
                          (uint32_t)len);
         if (rc != 0) {
-            /* 无对应子槽位：fail-closed 但不留无应答（§1.2「回执或 TIMEOUT
-             * 二者其一」）——立刻回 NOT_FOUND。correl 约定为简单 id。 */
+            /* No matching child slot: fail-closed but never leave it unanswered
+             * (§1.2 "a receipt or a TIMEOUT, one of the two") -- reply NOT_FOUND
+             * immediately. correl is by convention a simple id. */
             ctl_unregister(rt, correl);
             char err[192];
             int n = snprintf(err, sizeof err,
@@ -795,17 +871,21 @@ int qz_control_endpoint_cmd(qz_t *rt, const char *bytes, size_t len,
     free(op);
     free(correl);
     if (rc == 0) return 0;
-    /* 两个远端前投分支（§8.2 的 path 早返回、以及这里的非 path 远端目标）都在本地
-     * 自行写了 NOT_FOUND 帧并 ctl_unregister，所以对外**一律**报
-     * CTL_RC_FORWARD_DONE（-5），端点见到它就不再发第二帧。
+    /* Both remote forwarding branches (§8.2's path early return, and the non-path
+     * remote target here) write the NOT_FOUND frame themselves and ctl_unregister
+     * locally, so externally we **always** report CTL_RC_FORWARD_DONE (-5), and the
+     * endpoint sends no second frame when it sees it.
      *
-     * 这里原先是 `return rc`，而 ctl_forward 对「无此槽位」返回 -1 —— 于是端点的
-     * 兜底分支（`else if (r != 0)`）会**再发一帧 INTERNAL**，客户端对同一条命令收到
-     * 两帧。契约表里 -5 写的是「前投失败，NOT_FOUND 已写出」，但只有 path 那条分支
-     * 真兑现了。探针只测了 target_path，所以没抓到。 */
+     * This used to be `return rc`, and ctl_forward returns -1 for "no such slot" --
+     * so the endpoint's fallback branch (`else if (r != 0)`) would **send another
+     * INTERNAL frame**, and the client got two frames for the same command. The
+     * contract table says -5 means "forward failed, NOT_FOUND already written", but
+     * only the path branch actually honored it. The probe only tested target_path,
+     * so it missed this. */
     if (target != local) return CTL_RC_FORWARD_DONE;
-    /* 本地落地：原样透出 ctl_local_command 的 CTL_RC_ENQUEUE_FAILED，端点据此回
-     * INTERNAL 帧（入队失败不会有回执，不说就等于让客户端干等到超时）。 */
+    /* Local landing: pass ctl_local_command's CTL_RC_ENQUEUE_FAILED through as is,
+     * so the endpoint replies with an INTERNAL frame (an enqueue failure produces no
+     * receipt; saying nothing would leave the client waiting for its timeout). */
     return rc;
 }
 void qz_ctl_reap_timeouts(qz_t *rt)
@@ -841,7 +921,8 @@ void qz_ctl_reap_timeouts(qz_t *rt)
 
 void qz_ctl_teardown(qz_t *rt)
 {
-    /* 释放所有未完成回执条目（无回执发出——发起方靠自身超时）+ 销毁锁。 */
+    /* Free all outstanding receipt entries (no receipt sent -- the initiator relies on
+     * its own timeout) + destroy the lock. */
     struct qz_ctl_recept_s *r = rt->ctl_pending;
     while (r) {
         struct qz_ctl_recept_s *next = r->next;
@@ -867,9 +948,9 @@ int qz_ctl_interrupt_handler(JSContext *ctx, void *opaque)
 }
 
 
-/* ── Dispatch（qzjs 线程独占，wake safepoint） ── */
+/* ── Dispatch (qzjs thread exclusive, wake safepoint) ── */
 
-/* 目标 ctx：cmd.ctx_id 缺省 → active ctx；提供但不存在 → NULL（NOT_FOUND）。 */
+/* Target ctx: cmd.ctx_id absent → active ctx; given but nonexistent → NULL (NOT_FOUND). */
 static qz_ctx_t *ctl_target_ctx(qz_t *rt, JSContext *pctx, JSValue cmd)
 {
     JSValue cid = JS_GetPropertyStr(pctx, cmd, "ctx_id");
@@ -907,7 +988,7 @@ static void ctl_eval(qz_t *rt, JSContext *rcpt_ctx, JSValue cmd, char *correl)
         JSValue exc = JS_GetException(ctx);
         JSValue r = ctl_receipt_obj(ctx, correl, 0);
         if (JS_IsUncatchableError(exc)) {
-            /* §3.9：中断异常不可捕获 → 专属回执 */
+            /* §3.9: the interrupt exception is uncatchable → dedicated receipt */
             JS_SetPropertyStr(ctx, r, "error", JS_NewString(ctx, "interrupted"));
             JS_SetPropertyStr(ctx, r, "code", JS_NewString(ctx, "INTERRUPTED"));
         } else {
@@ -924,7 +1005,7 @@ static void ctl_eval(qz_t *rt, JSContext *rcpt_ctx, JSValue cmd, char *correl)
     }
 
     JSValue r = ctl_receipt_obj(ctx, correl, 1);
-    JS_SetPropertyStr(ctx, r, "result", val);   /* val 移交 */
+    JS_SetPropertyStr(ctx, r, "result", val);   /* val transferred */
     ctl_send_receipt(rt, rcpt_ctx, r);
 }
 
@@ -961,7 +1042,7 @@ static void ctl_inspect(qz_t *rt, JSContext *rcpt_ctx, JSValue cmd, char *correl
         return;
     }
 
-    /* expr 结果必须 JSON 可序列化（§3）：否则 INVALID_ARG */
+    /* The expr result must be JSON-serializable (§3): otherwise INVALID_ARG */
     JSValue jsonstr = JS_JSONStringify(ctx, val, JS_UNDEFINED, JS_UNDEFINED);
     JS_FreeValue(ctx, val);
     if (JS_IsException(jsonstr) || JS_IsUndefined(jsonstr)) {
@@ -975,25 +1056,30 @@ static void ctl_inspect(qz_t *rt, JSContext *rcpt_ctx, JSValue cmd, char *correl
     ctl_send_receipt(rt, rcpt_ctx, r);
 }
 
-/* op:"context" —— 宿主可寻址的多 context 管理（每-document realm 用）。
+/* op:"context" -- host-addressable multi-context management (for per-document
+ * realms).
  *
- * 为什么要有它：qzjs 的既有模型是「宿主只见主 context」，子 context 由 JS 侧
- * qzContext.spawn 建立，且 qz_ctx_spawn 建完就把 active 切回主 —— 宿主拿不到
- * 一个「可以持续把 op:eval/inspect 指向它」的 realm。浏览器语义里**一个文档
- * = 一个全新全局环境**，宿主（tinybrowser）需要每文档建一个干净 realm 并把
- * 后续所有求值都指向它；这组 op 就是那个入口。
+ * Why it exists: qzjs's existing model is "the host only sees the main context";
+ * child contexts are created by JS via qzContext.spawn, and qz_ctx_spawn switches
+ * active back to main once done -- the host can never get a realm it can keep
+ * pointing op:eval/inspect at. Browser semantics say **one document = one fresh
+ * global environment**, and the host (tinybrowser) needs a clean realm per document
+ * with all later evaluations pointed at it; this group of ops is that entry.
  *
- * action：
- *   new      → 建一个全新 context（走 qz_ctx_create：注入 qzjs polyfill，且在
- *              config.per_context_bytecode 时也跑宿主 initial_bytecode），
- *              **不改变 active**（保持「宿主只见主」，避免影响不带 ctx_id 的
- *              命令），回执带新 context 的 id。
- *   destroy  → 销毁指定 context（id 必填；active 不能销毁自己 → BUSY）。
- *   select   → 把 active 切到指定 context（给不带 ctx_id 的旧路径用；可选）。
- *   active   → 回执当前 active 的 id。
+ * action:
+ *   new      → create a brand-new context (via qz_ctx_create: injects the qzjs
+ *              polyfill, and also runs the host initial_bytecode when
+ *              config.per_context_bytecode), **without changing active** (keeps "the
+ *              host only sees main", so commands without ctx_id are unaffected);
+ *              the receipt carries the new context's id.
+ *   destroy  → destroy the given context (id required; active cannot destroy itself
+ *              → BUSY).
+ *   select   → switch active to the given context (for old paths without ctx_id;
+ *              optional).
+ *   active   → receipt with the current active id.
  *
- * 与 op:"eval"/"inspect" 的 ctx_id 组合使用：宿主建好文档 context 后，后续
- * eval/inspect 带 ctx_id=<id> 即落在该 realm 上。 */
+ * Combined with op:"eval"/"inspect" via ctx_id: once the host has created a document
+ * context, later eval/inspect with ctx_id=<id> land in that realm. */
 static void ctl_context(qz_t *rt, JSContext *ctx, JSValue cmd, char *correl)
 {
     JSValue av = JS_GetPropertyStr(ctx, cmd, "action");
@@ -1007,11 +1093,12 @@ static void ctl_context(qz_t *rt, JSContext *ctx, JSValue cmd, char *correl)
 
     if (strcmp(action, "new") == 0) {
         int prev = rt->active_ctx_id;
-        /* create_host = 建 realm + 边界接线（polyfill、扩展 init，以及
-         * per_context_bytecode 时的宿主引导字节码）。 */
+        /* create_host = build the realm + boundary wiring (polyfill, extension
+         * init, and the host bootstrap bytecode when per_context_bytecode). */
         qz_ctx_t *c = qz_ctx_create_host(rt, &rt->config);
-        /* 接线成功时 active 会留在新 ctx 上；这里恢复，维持
-         * 「宿主只见主」——调用方靠回执里的 id + ctx_id 显式寻址。 */
+        /* On successful wiring active is left on the new ctx; restore it here to keep
+         * "the host only sees main" -- callers address explicitly via the receipt's
+         * id + ctx_id. */
         rt->active_ctx_id = prev;
         if (!c) {
             ctl_error_receipt(rt, ctx, correl, "context create failed",
@@ -1056,7 +1143,8 @@ static void ctl_context(qz_t *rt, JSContext *ctx, JSValue cmd, char *correl)
 
 static void ctl_metrics(qz_t *rt, JSContext *ctx, char *correl)
 {
-    /* 只读原子计数 + 引擎内存统计：即时返回，无安全点依赖（§3）。 */
+    /* Read-only atomic counters + engine memory statistics: returns immediately,
+     * no safepoint dependency (§3). */
     JSMemoryUsage mem;
     JS_ComputeMemoryUsage(rt->jsrt, &mem);
     int workers = 0;
@@ -1071,27 +1159,30 @@ static void ctl_metrics(qz_t *rt, JSContext *ctx, char *correl)
                       JS_NewInt32(ctx, JS_IsJobPending(rt->jsrt) ? 1 : 0));
     JS_SetPropertyStr(ctx, r, "ctx_count", JS_NewInt32(ctx, rt->context_count));
     JS_SetPropertyStr(ctx, r, "worker_count", JS_NewInt32(ctx, workers));
-    /* GC 观测（约束③ ⑤）：与 "gc" op 回执同源（rt->gc_*）。这里是**不改状态**
-     * 的即时快照——宿主不必为了读计数就跑一次回收。 */
+    /* GC observation (constraints ③ ⑤): same source as the "gc" op receipt
+     * (rt->gc_*). This is an instant snapshot that **changes no state** -- the host
+     * does not have to run a collection just to read the counters. */
     JS_SetPropertyStr(ctx, r, "gc_runs", JS_NewInt64(ctx, (int64_t)rt->gc_runs));
     JS_SetPropertyStr(ctx, r, "gc_last_us", JS_NewInt64(ctx, (int64_t)rt->gc_last_us));
     JS_SetPropertyStr(ctx, r, "gc_total_us", JS_NewInt64(ctx, (int64_t)rt->gc_total_us));
     ctl_send_receipt(rt, ctx, r);
 }
 
-/* 控制面 "gc" op：在本线程（= JS 线程，dispatch 即安全点）就地跑一次
- * mark-sweep，回执带回收量。这是**可观测**的回收点——qz_gc() 只保证「已
- * 排队到确定点」，要看回收了多少得用本 op（见 qzjs.h 的说明）。
+/* Control-plane "gc" op: runs one mark-sweep right here on this thread (= the JS
+ * thread, and dispatch is a safepoint), the receipt carries the reclaimed amount.
+ * This is an **observable** collection point -- qz_gc() only guarantees "queued to a
+ * definite point", so to see how much was reclaimed you use this op (see qzjs.h).
  *
- * 回收量 = memory_used_size 的进/出差值。注意它**不是**「本次回收释放的
- * 全部字节」——JS_RunGC 同时回收环与引用计数已归零但尚未 free 的残块，
- * 差值就是这两者之和；且若期间有别的分配混入会偏小。作为诊断量足够，不用
- * 它做精确账。 */
+ * Reclaimed = the in/out difference of memory_used_size. Note it is **not** "all
+ * bytes freed by this collection" -- JS_RunGC also collects cycles and blocks whose
+ * refcount is zero but not yet freed, and the difference is the sum of both; it also
+ * reads low if other allocations happened in between. Good enough as a diagnostic,
+ * not for exact accounting. */
 static void ctl_gc(qz_t *rt, JSContext *ctx, char *correl)
 {
     JSMemoryUsage before, after;
     JS_ComputeMemoryUsage(rt->jsrt, &before);
-    qz_gc_drive(rt);   /* 唯一入口：JS_RunGC + 记账（约束③ ⑤） */
+    qz_gc_drive(rt);   /* the single entry: JS_RunGC + accounting (constraints ③ ⑤) */
     JS_ComputeMemoryUsage(rt->jsrt, &after);
 
     JSValue r = ctl_receipt_obj(ctx, correl, 1);
@@ -1100,8 +1191,9 @@ static void ctl_gc(qz_t *rt, JSContext *ctx, char *correl)
                                            (int64_t)after.memory_used_size));
     JS_SetPropertyStr(ctx, r, "heap_bytes",
                       JS_NewInt64(ctx, after.memory_used_size));
-    /* 累计驱动次数/耗时（约束③ ⑤）：gc_runs 是确定量（宿主驱动 N 次 → N），
-     * 暂停时长是 wall-clock 诊断量，别拿它做复现性断言。 */
+    /* Cumulative drive count/time (constraints ③ ⑤): gc_runs is deterministic
+     * (host drives N times → N), pause time is a wall-clock diagnostic, do not
+     * assert reproducibility on it. */
     JS_SetPropertyStr(ctx, r, "gc_runs", JS_NewInt64(ctx, (int64_t)rt->gc_runs));
     JS_SetPropertyStr(ctx, r, "gc_last_us", JS_NewInt64(ctx, (int64_t)rt->gc_last_us));
     JS_SetPropertyStr(ctx, r, "gc_total_us", JS_NewInt64(ctx, (int64_t)rt->gc_total_us));
@@ -1110,12 +1202,13 @@ static void ctl_gc(qz_t *rt, JSContext *ctx, char *correl)
 
 void qz_control_dispatch(qz_t *rt, qz_msg_t *m)
 {
-    /* qzjs 线程独占。m->data 为命令 JSON（msgq 保证 NUL 结尾）。 */
+    /* qzjs thread exclusive. m->data is the command JSON (msgq guarantees NUL termination). */
     JSContext *ctx = qz_get_active_jsctx(rt);
     if (!ctx) return;
 
-    /* fail-closed（§1.3）：先以登记时的同一提取器核验条目——过期的命令
-     * 作废（TIMEOUT），已被 reap 回收的跳过（回执已发）。 */
+    /* fail-closed (§1.3): first verify the entry with the same extractor used at
+     * registration -- expired commands are voided (TIMEOUT), ones already reaped are
+     * skipped (the receipt was sent). */
     char *correl0 = NULL;
     {
         cJSON *j = cJSON_Parse(m->data);
@@ -1144,7 +1237,7 @@ void qz_control_dispatch(qz_t *rt, qz_msg_t *m)
 
     if (op && strcmp(op, "eval") == 0) {
         ctl_eval(rt, ctx, cmd, correl0);
-        correl0 = NULL;         /* correl 已被回执吞掉 */
+        correl0 = NULL;         /* correl consumed by the receipt */
     } else if (op && strcmp(op, "inspect") == 0) {
         ctl_inspect(rt, ctx, cmd, correl0);
         correl0 = NULL;
@@ -1155,8 +1248,9 @@ void qz_control_dispatch(qz_t *rt, qz_msg_t *m)
         ctl_context(rt, ctx, cmd, correl0);
         correl0 = NULL;
     } else if (op && strcmp(op, "interrupt") == 0) {
-        /* 标志已在 qz_control（生产者线程）置位并会在引擎指令边界触发；
-         * 此处只回执（§3.9 投递即生效）。 */
+        /* The flag was already set in qz_control (producer thread) and fires at
+         * the engine's instruction boundary; only the receipt is sent here (§3.9
+         * effective the moment it is posted). */
         JSValue r = ctl_receipt_obj(ctx, correl0, 1);
         correl0 = NULL;
         JS_SetPropertyStr(ctx, r, "interrupted", JS_TRUE);
@@ -1165,7 +1259,8 @@ void qz_control_dispatch(qz_t *rt, qz_msg_t *m)
         ctl_gc(rt, ctx, correl0);
         correl0 = NULL;
     } else {
-        /* 未知 op（含 IDLE_SAFEPOINT 类——CTL-0 不执行，§6 范围外） */
+        /* Unknown op (including IDLE_SAFEPOINT ones -- CTL-0 does not execute them,
+         * out of §6's scope) */
         ctl_error_receipt(rt, ctx, correl0, op ? op : "missing op",
                           "UNKNOWN_CMD");
         correl0 = NULL;
@@ -1177,9 +1272,10 @@ void qz_control_dispatch(qz_t *rt, qz_msg_t *m)
 }
 
 #ifdef QZ_USE_MOCK_LIBUV
-/* ── CTL-2 端点的 mock stub ──
- * 端点实现（control_endpoint.c）用 uv_pipe/uv_accept/SO_PEERCRED，mock 构建
- * 不编入；mock 下 LOCAL 档退化为 IN_PROC（命令仍可用，无外部端点）。 */
+/* ── Mock stubs for the CTL-2 endpoint ──
+ * The endpoint implementation (control_endpoint.c) uses uv_pipe/uv_accept/
+ * SO_PEERCRED and is not compiled in mock builds; under mock the LOCAL setting
+ * degrades to IN_PROC (commands still work, just no external endpoint). */
 int qz_ctl_endpoint_init(qz_t *rt) { (void)rt; return -1; }
 void qz_ctl_endpoint_close(qz_t *rt) { (void)rt; }
 int qz_ctl_endpoint_owns(qz_t *rt, void *h) { (void)rt; (void)h; return 0; }

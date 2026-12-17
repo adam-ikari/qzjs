@@ -219,8 +219,8 @@ export function setupTextEncoding(pal) {
       }
       return str;
     }
-    /* UTF-8 decode 恒走 JS 路径：本实现完整支持流式（stream:true）、fatal
-     * 与 U+FFFD 替换语义。 */
+    /* UTF-8 decode always takes the JS path: this implementation fully supports
+     * streaming (stream:true), fatal, and U+FFFD replacement semantics. */
 
     /* Prepend any buffered incomplete bytes from a previous stream:true call */
     var allBytes;

@@ -1,23 +1,23 @@
 #!/usr/bin/env node
-/* build.js — AOT 编译流水线（JS 技术栈主入口）。
- * 子命令:
- *   build.js build <src.ts> [prefix]   # 一键：TS → wasm → wamrc AOT → glue.js
- *   build.js compile <src.ts> <prefix> # 仅编译：TS → <prefix>.wasm + .strings.json + .meta.json
- *   build.js glue <prefix>                            # 仅 glue：生成 <prefix>.glue.js（外部形态）
+/* build.js -- AOT compilation pipeline (main entry of the JS toolchain).
+ * Subcommands:
+ *   build.js build <src.ts> [prefix]   # all-in-one: TS → wasm → wamrc AOT → glue.js
+ *   build.js compile <src.ts> <prefix> # compile only: TS → <prefix>.wasm + .strings.json + .meta.json
+ *   build.js glue <prefix>                            # glue only: generate <prefix>.glue.js (external form)
  *
- * 产物形态（分离，不内嵌 base64 防源码膨胀）：
+ * Artifact form (split, no embedded base64, to avoid source bloat):
  *   <prefix>.glue.js  +  <prefix>.wasm + <prefix>.aot
- * glue.js 运行时经 globalThis.qzjs.fs.readFileBinary 异步读同目录 .wasm/.aot。
- * qzjs 直接 `qzjs <prefix>.glue.js` 运行。__call(name, args) 按 funcMeta 自动转换
- * num(裸 f64) vs tagged(qz._fromJS/qz._toJS)。wamrc 是唯一外部编译后端（LLVM AOT，
- * 无法 JS 化），经 child_process 调用；路径可用 WAMRC 环境变量覆盖。
+ * At runtime glue.js reads the sibling .wasm/.aot asynchronously via globalThis.qzjs.fs.readFileBinary.
+ * Run it directly with `qzjs <prefix>.glue.js`. __call(name, args) converts automatically per funcMeta:
+ * num (bare f64) vs tagged (qz._fromJS/qz._toJS). wamrc is the only external compile backend (LLVM AOT,
+ * cannot be ported to JS), invoked via child_process; its path can be overridden with the WAMRC env var.
  */
 "use strict";
 const { compileTS } = require("./emitter.js");
 const fs = require("fs");
 const path = require("path");
 const { execSync } = require("child_process");
-// wamrc 查找顺序：WAMRC 环境变量 > PATH 上的 wamrc > 旧 demo 内的固定路径
+// wamrc lookup order: WAMRC env var > wamrc on PATH > the fixed path inside the old demo
 function resolveWamrc() {
     if (process.env.WAMRC) return process.env.WAMRC;
     const onPath = (() => { try { return execSync("command -v wamrc", { encoding: "utf8" }).trim(); } catch { return ""; } })();
@@ -27,7 +27,7 @@ function resolveWamrc() {
     return "wamrc";
 }
 
-// 中间产物统一到工程 build/aot/（与 CMake build/ 一致），AOT_OUT_DIR 可覆盖
+// Intermediate artifacts go to the project's build/aot/ (consistent with the CMake build/); AOT_OUT_DIR overrides
 function outDir() {
     return process.env.AOT_OUT_DIR || path.join(__dirname, "..", "..", "..", "build", "aot");
 }
@@ -35,21 +35,21 @@ function outDir() {
 function extractMakeQzvm() {
     const src = fs.readFileSync(path.join(__dirname, "qzvm.js"), "utf8");
     const end = src.indexOf("\nmodule.exports");
-    // 从 "use strict"; 起切，含 makeQzvm 依赖的模块级常量（TAG/buf）
+    // Slice from "use strict"; to include the module-level constants makeQzvm depends on (TAG/buf)
     const start = src.indexOf('"use strict";');
-    if (start < 0 || end < 0) throw new Error("qzvm.js: 找不到 makeQzvm");
+    if (start < 0 || end < 0) throw new Error("qzvm.js: cannot find makeQzvm");
     return src.slice(start, end);
 }
 
-// --mem <MiB>：线性内存上限（默认 40）。影响 memory 页数、bump arena 上界与字面量段起点。
+// --mem <MiB>: linear memory limit (default 40). Affects memory pages, the bump arena ceiling and the literal segment base.
 function memOpt() {
     const i = process.argv.indexOf("--mem");
     const v = i >= 0 ? Number(process.argv[i + 1]) : 0;
-    if (i >= 0 && !(v > 0)) { console.error("--mem 需要正数 MiB"); process.exit(2); }
+    if (i >= 0 && !(v > 0)) { console.error("--mem requires a positive MiB value"); process.exit(2); }
     return v ? { memMiB: v } : {};
 }
 
-// 解析 --main "fn(a, b); fn2(c)" → [{name, args}]
+// Parse --main "fn(a, b); fn2(c)" → [{name, args}]
 function parseMain(spec) {
     const calls = [];
     const re = /([A-Za-z_$][\w$]*)\(([^)]*)\)/g;
@@ -62,8 +62,8 @@ function parseMain(spec) {
 }
 
 
-// 从 .wasm 反汇编出可读 .wat 中间产物（审计/调试用；wasm2wat 缺失则跳过）。
-// 注意：这是 wamrc AOT 前的 wasm 文本，非 wamrc 的 AOT 产物。
+// Disassemble .wasm into a readable .wat intermediate (for audit/debug; skipped if wasm2wat is missing).
+// Note: this is the wasm text before wamrc AOT, not wamrc's AOT output.
 function emitWat(prefix) {
     try {
         execSync(`wasm2wat --enable-all "${prefix}.wasm" -o "${prefix}.wat"`, { stdio: "pipe" });
@@ -79,26 +79,28 @@ function genGlue(prefix, mainCalls, wasmOnly) {
     const meta = metaObj.funcs;
     const lams = metaObj.lams || {};
     const classes = metaObj.classes || [];
-    // interp 回退：列在 funcMeta.mode === "interp" 的函数不编 wasm，跑 transpile 出的 JS。
-    // modInterpBindings：模块级 const 绑挂起闭包——函数留 wasm，闭包值走 interp_fn_value，
-    // 故 interpJs 副本须暴露这些名供 bindInterp 注入。
+    // interp fallback: functions listed with funcMeta.mode === "interp" are not compiled to wasm;
+    // they run the transpiled JS. modInterpBindings: module-level consts captured by suspended
+    // closures -- the function stays in wasm and the closure value goes through interp_fn_value,
+    // so the interpJs copy must expose these names for bindInterp injection.
     const modInterpBindings = metaObj.modInterpBindings || [];
     const interpNames = [...new Set([...meta.filter(m => m.mode === "interp").map(m => m.name), ...modInterpBindings])];
     const interpBindingNames = new Set(modInterpBindings);
     const interpEntries = interpNames.map(n => interpBindingNames.has(n)
-        ? `${n}: typeof ${n} !== "undefined" ? ${n} : undefined`       // host-backed const 可能是对象/字符串
+        ? `${n}: typeof ${n} !== "undefined" ? ${n} : undefined`       // host-backed const may be an object/string
         : `${n}: typeof ${n} === "function" ? ${n} : undefined`);
     const interpFile = prefix + ".interp.js";
     const interpJs = (interpNames.length && fs.existsSync(interpFile)) ? fs.readFileSync(interpFile, "utf8") : "";
     const makeQzvm = extractMakeQzvm();
-    const basename = path.basename(prefix);   // glue 读同目录外部文件（不内嵌）
-    // 主逻辑体：--main 生成逐调用行；否则 __main 钩子（用户追加）
+    const basename = path.basename(prefix);   // glue reads sibling external files (not embedded)
+    // Main body: --main generates per-call lines; otherwise the __main hook (appended by the user)
     const mainBody = (mainCalls && mainCalls.length)
         ? mainCalls.map(c => `console.log("${c.name}(${c.args.join(",")}) =", __call("${c.name}", [${c.args.join(",")}]));`).join("\n")
-        // __qz 暴露给 __main：GC/调试探针需要 qz.gc(exports, roots) 与句柄转换。
+        // __qz exposes to __main: GC/debug probes need qz.gc(exports, roots) and handle conversion.
         : `if (typeof globalThis.__main === "function") globalThis.__main(__call, __ex, qz);`;
-    // wasmOnly（--no-aot）：WAMR debug-interp 直接拒绝 AOT 实例，调试运行须纯 bytecode 加载。
-    const note = wasmOnly ? `本文件 + ${basename}.wasm（wasm-only）` : `本文件 + ${basename}.wasm + ${basename}.aot`;
+    // wasmOnly (--no-aot): WAMR debug-interp rejects AOT instances outright, so debug runs must load
+    // bytecode only.
+    const note = wasmOnly ? `this file + ${basename}.wasm (wasm-only)` : `this file + ${basename}.wasm + ${basename}.aot`;
     const load = wasmOnly
         ? `__fs.readFileBinary("${basename}.wasm").then(bytes =>
   WebAssembly.instantiate(bytes, { qz }).then(({ instance }) => {`
@@ -108,18 +110,18 @@ function genGlue(prefix, mainCalls, wasmOnly) {
 ]).then(([bytes, aot]) =>
   WebAssembly.instantiate(bytes, { qz }, { aot }).then(({ instance }) => {`;
     let glue = `${makeQzvm}
-// ── 生成产物：${basename}（分离形态：${note}，同目录）──
+// ── generated artifact: ${basename} (split form: ${note}, same directory) ──
 const qz = makeQzvm(${JSON.stringify(strings)}, ${JSON.stringify({ ...(metaObj.arena ? { arenaEnd: metaObj.arena } : {}), ...(metaObj.fields && metaObj.fields.length ? { fields: metaObj.fields } : {}) })});
 const __meta = ${JSON.stringify(meta)};
 const __lams = ${JSON.stringify(lams)};
 const __classes = ${JSON.stringify(classes)};
 const __fs = globalThis.qzjs && globalThis.qzjs.fs;
-// interp → wasm 片段调用桥：函数拆分后，interp 片段按名调用 wasm 片段。
-// __wasmExports 在实例创建后注入；mode 从 __meta 查，num 传裸数字、tagged 经 _fromJS/_toJS。
+// interp → wasm fragment call bridge: after function splitting, interp fragments call wasm fragments by name.
+// __wasmExports is injected after instance creation; mode is looked up in __meta; num passes bare numbers, tagged goes through _fromJS/_toJS.
 let __wasmExports = null;
 const __wasmCall = (name, args) => {
   const f = __wasmExports && __wasmExports[name];
-  if (typeof f !== "function") throw new Error("wasm 片段缺失: " + name);
+  if (typeof f !== "function") throw new Error("wasm fragment missing: " + name);
   const m = __meta.find(x => x.name === name);
   const mode = m ? m.mode : "num";
   const conv = mode === "num" ? args : args.map(a => qz._fromJS(a));
@@ -129,35 +131,36 @@ const __wasmCall = (name, args) => {
   qz.take_err();
   return mode === "num" ? r : qz._toJS(r);
 };
-// interp 回退函数：transpile 出的 JS（去类型）在闭包里求值，按名取出。
-// 与 wasm 路径语义等价（同一份 TS 源码），只是跑在宿主解释器而非 AOT 机器码。
+// interp fallback functions: the transpiled JS (types removed) is evaluated in a closure and taken out by name.
+// Semantically equivalent to the wasm path (same TS source), just running on the host interpreter instead of AOT machine code.
 const __interp = (function () {
 ${interpJs}
 return { ${interpEntries.join(", ")} };
 })();
 ${load}
     const __ex = instance.exports;
-    __wasmExports = __ex;   // 供 __wasmCall 从 interp 片段调用拆分出的 wasm 片段
-    if (__ex.memory) qz.bindMem(__ex.memory);   // 全 interp 产物无内存（空 wasm 模块）
+    __wasmExports = __ex;   // so __wasmCall can call split-out wasm fragments from interp fragments
+    if (__ex.memory) qz.bindMem(__ex.memory);   // all-interp artifacts have no memory (empty wasm module)
     if (__ex.__bump) qz.bindBump(__ex.__bump);
     qz.bindClosures(__ex, __lams);
-    qz.bindInterp(__interp);        // 先于 bindClasses：__module_init 里的 interp_fn_value 需要表已注入
+    qz.bindInterp(__interp);        // before bindClasses: interp_fn_value in __module_init needs the table injected
     qz.bindClasses(__ex, __classes);
-    // __call(name, args)：按 funcMeta 自动转换 num(裸) vs tagged(_fromJS/_toJS)。
-    // wasm 帧存活期间 qz.gc 会抛错（局部句柄不可扫描，见 qzvm.js 的 inWasm）。
+    // __call(name, args): convert automatically per funcMeta: num (bare) vs tagged (_fromJS/_toJS).
+    // qz.gc throws while a wasm frame is live (local handles are not scannable; see inWasm in qzvm.js).
     const __call = (name, args) => {
       const m = __meta.find(f => f.name === name);
-      if (!m) throw new Error("未知导出: " + name);
-      // interp 模式：函数体跑宿主解释器（transpile 的 JS），参数/返回都是裸 JS 值，不经 qz 转换。
+      if (!m) throw new Error("unknown export: " + name);
+      // interp mode: the body runs on the host interpreter (transpiled JS); params/returns are bare JS values, no qz conversion.
       if (m.mode === "interp") {
         const fn = __interp[name];
-        if (typeof fn !== "function") throw new Error("interp 函数缺失: " + name);
+        if (typeof fn !== "function") throw new Error("interp function missing: " + name);
         return fn(...args);
       }
       if (__ex.__bump_reset) __ex.__bump_reset();
-      // wasm 导出是固定元数：少传的实参 JS 语义是 undefined（num 模式用 NaN，与
-      // 「少传后参与算术」一致），必须补足到形参个数——否则 wasm 把缺参当 0，
-      // 默认参数/typeof 判断全部走偏（audit_diff 早已按此约定补参）。
+      // wasm exports have fixed arity: omitted args are undefined in JS semantics (NaN in num mode,
+      // matching "omitted then used in arithmetic"), so pad to the parameter count -- otherwise wasm
+      // treats missing args as 0 and default params/typeof checks all go wrong (audit_diff has long
+      // padded args by this convention).
       const nPar = m.params === undefined ? args.length : m.params;
       const raw = args.slice(0, nPar);
       while (raw.length < nPar) raw.push(m.mode === "num" ? NaN : undefined);
@@ -165,22 +168,24 @@ ${load}
       qz.setInWasm(true);
       let r;
       try { r = __ex[name](...conv); } finally { qz.setInWasm(false); }
-      // 跨函数 throw 的宿主出口：被调函数把未捕获异常写进 __err 并正常返回。
-      // 这里必须轮询一次，否则异常被静默吞掉、调用方拿到 undefined（audit_diff 已按此约定
-      // 取错，glue 曾漏掉 → 同一份产物两条路径行为不同）。
+      // Host exit for cross-function throw: the callee writes the uncaught exception into __err and
+      // returns normally. We must poll here once, otherwise the exception is silently swallowed and
+      // the caller gets undefined (audit_diff already takes errors by this convention; glue once
+      // missed it → two paths over the same artifact behaved differently).
       qz.take_err();
-      // **不做自动 GC**：宿主侧任意 i64 局部（含 __main 里直接经 __ex.f() 拿到的句柄）不可枚举，
-      // 自动触发必然漏根 → 存活对象被复写（实测：闭包经 churn 后返回 undefined）。
-      // 回收须由调用者显式 qz.gc(__ex, roots)，并保证 roots 覆盖所有存活句柄。
+      // **No automatic GC**: arbitrary host-side i64 locals (including handles obtained in __main via
+      // __ex.f() directly) cannot be enumerated, so automatic triggering would inevitably miss roots →
+      // live objects overwritten (measured: a closure returned undefined after churn). Collection must be
+      // explicit from the caller via qz.gc(__ex, roots), with roots covering every live handle.
       return m.async ? Promise.resolve(m.mode === "num" ? r : qz._toJS(r)) : (m.mode === "num" ? r : qz._toJS(r));
     };
-    // ── 主逻辑（--main）──
+    // ── main logic (--main) ──
     ${mainBody}
   })
 ).catch(e => { console.error("AOT load failed:", (e && e.message) || String(e)); });
 `;
     fs.writeFileSync(prefix + ".glue.js", glue);
-    console.log(`glue ok: ${prefix}.glue.js（${note}${wasmOnly ? "" : " 由 fs.readFileBinary 读取"}）`);
+    console.log(`glue ok: ${prefix}.glue.js (${note}${wasmOnly ? "" : " read via fs.readFileBinary"})`);
 }
 
 const cmd = process.argv[2];
@@ -192,7 +197,7 @@ if (cmd === "build") {
     const prefix = path.join(outDir(), name);
     const wamrc = resolveWamrc();
     fs.mkdirSync(outDir(), { recursive: true });
-    // --interp <fn1,fn2>：这些函数不编 wasm，退到宿主 JS 解释器跑。
+    // --interp <fn1,fn2>: these functions are not compiled to wasm and run on the host JS interpreter.
     const interpIdx = process.argv.indexOf("--interp");
     const interp = interpIdx >= 0 ? process.argv[interpIdx + 1].split(",").filter(Boolean) : [];
     const r = compileTS(src, prefix + ".wasm", { debug: process.argv.includes("--debug"), interp, ...memOpt() });
@@ -202,7 +207,7 @@ if (cmd === "build") {
     const nInterp = r.funcMeta.filter(m => m.mode === "interp").length;
     console.log(`compile ok: ${prefix}.wasm (${fs.statSync(prefix + ".wasm").size} B) strings=${r.strings.length} funcs=${r.funcMeta.length}${nInterp ? ` interp=${nInterp}` : ""}`);
     if (emitWat(prefix)) console.log(`  wat: ${prefix}.wat`);
-    // --target <arch> [--target-abi <abi>]：交叉编译 .aot 到 32 位设备（armv7/riscv32/i386 等）
+    // --target <arch> [--target-abi <abi>]: cross-compile .aot for 32-bit devices (armv7/riscv32/i386 etc.)
     const tIdx = process.argv.indexOf("--target");
     const abiIdx = process.argv.indexOf("--target-abi");
     const targetFlag = tIdx >= 0 ? ` --target=${process.argv[tIdx + 1]}` : "";
@@ -213,7 +218,7 @@ if (cmd === "build") {
     const mainCalls = mainIdx >= 0 ? parseMain(process.argv[mainIdx + 1]) : [];
     const wasmOnly = process.argv.includes("--no-aot");
     genGlue(prefix, mainCalls, wasmOnly);
-    console.log(`== done: ${prefix}.glue.js（运行: qzjs ${prefix}.glue.js）`);
+    console.log(`== done: ${prefix}.glue.js (run: qzjs ${prefix}.glue.js)`);
 } else if (cmd === "compile") {
     const src = process.argv[3];
     const nameArg = process.argv[4];
@@ -237,10 +242,10 @@ if (cmd === "build") {
 } else {
     console.error("usage: build.js build|compile|glue ...");
     console.error("  build  <src.ts> [prefix] [--main \"fn(a);fn2(b)\"] [--target <arch> --target-abi <abi>] [--debug]");
-    console.error("  compile <src.ts> [prefix] [--debug]   # 产出 .wasm/.wat/.strings.json/.meta.json（不经 wamrc）");
-    console.error("  --mem <MiB>: 线性内存上限（默认 40；in-module 形态由 libqzvm --initial-memory 决定）");
-    console.error("  --debug: 生成 name 段（函数名）+ DWARF 调试段（.debug_*），wat/wasm 反汇编/lldb 源码调试用（不影响执行）");
-    console.error("  --no-aot: glue 只加载 .wasm（纯 bytecode）——WAMR debug-interp 拒绝 AOT 实例，调试运行须此模式");
+    console.error("  compile <src.ts> [prefix] [--debug]   # produce .wasm/.wat/.strings.json/.meta.json (no wamrc)");
+    console.error("  --mem <MiB>: linear memory limit (default 40; in-module form is decided by libqzvm --initial-memory)");
+    console.error("  --debug: emit the name section (function names) + DWARF debug sections (.debug_*) for wat/wasm disassembly/lldb source debugging (does not affect execution)");
+    console.error("  --no-aot: glue loads only .wasm (pure bytecode) -- WAMR debug-interp rejects AOT instances, so debug runs need this mode");
     console.error("  glue <prefix> [--main \"fn(a)\"] [--no-aot]");
     process.exit(2);
 }

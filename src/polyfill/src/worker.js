@@ -5,11 +5,12 @@
  *
  *   THREAD  — each worker is its own qz_t with its own thread/loop/JSRuntime
  *             (execution model A), spawned via pal.spawnWorker (C-side slot).
- *   PROCESS — spawn 分层化: JS 层把通用进程原语（pal.processSpawn 等，C 只给
- *             "启动任意可执行文件 + 信封字节通道"）封装成 Worker 语义。写临时
- *             脚本 → processSpawn(qzjs-rt) → processOnMessage/processPost/
- *             processTerminate。对外接口（new Worker/postMessage/onmessage/
- *             terminate）与 THREAD 后端完全一致。
+ *   PROCESS — layered spawn: the JS layer wraps generic process primitives
+ *             (pal.processSpawn etc.; C only provides "launch any executable +
+ *             envelope byte channel") into Worker semantics. Write a temp
+ *             script → processSpawn(qzjs-rt) → processOnMessage/processPost/
+ *             processTerminate. The public interface (new Worker/postMessage/onmessage/
+ *             terminate) is identical to the THREAD backend.
  *
  *   - new Worker(url)           — load script synchronously (file:// only in v1,
  *                                 via pal.fsReadSync), spawn worker, returns
@@ -38,12 +39,12 @@
 
 export function setupWorker(pal) {
   var self = globalThis;
-  var workers = new Map();   /* worker id -> Worker 实例（THREAD id 1-16，
-                                PROCESS id >= 1000，两后端不冲突） */
+  var workers = new Map();   /* worker id -> Worker instance (THREAD ids 1-16,
+                                PROCESS ids >= 1000; the two backends never collide) */
 
 
-  /* §8.2 本 runtime 的 path 链（C 侧 pal.selfPath；根 runtime = []）。用于
-   * 端点身份（port 代理的 owner/peerThread）与 worker 死亡清表。 */
+  /* §8.2 this runtime's path chain (C-side pal.selfPath; root runtime = []). Used for
+   * endpoint identity (owner/peerThread of port proxies) and worker-death table cleanup. */
   var selfPath = (typeof pal.selfPath === 'function') ? pal.selfPath() : [];
   function childPath(id) {
     var p = selfPath.slice();
@@ -58,17 +59,18 @@ export function setupWorker(pal) {
     return pal.fsReadSync(url.slice('file://'.length));
   }
 
-  /* ── PROCESS 后端封装（spawn 分层化, Phase C）──
-   * 源码经管道传给子进程（--script-stdin + opts.source）→ processSpawn →
-   * processOnMessage/processPost/processTerminate。worker id 从 1000 起，
-   * 避开 C 线程后端槽位 1-16。不再写 /tmp 临时脚本文件：源码全程只在内存
-   * 与 socketpair 里流动，无明文落盘、无 unlink/泄漏、无命名冲突、不受
-   * argv 长度限制。 */
+  /* ── PROCESS backend wrapper (layered spawn, Phase C) ──
+   * Source is piped to the child process (--script-stdin + opts.source) → processSpawn →
+   * processOnMessage/processPost/processTerminate. Worker ids start at 1000,
+   * clear of the C thread backend slots 1-16. No /tmp script file is written any more: the source
+   * only ever travels in memory and over the socketpair -- no plaintext on disk, no unlink/leak,
+   * no name collisions, and no argv length limit. */
   var procWorkerSeq = 1000;
   function ProcessWorker(code) {
     var id = ++procWorkerSeq;
-    /* §8.2：本节点的完整 path = 父 path ++ [本地槽位 id]，经 --path 传给子
-     * （进程号按直接父本地分配，跨层会撞号——只有 path 链能消歧路由）。 */
+    /* §8.2: this node's full path = parent path ++ [local slot id], passed to the child
+     * via --path (process ids are allocated locally by the direct parent and collide across
+     * levels -- only the path chain can disambiguate routing). */
     var pathArg = selfPath.concat([id]).join(',');
     var argv = ['qzjs-rt', '--qzjs-worker', '--parent-fd', '3',
                 '--worker-id', String(id), '--path', pathArg,
@@ -78,7 +80,7 @@ export function setupWorker(pal) {
     this._id = id;
     this._handle = handle;
     this._dead = false;
-    this._closing = false;   /* M-P4 §9.3：worker 自 close 的 closing 通知 */
+    this._closing = false;   /* M-P4 §9.3: closing notification when the worker closes itself */
   }
   ProcessWorker.prototype.post = function (bytes, kind, corr) {
     if (this._dead) return false;
@@ -89,8 +91,8 @@ export function setupWorker(pal) {
     this._dead = true;
     pal.processTerminate(this._handle);
   };
-  /* Liveness ping（父 → sub worker，仅显式调用）：检测 sub worker 事件循
-   * 环是否阻塞。返回 0=通畅 / 1=超时（sub worker loop 阻塞）/ -1=通道死。 */
+  /* Liveness ping (parent → sub worker, explicit calls only): detects whether the sub worker
+   * event loop is blocked. Returns 0=healthy / 1=timeout (sub worker loop blocked) / -1=channel dead. */
   ProcessWorker.prototype.ping = function (timeoutMs) {
     if (this._dead) return -1;
     return pal.processPing(this._handle, timeoutMs === undefined ? 1000 : timeoutMs);
@@ -102,38 +104,38 @@ export function setupWorker(pal) {
     this._onmsg = null;
     this._onerror = null;
     this._onmsgErr = null;
-    this._listeners = new Map();      /* type -> [{callback, once}] (EventTarget 支持) */
+    this._listeners = new Map();      /* type -> [{callback, once}] (EventTarget support) */
     var w = this;
     if (isProc) {
       this._proc = new ProcessWorker(code);
       this._id = this._proc._id;
       this._send = function (bytes, kind, corr) { return w._proc.post(bytes, kind, corr); };
       this._terminate = function () { w._proc.terminate(); };
-      /* 入站：processOnMessage 直收（(bytes, kind)；kind=1 = PORT_TRANSFER 帧）。
-       * EOF (bytes === null) → 标死 + 清端点路由表（对端 port 收 error，后续
-       * post 静默丢弃），post/terminate 幂等安全。
-       * kind=4（STORAGE，M-P4 §10.2）→ 本 worker 的 localStorage 请求（同步
-       * RPC 的 request 半边）→ 交所有者处理器（local-storage.js 注册的
-       * __qz_storage_dispatch__），不进应用消息流。
-       * kind=3（CONTROL）→ 协议面，不进应用消息流；worker 自 close 的
-       * closing 通知在这里消费（随后 EOF 不再当作崩溃，§9.3）。 */
+      /* Inbound: received directly from processOnMessage ((bytes, kind); kind=1 = PORT_TRANSFER frame).
+       * EOF (bytes === null) → mark dead + clear the endpoint routing table (peer ports get an error,
+       * later posts are silently dropped); post/terminate stay idempotent and safe.
+       * kind=4 (STORAGE, M-P4 §10.2) → this worker's localStorage request (the request half of a
+       * synchronous RPC) → handed to the owner handler (__qz_storage_dispatch__ registered by
+       * local-storage.js); it does not enter the application message stream.
+       * kind=3 (CONTROL) → protocol plane, not the application message stream; the worker's own
+       * closing notification is consumed here (the subsequent EOF is then not treated as a crash, §9.3). */
       pal.processOnMessage(this._proc._handle, function (bytes, kind, corr) {
         if (bytes === null) {
-          /* §9.3 崩溃检测：peer EOF。正常终止不触发 onerror——
-           *   · 显式 terminate：ProcessWorker.terminate() 先置 _dead 再杀进程；
-           *   · worker 自 close()：进程后端先发 CONTROL closing 再退出（_closing）；
-           * 其余 EOF（kill -9 / 段错误）= 崩溃 → 主RT 侧 dispatch error 事件。 */
+          /* §9.3 crash detection: peer EOF. A normal termination does not fire onerror --
+           *   · explicit terminate: ProcessWorker.terminate() sets _dead before killing the process;
+           *   · worker self close(): the process backend sends CONTROL closing first, then exits (_closing);
+           * any other EOF (kill -9 / segfault) = crash → dispatch an error event on the main RT side. */
           var crashed = !w._proc._dead && !w._proc._closing;
           w._proc._dead = true;
-          /* §8.2 端点死亡清表（path 链身份：本 worker 的子端点）。 */
+          /* §8.2 endpoint-death table cleanup (path-chain identity: this worker's child endpoints). */
           if (globalThis.__qz_endpoint_dead__)
             globalThis.__qz_endpoint_dead__(childPath(w._proc._id));
           if (crashed) w._deliverError('Worker process exited unexpectedly');
           return;
         }
         if (kind === 3) {
-          /* payload 是 ArrayBuffer（C 侧 JS_NewArrayBufferCopy）——按字节扫
-           * "closing" 判定自关（避免 Uint8Array 假设）。 */
+          /* Payload is an ArrayBuffer (C side JS_NewArrayBufferCopy) -- scan by bytes for
+           * "closing" to detect a self-close (avoiding Uint8Array assumptions). */
           var u8 = (bytes instanceof Uint8Array) ? bytes : new Uint8Array(bytes);
           var txt = '';
           for (var i = 0; i < u8.length; i++) txt += String.fromCharCode(u8[i]);
@@ -141,9 +143,10 @@ export function setupWorker(pal) {
           return;
         }
         if (kind === 4) {
-          /* §10.2 单所有者代理：owner（根 runtime）就地执行；非根 runtime 是
-           * 中继节点（N-P4）——把子树的请求上行给父，owner 的回复沿父通道
-           * 回来时由 C 侧按 corr 配对下投（并发关联 id，见 ipc_envelope.h）。 */
+          /* §10.2 single-owner proxy: the owner (root runtime) executes in place; a non-root
+           * runtime is a relay node (N-P4) -- it forwards the subtree's request up to the parent, and
+           * the owner's reply coming back down the parent channel is paired by corr on the C side
+           * (concurrent correlation ids, see ipc_envelope.h). */
           if (typeof globalThis.__qz_storage_dispatch__ === 'function')
             globalThis.__qz_storage_dispatch__(bytes, w._proc._id, corr);
           else if (typeof pal.storageRelay === 'function')
@@ -154,7 +157,7 @@ export function setupWorker(pal) {
         if (ww) deliverToWorker(ww, bytes, kind);
       });
     } else {
-      var id = pal.spawnWorker(code);   /* 同步阻塞直到 worker ready；失败抛 Error */
+      var id = pal.spawnWorker(code);   /* blocks synchronously until the worker is ready; throws Error on failure */
       this._id = id;
       this._send = function (bytes, kind) { return pal.workerPost(w._id, bytes, kind); };
       this._terminate = function () { pal.workerTerminate(w._id); };
@@ -210,9 +213,9 @@ export function setupWorker(pal) {
     for (var i = 0; i < handlers.length; i++) {
       var entry = handlers[i];
       try {
-        /* entry 两种形态：裸函数（onmessage 等内建 handler）或
-         * {callback, once}（addEventListener 存的对象，callback 可为
-         * 函数或带 handleEvent 的对象） */
+        /* entry has two forms: a bare function (built-in handlers like onmessage) or
+         * {callback, once} (objects stored by addEventListener; callback may be a
+         * function or an object with handleEvent) */
         var target = typeof entry === 'function' ? entry : entry.callback;
         var cb = typeof target === 'function'
           ? target
@@ -230,8 +233,8 @@ export function setupWorker(pal) {
     return true;
   };
 
-  /* C 侧 worker 错误通知（wire format {type:'error', error:<msg>}）→
-   * ErrorEvent('error')，并保留 e.data 兼容历史 onerror 契约。 */
+  /* C-side worker error notification (wire format {type:'error', error:<msg>}) →
+   * ErrorEvent('error'), keeping e.data for the historical onerror contract. */
   Worker.prototype._deliverError = function (msg) {
     var ev;
     try {
@@ -245,11 +248,12 @@ export function setupWorker(pal) {
   };
 
   Worker.prototype.postMessage = function (value, transfer) {
-    /* 拆出 transfer 列表里的 MessagePort（其余 ArrayBuffer 照常序列化），
-     * 编码成 PORT_TRANSFER 帧（op=2）：16B 头 + SC({__qz_ports, __qz_payload})。
-     * 转移语义：原 port 标记 detached；留在父侧的对端 port 的 _peerThread 指向
-     * worker（消息将来按该端点投递）。ref 带 owner——跨进程下各进程本地 id 会
-     * 重合，接收方按 (owner,id) 登记代理（§8.2）。 */
+    /* Pull the MessagePorts out of the transfer list (other ArrayBuffers serialize as usual),
+     * encode them into a PORT_TRANSFER frame (op=2): 16B header + SC({__qz_ports, __qz_payload}).
+     * Transfer semantics: the original port is marked detached; the peer port left on the parent
+     * side gets _peerThread pointing at the worker (future messages are delivered to that endpoint).
+     * The ref carries the owner -- across processes local ids collide between processes, so the
+     * receiver registers proxies by (owner,id) (§8.2). */
     var ports = [];
     var abTransfer;
     if (transfer && transfer.length) {
@@ -257,19 +261,20 @@ export function setupWorker(pal) {
       for (var i = 0; i < transfer.length; i++) {
         var t = transfer[i];
         if (typeof MessagePort !== 'undefined' && t instanceof MessagePort) {
-          /* ref.peerThread = 被转移 port 的对端当前所在端点（从接收方视角）。
-           * 对端留在本 runtime（'local'）→ 从接收方看即本发送方端点 = selfPath；
-           * 已在别处（path）→ 原样保持。 */
+          /* ref.peerThread = the endpoint where the transferred port's peer currently lives
+           * (from the receiver's perspective). Peer still in this runtime ('local') → from the
+           * receiver that is this sender endpoint = selfPath; already elsewhere (path) → kept as is. */
           ports.push({ id: t._id, peerId: t._peerId, owner: t._owner,
                        peerThread: (t._peerThread === 'local'
                                       ? selfPath.slice() : t._peerThread) });
-          t._detached = true;   /* 原 port 已转移，不再可用 */
-          /* §8.2 路由表：该 port 已从本 runtime 移到子 worker（对端可能仍按
-           * 旧端点发来 → 本 runtime 命中本地但 port 已 detached 时按表改指）。 */
+          t._detached = true;   /* the original port was transferred and is no longer usable */
+          /* §8.2 routing table: this port moved from this runtime to the sub worker (the peer may
+           * still send to the old endpoint → when this runtime finds it locally but the port is
+           * detached, the table redirects it). */
           if (globalThis.__qz_port_moved__)
             globalThis.__qz_port_moved__(t._owner, t._id, childPath(this._id));
           var peer = globalThis.__qz_lookup_port__(t._peerId, t._owner);
-          if (peer) peer._peerThread = childPath(this._id);  /* 对端现在在子 worker */
+          if (peer) peer._peerThread = childPath(this._id);  /* the peer now lives in the sub worker */
         } else {
           abTransfer.push(t);
         }
@@ -289,55 +294,56 @@ export function setupWorker(pal) {
   Worker.prototype.terminate = function () {
     this._terminate();
     workers.delete(this._id);
-    /* 显式终止也要清端点路由表（进程后端另有 EOF 路径；此处覆盖 THREAD 与
-     * 进程后端正常终止，两次调用幂等）。 */
+    /* Explicit termination must clear the endpoint routing table too (the process backend has
+     * a separate EOF path; this covers normal termination of both THREAD and process backends,
+     * and calling twice is idempotent). */
     if (globalThis.__qz_endpoint_dead__)
       globalThis.__qz_endpoint_dead__(childPath(this._id));
   };
 
-  /* Liveness ping（父 → sub worker，仅显式调用）：检测 sub worker 事件循环
-   * 是否阻塞。PROCESS 后端经 pal.processPing；THREAD 后端恒 0（同进程 loop，
-   * 无独立事件循环可测——线程忙即主线程忙，语义不适配，按通畅处理）。返回
-   * 0=通畅 / 1=超时（sub worker loop 阻塞）/ -1=通道死。 */
+  /* Liveness ping (parent → sub worker, explicit calls only): detects whether the sub worker event loop
+   * is blocked. PROCESS backend goes through pal.processPing; THREAD backend always returns 0 (same-process
+   * loop, no separate event loop to probe -- a busy thread means a busy main thread, so the semantics do not apply and it is treated as healthy).
+   * Returns 0=healthy / 1=timeout (sub worker loop blocked) / -1=channel dead. */
   Worker.prototype.ping = function (timeoutMs) {
     if (this._proc && typeof this._proc.ping === 'function')
       return this._proc.ping(timeoutMs);
-    return 0;   /* THREAD 后端：无独立事件循环，恒通畅 */
+    return 0;   /* THREAD backend: no separate event loop, always healthy */
   };
 
-  /* 判断是否为 C 侧 worker 错误通知：{type:'error', error:<string>}。
-   * 要求 error 为字符串以尽量排除用户消息误路由；彻底区分需 C 侧 wire marker
-   * （见报告）。 */
+  /* Whether this is a C-side worker error notification: {type:'error', error:<string>}.
+   * error must be a string to rule out misrouted user messages as far as possible; telling
+   * them apart completely needs a C-side wire marker (see the report). */
   function isWorkerError(d) {
     return d && typeof d === 'object' &&
            d.type === 'error' && typeof d.error === 'string';
   }
 
-  /* 公共入站派发：克隆字节 → 反序列化 → MessageEvent/port 路由/error 通知。
-   * THREAD 的 __qz_dispatch__ 与 PROCESS 的 processOnMessage 回调共用。
-   * kind=1（PORT_TRANSFER）先按帧头分流：op=1 是 port 消息（投递或按 dest
-   * 端点接力），op=2 是 port 转移列表（解包重建代理后派发 MessageEvent）。 */
+  /* Common inbound dispatch: cloned bytes → deserialize → MessageEvent/port routing/error notification.
+   * Shared by THREAD's __qz_dispatch__ and PROCESS's processOnMessage callback.
+   * kind=1 (PORT_TRANSFER) first splits by frame header: op=1 is a port message (deliver or relay
+   * by dest endpoint), op=2 is a port transfer list (unpack, rebuild proxies, then dispatch MessageEvent). */
   function deliverToWorker(w, dataBytes, kind) {
     var d;
     if (kind === 1 && globalThis.__qz_port_frame_op__) {
       var op = globalThis.__qz_port_frame_op__(dataBytes);
       if (op === 1) {
         globalThis.__qz_route_port_message__(dataBytes);
-        return;   /* port 消息属于某个 port，不派发到 Worker.onmessage */
+        return;   /* a port message belongs to a port, not dispatched to Worker.onmessage */
       }
-      if (op !== 2) return;   /* 未知 op：协议不认识，丢弃 */
-      dataBytes = globalThis.__qz_port_frame_body__(dataBytes);  /* 剥路由头 */
+      if (op !== 2) return;   /* unknown op: not part of the protocol, drop */
+      dataBytes = globalThis.__qz_port_frame_body__(dataBytes);  /* strip the routing header */
     }
     try { d = __qz_deserialize__(dataBytes); }
     catch (err) {
-      /* 反序列化失败：按规范触发 worker 的 messageerror 事件 */
+      /* Deserialization failed: fire the worker's messageerror event per spec */
       var errEv;
       try { errEv = new MessageEvent('messageerror'); }
       catch (e2) { errEv = new Event('messageerror'); }
       w.dispatchEvent(errEv);
       return;
     }
-    /* 带 MessagePort 转移的 worker 消息：解包 ports + payload */
+    /* Worker message carrying transferred MessagePorts: unpack ports + payload */
     if (d && typeof d === 'object' && d.__qz_ports) {
       var ports = [];
       try {
@@ -368,11 +374,11 @@ export function setupWorker(pal) {
 
   globalThis.Worker = Worker;
 
-  /* 统一父→worker 字节通道（THREAD: pal.workerPost；PROCESS: processPost）。
-   * message-channel.js 用它路由 MessagePort 跨线程消息。worker 存在即视为
-   * 投递成功（THREAD 的 workerPost 返回 undefined；PROCESS 的 processPost
-   * 对已死句柄返回 false 也在此静默，与 THREAD 语义对齐）。corr = STORAGE
-   * 中继关联 id（owner 回复回显，缺省 undefined → 0）。 */
+  /* Unified parent→worker byte channel (THREAD: pal.workerPost; PROCESS: processPost).
+   * message-channel.js uses it to route MessagePort cross-thread messages. An existing worker
+   * counts as a successful delivery (THREAD's workerPost returns undefined; PROCESS's processPost
+   * returning false for a dead handle is silenced here to match THREAD semantics). corr = STORAGE
+   * relay correlation id (echoed back in the owner's reply, defaults to undefined → 0). */
   globalThis.__qz_worker_post__ = function (workerId, bytes, kind, corr) {
     var w = workers.get(workerId);
     if (!w) return false;
@@ -385,9 +391,9 @@ export function setupWorker(pal) {
   var hostDispatch = self.__qz_dispatch__;
   globalThis.__qz_dispatch__ = function (data, source, kind) {
     if (source === 0) {
-      /* 嵌套 spawn：本 worker 也加载了 Worker polyfill → 用重载 dispatch；父
-       * 消息（含 PORT_TRANSFER 帧）必须把 kind 原样递给 boot shim 分流，否则
-       * port 帧被当普通消息反序列化（整帧带路由头 → null/garbage）。 */
+      /* Nested spawn: this worker also loaded the Worker polyfill → use the overridden dispatch; parent
+       * messages (including PORT_TRANSFER frames) must pass kind through to the boot shim for splitting,
+       * otherwise port frames are deserialized as ordinary messages (the whole frame has a routing header → null/garbage). */
       hostDispatch(data, source, kind);
       return;
     }

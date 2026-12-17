@@ -28,12 +28,14 @@ function base64(bytes, start = 0, end = bytes.length) {
     return out;
 }
 
-// JSON.parse/stringify 以前靠固定名单退 interp；现在由 emit/split.js 的成本模型
-// 按 AST 边界操作密度决定切哪个循环体，不再按函数名/JSON 特判。
+// JSON.parse/stringify used to fall back to interp via a fixed list; emit/split.js's cost model
+// now picks which loop body to split by AST-boundary operation density, no longer special-casing
+// by function name/JSON.
 function buildQzc(input, wasmName, moduleName, moduleVersion) {
     const tableCap = Number(globalThis.__qzcTableCap) || 514;
-    /* tsc 按扩展名选 ScriptKind：.js 走 JS 解析，顶层函数收集不到。对非 .ts 输入
-     * 用一个同目录的虚拟 .ts 名读同一份源，让它按 TS 解析（JS 是 TS 的子集）。 */
+    /* tsc picks ScriptKind by extension: .js is parsed as JS and top-level functions are not
+     * collected. For non-.ts input, use a virtual .ts name in the same directory to read the same
+     * source so it is parsed as TS (JS is a subset of TS). */
     const isTs = /\.ts$/.test(input);
     const programInput = isTs ? input : input + ".ts";
     const sys = isTs ? compilerSys : {
@@ -48,12 +50,13 @@ function buildQzc(input, wasmName, moduleName, moduleVersion) {
         interpSplit: true,
         sys,
         cwd: globalThis.__qzcCwd || process.cwd(),
-        /* qzc 不消费 tsc 语义诊断；noCheck 去掉 zod 等大型输入的 bind/check 开销。
-         * interp emit 复用 program1 的 checker，无需第二个 program。 */
+        /* qzc does not consume tsc semantic diagnostics; noCheck removes the bind/check cost for
+         * large inputs like zod. interp emission reuses program1's checker, so no second program
+         * is needed. */
         compilerOptions: { noLib: true, noCheck: true },
     });
     const funcs = result.funcMeta || [];
-    // main 可选：事件驱动的应用可以只导出处理器，由宿主按事件调用。
+    // main is optional: event-driven apps may export only handlers, invoked by the host per event.
     const interpNames = [...new Set([
         ...funcs.filter(f => f.mode === "interp").map(f => f.name),
         ...(result.modInterpBindings || []),
@@ -129,13 +132,13 @@ function postQzcResult(out) {
     postMessage({ type: "qzc-complete" });
 }
 
-/* TS → JS（擦除类型），供 `qzc --bytecode` 使用：单文件转译、不解析模块
- * （import/export 原样保留，与 bench/bytecode-aot/ts-direct.mjs 同口径）。 */
+/* TS → JS (type erasure) for `qzc --bytecode`: single-file transpile, no module resolution
+ * (import/export kept as-is, same convention as bench/bytecode-aot/ts-direct.mjs). */
 function transpileTs(input) {
     const ts = require("typescript");
     const text = fs.readFileSync(input, "utf8");
-    /* 字节码模式是单个全局脚本：import 没有解析者，export 没有消费者。
-     * 用 AST 位置精确删掉模块语法，再交给 tsc 擦类型。 */
+    /* Bytecode mode is a single global script: imports have no resolver, exports no consumer.
+     * Remove module syntax precisely by AST position, then hand it to tsc for type erasure. */
     const sf = ts.createSourceFile(input, text, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TS);
     const cuts = [];
     for (const st of sf.statements) {

@@ -1,7 +1,7 @@
-/* SW-1 e2e — fetch 拦截三场景：①SW 合成响应 ②SW 内 fetch 透传
- * （防重入 + 真实网络往返 serve()）③未 respondWith 回退网络。
- * keepalive interval 必需：CLI eval 返回后 wait_idle 需要 loop 上有活动
- * handle，纯 promise 链会被判 idle 提前 teardown（与 SW-0 main.js 同）。 */
+/* SW-1 e2e - three fetch interception scenarios: 1) SW synthesizes a response 2) fetch inside the SW passes
+ * through (reentrancy guard + real network round trip to serve()) 3) no respondWith falls back to the network.
+ * keepalive interval required: after CLI eval returns, wait_idle needs an active
+ * handle on the loop, otherwise a pure promise chain is judged idle and torn down early (same as SW-0 main.js). */
 var SW_URL = 'file://__SW_DIR__/sw-sw1.js';
 var PORT = 18431;
 var keepalive = setInterval(function () {}, 50);
@@ -18,21 +18,21 @@ navigator.serviceWorker.register(SW_URL).then(function () {
 }).then(function () {
   var base = 'http://127.0.0.1:' + PORT;
 
-  /* ① 拦截：SW 合成 201 + 自定义头 + body */
+  /* 1) intercept: SW synthesizes 201 + custom header + body */
   return fetch(base + '/sw-intercept').then(function (res) {
     return res.text().then(function (body) {
       console.log('p1: ' + res.status + ' ' + res.headers.get('x-sw') + ' ' + body);
     });
   }).then(function () {
-    /* ② SW 内 fetch(event.request) 透传 → 真实 serve() 响应
-     * （若递归拦截会死循环/超时，直接失败） */
+    /* 2) fetch(event.request) inside the SW passes through -> real serve() response
+     * (recursive interception would loop forever/time out, failing outright) */
     return fetch(base + '/sw-passthrough').then(function (res) {
       return res.text().then(function (body) {
         console.log('p2: ' + res.status + ' ' + res.headers.get('x-served') + ' ' + body);
       });
     });
   }).then(function () {
-    /* ③ SW 不 respondWith → 主线程回退网络 */
+    /* 3) SW does not respondWith -> main thread falls back to the network */
     return fetch(base + '/sw-plain').then(function (res) {
       return res.text().then(function (body) {
         console.log('p3: ' + res.status + ' ' + body);

@@ -17,7 +17,7 @@ host that already provides an API the native one wins.
 
 Used by the Next standalone experiment: import it before the server bundle.
 
-## 回归脚本
+## Regression scripts
 
-- `next-standalone-smoke.mjs`：把 `examples/next-app/.next/standalone` 的服务端产物与兼容层一起用 esbuild 打包，在 qzjs 上启动；看到 Next `Ready` 即通过，失败时打印第一处错误和诊断。先在 `examples/next-app` 里 `npm install && npx next build`，并 `make build`。
-- `stack-depth-probe.js`：二分测量 JS 递归深度（默认 1MB 栈约 1064 层），用于比较不同 `QZ_JS_STACK_SIZE` 构建。
+- `next-standalone-smoke.mjs`: bundles the server artifact of `examples/next-app/.next/standalone` together with the compat layer using esbuild, then starts it on qzjs; it passes once Next prints `Ready`, and on failure it prints the first error and diagnostics. First run `npm install && npx next build` in `examples/next-app`, and `make build`.
+- `stack-depth-probe.js`: binary-searches the JS recursion depth (about 1064 frames with the default 1MB stack), for comparing builds with different `QZ_JS_STACK_SIZE`.

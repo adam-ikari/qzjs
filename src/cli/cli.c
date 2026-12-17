@@ -1,7 +1,7 @@
 /*
  * qzjs CLI — standalone WinterTC runtime
- * 用法: qzjs [options] [script.js [args...]] | qzjs -e 'code'
- *       qzjs（无参数）→ REPL
+ * Usage: qzjs [options] [script.js [args...]] | qzjs -e 'code'
+ *        qzjs (no arguments) → REPL
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -15,32 +15,38 @@
 #include <poll.h>
 #include <stdint.h>
 
-/* 版本号单一来源 = CMakeLists 的 project(... VERSION ...)，经编译期宏注入。
- * cmake 构建下 qz_cli 与 qzjs 两个 target 都会注入 QZ_VERSION（qzjs 库的
- * PRIVATE 宏到不了本文件——它编在可执行 target 里）。
+/* Single source for the version number = project(... VERSION ...) in
+ * CMakeLists, injected as a compile-time macro. Under a cmake build both the
+ * qz_cli and qzjs targets inject QZ_VERSION (the qzjs library's PRIVATE macro
+ * does not reach this file — it is compiled in the executable target).
  *
- * 宏缺失 = 手工 cc 构建。**不给字面量 fallback**：旧版这里硬编码 "0.2.0"，
- * 真源升到 0.3.0 后 --version 仍报 0.2.0，构建系统毫无察觉——正是「版本号
- * 单一来源」要防的那种静默漂移。宁可让手工构建者看到明确的缺宏错误。 */
+ * A missing macro = a manual cc build. NO literal fallback: the old version
+ * hardcoded "0.2.0" here, and after the real source moved to 0.3.0
+ * --version still printed 0.2.0 with the build system none the wiser — exactly
+ * the silent drift "single source for the version" exists to prevent. Better
+ * that a manual builder sees an explicit missing-macro error. */
 #ifndef QZ_VERSION
-#error "QZ_VERSION 未定义：请用 CMake 构建（project(VERSION) 是唯一真源）。手工构建请显式 -DQZ_VERSION=\"x.y.z\"。"
+#error "QZ_VERSION is not defined: build with CMake (project(VERSION) is the single source of truth). For a manual build, pass -DQZ_VERSION=\"x.y.z\" explicitly."
 #endif
 #define QZ_CLI_VERSION "qzjs " QZ_VERSION
 
-/* M-P7：CLI 是零 libuv 的纯 poll 宿主——不调任何 uv API，出站消息经
- * qz_recv_message 邮箱消费（两个进程模型同一姿势）。qzjs 库自管线程与
- * loop，CLI 只等自己的邮箱 fd。 */
+/* M-P7: the CLI is a zero-libuv pure-poll host — it calls no uv API, and
+ * outbound messages are consumed through the qz_recv_message mailbox (same
+ * shape for both process models). The qzjs library manages its own threads
+ * and loop; the CLI only waits on its own mailbox fd. */
 
-/* CTL-2：控制面档位 / 端点路径（--control-plane / --control-pipe，main 解析、
- * run_code 应用到 qz_config_t）。-1 = 缺省（OFF）。 */
+/* CTL-2: control-plane tier / endpoint path (--control-plane / --control-pipe,
+ * parsed in main, applied to qz_config_t in run_code). -1 = default (OFF). */
 static int g_control_plane = -1;
 static const char *g_control_pipe = NULL;
-/* 确定性随机源（--seed=N）：!=0 时 runtime 的 context 以它作初始 random_state
- * → Math.random() 与对象属性枚举序逐次可复现（qz_config_t.random_seed）。 */
+/* Deterministic random source (--seed=N): when !=0 the runtime context uses it
+ * as the initial random_state → Math.random() and object property enumeration
+ * order become reproducible run to run (qz_config_t.random_seed). */
 static uint64_t g_random_seed = 0;
-/* strict 模式（--strict-sandbox=PATH）：安全跑第三方/不可信代码。gz_fs 限根、
- * processSpawn 仅 qzjs-rt、env 白名单。env 白名单默认 {PATH,HOME,LANG}，
- * QZ_STRICT_ENV 环境变量可逗号分隔覆盖。 */
+/* Strict mode (--strict-sandbox=PATH): safely run third-party/untrusted code.
+ * gz_fs confined to the root, processSpawn only qzjs-rt, env allowlist. The env
+ * allowlist defaults to {PATH,HOME,LANG}; the QZ_STRICT_ENV environment
+ * variable overrides it as a comma-separated list. */
 static const char *g_strict_root = NULL;
 static char **g_strict_env_allow = NULL;
 /* --ca <file>: TLS client appended PEM CA root (additive to system CAs). */
@@ -90,7 +96,7 @@ static void usage(FILE *out) {
 typedef struct {
     int done;           /* atomic: eval finished (incl. error) — qzjs thread writes, main spins */
     int exit_code;      /* script error → 1 (qzjs thread writes, main reads after done) */
-    int reported;       /* main thread: exit_code/result 已打印过（防 wait_idle 崩溃上报重复） */
+    int reported;       /* main thread: exit_code/result already printed (dedups wait_idle crash reports) */
     char result[8192];  /* eval result: the "v" value (ok) or "e" message (error), decoded */
 } cli_host_t;
 
@@ -99,10 +105,11 @@ typedef struct {
  * decoded length, or -1 on malformed input. Used to pull the v/e fields out
  * of the {"ok":...,"v":...,"e":...} eval envelope for the REPL.
  *
- * 为何留在 CLI（不引 cJSON、不走 JS_ParseJSON）：cli.c 刻意
- * 只 include 公共头 qzjs/qzjs.h，是 libqzjs 的 dogfood 宿主（引擎内部
- * API 与库内部依赖均不可见）；邮箱消费在宿主自己的等待循环里，不在引擎内。
- * 裁决：docs/architecture/c-js-layering.md §6.6。 */
+ * Why it stays in the CLI (no cJSON, no JS_ParseJSON): cli.c deliberately
+ * includes only the public header qzjs/qzjs.h and is libqzjs's dogfood host
+ * (neither engine-internal APIs nor library-internal dependencies are visible
+ * to it); mailbox consumption happens in the host's own wait loop, not inside
+ * the engine. Ruling: docs/architecture/c-js-layering.md §6.6. */
 static int json_unescape(const char *s, char *out, size_t out_cap) {
     if (!s || *s != '"') {
         return -1;
@@ -159,19 +166,22 @@ static int json_unescape(const char *s, char *out, size_t out_cap) {
     return (int)n;
 }
 
-/* 邮箱消费（M-P7）：宿主从 qz_recv_message 取出的 JSON 在此解码。
+/* Mailbox consumption (M-P7): the JSON the host gets from qz_recv_message is
+ * decoded here.
  * CLI receives eval results.
  * json: {"ok":true,"v":"..."} or {"ok":false,"e":"..."}.
  * Decodes the v/e payload into host->result for printing by the caller
  * (script mode prints errors to stderr; the REPL prints every result). */
 static void cli_consume_msg(cli_host_t *h, const char *json, size_t len) {
     if (!h) return;
-    /* 精确判断：信封由 JSON.stringify 生成，无空格，恒以 {"ok":true 或
-     * {"ok":false 开头。不能用 strstr 子串匹配 —— 错误消息/成功值的正文里
-     * 可能含 "ok":false 字样导致误判。
-     * M-P4 §9.3：主RT 意外退出时邮箱收 {"type":"error","error":<msg>}
-     * （rt_host.c 崩溃检测）——同样精确前缀判定，如实上抛（打印 + 退出码 1），
-     * 与 bad-json 路径（qz_dispatch_message）同形。 */
+    /* Exact prefix match: the envelope is produced by JSON.stringify, has no
+     * spaces, and always starts with {"ok":true or {"ok":false. A strstr
+     * substring match would misfire — the body of an error message or a
+     * success value may contain the text "ok":false.
+     * M-P4 §9.3: when the main-RT exits unexpectedly the mailbox receives
+     * {"type":"error","error":<msg>} (rt_host.c crash detection) — the same
+     * exact-prefix test, surfaced faithfully (print + exit code 1), same shape
+     * as the bad-json path (qz_dispatch_message). */
     if (strncmp(json, "{\"type\":\"error\"", 14) == 0) {
         const char *ef = strstr(json, "\"error\":");
         if (ef && json_unescape(ef + 8, h->result, sizeof(h->result)) >= 0) {
@@ -212,9 +222,10 @@ static void cli_consume_msg(cli_host_t *h, const char *json, size_t len) {
     __atomic_store_n(&h->done, 1, __ATOMIC_RELEASE);
 }
 
-/* ── 邮箱消费协议（qzjs.h mailbox 段）：①排干 recv(0) → ②清 fd 计数至
- * EAGAIN → ③复核 recv(0)，有则回①，无方可 poll。done（可选谓词）命中即
- * 早退。返回 1 = done 命中。 */
+/* ── mailbox consume protocol (qzjs.h mailbox section): ① drain recv(0) →
+ * ② clear the fd count until EAGAIN → ③ re-check recv(0); if any, back to ①,
+ * only poll when none. An optional done predicate short-circuits. Returns
+ * 1 = done hit. */
 static int cli_drain_mbox(qz_t *rt, cli_host_t *h,
                           int (*done)(const cli_host_t *)) {
     int fd = qz_message_fd(rt);
@@ -229,8 +240,8 @@ static int cli_drain_mbox(qz_t *rt, cli_host_t *h,
     }
 }
 
-/* 等 eval 回包（host.done）：排干 → poll 邮箱 fd → 复核，纯 poll 宿主，
- * 无 uv 依赖。 */
+/* Wait for the eval reply (host.done): drain → poll the mailbox fd → re-check;
+ * pure poll host, no uv dependency. */
 static int cli_done_flag(const cli_host_t *h) {
     return __atomic_load_n(&h->done, __ATOMIC_ACQUIRE);
 }
@@ -239,9 +250,9 @@ static void cli_wait_done(qz_t *rt, cli_host_t *h) {
     for (;;) {
         if (cli_drain_mbox(rt, h, cli_done_flag)) return;
         int fd = qz_message_fd(rt);
-        if (fd < 0) { sched_yield(); continue; }   /* 无 fd 退化：轮询 */
+        if (fd < 0) { sched_yield(); continue; }   /* no fd fallback: poll */
         struct pollfd pfd = { .fd = fd, .events = POLLIN };
-        int rc = poll(&pfd, 1, 50);                /* 短 tick：done 也可由外部置位 */
+        int rc = poll(&pfd, 1, 50);                /* short tick: done can also be set externally */
         if (rc > 0) {
             uint64_t cnt;
             while (read(fd, &cnt, sizeof cnt) > 0) {}
@@ -256,9 +267,11 @@ static void cli_wait_done(qz_t *rt, cli_host_t *h) {
  * - onmessage eval command channel: host posts {"cmd":"eval","code":...,
  *   "file":<source path>|null}
  *   → JS eval → postMessage({ok, v|e})
- *   file 是这段 code 的来源文件。带 file 时走 nativeEvalScript，让引擎用真实
- *   路径命名这次求值——栈帧与断点都按 JS_Eval 的源名精确匹配（qz_debug.h），
- *   少了它按真实路径设的断点永远不命中。没 file（-e / REPL）维持 (0, eval)。
+ *   file is the source file of this code. With file it uses nativeEvalScript,
+ *   so the engine names this evaluation by its real path — stack frames and
+ *   breakpoints both match the JS_Eval source name exactly (qz_debug.h); without
+ *   it, a breakpoint set on the real path never hits. No file (-e / REPL)
+ *   keeps (0, eval).
  * ARGS_JSON / ENV_JSON are substituted at runtime by build_bootstrap(). */
 static const char *kCliBootstrap =
     "globalThis.arguments = %s;\n"
@@ -270,8 +283,10 @@ static const char *kCliBootstrap =
     "      var nat = typeof __native__ !== 'undefined' ? __native__ : null;\n"
     "      var r = d.file && nat && nat.nativeEvalScript\n"
     "        ? nat.nativeEvalScript(d.code, d.file) : (0, eval)(d.code);\n"
-    // 异步 IIFE 的迟到 rejection 不会回到 eval 信封：挂一个拒绝处理，转成错误帧，
-    // CLI 末次排干时据此退出码 1（引擎不派发 unhandledrejection，只能在这里接）。
+    // A late rejection from an async IIFE never comes back to the eval envelope:
+    // attach a rejection handler, turn it into an error frame, and the CLI exits
+    // with code 1 on its final drain (the engine does not dispatch
+    // unhandledrejection, so this is the only place to catch it).
     "      if (r && typeof r.then === 'function') {\n"
     "        r.then(null, function (err) {\n"
     "          try { postMessage({type: 'error', error: String(err)}); } catch (_) {}\n"
@@ -285,15 +300,18 @@ static const char *kCliBootstrap =
 /* C string → JSON string literal (with surrounding quotes; escapes backslash,
  * quotes, control chars). Returns a malloc'd string; same semantics as
  * test_host.h's JSON_string.
- * 留在 C 的原因：调用点 build_bootstrap/run_code/repl 在 qz_create 之前
- * 构造 bootstrap——此刻引擎尚不存在（循环依赖），JS.stringify 不可用；
- * 且 CLI 是不摸引擎内部 API 的 dogfood 宿主——cJSON 是 libqzjs 的内部
- * 依赖（不出公共接口），示例宿主不引它（见 json_unescape 注释、§6.6）。 */
+ * Why it stays in C: the call sites build_bootstrap/run_code/repl construct the
+ * bootstrap before qz_create — the engine does not exist yet at that point
+ * (circular dependency), so JS.stringify is unavailable; and the CLI is a
+ * dogfood host that does not touch engine-internal APIs — cJSON is a libqzjs
+ * internal dependency (not part of the public interface), and the example host
+ * does not pull it in (see the json_unescape comment, §6.6). */
 static char *json_escape(const char *s) {
     size_t n = strlen(s) * 6 + 3;
     char *out = malloc(n);
     if (!out) {
-        /* 诊断自带定位与上下文：哪个能力、期望 vs 实际 */
+        /* Diagnostics carry their own location and context: which capability,
+         * expected vs actual */
         fprintf(stderr, "qzjs: out of memory allocating %zu bytes for JSON-escaped string\n", n);
         return NULL;
     }
@@ -369,8 +387,9 @@ static char *build_bootstrap(const char *const *args, int nargs,
         if (!eq) continue;
         size_t klen = (size_t)(eq - *e);
         if (env_allow) {
-            /* strict 白名单：KEY 不在允许列表就跳过。strict 但白名单为空
-             * （{NULL}）→ globalThis.env 拿到 {}，一个变量都不泄。 */
+            /* strict allowlist: skip KEY when not in the allowed list. Strict
+             * but with an empty allowlist ({NULL}) → globalThis.env gets {},
+             * leaking not a single variable. */
             int hit = 0;
             for (const char *const *a = env_allow; *a; a++) {
                 if (strlen(*a) == klen && memcmp(*a, *e, klen) == 0) { hit = 1; break; }
@@ -391,7 +410,7 @@ static char *build_bootstrap(const char *const *args, int nargs,
         char *qk = json_escape(k);
         char *qv = json_escape(eq + 1);
         if (!qk || !qv) {
-            /* 带上下文：点名是哪个环境变量、在什么阶段失败 */
+            /* With context: name which env var failed, and at what stage */
             fprintf(stderr, "qzjs: out of memory JSON-escaping env var '%s'\n", k);
             free(k); free(qk); free(qv);
             free(args_json);
@@ -411,7 +430,7 @@ static char *build_bootstrap(const char *const *args, int nargs,
                    strlen(env_json) + 32;
     char *bootstrap = malloc(total);
     if (!bootstrap) {
-        /* snprintf(NULL, ...) 是 UB —— 必须在解引用前挡住 */
+        /* snprintf(NULL, ...) is UB — it must be stopped before the dereference */
         fprintf(stderr, "qzjs: out of memory allocating %zu bytes for bootstrap\n", total);
         free(args_json);
         free(env_json);
@@ -423,12 +442,14 @@ static char *build_bootstrap(const char *const *args, int nargs,
     return bootstrap;
 }
 
-/* shared execution path: create runtime → eval code → wait for result（邮箱
- * 消费）→ wait_idle → 排干打印 → free. M-P7：CLI 是零 libuv 纯 poll 宿主，
- * host 状态本地持有（无回调、无 runtime_data）。 */
-/* e2e/test hook: QZ_WORKER_BACKEND=process|thread 覆盖 worker 后端（缺省随编译
- * 模型：ISOLATED 编译 = PROCESS，THREAD 编译 = THREAD）。THREAD 覆盖用于 §1.5
- * 双后端 parity：同一脚本两后端跑一遍，stdout 逐行比对。 */
+/* shared execution path: create runtime → eval code → wait for result (mailbox
+ * consumption) → wait_idle → drain and print → free. M-P7: the CLI is a
+ * zero-libuv pure-poll host, host state is held locally (no callbacks, no
+ * runtime_data). */
+/* e2e/test hook: QZ_WORKER_BACKEND=process|thread overrides the worker backend
+ * (default follows the compilation model: ISOLATED build = PROCESS, THREAD build
+ * = THREAD). The THREAD override serves §1.5 two-backend parity: run the same
+ * script on both backends and compare stdout line by line. */
 static void apply_worker_backend(qz_config_t *cfg) {
     const char *wb = getenv("QZ_WORKER_BACKEND");
     if (!wb) return;
@@ -438,36 +459,42 @@ static void apply_worker_backend(qz_config_t *cfg) {
         cfg->worker_backend = QZ_WORKER_BACKEND_THREAD;
 }
 
-/* CTL-2：把 main 解析到的 --control-plane/--control-pipe 应用到配置。
- * LOCAL 档让 runtime 暴露本地端点（ISOLATED 下由主RT 监听）。 */
+/* CTL-2: apply the --control-plane/--control-pipe parsed by main to the config.
+ * The LOCAL tier makes the runtime expose a local endpoint (listened to by the
+ * main-RT under ISOLATED). */
 static void apply_control_plane(qz_config_t *cfg) {
     if (g_control_plane >= 0) cfg->control_plane = g_control_plane;
     cfg->control_pipe_path = g_control_pipe;
 }
 
-/* 确定性随机（--seed=N → qz_config_t.random_seed）。0 = 时钟播种（缺省）。 */
+/* Deterministic random (--seed=N → qz_config_t.random_seed). 0 = seed from the clock (default). */
 static void apply_random_seed(qz_config_t *cfg) {
     if (g_random_seed) cfg->random_seed = g_random_seed;
 }
 
-/* 阈值 GC 安全网（--gc-threshold=N → qz_config_t.gc_threshold）。
+/* Threshold GC safety net (--gc-threshold=N → qz_config_t.gc_threshold).
  *
- * 库默认 gc_threshold == 0 = 关掉引擎的隐式 GC（确定性内存的默认，见
- * qzjs.h）：回收只发生在宿主显式驱动的点。但 CLI 是长跑宿主（server /
- * REPL），它从不调用 qz_gc()，于是引用环只会累积：实测 5 万次空 pipeTo
- * 后堆 235MB，强跑一次 GC 全部可回收（→1.1MB）——不是真泄漏，是缺回收点。
- * CLI 默认启用阈值 GC 作安全网（引擎在分配压力处回收，阈值随存活集 ×1.5
- * 自适应）；嵌入方仍保持库默认。--gc-threshold=0 显式关掉，恢复确定性。 */
+ * The library default gc_threshold == 0 turns off the engine's implicit GC
+ * (the default for deterministic memory, see qzjs.h): collection only happens
+ * at points the host drives explicitly. But the CLI is a long-running host
+ * (server / REPL) that never calls qz_gc(), so reference cycles just
+ * accumulate: measured 235MB heap after 50k empty pipeTo calls, all reclaimable
+ * by forcing one GC (→1.1MB) — not a real leak, but a missing collection
+ * point. The CLI enables threshold GC by default as a safety net (the engine
+ * collects under allocation pressure, threshold adapting at ×1.5 of the live
+ * set); embedders keep the library default. --gc-threshold=0 turns it off
+ * explicitly, restoring determinism. */
 static size_t g_gc_threshold = 16 * 1024 * 1024;
 static void apply_gc_safety_net(qz_config_t *cfg) {
     cfg->gc_threshold = g_gc_threshold;
 }
 
-/* strict 模式应用（--strict-sandbox 解析于 main，run_code 应用到 config）。
- * env 白名单：QZ_STRICT_ENV 逗号分隔覆盖缺省 {PATH,HOME,LANG}。 */
+/* Strict mode application (--strict-sandbox parsed in main, applied to config
+ * in run_code). env allowlist: QZ_STRICT_ENV overrides the default
+ * {PATH,HOME,LANG} as a comma-separated list. */
 static const char *const *strict_env_allow(void) {
-    if (!g_strict_root) return NULL;              /* 非 strict = NULL（全量注入）*/
-    if (g_strict_env_allow)                        /* 幂等：run_code/repl/bytecode 共用 */
+    if (!g_strict_root) return NULL;              /* not strict = NULL (inject everything) */
+    if (g_strict_env_allow)                        /* idempotent: shared by run_code/repl/bytecode */
         return (const char *const *)g_strict_env_allow;
     const char *spec = getenv("QZ_STRICT_ENV");
     if (!spec || !*spec) spec = "PATH,HOME,LANG";
@@ -494,22 +521,27 @@ static const char *const *strict_env_allow(void) {
     return (const char *const *)g_strict_env_allow;
 }
 
-/* strict 模式应用（--strict-sandbox 解析于 main，各入口应用到 config）。 */
+/* Strict mode application (--strict-sandbox parsed in main, applied to config
+ * by each entry point). */
 static void apply_strict_mode(qz_config_t *cfg) {
     if (!g_strict_root) return;
     cfg->strict_mode = 1;
     cfg->sandbox_root = g_strict_root;
     cfg->env_allowlist = strict_env_allow();
-    /* ISOLATED 下 JS 跑在 qzjs-rt 子进程（exec 自己重建 rt，不继承父 cfg）——
-     * 经环境变量传递，子进程 rt_main.c 启动时读回。exec 保留 environ。 */
+    /* Under ISOLATED, JS runs in the qzjs-rt subprocess (exec rebuilds the rt
+     * itself and does not inherit the parent cfg) — so it is passed via
+     * environment variables and read back by rt_main.c at startup. exec keeps
+     * environ. */
     setenv("QZ_STRICT_SANDBOX", g_strict_root, 1);
     const char *spec = getenv("QZ_STRICT_ENV");
     setenv("QZ_STRICT_ENV", spec && *spec ? spec : "PATH,HOME,LANG", 1);
 }
 
-/* file: 这段 code 的来源路径（script 模式 = argv 里的脚本路径；-e / REPL 传
- * NULL）。它作为 eval 通道的 "file" 字段送进运行时，引擎用它命名这次求值，
- * 栈帧 / Error().stack / 调试器断点才认得真实文件（否则全是 "<input>"）。 */
+/* file: the source path of this code (script mode = the script path in argv;
+ * -e / REPL pass NULL). It is sent to the runtime as the eval channel's "file"
+ * field, and the engine uses it to name this evaluation, so stack frames /
+ * Error().stack / debugger breakpoints recognize the real file (otherwise
+ * everything is "<input>"). */
 /* Inject --ca PEM file into runtime trust store. CLI is a real host
  * consumer: --ca lets ops run fetch under self-signed / private PKI
  * without installing into /etc/ssl/certs. Failure exits 2 so scripts
@@ -544,16 +576,18 @@ static int run_code(const char *code, const char *file,
     apply_random_seed(&cfg);
     apply_gc_safety_net(&cfg);
     apply_strict_mode(&cfg);
-    /* strict 下 env 白名单非 NULL（可能为空表 {NULL} → 注入 {}）；非 strict 传
-     * NULL → build_bootstrap 保留现状的全量 environ 注入。 */
+    /* In strict mode the env allowlist is non-NULL (possibly an empty table
+     * {NULL} → inject {}); non-strict passes NULL → build_bootstrap keeps the
+     * existing full environ injection. */
     const char *const *env_allow =
         cfg.strict_mode ? (cfg.env_allowlist ? cfg.env_allowlist
                                              : (const char *const[]){NULL})
                         : NULL;
     char *bootstrap = build_bootstrap(args, nargs, env_allow);
     if (!bootstrap) {
-        /* build_bootstrap 已打印带上下文的 OOM 诊断；这里只需失败退出，
-         * 不能静默降级成"没有 arguments/env/onmessage 的 bootstrap"。 */
+        /* build_bootstrap already printed a contextual OOM diagnostic; here we
+         * only need to exit with failure, never silently degrade to "a
+         * bootstrap without arguments/env/onmessage". */
         return 1;
     }
     cfg.initial_script = bootstrap;
@@ -580,8 +614,10 @@ static int run_code(const char *code, const char *file,
         qz_free(rt);
         return 1;
     }
-    /* json_escape 上界 strlen*6+3，故按 cmd_json/file_json 实际长度 + 固定信封
-     * 开销分配（原 strlen*2+64 会溢出）。snprintf 检查返回值防截断。 */
+    /* json_escape's upper bound is strlen*6+3, so allocate by the actual
+     * cmd_json/file_json lengths plus the fixed envelope overhead (the old
+     * strlen*2+64 could overflow). The snprintf return value is checked to
+     * prevent truncation. */
     size_t cmd_cap = strlen(cmd_json) + (file_json ? strlen(file_json) : 4) + 64;
     char *cmd = malloc(cmd_cap);
     if (!cmd) {
@@ -605,9 +641,10 @@ static int run_code(const char *code, const char *file,
         return 1;
     }
     if (qz_post_message(rt, cmd, strlen(cmd)) != 0) {
-        /* 投递失败必须说出来：cli_wait_done 是无上限的 for(;;)，等一个永远不会
-         * 到的回执就是挂死。而且失败原因只有 OOM / 长度溢出——两者都意味着
-         * 内存已经紧张到宿主该知道了。 */
+        /* A failed post must be reported: cli_wait_done is an unbounded
+         * for(;;), and waiting for a receipt that never arrives is a hang.
+         * Also, the only failure causes are OOM / length overflow — both mean
+         * memory is tight enough that the host should know. */
         free(cmd);
         fprintf(stderr, "qzjs: failed to post command to runtime\n");
         qz_wait_idle(rt);
@@ -616,7 +653,8 @@ static int run_code(const char *code, const char *file,
     }
     free(cmd);
 
-    /* 等 eval 回包：排干邮箱 → poll 唤醒 fd → 复核（消费协议）。 */
+    /* Wait for the eval reply: drain the mailbox → poll the wakeup fd →
+     * re-check (consume protocol). */
     cli_wait_done(rt, &host);
     int exit_code = host.exit_code;
     if (exit_code) {
@@ -628,9 +666,11 @@ static int run_code(const char *code, const char *file,
     /* wait for pending async work (fetch/timer) to complete; the runtime
      * auto-exits when the loop is empty and the thread is joined here. Do not
      * call qz_destroy after this (would double-join); free the struct only.
-     * M-P4 §9.3：主RT 在此期间崩溃（kill -9 / 段错误）→ 错误帧入邮箱
-     * （rt_host.c，wait_idle 返回时必已就位）——此刻末次排干补报（脚本自身
-     * 错误已在上面打过，reported 去重），退出码取最终值（非零，宿主感知崩溃）。 */
+     * M-P4 §9.3: if the main-RT crashes in the meantime (kill -9 / segfault) an
+     * error frame enters the mailbox (rt_host.c; it must already be in place
+     * when wait_idle returns) — the final drain reports it now (the script's
+     * own error was already printed above, deduped by reported), and the exit
+     * code takes the final value (non-zero, so the host sees the crash). */
     qz_wait_idle(rt);
     cli_drain_mbox(rt, &host, NULL);
     if (host.exit_code && !host.reported) {
@@ -651,7 +691,8 @@ static int repl_loop(void) {
 
     char *bootstrap = build_bootstrap(NULL, 0, strict_env_allow());
     if (!bootstrap) {
-        /* 同 run_code：OOM 诊断已由 build_bootstrap 打出，不静默降级 */
+        /* Same as run_code: the OOM diagnostic was already printed by
+         * build_bootstrap, no silent degradation */
         return 1;
     }
     qz_config_t cfg;
@@ -689,8 +730,9 @@ static int repl_loop(void) {
             exit_code = 1;
             continue;
         }
-        /* 按转义后实际长度 + 固定信封开销分配（原 strlen*2+64 溢出，
-         * 且原内联 json_escape 的返回值从未释放 —— 泄漏）。 */
+        /* Allocate by the actual escaped length plus the fixed envelope
+         * overhead (the old strlen*2+64 could overflow, and the old inline
+         * json_escape return value was never freed — a leak). */
         size_t cmd_cap = strlen(escaped) + 64;
         char *cmd = malloc(cmd_cap);
         if (!cmd) {
@@ -708,7 +750,8 @@ static int repl_loop(void) {
             exit_code = 1;
             continue;
         }
-        /* 投递失败必须说出来：cli_wait_done 无上限，失败后继续等就是挂死。 */
+        /* A failed post must be reported: cli_wait_done is unbounded, and
+         * waiting after a failure is a hang. */
         if (qz_post_message(rt, cmd, strlen(cmd)) != 0) {
             free(cmd);
             fprintf(stderr, "qzjs: failed to post command to runtime\n");
@@ -723,8 +766,9 @@ static int repl_loop(void) {
         if (host.exit_code) {
             exit_code = 1;
         }
-        /* 每轮清扫：fgets 阻塞期间到达的 console/异步回声不进 stdin 等待，
-         * 此处排干一次（含 fd 清理，防计数滞留让下轮 poll 空转）。 */
+        /* Sweep each round: console/async echoes that arrive while fgets is
+         * blocked are not part of the stdin wait, so drain once here (fd
+         * cleanup included, so a stale count does not make the next poll spin). */
         cli_drain_mbox(rt, &host, NULL);
     }
     printf("\n");
@@ -733,9 +777,12 @@ static int repl_loop(void) {
     return exit_code;
 }
 
-/* ── --compile：把 JS 源码编译为字节码文件（qz_compile 的 CLI 形态）──
- * 产出文件经 --bytecode 运行。⚠ 字节码与本次 qzjs 构建强绑定，跨版本不保证
- * 可加载（运行时会显式拒绝）；分发请带源码，部署环境重编译。 */
+/* ── --compile: compile JS source into a bytecode file (the CLI form of
+ * qz_compile) ──
+ * The produced file runs via --bytecode. WARNING: bytecode is tightly bound to
+ * this qzjs build and is not guaranteed loadable across versions (the runtime
+ * rejects it explicitly); distribute source and recompile in the deployment
+ * environment. */
 static int compile_to_file(const char *in_path, const char *out_path) {
     FILE *f = fopen(in_path, "rb");
     if (!f) { fprintf(stderr, "qzjs: cannot open '%s'\n", in_path); return 1; }
@@ -779,8 +826,9 @@ static int compile_to_file(const char *in_path, const char *out_path) {
     return 0;
 }
 
-/* ── --bytecode：运行预编译字节码。与 script 模式同走 bootstrap（保留
- * arguments/env/onmessage），字节码作为初始程序执行、eval 消息仍可用。 */
+/* ── --bytecode: run precompiled bytecode. Goes through the same bootstrap as
+ * script mode (keeping arguments/env/onmessage); the bytecode runs as the
+ * initial program and eval messages remain available. */
 static int run_bytecode(const char *bc_path, const char *const *args, int nargs) {
     FILE *f = fopen(bc_path, "rb");
     if (!f) { fprintf(stderr, "qzjs: cannot open '%s'\n", bc_path); return 1; }
@@ -818,8 +866,8 @@ static int run_bytecode(const char *bc_path, const char *const *args, int nargs)
         return 1;
     }
     apply_ca_bundle(rt);
-    qz_wait_idle(rt);   /* 库线程自驱动；崩溃/回声帧入邮箱 */
-    cli_drain_mbox(rt, &host, NULL);   /* 末次排干：bootstrap console 输出在此消费 */
+    qz_wait_idle(rt);   /* library threads self-drive; crash/echo frames enter the mailbox */
+    cli_drain_mbox(rt, &host, NULL);   /* final drain: bootstrap console output is consumed here */
     int exit_code = host.exit_code;
     if (exit_code && !host.reported) fprintf(stderr, "%s\n", host.result);
     free(bc);
@@ -828,22 +876,27 @@ static int run_bytecode(const char *bc_path, const char *const *args, int nargs)
 }
 
 int cli_main(int argc, char **argv) {
-    /* HTTP/TCP 服务写已关闭的对端连接会触发 SIGPIPE(默认杀进程,
-     * wrk 压测中断连即崩)。libuv 不忽略它;宿主必须显式忽略。 */
+    /* A write to an already-closed peer by an HTTP/TCP server triggers
+     * SIGPIPE (which kills the process by default, so a dropped connection
+     * under a wrk load test crashes it). libuv does not ignore it; the host
+     * must ignore it explicitly. */
     signal(SIGPIPE, SIG_IGN);
 #ifdef QZ_USE_MOCK_LIBUV
-    /* 本二进制是 mock-libuv 构建（-DQZ_BUILD_TESTS=ON 产物）。mock_libuv 的
-     * tcp/fs 是桩：uv_tcp_connect 同步返回成功但没有真实套接字，uv_read_start
-     * 等待预注册的 canned 响应——没有就永不完成。于是 fetch / TCP / fs 会
-     * **静默挂起**，无任何报错。
+    /* This binary is a mock-libuv build (a -DQZ_BUILD_TESTS=ON artifact). The
+     * tcp/fs parts of mock_libuv are stubs: uv_tcp_connect returns success
+     * synchronously without a real socket, and uv_read_start waits for a
+     * pre-registered canned response — never completing without one. So
+     * fetch / TCP / fs will **silently hang** with no error at all.
      *
-     * 这个二进制只供 gtest 链接与本地跑纯计算脚本（-e 'console.log(...)' 之类）
-     * 用；真实 I/O / 进程 / DAP 走 ISOLATED 子进程的路径都不工作。要跑 e2e
-     * 或任何网络/进程场景，用 QZ_BUILD_TESTS=OFF 构建（见 CMakeLists 的
-     * qz_cli 那段注释与 CI 的 e2e job）。
+     * This binary exists only for gtest linking and running pure-compute
+     * scripts locally (-e 'console.log(...)' and the like); real I/O /
+     * process / DAP paths through the ISOLATED subprocess do not work. To run
+     * e2e or any network/process scenario, build with QZ_BUILD_TESTS=OFF (see
+     * the qz_cli comment in CMakeLists and the CI e2e job).
      *
-     * 出声是为了不再有人拿它跑 fetch 当 TLS 问题排查（本轮 #9 就被它骗过：
-     * proxy e2e 全挂，以为是证书，实际是这台二进制没有网络能力）。 */
+     * It speaks up so nobody again runs fetch on it while debugging a TLS
+     * issue (this round's #9 was fooled by it: proxy e2e all failed, assumed
+     * certificates, when in fact this binary has no network capability). */
     fprintf(stderr, "qzjs: NOTE: this is a mock-libuv build "
                     "(QZ_BUILD_TESTS=ON); network/process/ISOLATED features "
                     "are stubbed and will silently hang. For real I/O use a "
@@ -885,9 +938,10 @@ int cli_main(int argc, char **argv) {
         if (!strcmp(argv[i], "--ca")) {
             if (i + 1 >= argc) { usage(stderr); return 2; }
             g_ca_file = argv[i + 1];
-            /* 与 QZ_STRICT_SANDBOX 同一机制：ISOLATED 下 JS 跑在 spawn 出的
-             * qzjs-rt 子进程里，父进程 rt->ca_pem 传不过去。setenv 必须在
-             * qz_create（内部 exec 子进程）之前完成。 */
+            /* Same mechanism as QZ_STRICT_SANDBOX: under ISOLATED, JS runs in
+             * a spawned qzjs-rt subprocess, and the parent's rt->ca_pem cannot
+             * be passed in. setenv must complete before qz_create (which execs
+             * the subprocess internally). */
             setenv("QZ_CA_FILE", g_ca_file, 1);
             i++;
             continue;
@@ -911,11 +965,12 @@ int cli_main(int argc, char **argv) {
         if (!strcmp(argv[i], "-e") || !strcmp(argv[i], "--eval")) {
             if (i + 1 >= argc) { usage(stderr); return 2; }
             /* -e mode: eval the code; remaining args become script args.
-             * file=NULL：没有来源文件，引擎按 "<input>" 命名（与旧版一致）。 */
+             * file=NULL: no source file, so the engine names it "<input>"
+             * (same as the old version). */
             return run_code(argv[i + 1], NULL,
                             (const char *const *)argv + i + 2, argc - i - 2);
         }
-        /* 未知 flag */
+        /* unknown flag */
         if (argv[i][0] == '-') { usage(stderr); return 2; }
         script_path = argv[i];
         script_index = i + 1;
@@ -930,8 +985,9 @@ int cli_main(int argc, char **argv) {
         long sz = ftell(f);
         fseek(f, 0, SEEK_SET);
         if (sz < 0) {
-            /* ftell 失败（如管道/非普通文件）—— sz=-1 转 size_t 后为
-             * SIZE_MAX，malloc 巨大缓冲并 fread 崩溃。 */
+            /* ftell failed (e.g. a pipe / non-regular file) — sz=-1 becomes
+             * SIZE_MAX as size_t, so malloc would allocate a huge buffer and
+             * fread would crash. */
             fprintf(stderr, "qzjs: cannot size '%s'\n", script_path);
             fclose(f);
             return 1;
@@ -950,7 +1006,8 @@ int cli_main(int argc, char **argv) {
         }
         code[sz] = 0;
         fclose(f);
-        /* file = script_path：按调用方给的路径命名这次 eval（见 run_code） */
+        /* file = script_path: name this eval by the path the caller gave
+         * (see run_code) */
         int rc = run_code(code, script_path,
                           (const char *const *)argv + script_index, argc - script_index);
         free(code);

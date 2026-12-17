@@ -1,24 +1,29 @@
 /**
  * qzjs polyfill: structuredClone (enhanced)
  *
- * 深拷贝委托 @ungap/structured-clone（StructuredSerialize/Deserialize 算法），
- * qzjs 扩展语义保留自研分支：
- *   - MessagePort：仅可 transfer（列表内 → __qz_port_from_ref__ 重建纠缠端口）
- *   - ArrayBuffer：transfer → 立即 detach；非 transfer → 复制内容
- *   - DataView：保留 byteOffset/byteLength（@ungap 委托会丢失两者）
- *   - Blob / File：qzjs 自定义类型（@ungap 无感知）
- *   - DOMException：qzjs 构造签名 (message, name)，与 @ungap ERROR 分支
- *     (name, message) 参数序错位
- *   - function / symbol → DataCloneError（@ungap 抛 TypeError）
- *   - 自定义原型对象 → DataCloneError（@ungap 会降级为普通对象）
+ * Deep clone is delegated to @ungap/structured-clone (the StructuredSerialize/
+ * Deserialize algorithm), while qzjs extension semantics keep hand-written branches:
+ *   - MessagePort: transfer only (when in the list → __qz_port_from_ref__ rebuilds
+ *     the entangled port)
+ *   - ArrayBuffer: transfer → detach immediately; not transferred → copy contents
+ *   - DataView: keeps byteOffset/byteLength (@ungap delegation loses both)
+ *   - Blob / File: qzjs custom types (@ungap is unaware of them)
+ *   - DOMException: qzjs constructor signature is (message, name), mismatched with
+ *     @ungap's ERROR branch (name, message) parameter order
+ *   - function / symbol → DataCloneError (@ungap throws TypeError)
+ *   - objects with a custom prototype → DataCloneError (@ungap degrades them to
+ *     plain objects)
  *
- * 纯数据子树（Object/Array/Map/Set/Date/RegExp/Error/TypedArray/ArrayBuffer/
- * 原语）整体委托 @ungap——其引用表保持循环引用与共享引用一致。
- * 一致性契约：委托发生在整棵子树上，外部 seen 只记录子树根映射；子树内部的
- * 共享/循环由 @ungap 引用表保持，跨委托子树的共享由外部 seen 保持。
+ * Pure-data subtrees (Object/Array/Map/Set/Date/RegExp/Error/TypedArray/ArrayBuffer/
+ * primitives) are delegated wholesale to @ungap -- its reference table keeps cyclic
+ * and shared references consistent.
+ * Consistency contract: delegation happens on whole subtrees, and the outer seen
+ * only records the subtree-root mapping; sharing/cycles inside a subtree are kept by
+ * @ungap's reference table, sharing across delegated subtrees by the outer seen.
  *
- * 字节序列化（__qz_serialize__ / __qz_deserialize__）为 worker 跨线程
- * 传输与挂起恢复共用的自有 ABI，原样保留，不在替换范围。
+ * Byte serialization (__qz_serialize__ / __qz_deserialize__) is the private ABI
+ * shared by cross-thread worker transport and suspend/resume, kept as-is and out of
+ * the replacement scope.
  */
 
 import { serialize, deserialize } from '@ungap/structured-clone';
@@ -32,7 +37,7 @@ export function setupStructuredClone() {
    * Handles circular references and special JS types.
    */
   globalThis.structuredClone = function structuredClone(value, options) {
-    /* transfer 列表校验（v1 只支持 ArrayBuffer / MessagePort） */
+    /* transfer list validation (v1 supports ArrayBuffer / MessagePort only) */
     var transferSet = null;
     if (options && options.transfer !== undefined && options.transfer !== null) {
       if (!Array.isArray(options.transfer))
@@ -42,7 +47,7 @@ export function setupStructuredClone() {
         var t = options.transfer[i];
         if (transferSet.has(t))
           throw new DOMException('duplicate transferable', 'DataCloneError');
-        /* transferable: ArrayBuffer, 或 MessagePort（v1 只这两种） */
+        /* transferable: ArrayBuffer, or MessagePort (the only two in v1) */
         var isPort = typeof globalThis.MessagePort === 'function' &&
                      t instanceof globalThis.MessagePort;
         if (!(t instanceof ArrayBuffer) && !isPort)
@@ -52,7 +57,8 @@ export function setupStructuredClone() {
         transferSet.add(t);
       }
     }
-    /* 把 transferSet 挂到私有字段，随 clone 递归自动传递（不改用户对象） */
+    /* Attach transferSet to a private field that travels along with clone
+     * recursion (without modifying the user's object) */
     if (options && typeof options === 'object') {
       options = { transfer: options.transfer, _qzTransfer: transferSet };
     } else {
@@ -60,8 +66,9 @@ export function setupStructuredClone() {
     }
     var seen = new Map();
     var result = clone(value, seen, options);
-    /* 未被消息引用的 transfer 对象也要 detach（ArrayBuffer: transfer()；
-     * MessagePort: 标记 detached——同线程转移返回原引用，仅表达不可再用） */
+    /* Transferables not referenced by the message must be detached too
+     * (ArrayBuffer: transfer(); MessagePort: mark detached -- same-thread
+     * transfer returns the original reference and only signals it is unusable) */
     if (transferSet) {
       transferSet.forEach(function (t) {
         if (t instanceof ArrayBuffer) {
@@ -75,13 +82,13 @@ export function setupStructuredClone() {
   };
 
   /* ================================================================
-   * 深拷贝：委托 @ungap/structured-clone
+   * Deep clone: delegate to @ungap/structured-clone
    *
-   * 委托判定：子树不含 qzjs 扩展（见文件头清单）→ 整树委托 @ungap。
-   * 含扩展 → 逐键递归（容器：Object/Array/Map/Set）。
+   * Delegation test: subtree contains no qzjs extension (see the list at the file top) → delegate the whole tree to @ungap.
+   * Contains an extension → recurse key by key (containers: Object/Array/Map/Set).
    * ================================================================ */
 
-  /* 子树是否含 qzjs 扩展（不可整体委托给 @ungap） */
+  /* Whether the subtree contains a qzjs extension (cannot be delegated wholesale to @ungap) */
   function containsExtended(value, scan) {
     if (value === null) return false;
     var type = typeof value;
@@ -143,14 +150,15 @@ export function setupStructuredClone() {
       throw new DOMException('Functions cannot be cloned', 'DataCloneError');
     }
 
-    // MessagePort：只可转移（transfer 列表），不可克隆。
+    // MessagePort: transferable only (via the transfer list), never cloned.
     if (typeof globalThis.MessagePort === 'function' &&
         value instanceof globalThis.MessagePort) {
       var ts = options && options._qzTransfer;
       if (ts && ts.has(value)) {
         ts.delete(value);
-        /* 转移：原 port detached；返回一个新的可用代理（同线程下与原
-         * 对端纠缠）。复用 message-channel 的 __qz_port_from_ref__。 */
+        /* Transfer: the original port is detached; return a new usable proxy
+         * (entangled with the original peer on the same thread). Reuses
+         * message-channel's __qz_port_from_ref__. */
         if (globalThis.__qz_port_from_ref__) {
           var peer = value._entangledPort;
           value._detached = true;
@@ -167,7 +175,7 @@ export function setupStructuredClone() {
       throw new DOMException('MessagePort cannot be cloned (use transfer)', 'DataCloneError');
     }
 
-    // ArrayBuffer：transfer → 内容转移到新 buffer，原 buffer detached；否则复制
+    // ArrayBuffer: transfer → move the contents into a new buffer, original detached; otherwise copy
     if (value instanceof ArrayBuffer) {
       var ts2 = options && options._qzTransfer;
       var result;
@@ -181,13 +189,13 @@ export function setupStructuredClone() {
       return result;
     }
 
-    // DataView：保留 byteOffset / byteLength（@ungap 委托会丢失）
+    // DataView: keep byteOffset / byteLength (@ungap delegation loses them)
     if (value instanceof DataView) {
       var buf = clone(value.buffer, seen, options);
       return new DataView(buf, value.byteOffset, value.byteLength);
     }
 
-    // Blob / File：qzjs 自定义类型，@ungap 无感知
+    // Blob / File: qzjs custom types @ungap is unaware of
     if (typeof Blob !== 'undefined' && value instanceof Blob) {
       if (typeof File !== 'undefined' && value instanceof File) {
         return new File([value], value.name, { type: value.type, lastModified: value.lastModified });
@@ -195,12 +203,12 @@ export function setupStructuredClone() {
       return new Blob([value], { type: value.type });
     }
 
-    // DOMException：(message, name) 构造序，与 @ungap ERROR 分支 (name, message) 错位
+    // DOMException: (message, name) construction order, mismatched with @ungap's ERROR branch (name, message)
     if (typeof DOMException === 'function' && value instanceof DOMException) {
       return new DOMException(value.message, value.name);
     }
 
-    // 自定义 class 实例 / 非普通原型对象：结构化克隆不支持 → DataCloneError
+    // Custom class instances / non-plain-prototype objects: not supported by structured clone → DataCloneError
     var proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null &&
         !(value instanceof Date) && !(value instanceof RegExp) &&
@@ -210,14 +218,14 @@ export function setupStructuredClone() {
       throw new DOMException('Object with custom prototype cannot be cloned', 'DataCloneError');
     }
 
-    // 纯数据子树 → 整体委托 @ungap（循环/共享引用由库引用表保持）
+    // Pure-data subtree → delegate wholesale to @ungap (cycles/shared refs kept by the library's reference table)
     if (!containsExtended(value, new Set())) {
       var delegated = deserialize(serialize(value));
       seen.set(value, delegated);
       return delegated;
     }
 
-    // 子树含扩展 → 逐键递归
+    // Subtree contains an extension → recurse key by key
     if (Array.isArray(value)) {
       var arr = [];
       seen.set(value, arr);
@@ -246,7 +254,7 @@ export function setupStructuredClone() {
     seen.set(value, obj);
     var keys = Object.keys(value);
     for (var j = 0; j < keys.length; j++) {
-      /* F4 安全审计：'__proto__' 键必须落为 own 数据属性，不得触发原型 setter */
+      /* F4 security audit: the '__proto__' key must land as an own data property, never trigger the prototype setter */
       Object.defineProperty(obj, keys[j], { value: clone(value[keys[j]], seen, options),
         writable: true, enumerable: true, configurable: true });
     }
@@ -254,12 +262,12 @@ export function setupStructuredClone() {
   }
 
   /* ================================================================
-   * 字节序列化（worker 跨线程传输 / 挂起恢复共用）
+   * Byte serialization (shared by worker cross-thread transport / suspend-resume)
    *
-   * serializeToBytes(value) -> ArrayBuffer，deserializeFromBytes(buf) -> value。
-   * 自定 tag 流（LE 字节序），支持循环引用与 TypedArray/ArrayBuffer/Blob 等；
-   * 函数/符号 → DataCloneError。v1 无 transferables。
-   * 挂为 globalThis.__qz_serialize__ / __qz_deserialize__。
+   * serializeToBytes(value) -> ArrayBuffer, deserializeFromBytes(buf) -> value.
+   * Custom tag stream (LE byte order), supports cyclic references and TypedArray/ArrayBuffer/Blob etc.;
+   * function/symbol → DataCloneError. v1 has no transferables.
+   * Exposed as globalThis.__qz_serialize__ / __qz_deserialize__.
    * ================================================================ */
 
   var TA_CTORS = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
@@ -298,14 +306,14 @@ export function setupStructuredClone() {
       else if (b >= 0xe0 && b <= 0xef) { cp = b & 0x0f; n = 3; }
       else if (b >= 0xf0 && b <= 0xf4) { cp = b & 0x07; n = 4; }
       else { out += String.fromCharCode(R); i += 1; continue; }
-      /* 校验 continuation 字节（0x80-0xBF）且不越界 */
+      /* Validate continuation bytes (0x80-0xBF) without running past the end */
       var ok = (i + n <= end);
       for (var j = 1; ok && j < n; j++) {
         var cb = u8[i + j];
         if (cb < 0x80 || cb > 0xbf) ok = false;
         else cp = (cp << 6) | (cb & 0x3f);
       }
-      /* 过长编码 / 代理区码点 / 越界码点 → U+FFFD */
+      /* Overlong encoding / surrogate-range code point / out-of-range code point → U+FFFD */
       if (ok && n === 3 && (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff))) ok = false;
       if (ok && n === 4 && (cp < 0x10000 || cp > 0x10ffff)) ok = false;
       if (!ok) {
@@ -344,10 +352,11 @@ export function setupStructuredClone() {
   }
 
 
-  /* §8.2 path 链与端点标签的字节编码（MessagePort ref 用）。owner 旧格式是
-   * u32，新格式是 u8 长度 + u16 元素链；peerThread 旧格式是字符串，新格式是
-   * u8 标签（0='local' 1=path 2='parent'）。编解码两侧同仓同步演进（跨进程
-   * 两端同一 polyfill 版本）。 */
+  /* Byte encoding of the §8.2 path chain and endpoint label (for MessagePort refs).
+   * The old owner format is u32, the new one is u8 length + u16 element chain; the
+   * old peerThread format is a string, the new one is a u8 tag (0='local' 1=path
+   * 2='parent'). Encoder and decoder evolve together in this repo (both ends of a
+   * cross-process link run the same polyfill version). */
   function writePath(bytes, p) {
     p = (p === undefined || p === null) ? [] : (Array.isArray(p) ? p : [p | 0]);
     bytes.u8(p.length & 0xff);
@@ -378,7 +387,7 @@ export function setupStructuredClone() {
   }
 
   function serializeToBytes(value, transfer) {
-    /* transfer 列表校验：v1 只支持 ArrayBuffer；重复/不可转移 → DataCloneError */
+    /* transfer list validation: v1 supports ArrayBuffer only; duplicate/non-transferable → DataCloneError */
     var transferSet = null;
     if (transfer !== undefined && transfer !== null) {
       if (!Array.isArray(transfer))
@@ -397,7 +406,7 @@ export function setupStructuredClone() {
         transferSet.add(t);
       }
     }
-    var refs = new Map();     /* object -> 索引（首次出现分配） */
+    var refs = new Map();     /* object -> index (assigned on first occurrence) */
     var next = 0;
     var bytes = ByteWriter();
 
@@ -462,7 +471,7 @@ export function setupStructuredClone() {
         v.forEach(function (val) { w(val); });
         return;
       }
-      /* MessagePort：transfer 列表中的 → 编码为 __qz_port_ref；否则不可克隆 */
+      /* MessagePort: in the transfer list → encode as __qz_port_ref; otherwise not cloneable */
       if (typeof globalThis.MessagePort === 'function' &&
           v instanceof globalThis.MessagePort) {
         if (!transferSet || !transferSet.has(v))
@@ -472,7 +481,7 @@ export function setupStructuredClone() {
         refs.set(v, next++); bytes.u8(0x20);
         bytes.u32(v._id || 0);
         bytes.u32(v._peerId || 0);
-        writePath(bytes, v._owner);          /* §8.2: (owner path,id) 身份消歧 */
+        writePath(bytes, v._owner);          /* §8.2: (owner path,id) disambiguates identity */
         writePeerThread(bytes, v._peerThread);
         return;
       }
@@ -482,13 +491,13 @@ export function setupStructuredClone() {
         bytes.u32(au8.length); bytes.raw(au8);
         if (transferSet && transferSet.has(v)) {
           transferSet.delete(v);
-          v.transfer();   /* detach 原 buffer（返回的新 buffer 丢弃） */
+          v.transfer();   /* detach the original buffer (the returned new buffer is discarded) */
         }
         return;
       }
       if (v instanceof DataView) {
         refs.set(v, next++); bytes.u8(0x0E);
-        w(v.buffer);                        /* 嵌套写入（占新 ref 索引） */
+        w(v.buffer);                        /* nested write (takes a new ref index) */
         bytes.u32(v.byteOffset); bytes.u32(v.byteLength);
         return;
       }
@@ -506,8 +515,8 @@ export function setupStructuredClone() {
         for (var i = 0; i < v.length; i++) w(v[i]);
         return;
       }
-      /* 普通对象（原型为 Object.prototype/null）才可克隆；自定义 class 实例
-       * 抛 DataCloneError（structured clone 语义）。 */
+      /* Only plain objects (prototype Object.prototype/null) are cloneable;
+       * custom class instances throw DataCloneError (structured clone semantics). */
       var vproto = Object.getPrototypeOf(v);
       if (vproto !== Object.prototype && vproto !== null) {
         throw new DOMException('Object with custom prototype cannot be cloned', 'DataCloneError');
@@ -520,7 +529,7 @@ export function setupStructuredClone() {
     }
 
     w(value);
-    /* 序列化完成后，detach 未被消息引用的 transfer 对象 */
+    /* After serialization, detach transferables not referenced by the message */
     if (transferSet) {
       transferSet.forEach(function (ab) {
         if (!ab.detached) ab.transfer();
@@ -544,8 +553,9 @@ export function setupStructuredClone() {
         i += 8;
         return f[0];
       },
-      /* F4 安全审计：长度来自不可信字节流，必须先校验剩余字节，否则
-       * str/bytes 会越界读 u8、或按 0xFFFFFFFF 巨量分配 Uint8Array。 */
+      /* F4 security audit: lengths come from an untrusted byte stream, so the
+       * remaining bytes must be checked first -- otherwise str/bytes reads u8 out of
+       * bounds or allocates a huge Uint8Array for 0xFFFFFFFF. */
       str: function () {
         var n = this.u32();
         if (n > u8.length - i) throw new DOMException('Bad serialized data', 'DataCloneError');
@@ -565,7 +575,7 @@ export function setupStructuredClone() {
 
   function deserializeFromBytes(buf) {
     var r = ByteReader(new Uint8Array(buf));
-    var refs = [];            /* 解码时的对象表（与编码 refs 索引一一对应） */
+    var refs = [];            /* object table during decoding (one-to-one with the encoder's refs indices) */
 
     function rd() {
       var tag = r.u8();
@@ -601,10 +611,10 @@ export function setupStructuredClone() {
           return ab;
         }
         case 0x0E: {
-          var idx = refs.length; refs.push(null);   /* 占位，保持索引对齐 */
+          var idx = refs.length; refs.push(null);   /* placeholder to keep indices aligned */
           var b = rd();
           var off = r.u32(), len = r.u32();
-          /* 越界（off+len 超 buffer）→ DataCloneError 而非 RangeError */
+          /* Out of bounds (off+len exceeds the buffer) → DataCloneError, not RangeError */
           if (off + len > b.byteLength) {
             throw new DOMException('Bad serialized data', 'DataCloneError');
           }
@@ -642,9 +652,10 @@ export function setupStructuredClone() {
           }
           if (tag === 0x1D) {
             var n = r.u32(); var o = {}; refs.push(o);
-            /* F4 安全审计：键来自不可信字节流。直接 o[k] 赋值时 k === '__proto__'
-             * 会触发 setter 改写原型（原型链污染），因此走 defineProperty 固定为
-             * 普通 own 数据属性。 */
+            /* F4 security audit: keys come from an untrusted byte stream. With a
+             * direct o[k] assignment, k === '__proto__' triggers the setter and
+             * rewrites the prototype (prototype pollution), so defineProperty pins
+             * it as a plain own data property. */
             for (var i = 0; i < n; i++) {
               var k = r.str();
               Object.defineProperty(o, k, { value: rd(), writable: true,
@@ -663,7 +674,7 @@ export function setupStructuredClone() {
             catch (e) { throw new DOMException('Bad serialized data', 'DataCloneError'); }
           }
           if (tag === 0x20) {
-            /* MessagePort 引用：__qz_port_from_ref__ 创建/复用本地代理 */
+            /* MessagePort reference: __qz_port_from_ref__ creates/reuses the local proxy */
             var pid = r.u32(), ppeer = r.u32(), powner = readPath(r), pth = readPeerThread(r);
             var portRef;
             if (globalThis.__qz_port_from_ref__) {

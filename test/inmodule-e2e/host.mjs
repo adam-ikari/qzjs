@@ -1,12 +1,12 @@
-// in-module guest harness (§10.4 「import 拉」宿主 shim)
+// in-module guest harness (section 10.4 "import pull" host shim)
 //
-// 实例化 libqzvm.wasm（qzvm-guest 产物），提供 qz_host.* 宿主能力：
-//   fs_read(path_ptr, path_len) -> op_id   异步文件读，完成后入队
-//   drain(buf_ptr, max)         -> n        拉一批完成事件（[op_id][status][len][data]）
-// 并驱动 guest 导出 qz_create/qz_eval/qz_tick/qz_destroy/qz_result_*。
+// Instantiates libqzvm.wasm (qzvm-guest artifact), providing qz_host.* host capabilities:
+//   fs_read(path_ptr, path_len) -> op_id   async file read, enqueued on completion
+//   drain(buf_ptr, max)         -> n        pull a batch of completion events ([op_id][status][len][data])
+// and drives the guest exports qz_create/qz_eval/qz_tick/qz_destroy/qz_result_*.
 //
-// 证明：guest 持 resolve(JSValue)，宿主无 JSContext，经队列拉回复流。
-// 用法：node host.mjs --wasm <libqzvm.wasm> --data <dir-with-fixtures>
+// Proves: the guest holds resolve(JSValue), the host has no JSContext, and the reply flows back through the queue.
+// Usage: node host.mjs --wasm <libqzvm.wasm> --data <dir-with-fixtures>
 import { readFileSync, readFile as readFileAsync } from 'node:fs';
 import { WASI } from 'node:wasi';
 import path from 'node:path';
@@ -67,7 +67,7 @@ wasi.initialize?.(inst);
 const ex = inst.exports;
 mem = ex.memory;
 
-// 在 guest 上 eval 一段脚本（拷贝到 guest 内存 + NUL 终止）。
+// eval a script on the guest (copy into guest memory + NUL-terminate).
 function evalGuest(rt, script) {
   const b = Buffer.from(script, 'utf8');
   const p = ex.malloc(b.length + 1);
@@ -77,10 +77,10 @@ function evalGuest(rt, script) {
   return ex.qz_eval(rt, p, b.length);
 }
 
-// 驱动 tick 直到 guest 结果槽被填（或超时）。返回结果字符串。
+// drive tick until the guest result slot is filled (or timeout). Returns the result string.
 async function pumpUntilResult(rt, limit = 400) {
   for (let i = 0; i < limit && ex.qz_result_len() === 0; i++) {
-    await new Promise((r) => setTimeout(r, 1));   // 让宿主异步回调落地
+    await new Promise((r) => setTimeout(r, 1));   // let host async callbacks land
     ex.qz_tick(rt);
   }
   const rl = ex.qz_result_len();
@@ -97,7 +97,7 @@ function check(name, got, want) {
 const dataFile = path.join(dataDir, 'data.txt');
 const missing = path.join(dataDir, 'NOPE.txt');
 
-// ── 1: 成功路径（异步读 → 回流 → then）──
+// -- 1: success path (async read -> reflow -> then) --
 {
   const rt = ex.qz_create(0, 0);
   if (!rt) fail('qz_create returned 0');
@@ -110,7 +110,7 @@ const missing = path.join(dataDir, 'NOPE.txt');
   ex.qz_destroy(rt);
 }
 
-// ── 2: 拒绝路径（ENOENT → reject）──
+// -- 2: rejection path (ENOENT -> reject) --
 {
   const rt = ex.qz_create(0, 0);
   evalGuest(rt, `
@@ -122,7 +122,7 @@ const missing = path.join(dataDir, 'NOPE.txt');
   ex.qz_destroy(rt);
 }
 
-// ── 3: 两个并发 op（op 表按 op_id 派发，顺序无关）──
+// -- 3: two concurrent ops (op table dispatches by op_id, order-independent) --
 {
   const rt = ex.qz_create(0, 0);
   evalGuest(rt, `

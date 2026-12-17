@@ -5,8 +5,9 @@ build=${1:-"$root/build-qzc-release"}
 cmake --build "$build" --target qz_qzc --parallel 4
 resource="$build/qzc_resources.c"
 test -f "$resource"
-# 缺 wasm-merge（Binaryen）时 encoder kernel 不构建，资源文件里没有 kernel 段：
-# 本机无法验证，明确 SKIP 并给原因（CTest 按 SKIP_REGULAR_EXPRESSION 识别）。
+# Without wasm-merge (Binaryen) the encoder kernel is not built and the
+# resource file has no kernel section: cannot verify locally, so SKIP
+# explicitly with a reason (CTest recognizes it via SKIP_REGULAR_EXPRESSION).
 if ! grep -q 'const uint8_t qzc_encoder_kernel_wasm\[\]' "$resource"; then
     echo 'SKIP: wasm-merge is required to build the encoder kernel (install Binaryen or set WASM_MERGE)'
     exit 0

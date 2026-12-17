@@ -178,9 +178,10 @@ struct uv_loop_s {
     uint64_t now_ms;
     int stopping;
     int active_handle_count;
-    /* 活跃 request 计数（对齐真实 libuv 的 uv_loop_t.active_reqs，union 结构）。
-     * mock 的 fs/tcp 请求同步完成，故 uv_loop_init 的 memset 后恒为 0；仅需
-     * 该字段与真实 libuv 对齐，供 qz_loop_idle 编译并保持一致语义。 */
+    /* Active request count (mirrors real libuv's uv_loop_t.active_reqs union).
+     * The mock's fs/tcp requests complete synchronously, so it stays 0 after
+     * uv_loop_init's memset; the field only needs to match real libuv so that
+     * qz_loop_idle compiles and keeps identical semantics. */
     union { void *unused[2]; unsigned int count; } active_reqs;
     /* test-only: every byte handed to uv_write (HTTP request / CONNECT /
      * TLS records), NUL-terminated for convenience. Accumulated across

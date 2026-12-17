@@ -1,5 +1,5 @@
-// 差分审计语料（第三十四批）：强制转换（Symbol.toPrimitive/valueOf）、数值格式化、数组进阶方法（splice/fill/copyWithin/at/findLast）、
-// RegExp 状态、Map/Set 迭代中修改、getter 抛错传播、稀疏数组、Object.is/descriptors、类访问器继承、delete/void、嵌套 trim/模板。
+// Differential audit corpus (batch 34): coercion (Symbol.toPrimitive/valueOf), number formatting, advanced array methods (splice/fill/copyWithin/at/findLast),
+// RegExp state, mutation during Map/Set iteration, getter error propagation, sparse arrays, Object.is/descriptors, class accessor inheritance, delete/void, nested trim/templates.
 module.exports = [
   { name: "coercion-toprimitive", fn: "f", ts: `export function f(): any {
   const out: any = [];

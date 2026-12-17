@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 "use strict";
-/* 静态 number 的 + 应直接发 f64 加法；any 字符串拼接仍必须走宿主。 */
+/* Static number + must emit plain f64 addition; any string concat must still go through the host. */
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

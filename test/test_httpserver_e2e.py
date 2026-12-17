@@ -709,7 +709,7 @@ def _tls_client_js(port, cert, opts):
 
 @test
 def test_tcpconnect_tls_alpn(qz_bin):
-    """TLS 客户端握手 + ALPN 'h2' 协商 + 明文字节收发（ondata 收到的是解密后的）。"""
+    """TLS client handshake + ALPN 'h2' negotiation + plaintext byte exchange (ondata receives decrypted bytes)."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -730,7 +730,7 @@ def test_tcpconnect_tls_alpn(qz_bin):
 
 @test
 def test_tcpconnect_tls_no_alpn_peer(qz_bin):
-    """对端不支持 ALPN → conn.alpn 为 null，握手与数据仍正常（不硬失败）。"""
+    """Peer does not support ALPN -> conn.alpn is null, handshake and data still work (no hard failure)."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=None)
@@ -747,8 +747,8 @@ def test_tcpconnect_tls_no_alpn_peer(qz_bin):
 
 @test
 def test_tcpconnect_tls_alpn_disabled_and_validated(qz_bin):
-    """`alpn: []` = 客户端不提供 ALPN（即便对端支持）→ conn.alpn 为 null；
-    非数组 / 含非字符串 / 超 7 项的 alpn 必须同步抛错，不静默改用缺省值。"""
+    """`alpn: []` = client offers no ALPN (even if the peer supports it) -> conn.alpn is null;
+    non-array / non-string elements / more than 7 entries must throw synchronously, never silently fall back to the default."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -773,7 +773,7 @@ def test_tcpconnect_tls_alpn_disabled_and_validated(qz_bin):
 
 @test
 def test_tcpconnect_tls_verify_required(qz_bin):
-    """不给 ca → 用系统 CA 束；自签名证书必须被拒（VERIFY_REQUIRED 不降级）。"""
+    """No ca given -> use the system CA bundle; a self-signed cert must be rejected (VERIFY_REQUIRED does not downgrade)."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -788,7 +788,7 @@ def test_tcpconnect_tls_verify_required(qz_bin):
 
 @test
 def test_tcpconnect_tls_hostname_mismatch(qz_bin):
-    """servername 与证书不符 → 主机名校验失败，握手拒绝。"""
+    """servername does not match the cert -> hostname verification fails, handshake rejected."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -805,7 +805,7 @@ def test_tcpconnect_tls_hostname_mismatch(qz_bin):
 
 @test
 def test_tcpconnect_tls_nested_opts(qz_bin):
-    """设计文档形状 {tls:{servername,alpn,ca}} 与扁平形状等价。"""
+    """The design-doc shape {tls:{servername,alpn,ca}} is equivalent to the flat shape."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -882,9 +882,9 @@ def test_websocket_client(qz_bin):
     assert "WS-CLIENT-OK:1000:bye" in text, text[-400:]
 
 
-# F2 覆盖率补测：WebSocket 客户端错误路径（websocket.js 的 _onError/_fail 分支）。
-# 两个场景（连接被拒 / 对非 WS 端点握手）都只触发 onerror（_onError/_fail 置
-# CLOSED 后 onclose 不再触发），断言 onerror 确实被调用。
+# F2 coverage backfill: WebSocket client error paths (websocket.js's _onError/_fail branches).
+# Both scenarios (connection refused / handshake against a non-WS endpoint) only fire onerror
+# (_onError/_fail set CLOSED, so onclose no longer fires); assert onerror really was called.
 def _run_js_until(qz_bin, js, markers, settle=2.5):
     """Run a -e script, read stdout until all markers appear or settle seconds
     elapse, then terminate the process. Returns (text, returncode)."""
@@ -915,8 +915,8 @@ def _run_js_until(qz_bin, js, markers, settle=2.5):
 @test
 def test_websocket_client_connect_refused(qz_bin):
     """WS client to a closed port → tcp connect error → onerror fires.
-    (_onError 置 CLOSED，onclose 不再触发 —— 只断言 onerror。)"""
-    p = free_port()   # 无人监听
+    (_onError sets CLOSED, onclose no longer fires -- assert onerror only.)"""
+    p = free_port()   # nobody listening
     js = (
         "const ws = new WebSocket('ws://127.0.0.1:%d/');"
         "ws.onerror = () => console.log('WS-REFUSED-ERR');"
@@ -1031,14 +1031,14 @@ def test_websocket_permessage_deflate(qz_bin):
         srv.stop()
 
 # ---------------------------------------------------------------------------
-# SSE (EventSource) + WebSocket 客户端完整语义（真实 libuv）
+# SSE (EventSource) + WebSocket client full semantics (real libuv)
 # ---------------------------------------------------------------------------
 
 @test
 def test_eventsource_client(qz_bin):
-    """JS EventSource → qzjs server /events：server 返回 text/event-stream 响应体；
-    客户端解析多 data 行 / 自定义 event 名 / id / 空 data 分发，随后 close() 并
-    srv.close() 排空事件循环。"""
+    """JS EventSource -> qzjs server /events: the server returns a text/event-stream body;
+    the client parses multiple data lines / a custom event name / id / empty data dispatch, then close() and
+    srv.close() drain the event loop."""
     p = free_port()
     js = (
         "const srv = serve({port: %d}, (req) => {\n"
@@ -1068,8 +1068,8 @@ def test_eventsource_client(qz_bin):
 
 @test
 def test_websocket_client_eventtarget(qz_bin):
-    """WebSocket extends EventTarget：addEventListener('message') + onmessage 都触发；
-    close(code, reason) 的 code/reason/wasClean 传播到 onclose。"""
+    """WebSocket extends EventTarget: addEventListener('message') + onmessage both fire;
+    close(code, reason)'s code/reason/wasClean propagate to onclose."""
     p = free_port()
     js = (
         "const srv = serve({port: %d, ws: {'/echo': (ws) => "
@@ -1091,7 +1091,7 @@ def test_websocket_client_eventtarget(qz_bin):
 
 @test
 def test_websocket_client_binarytype(qz_bin):
-    """binaryType：'arraybuffer' → ArrayBuffer；'blob' → Blob（字节完整）。"""
+    """binaryType: 'arraybuffer' -> ArrayBuffer; 'blob' -> Blob (bytes intact)."""
     p = free_port()
     js = (
         "const srv = serve({port: %d, ws: {'/echo': (ws) => {"
@@ -1144,8 +1144,8 @@ def _raw_ws_handshake(c):
 
 @test
 def test_websocket_client_masked_frame_rejected(qz_bin):
-    """服务端发 masked 帧（RFC 6455 §5.1 客户端不得接受服务端 masked 帧）→
-    WebSocket 客户端必须 fail：onerror + onclose(1006, wasClean false)。"""
+    """The server sends a masked frame (RFC 6455 §5.1: clients must not accept server-masked frames) ->
+    the WebSocket client must fail: onerror + onclose(1006, wasClean false)."""
     p = free_port()
     result = {}
 
@@ -1182,8 +1182,8 @@ def test_websocket_client_masked_frame_rejected(qz_bin):
 
 @test
 def test_websocket_client_send_masked(qz_bin):
-    """客户端 → 服务端帧必须 mask（RFC 6455 §5.1）。裸 socket 服务端校验首帧
-    mask 位与载荷，回一个未掩码 echo 验证客户端可收未掩码帧。"""
+    """Client -> server frames must be masked (RFC 6455 §5.1). Bare-socket server checks the first frame's
+    mask bit and payload, then sends back an unmasked echo to verify the client accepts unmasked frames."""
     p = free_port()
     result = {}
 
@@ -1213,7 +1213,7 @@ def test_websocket_client_send_masked(qz_bin):
             result["masked"] = masked
             result["opcode"] = hdr[0] & 0x0F
             result["payload"] = payload
-            # 未掩码 echo（服务端→客户端帧不 mask）
+            # unmasked echo (server -> client frames are not masked)
             c.sendall(bytes([0x81, len(payload)]) + payload)
             time.sleep(0.5)
             c.close()
@@ -1725,9 +1725,9 @@ def test_websocket_fragments_too_big(qz_bin):
 
 @test
 def test_websocket_client_ping_pong(qz_bin):
-    """RFC 6455 §5.5.2/§5.5.3：收到 PING 必须回 PONG（载荷原样回显），
-    PONG 不得打断数据消息。裸 socket 服务端发 ping → 等客户端 pong → 再发
-    text；客户端若把 ping 当消息或吞掉 pong，这里就会挂住/断言失败。"""
+    """RFC 6455 §5.5.2/§5.5.3: on PING must reply PONG (echoing the payload verbatim),
+    and PONG must not interrupt data messages. Bare-socket server sends ping -> waits for the client pong -> sends
+    text; a client that treats ping as a message or swallows pong will hang/fail the assertion here."""
     p = free_port()
     result = {}
 
@@ -1755,7 +1755,7 @@ def test_websocket_client_ping_pong(qz_bin):
                 payload = bytes([payload[i] ^ mask[i % 4] for i in range(len(payload))])
             result["opcode"] = hdr[0] & 0x0F
             result["payload"] = payload
-            c.sendall(b"\x81\x04data")           # 之后的 text 消息仍正常送达
+            c.sendall(b"\x81\x04data")           # the following text message still arrives normally
             time.sleep(0.5)
             c.close()
             s.close()
@@ -1776,9 +1776,10 @@ def test_websocket_client_ping_pong(qz_bin):
 
 @test
 def test_websocket_client_ping_interleaves_fragments(qz_bin):
-    """RFC 6455 §5.4：控制帧（PING）可夹在分片消息中间，不得清掉分片状态。
-    服务端发 TEXT(FIN=0,"ab") → PING → CONT(FIN=1,"cd")：正确实现重组出
-    "abcd" 并回 pong；把控制帧当消息终结的实现会丢分片或报协议错。"""
+    """RFC 6455 §5.4: a control frame (PING) may sit inside a fragmented message and must not clear the
+    fragmentation state. Server sends TEXT(FIN=0,"ab") -> PING -> CONT(FIN=1,"cd"): a correct implementation
+    reassembles "abcd" and replies pong; one that treats the control frame as a message terminator loses
+    the fragment or reports a protocol error."""
     p = free_port()
     result = {}
 
@@ -1818,9 +1819,9 @@ def test_websocket_client_ping_interleaves_fragments(qz_bin):
 
 @test
 def test_websocket_client_close_handshake(qz_bin):
-    """客户端 close(4001, reason) → 线上 close 帧带该 code/reason；服务端回
-    close echo 后客户端以同一 code/reason 派发 close 事件（wasClean true）。
-    同时断言 CLOSING 期间仍处理入站帧（_parseFrames 的 CLOSING 分支）。"""
+    """Client close(4001, reason) -> the wire close frame carries that code/reason; after the server echoes
+    close the client dispatches the close event with the same code/reason (wasClean true).
+    Also asserts inbound frames are still processed during CLOSING (_parseFrames' CLOSING branch)."""
     p = free_port()
     result = {}
 
@@ -1848,7 +1849,7 @@ def test_websocket_client_close_handshake(qz_bin):
             result["opcode"] = hdr[0] & 0x0F
             result["code"] = (payload[0] << 8) | payload[1] if len(payload) >= 2 else None
             result["reason"] = payload[2:].decode() if len(payload) > 2 else ""
-            c.sendall(bytes([0x88, ln]) + payload)   # close echo（未掩码）
+            c.sendall(bytes([0x88, ln]) + payload)   # close echo (unmasked)
             time.sleep(0.3)
             c.close()
             s.close()

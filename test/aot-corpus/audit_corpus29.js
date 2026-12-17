@@ -1,4 +1,4 @@
-// 差分审计语料（第二十九批）：类值/原型链深化、闭包+this、高阶函数与互递归、sort 稳定性、浮点累加、Object.prototype.toString 与 Symbol.toStringTag、String.raw、Array.from 迭代器、原型 getter、delete 语义、JSON toJSON、递归深度、trampoline、柯里化、对象字面量 super、类表达式名、extends 表达式、私有静态。
+// Differential audit corpus (batch 29): class values/prototype chain depth, closures+this, higher-order functions and mutual recursion, sort stability, floating-point accumulation, Object.prototype.toString and Symbol.toStringTag, String.raw, Array.from iterators, prototype getters, delete semantics, JSON toJSON, recursion depth, trampoline, currying, object-literal super, class expression names, extends expressions, private statics.
 module.exports = [
   { name: "class-value-proto-deep", fn: "f", ts: `class A { m(): any { return "A.m"; } } class B extends A { m(): any { return "B.m"; } n(): any { return "B.n"; } } class C extends B {}
 export function f(): any {
@@ -49,10 +49,10 @@ export function f(): any {
   out.push(["aa", "b", "ccc"].sort((x: any, y: any) => x.length - y.length).join("|"));
   return out.join("__");
 }` },
-  // 规范**未定**（非严格弱序 comparator → SortCompare 不传递，结果不唯一）：两档由自实现的
-  // 确定性归并给出唯一值（平手取左），钉我们自己的值，不要求等于 V8 TimSort。
+  // The spec is **unspecified** here (non-strict-weak-order comparator -> SortCompare is not transitive, so the result is not unique): both tiers get a
+  // unique value from our own deterministic merge sort (ties take the left), pinning our own value without requiring equality to V8 TimSort.
   { name: "sort-contradictory-cmp", fn: "f",
-    impldiff: "矛盾 comparator（恒 1 / 恒 -1）下 ES 不规定结果，V8 TimSort 与本实现归并可不同；两档必须同值",
+    impldiff: "with a contradictory comparator (always 1 / always -1) ES does not specify the result, so V8 TimSort and our merge sort may differ; both tiers must agree",
     want: "1,2__2,1__3,4,1,2__2,1,4,3", ts: `export function f(): any {
   const out: any = [];
   out.push([2, 1].sort(() => 1).join(","));
@@ -63,9 +63,9 @@ export function f(): any {
   out.push(b.sort(() => -1).join(","));
   return out.join("__");
 }` },
-  // 比较调用次数：ES 不规定（TimSort 有 run 检测，归并没有）→ 钉本实现的确定序列长度
+  // Number of comparison calls: not specified by ES (TimSort detects runs, merge sort does not) -> pin this implementation's deterministic sequence length
   { name: "sort-cmp-call-count", fn: "f",
-    impldiff: "比较次数由算法决定，规范未定（V8 少几次）；结果序本身仍与 V8 一致",
+    impldiff: "the comparison count depends on the algorithm and is unspecified (V8 does a few fewer); the resulting order still matches V8",
     want: "1,2,3,5,7,8,9|14", ts: `export function f(): any {
   let n = 0;
   const a = [5, 3, 8, 1, 9, 2, 7];

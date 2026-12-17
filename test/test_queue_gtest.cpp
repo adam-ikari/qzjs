@@ -1,21 +1,25 @@
-// 出站邮箱队列的**单元**测试（M-P7 的核心数据结构本身）
+// **Unit** test of the outbound mailbox queue (the core data structure of M-P7 itself)
 //
-// 为什么要有这一层：qz_out_push / qz_out_pop / qz_out_has_pending 在
-// base/qz_rt.h 里是可见的，但此前**没有任何测试直接碰过它们**——M-P7 的承重结构
-// 一直只被整运行时间接测（发消息 → JS 回声 → 收）。那样测不出属于「队列」而不是
-// 「运行时」的性质，而恰恰是这些性质在改动时最容易破：
+// Why this layer exists: qz_out_push / qz_out_pop / qz_out_has_pending are visible in
+// base/qz_rt.h, but **no test had ever touched them directly** -- M-P7's load-bearing
+// structure was only exercised indirectly through the whole runtime (send message -> JS
+// echo -> receive). That cannot test properties belonging to "the queue" rather than "the
+// runtime", and those are exactly the ones easiest to break when changing things:
 //
-//   · FIFO 顺序（单消费者的 head 推进是否真的严格保序）
-//   · 空队列 pop 返回 NULL（不是空指针、不是崩）
-//   · has_pending 的状态迁移
-//   · qz_mailbox_teardown 的**幂等**：本轮把它的实现从「靠调用次数门控」改成
-//     「排干后把 head/tail/stub 复位到 init 状态」，因为排干循环只把 head 推到尾节点、
-//     stub.q.next 仍指向链上第一个已被 free 的节点——不重置就是悬垂指针，二次 teardown
-//     或任何复检都会踩已释放内存。这条性质此前没有任何测试直接锁住。
-//   · 多生产者 + 单消费者的**计数完整性**：顺序在跨生产者时不确定（所以不断言顺序），
-//     但「一条不多一条不少、内容不丢不重」必须成立。
+//   - FIFO order (does single-consumer head advancement really preserve order)
+//   - pop on an empty queue returns NULL (not a stray pointer, not a crash)
+//   - has_pending state transitions
+//   - **idempotent** qz_mailbox_teardown: this round changed its implementation from
+//     "gated by call count" to "reset head/tail/stub to the init state after draining",
+//     because the drain loop only pushes head to the tail node and stub.q.next still
+//     points at the first node on the chain, already freed -- without the reset that is a
+//     dangling pointer, and a second teardown or any recheck touches freed memory. Nothing
+//     had directly pinned this property before.
+//   - **count integrity** with multiple producers and one consumer: order across producers
+//     is unspecified (so order is not asserted), but "not one more, not one less, no lost
+//     or duplicated content" must hold.
 //
-// 这些都是纯队列性质，不需要 JS、不需要事件循环、不需要时间——这正是「单元」的含义。
+// These are pure queue properties: no JS, no event loop, no time -- that is what "unit" means.
 
 #include "test_host.h"
 
@@ -29,7 +33,7 @@
 
 namespace {
 
-// 建一个最朴素的运行时：只要 mailbox 在就行，不需要脚本、不需要控制面。
+// Build the plainest runtime: only the mailbox must exist, no script and no control plane needed.
 qz_t *make_bare_rt() {
     auto *cfg = new qz_config_t();
     qz_config_init(cfg);
@@ -48,7 +52,7 @@ std::string frame_text(size_t i) {
 
 }  // namespace
 
-// 1. FIFO：先进先出，逐条内容与顺序都对。
+// 1. FIFO: first in, first out; both content and order match item by item.
 TEST(mailbox_queue, push_then_pop_is_fifo) {
     qz_t *rt = make_bare_rt();
     ASSERT_NE(nullptr, rt);
@@ -56,39 +60,39 @@ TEST(mailbox_queue, push_then_pop_is_fifo) {
     const size_t kN = 64;
     for (size_t i = 0; i < kN; i++) {
         std::string f = frame_text(i);
-        ASSERT_EQ(0, qz_out_push(rt, f.c_str(), f.size())) << "第 " << i << " 条入箱失败";
+        ASSERT_EQ(0, qz_out_push(rt, f.c_str(), f.size())) << "failed to enqueue message " << i;
     }
-    ASSERT_TRUE(qz_out_has_pending(rt)) << "入箱 " << kN << " 条后 has_pending 必须为真";
+    ASSERT_TRUE(qz_out_has_pending(rt)) << "after enqueueing " << kN << " messages has_pending must be true";
 
     for (size_t i = 0; i < kN; i++) {
         qz_msg_t *m = qz_out_pop(rt);
-        ASSERT_NE(nullptr, m) << "第 " << i << " 次 pop 返回 NULL（队列提前空了）";
+        ASSERT_NE(nullptr, m) << "pop #" << i << " returned NULL (the queue emptied early)";
         EXPECT_EQ(frame_text(i), std::string(m->data, m->len))
-            << "第 " << i << " 条内容/顺序不符";
+            << "message " << i << " has the wrong content/order";
     }
-    EXPECT_EQ(nullptr, qz_out_pop(rt)) << "排空后再 pop 必须返回 NULL";
-    EXPECT_FALSE(qz_out_has_pending(rt)) << "排空后 has_pending 必须为假";
+    EXPECT_EQ(nullptr, qz_out_pop(rt)) << "pop after draining must return NULL";
+    EXPECT_FALSE(qz_out_has_pending(rt)) << "has_pending must be false after draining";
 
     qz_destroy(rt);
 }
 
-// 2. 空队列：pop 返回 NULL、has_pending 为假——不得崩、不得返回野指针。
-//    （这条对「宿主在没消息时也照调」的场景是前提。）
+// 2. Empty queue: pop returns NULL and has_pending is false -- no crash, no stray pointer.
+//    (This is a precondition for "the host calls them even when there is no message".)
 TEST(mailbox_queue, empty_queue_pops_null) {
     qz_t *rt = make_bare_rt();
     ASSERT_NE(nullptr, rt);
     for (int i = 0; i < 5; i++) {
-        EXPECT_EQ(nullptr, qz_out_pop(rt)) << "第 " << i << " 次对空队列 pop 必须返回 NULL";
+        EXPECT_EQ(nullptr, qz_out_pop(rt)) << "pop #" << i << " on an empty queue must return NULL";
     }
     EXPECT_FALSE(qz_out_has_pending(rt));
     qz_destroy(rt);
 }
 
-// 3. has_pending 的状态迁移：入箱 → 真，弹一条 → 仍真（还有剩余），弹到最后一条 → 假。
+// 3. has_pending transitions: after a push -> true, after one pop -> still true (more remain), after the last pop -> false.
 TEST(mailbox_queue, has_pending_tracks_backlog) {
     qz_t *rt = make_bare_rt();
     ASSERT_NE(nullptr, rt);
-    EXPECT_FALSE(qz_out_has_pending(rt)) << "新建后不应有积压";
+    EXPECT_FALSE(qz_out_has_pending(rt)) << "a fresh one must have no backlog";
 
     std::string a = "{\"a\":1}", b = "{\"b\":2}";
     qz_out_push(rt, a.c_str(), a.size());
@@ -99,17 +103,18 @@ TEST(mailbox_queue, has_pending_tracks_backlog) {
     qz_msg_t *m = qz_out_pop(rt);
     ASSERT_NE(nullptr, m);
     EXPECT_EQ(a, std::string(m->data, m->len));
-    EXPECT_TRUE(qz_out_has_pending(rt)) << "还剩一条时必须仍为真";
+    EXPECT_TRUE(qz_out_has_pending(rt)) << "must still be true while one message remains";
 
     m = qz_out_pop(rt);
     ASSERT_NE(nullptr, m);
-    EXPECT_FALSE(qz_out_has_pending(rt)) << "弹完最后一条必须变假";
+    EXPECT_FALSE(qz_out_has_pending(rt)) << "must become false after popping the last one";
     qz_destroy(rt);
 }
 
-// 4. **teardown 幂等**（本轮改过的那处）。排干会留下 stub.q.next 指向已释放节点的
-//    悬垂指针，实现已改成排干后把 head/tail/stub 复位到 init 状态。这条性质
-//    此前无人锁住：二次 teardown 或任何复检都会踩已释放内存。
+// 4. **teardown idempotence** (the part changed this round). Draining leaves stub.q.next
+//    pointing at a freed node -- a dangling pointer; the implementation was changed to reset
+//    head/tail/stub to the init state after draining. Nothing pinned this property before:
+//    a second teardown or any recheck would touch freed memory.
 TEST(mailbox_queue, teardown_is_idempotent_and_resets_state) {
     qz_t *rt = make_bare_rt();
     ASSERT_NE(nullptr, rt);
@@ -118,26 +123,27 @@ TEST(mailbox_queue, teardown_is_idempotent_and_resets_state) {
     qz_out_push(rt, a.c_str(), a.size());
     qz_out_push(rt, b.c_str(), b.size());
 
-    qz_mailbox_teardown(rt);                       // 第一次：排干 + 关 fd
-    EXPECT_FALSE(qz_out_has_pending(rt)) << "teardown 后不应有积压";
-    EXPECT_EQ(nullptr, qz_out_pop(rt)) << "teardown 后 pop 必须干净地返回 NULL";
+    qz_mailbox_teardown(rt);                       // first time: drain + close the fd
+    EXPECT_FALSE(qz_out_has_pending(rt)) << "no backlog after teardown";
+    EXPECT_EQ(nullptr, qz_out_pop(rt)) << "pop after teardown must cleanly return NULL";
 
-    // 关键：第二次不能踩第一次留下的悬垂指针。
+    // The point: the second call must not step on the dangling pointer left by the first.
     qz_mailbox_teardown(rt);
     qz_mailbox_teardown(rt);
 
-    // 复位之后队列必须**还能用**——只保证「不崩」是不够的，还要保证没被废掉。
+    // After the reset the queue must **still work** -- guaranteeing "no crash" is not enough, it must not be left broken.
     std::string c = "{\"c\":3}";
-    ASSERT_EQ(0, qz_out_push(rt, c.c_str(), c.size())) << "复位后入箱应可用";
+    ASSERT_EQ(0, qz_out_push(rt, c.c_str(), c.size())) << "enqueue should work after the reset";
     qz_msg_t *m = qz_out_pop(rt);
-    ASSERT_NE(nullptr, m) << "复位后 pop 应可用";
+    ASSERT_NE(nullptr, m) << "pop should work after the reset";
     EXPECT_EQ(c, std::string(m->data, m->len));
 
     qz_destroy(rt);
 }
 
-// 5. 多生产者 + 单消费者：跨生产者的顺序不确定（所以不断言顺序），但
-//    **一条不多一条不少、内容不丢不重**必须成立——这是 MPSC 队列的全部意义。
+// 5. Multiple producers + one consumer: order across producers is unspecified (so it is not
+//    asserted), but **not one more, not one less, no lost or duplicated content** must hold --
+//    that is the whole point of an MPSC queue.
 TEST(mailbox_queue, multi_producer_count_and_content_integrity) {
     qz_t *rt = make_bare_rt();
     ASSERT_NE(nullptr, rt);
@@ -158,9 +164,9 @@ TEST(mailbox_queue, multi_producer_count_and_content_integrity) {
         });
     }
 
-    /* qz_out_pop 没有阻塞形态（空就返回 NULL，这是契约），所以消费侧要「弹到收齐
-     * 为止、中途空就等生产者」。第一版这里弹固定 kTotal 次就断言非空，直接红在
-     * 「pop 返回 NULL」上——那是队列的正确行为，测试写错了。 */
+    /* qz_out_pop has no blocking form (it returns NULL when empty, that is the contract), so the consumer must "pop until it has everything,
+     * waiting for the producer when empty in between". The first version popped a fixed kTotal times and asserted non-NULL, going red on
+     * "pop returned NULL" -- which is the queue's correct behavior; the test was wrong. */
     std::set<std::string> seen;
     int got = 0;
     int idle_spins = 0;
@@ -174,17 +180,17 @@ TEST(mailbox_queue, multi_producer_count_and_content_integrity) {
         }
         if (producers_done.load(std::memory_order_acquire) &&
             pushed.load(std::memory_order_acquire) >= kTotal) {
-            break;                       /* 生产者全退、计数满了，却弹空 → 真的丢了 */
+            break;                       /* all producers done, the count is full, yet pop is empty -> really lost */
         }
-        if (++idle_spins > 200000) break; /* 兜底，别让失败路径死循环 */
+        if (++idle_spins > 200000) break; /* fallback, do not let the failure path spin forever */
         std::this_thread::yield();
     }
     for (auto &p : producers) p.join();
     producers_done.store(true, std::memory_order_release);
 
-    EXPECT_EQ(kThreads * kPer, got) << "弹出总数与推送总数不符";
-    EXPECT_EQ((size_t)(kThreads * kPer), seen.size()) << "有内容重复（同一帧被投递两次）";
-    EXPECT_EQ(nullptr, qz_out_pop(rt)) << "全部取完后不应再有残留";
+    EXPECT_EQ(kThreads * kPer, got) << "popped total does not match pushed total";
+    EXPECT_EQ((size_t)(kThreads * kPer), seen.size()) << "duplicate content (the same frame delivered twice)";
+    EXPECT_EQ(nullptr, qz_out_pop(rt)) << "nothing should remain after taking everything";
 
     qz_destroy(rt);
 }

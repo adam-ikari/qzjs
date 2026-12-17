@@ -1,10 +1,10 @@
-// 差分审计语料（第四十三批）：类/对象字面量方法的**作用域边界**与类捕获 env。
-// 修复两处静默错值：
-//   1) `_collectLocals` 曾下探类体与对象字面量方法体 —— 方法内同名 `let n` 被当成外层
-//      函数的局部，varMap 后写覆盖参数槽（工厂类 `m(){ let n = 5 } o2(){ return n }`
-//      里 `o2` 读到 0 而非工厂参数 7；对象字面量方法/访问器同病）。
-//   2) `_capturesOf` 曾把类型注解里的 interface/类型参数名当运行期自由变量捕获。
-// 同批把「类被提升后读不到定义点外层局部」的形状从静默 undefined 改为 loud（见 unsupported）。
+// Differential audit corpus (batch 43): the **scope boundaries** of class/object-literal methods and the class capture env.
+// Fixes two silent wrong values:
+//   1) `_collectLocals` used to descend into class bodies and object-literal method bodies -- a same-named `let n` inside a method was treated as a local of the outer
+//      function, and the later varMap write overwrote the parameter slot (in the factory class `m(){ let n = 5 } o2(){ return n }`
+//      `o2` read 0 instead of the factory parameter 7; object-literal methods/accessors had the same bug).
+//   2) `_capturesOf` used to capture interface/type parameter names from type annotations as runtime free variables.
+// The same batch turned the "outer locals unreadable after a class is hoisted" shape from silent undefined into loud (see unsupported).
 module.exports = [
   { name: "factory-method-capture", fn: "run", ts: `function mk(n: number) { return class { m() { return n; } }; }
 const C = mk(7);
@@ -57,5 +57,5 @@ const C = mk(7);
 export function run() { return C.x; }`, args: [] },
   { name: "factory-static-block-captures-outer", fn: "run", ts: `function mk(n: number) { return class { static x: number; static { C2.x = n; } }; }
 const C2 = mk(7);
-export function run() { return C2.x; }`, args: [], unsupported: "类表达式静态块引用工厂局部（块执行点/TDZ 不可控；字段初值形式已支持）" },
+export function run() { return C2.x; }`, args: [], unsupported: "class expression static block references a factory local (block execution point/TDZ uncontrollable; the field initializer form is supported)" },
 ];

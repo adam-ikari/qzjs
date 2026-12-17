@@ -14,27 +14,30 @@ export function setupHttpServer(pal) {
 
   var WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';  // RFC 6455 §1.3
   var PMD_TAIL = new Uint8Array([0, 0, 0xFF, 0xFF]);  // RFC 7692 §7.2.2 inflate tail
-  /* 请求头区上限：超过即视为恶意/异常，防 raw 缓冲无界增长（内存 DoS） */
+  /* Header section cap: anything larger is treated as malicious/abnormal, preventing unbounded raw buffer growth (memory DoS) */
   var MAX_HEADER_SIZE = 64 * 1024;
 
-  /* 请求体流高水位：handler 不读 req.body 时，body 流队列未读字节超过此值
-   * 即 error 流并关闭连接（无 tcpPause 原语，不能真正暂停底层 read）。
-   * 读得够快的 handler 队列会排空，不受影响。 */
+  /* Request body stream high-water mark: when the handler does not read req.body, once the
+   * body stream queue has more unread bytes than this, the stream errors and the connection is
+   * closed (there is no tcpPause primitive, so the underlying read cannot really be paused).
+   * Handlers that read fast enough drain the queue and are unaffected. */
   var MAX_BODY_BUFFER = 1024 * 1024;
-  /* WS 收包缓冲 + 单消息分片重组上限：HTTP body 侧有 MAX_BODY_BUFFER，WS 侧
-   * 此前没有对应物 —— this.buf / _fragParts 无界累积，单连接即可撑爆内存
-   * （内存 DoS）。超限按 RFC 6455 §7.4.1 1009 (Message Too Big) 关闭。 */
+  /* WS receive buffer + single-message fragment reassembly cap: the HTTP body side has
+   * MAX_BODY_BUFFER, but the WS side had no counterpart before -- this.buf / _fragParts grew
+   * unbounded, so one connection could exhaust memory (memory DoS). Over the cap the
+   * connection is closed with 1009 (Message Too Big) per RFC 6455 §7.4.1. */
   var MAX_WS_BUFFER = 16 * 1024 * 1024;
   var WS_CLOSE_MESSAGE_TOO_BIG = 0x03F1;  /* RFC 6455 §7.4.1: 1009 */
   /* Single-server enforcement: only one serve() instance at a time */
   var activeInstance = null;
 
   /* ── WS accept computation ──
-   * 语义归 JS（RFC 6455 握手协议），算力全下沉：SHA-1 走 mbedTLS 的
-   * pal.nativeDigest（crypto 扩展），digest 经 globalThis.btoa 编码
-   * （nativeBtoa，textcodec 扩展）。两者均在 polyfill 注入后注册，
-   * 必须每次调用探测。任一缺失（QZ_WITH_CRYPTO_EXT / QZ_WITH_TEXTCODEC
-   * =OFF）即抛 Error——无 JS fallback（原 b64encode/手写 SHA-1 已删）。 */
+   * Semantics stay in JS (RFC 6455 handshake protocol) while the heavy lifting moves down:
+   * SHA-1 via mbedTLS's pal.nativeDigest (crypto extension), digest encoded through
+   * globalThis.btoa (nativeBtoa, textcodec extension). Both are registered after the
+   * polyfill is injected, so they must be probed on every call. If either is missing
+   * (QZ_WITH_CRYPTO_EXT / QZ_WITH_TEXTCODEC = OFF) an Error is thrown -- no JS fallback
+   * (the old b64encode/hand-written SHA-1 were removed). */
   function wsAccept(key) {
     var raw = new Uint8Array(key.length + WS_GUID.length);
     for (var i = 0; i < key.length; i++) raw[i] = key.charCodeAt(i);
@@ -58,8 +61,9 @@ export function setupHttpServer(pal) {
     var parts = reqLine.split(' ');
     if (parts.length < 3) return null;
     var method = parts[0], path = parts[1], version = parts[2];
-    /* F4 安全审计：头名来自远程字节流。对象若无原型，'__proto__' 等键
-     * 只是普通属性，无法触发原型链污染。 */
+    /* F4 security audit: header names come from a remote byte stream. With a
+     * prototype-less object, keys like '__proto__' are just ordinary properties and
+     * cannot trigger prototype pollution. */
     var headers = Object.create(null);
     headerStr.substring(idx + 2).split('\r\n').forEach(function(l) {
       var ci = l.indexOf(':');
@@ -68,7 +72,7 @@ export function setupHttpServer(pal) {
     var clRaw = (headers['content-length'] || '').trim();
     var contentLength = 0;
     if (clRaw !== '') {
-      /* 严格数字校验：'10foo' 之类不得按 10 解析（RFC 7230 §3.3.2） */
+      /* Strict numeric validation: '10foo' and the like must not parse as 10 (RFC 7230 §3.3.2) */
       if (!/^\d+$/.test(clRaw)) return null;
       contentLength = Number(clRaw);
     }
@@ -168,7 +172,7 @@ export function setupHttpServer(pal) {
     return frame;
   }
 
-  /* 响应头值校验：拒绝 CR/LF（防头注入）。值来自 handler 返回的 headers。 */
+  /* Response header value validation: reject CR/LF (header-injection defense). Values come from the headers returned by the handler. */
   function safeHeaderValue(v) {
     var s = String(v);
     if (/[\r\n]/.test(s)) throw new TypeError('Invalid HTTP response header value');
@@ -202,9 +206,9 @@ export function setupHttpServer(pal) {
     var hostname = options.hostname || '127.0.0.1';
     var wsRoutes = options.ws || {};
     var activeServer = { closed: false };
-    /* h2/gRPC 分流：QZ_WITH_GRPC=ON 时 grpc-stack 已把 HTTP2ServerSession 与
-     * PREFACE 挂到 qzjs.http2；options.grpc 为 grpc.createServer() 实例时，
-     * h2 连接上的流路由到 gRPC 服务端（ALPN 'h2' 或明文前导识别）。 */
+    /* h2/gRPC split: with QZ_WITH_GRPC=ON, grpc-stack has attached HTTP2ServerSession and
+     * PREFACE to qzjs.http2; when options.grpc is a grpc.createServer() instance, streams on
+     * h2 connections route to the gRPC server (ALPN 'h2' or cleartext preface detection). */
     var h2api = (globalThis.qzjs && globalThis.qzjs.http2) || null;
     var H2SessionClass = (h2api && h2api.HTTP2ServerSession) || null;
     var H2Preface = (h2api && h2api.PREFACE) || null;
@@ -272,7 +276,7 @@ export function setupHttpServer(pal) {
       newBuf.set(this.buf, 0);
       newBuf.set(dv, this.buf.length);
       this.buf = newBuf;
-      /* 收包缓冲有界：不设上限时单连接可无界累积字节（内存 DoS） */
+      /* Receive buffer is bounded: without a cap a single connection could accumulate bytes unboundedly (memory DoS) */
       if (this.buf.length > MAX_WS_BUFFER) {
         closeWSMessageTooBig(this);
         return;
@@ -281,7 +285,7 @@ export function setupHttpServer(pal) {
       for (;;) {
         var frame = parseWSFrame(this.buf);
         if (!frame) break;
-        /* RFC 6455: 客户端→服务器帧必须掩码；未掩码 = 协议错误 → 1002 关闭 */
+        /* RFC 6455: client→server frames must be masked; unmasked = protocol error → close 1002 */
         if (!frame.masked) {
           try { pal.tcpWrite(this.conn, buildWSFrame(0x8, new Uint8Array([0x03, 0xEA]), 1)); } catch (e) {}
           this.state = 3;
@@ -307,7 +311,7 @@ export function setupHttpServer(pal) {
         } else if (frame.opcode === 0xA) {  // Pong — nothing to do
         } else if (frame.opcode === 0x0) {  // Continuation
           this._fragParts.push(frame.payload);
-          /* 分片重组同样有界：单条消息可跨任意多帧，累加超限即关闭 */
+          /* Fragment reassembly is bounded too: one message may span any number of frames, close when the total exceeds the cap */
           if (fragmentsBytes(this._fragParts) > MAX_WS_BUFFER) {
             closeWSMessageTooBig(this);
             return;
@@ -332,15 +336,15 @@ export function setupHttpServer(pal) {
       }
     };
 
-    /* 分片重组的累计字节数 —— 上限判定必须在分配前做，故与 combineBytes 分开 */
+    /* Cumulative bytes of fragment reassembly -- the cap must be checked before allocating, hence kept separate from combineBytes */
     function fragmentsBytes(parts) {
       var total = 0;
       for (var i = 0; i < parts.length; i++) total += parts[i].length;
       return total;
     }
 
-    /* RFC 6455 §7.4.1 1009 Message Too Big：收包缓冲或分片重组触到
-     * MAX_WS_BUFFER 时关闭连接（防单连接无界累积内存）。 */
+    /* RFC 6455 §7.4.1 1009 Message Too Big: when the receive buffer or fragment reassembly
+     * reaches MAX_WS_BUFFER, close the connection (prevents unbounded memory growth per connection). */
     function closeWSMessageTooBig(ws) {
       try {
         pal.tcpWrite(ws.conn, buildWSFrame(0x8, new Uint8Array([
@@ -387,17 +391,17 @@ export function setupHttpServer(pal) {
       var idleTimer = null;
       var bodyState = null;  // {controller, remaining, received} of the in-flight request body
       conns.push(conn);
-      /* ── h2/gRPC 分流状态（首段数据一次性判定）── */
+      /* ── h2/gRPC split state (decided once on the first data segment) ── */
       var h2session = null;
-      var h2Decided = false;   // 已判定非 h2（HTTP/1.1）
-      var preBuf = null;       // 明文前导累积缓冲
+      var h2Decided = false;   // already decided it is not h2 (HTTP/1.1)
+      var preBuf = null;       // cleartext preface accumulation buffer
       function startH2() {
         var session = new H2SessionClass({ pal: pal });
         session.attach(conn);
         if (grpcServer) {
           session.onStream(function (st) { grpcServer._handleStream(st); });
         } else {
-          /* 无 gRPC server：通用 h2 请求 → 404 */
+          /* No gRPC server: generic h2 request → 404 */
           session.onStream(function (st) {
             st.respond([[':status', '404'], ['content-type', 'text/plain']]);
             st.end([]);
@@ -422,9 +426,9 @@ export function setupHttpServer(pal) {
        * (memory-DoS guard). Returns 1 on success, 0 when the connection was
        * torn down (caller must stop processing). */
       function feedBody(conn, chunk) {
-        /* 高水位检查：用公开 API desiredSize 替代内部 _stream._queue。
-         * wsp 无 _stream 内部字段，改用 desiredSize（negative = 过量）。
-         * 若 desiredSize 为负或 chunk 会将其推过上限，拒绝。 */
+        /* High-water check: use the public desiredSize API instead of internal _stream._queue.
+         * wsp has no _stream internals, so use desiredSize (negative = over capacity).
+         * If desiredSize is negative or the chunk would push it past the cap, reject. */
         var desired = bodyState.controller.desiredSize;
         if (desired !== null && desired + chunk.length > MAX_BODY_BUFFER) {
           try {
@@ -446,18 +450,18 @@ export function setupHttpServer(pal) {
         }
         data = data instanceof Uint8Array ? data : new Uint8Array(data);
         resetIdle();
-        /* ── h2/gRPC 分流（仅首段数据判定一次）── */
+        /* ── h2/gRPC split (decided only once, on the first data segment) ── */
         if (h2session) { h2session.feed(data); return; }
         if (!h2Decided && H2SessionClass) {
           if (conn.alpn === 'h2') {
-            /* TLS 且 ALPN 协商 h2 → 直接 h2 路径（前导随解密流到达） */
+            /* TLS with ALPN negotiating h2 → go straight to the h2 path (the preface arrives with the decrypted stream) */
             h2Decided = true;
             startH2().feed(data);
             return;
           }
           if (conn.alpn == null) {
-            /* 明文连接：嗅探 24 字节前导 "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"。
-             * 前导可跨 TCP 段：累积直到凑满或字节失配判非 h2。 */
+            /* Cleartext connection: sniff the 24-byte preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".
+             * The preface may span TCP segments: accumulate until complete or a byte mismatch proves it is not h2. */
             var merged = new Uint8Array((preBuf ? preBuf.length : 0) + data.length);
             if (preBuf) merged.set(preBuf, 0);
             merged.set(data, preBuf ? preBuf.length : 0);
@@ -468,12 +472,12 @@ export function setupHttpServer(pal) {
               if (preBuf[pi] !== H2Preface[pi]) { pm = false; break; }
             }
             if (!pm) {
-              /* 非 h2：整段交回 HTTP/1.1 解析 */
+              /* Not h2: hand the whole segment back to HTTP/1.1 parsing */
               h2Decided = true;
               data = preBuf;
               preBuf = null;
             } else if (preBuf.length < H2_PREFACE_LEN) {
-              return; // 前导未完，等待更多字节
+              return; // preface incomplete, wait for more bytes
             } else {
               h2Decided = true;
               startH2().feed(preBuf);
@@ -481,7 +485,7 @@ export function setupHttpServer(pal) {
               return;
             }
           } else {
-            /* TLS 但 ALPN 非 h2 → HTTP/1.1 */
+            /* TLS but ALPN is not h2 → HTTP/1.1 */
             h2Decided = true;
           }
         }
@@ -490,7 +494,7 @@ export function setupHttpServer(pal) {
           /* pure body bytes — feed the stream directly (no string round-trip) */
           var take = Math.min(bodyState.remaining - bodyState.received, data.length);
           if (take > 0) {
-            /* 高水位背压：handler 未消费 body 流时队列超限 → error 流并关连接 */
+            /* High-water backpressure: when the handler has not consumed the body stream and the queue exceeds the cap → error the stream and close the connection */
             if (!feedBody(conn, data.subarray(0, take))) return;
             bodyState.received += take;
           }
@@ -507,7 +511,7 @@ export function setupHttpServer(pal) {
         } else {
           raw = concatBytes(raw, data);
         }
-        /* 防内存 DoS：raw 已超出上限且无完整头部终止符 → 431 关闭 */
+        /* Memory DoS defense: raw already exceeds the cap with no complete header terminator → 431 and close */
         if (raw.length > MAX_HEADER_SIZE && indexOfHdrEnd(raw) < 0) {
           try { pal.tcpWrite(conn, buildHTTPResponse(431, 'Request Header Fields Too Large',
             { 'Content-Length': '0', 'Connection': 'close' }, new Uint8Array(0))); } catch (e) {}
@@ -604,7 +608,7 @@ export function setupHttpServer(pal) {
             var controller;
             bodyStream = new ReadableStream({ start: function(c) { controller = c; } });
             bodyState = { controller: controller, remaining: req.contentLength, received: 0 };
-            /* feed body bytes already buffered in raw（首段也计入高水位） */
+            /* feed body bytes already buffered in raw (the first segment counts toward the high-water mark too) */
             var btake = Math.min(bodyState.remaining, raw.length);
             if (btake > 0) {
               if (!feedBody(conn, raw.subarray(0, btake))) return;
@@ -717,7 +721,7 @@ export function setupHttpServer(pal) {
       if (typeof val === 'object' && val !== null) {
         var st = val.status || 200;
         var stText = val.statusText || (st === 200 ? 'OK' : '');
-        var hdrs = Object.create(null);   /* 头名不做原型链解析（F4 审计） */
+        var hdrs = Object.create(null);   /* header names are not resolved through the prototype chain (F4 audit) */
         if (val.headers && typeof val.headers.forEach === 'function') {
           val.headers.forEach(function(v, k) { hdrs[k] = v; });
         } else if (val.headers) {
@@ -764,8 +768,8 @@ export function setupHttpServer(pal) {
     var listener;
     var tls = options.tls;
     if (tls && tls.cert && tls.key) {
-      /* h2 栈存在且用户未指定 alpn：默认补 ['h2','http/1.1']，让 TLS 端口
-       * 同时服务 h2（gRPC）与 HTTP/1.1。显式 alpn 优先。 */
+      /* h2 stack present and the user did not specify alpn: default to ['h2','http/1.1'] so the TLS port
+       * serves both h2 (gRPC) and HTTP/1.1. An explicit alpn wins. */
       var tlsCfg = tls;
       if (H2SessionClass && !tlsCfg.alpn) {
         tlsCfg = {};

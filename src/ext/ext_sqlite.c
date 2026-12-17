@@ -27,9 +27,11 @@ typedef struct {
     sqlite3 *db;
 } qz_sqlite_db;
 
-/* class id 属于 JSRuntime，每次 context init 都可能不同；runtime 销毁后地址还会被
- * 重用，所以不做 per-runtime 缓存。当前 context 的 id 存在全局的隐藏属性里，
- * finalizer 没有 ctx，就遍历历史上登记过的 id（JS_GetOpaque 只比较数字，安全）。 */
+/* The class id belongs to the JSRuntime and may differ on every context init; after the
+ * runtime is destroyed the address can be reused, so there is no per-runtime cache.
+ * The current context's id is stored in a hidden global property; the finalizer has no
+ * ctx, so it scans the ids registered over time (JS_GetOpaque only compares numbers, so
+ * this is safe). */
 #define QZ_SQLITE_MAX_CLASSES 128
 static JSClassID g_sqlite_ids[QZ_SQLITE_MAX_CLASSES];
 static int g_sqlite_id_count;
@@ -63,7 +65,7 @@ static qz_sqlite_db *sqlite_db_of(JSContext *ctx, JSValueConst this_val)
     return s;
 }
 
-/* 统一错误形态：SqliteError（name 可辨，message 带 sqlite 原文）。 */
+/* Uniform error shape: SqliteError (recognizable name, message carries sqlite's own text). */
 static JSValue sqlite_throw(JSContext *ctx, const char *what, const char *detail)
 {
     char msg[512];
@@ -76,7 +78,7 @@ static JSValue sqlite_throw(JSContext *ctx, const char *what, const char *detail
     return JS_Throw(ctx, err);
 }
 
-/* 参数数组 → sqlite 绑定（number/string/boolean/null/undefined）。 */
+/* Argument array → sqlite binding (number/string/boolean/null/undefined). */
 static int sqlite_bind_args(JSContext *ctx, sqlite3_stmt *st, JSValueConst arr)
 {
     if (JS_IsUndefined(arr) || JS_IsNull(arr)) return 0;
@@ -108,7 +110,7 @@ static int sqlite_bind_args(JSContext *ctx, sqlite3_stmt *st, JSValueConst arr)
     return 0;
 }
 
-/* 当前行 → JS 对象（列名作键）。 */
+/* Current row → JS object (column names as keys). */
 static JSValue sqlite_row_to_js(JSContext *ctx, sqlite3_stmt *st)
 {
     JSValue obj = JS_NewObject(ctx);
@@ -215,7 +217,7 @@ static JSValue js_sqlite_run(JSContext *ctx, JSValueConst this_val, int argc, JS
     return out;
 }
 
-/* get: 第一行；all: 全部行。 */
+/* get: first row; all: every row. */
 static JSValue sqlite_query(JSContext *ctx, JSValueConst this_val, JSValueConst *argv,
                             int argc, int first_only)
 {
@@ -293,7 +295,7 @@ static int sqlite_ext_init(qz_ext_t *ext, qz_t *rt)
     JSValue sqlite = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, sqlite, "open", JS_NewCFunction(ctx, js_sqlite_open, "open", 1));
     JS_SetPropertyStr(ctx, global, "sqlite", sqlite);
-    /* 当前 context 的 class id：隐藏属性，方法/open 用它取 opaque。 */
+    /* This context's class id: a hidden property used by methods/open to fetch opaque. */
     JS_DefinePropertyValueStr(ctx, global, "__qz_sqlite_id", JS_NewInt32(ctx, (int32_t)class_id), 0);
     JS_FreeValue(ctx, global);
     (void)ext;

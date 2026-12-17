@@ -1,5 +1,5 @@
-/* 嵌套 spawn e2e：主RT 脚本。起 worker（子），子起孙 worker，往返消息。
- * 期望 stdout：nested:child-grand:ping → DONE。 */
+/* Nested spawn e2e: main RT script. Starts worker (child), child starts grandchild worker, messages round-trip.
+ * Expected stdout: nested:child-grand:ping -> DONE. */
 var WORKER_URL = 'file:///home/gem/project/qzjs/test/nested-e2e/worker_spawn_child.js';
 var keepalive = setInterval(function () {}, 50);
 

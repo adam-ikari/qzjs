@@ -1,33 +1,38 @@
-// Node.js API polyfill，用 qzjs 的 WinterTC 全局实现（qzc guest 缺的用纯 JS 补）。
-// 约定：本模块不 new 任何"运行期才知道是否存在"的全局类（emitter 静态解析会拒绝），
-// 只在缺失时把实现挂到 globalThis。
+// Node.js API polyfill, implemented on qzjs's WinterTC globals (pure JS fills what the qzc guest lacks).
+// Convention: this module never news a global class that may not exist at runtime
+// (the emitter's static analysis rejects it); it only attaches implementations to
+// globalThis when they are missing.
 declare const require: (id: string) => unknown;
 
 const g: any = globalThis;
 
-// Node 的 global 就是 globalThis 的自引用。
+// Node's global is a self-reference of globalThis.
 if (!g.global) g.global = g;
 
-// 内建模块注册表：require 与各模块的注册共用。
+// Builtin module registry: shared by require and each module's registration.
 if (!g.__nodeBuiltins) g.__nodeBuiltins = {};
 
-// 最小 require：只解析兼容层注册的内建模块。文件/包加载器属于模块系统，
-// 需要时由调用方的模块系统安装（文件与包解析不属于这一层）。
-// 必须早于任何在加载期 require 内建模块的库（readable-stream 就是）。Node 允许
-// 带尾斜杠的内建名（"stream/"、"process/"），与 "node:stream" 一起归一化。
+// Minimal require: resolves only builtins registered by the compat layer. The file/package
+// loader belongs to the module system and is installed by the caller's module system when
+// needed (file and package resolution are not part of this layer).
+// Must come before any library that requires builtins at load time (readable-stream does).
+// Node allows a trailing slash on builtin names ("stream/", "process/"), normalized
+// together with "node:stream".
 if (!g.require) {
-    // 真正的模块加载器（qzjs 内建 require）：先固定引用，下面的 g.require
-    // 会替换它（包装层），动态 chunk 仍需要原始加载器。
+    // The real module loader (qzjs's built-in require): pin the reference first; the
+    // g.require below replaces it (wrapper), and dynamic chunks still need the original.
     const qzRequire: any = g.require;
-    // 当前被加载文件所在目录：动态 chunk 内的相对 require 以此为基准。
-    // 存全局：本文件会被重复 require，新闭包不能丢掉外层正在加载的目录。
+    // Directory of the file currently being loaded: relative requires inside a dynamic
+    // chunk resolve against it. Kept global: this file is required repeatedly, and a new
+    // closure must not lose the directory the outer load is using.
     let requireDir: string | undefined = g.__qzRequireDir;
-    // 模块缓存放全局：调用方（以及本文件被重复 require 时的新闭包）共享同一份，
-    // 否则同一 chunk（如 turbopack runtime）会被二次执行，顶层 let/const 重声明。
+    // The module cache lives globally: the caller (and a new closure when this file is
+    // required again) shares one copy, otherwise the same chunk (e.g. turbopack runtime)
+    // runs twice and top-level let/const is redeclared.
     if (!g.__qzModuleCache) g.__qzModuleCache = {};
     const moduleCache: Record<string, any> = g.__qzModuleCache;
-    // 规范化为绝对路径：消除 "." / ".." 段（宿主 fs 的路径守卫拒绝 ".."，
-    // 即使它并未逃出目录）。
+    // Normalize to an absolute path: drop "." / ".." segments (the host fs path guard
+    // rejects ".." even when it does not escape the directory).
     function resolveNodeModules(from: string, spec: string): string {
         let dir = from;
         while (dir.length > 1) {
@@ -48,8 +53,9 @@ if (!g.require) {
         }
         return "/" + out.join("/");
     }
-    // 按 Node 语义加载一个 CJS 文件：模块对象先入缓存（循环依赖看到未完成的
-    // exports），注入 module/exports，以真实文件名 eval，失败时移出缓存。
+    // Load one CJS file with Node semantics: the module object enters the cache first
+    // (circular dependencies see the unfinished exports), module/exports are injected,
+    // it is eval'ed under the real filename, and removed from the cache on failure.
     function loadFile(file: string): any {
         if (moduleCache[file]) return moduleCache[file].exports;
         const mod: any = { exports: {} };
@@ -57,14 +63,15 @@ if (!g.require) {
         const saved = [g.module, g.exports, requireDir];
         g.module = mod; g.exports = mod.exports;
         const dir = file.slice(0, file.lastIndexOf("/")) || "/";
-        // 只在最外层加载文件时更新：嵌套加载的 chunk 结束后不能把外层目录覆盖掉。
+        // Updated only for the outermost file load: a nested chunk must not clobber the outer directory afterwards.
         const outerDir = saved[2];
         requireDir = g.__qzRequireDir = dir;
         try {
-            // 与 Node 的 CJS 包装一致：在函数作用域里执行，而不是全局脚本作用域。
-            // 全局 eval 的顶层 let/const/class 会成为跨脚本共享的全局词法绑定，
-            // 两个 chunk 同名声明就会 "redeclaration"（turbopack chunk 很常见）。
-            // 包装前缀只有函数头，源码的第一条语句仍是 "use strict" 指令本身。
+            // Match Node's CJS wrapper: execute in a function scope, not the global script
+            // scope. Top-level let/const/class in a global eval become global lexical
+            // bindings shared across scripts, so two chunks declaring the same name get a
+            // "redeclaration" (common with turbopack chunks). The wrapper prefix is only the
+            // function head, so the source's first statement is still the "use strict" directive itself.
             const fnSrc = "(function (exports, require, module, __filename, __dirname) {"
                 + g.qzjs.fs.readFileSync(file) + "\n})";
             const fn: any = g.qzjs.evalScript(fnSrc, file);
@@ -75,25 +82,27 @@ if (!g.require) {
     g.require = function (spec: unknown): unknown {
         const name = String(spec).replace(/^node:/, "").replace(/\/$/, "");
         if (g.__nodeBuiltins[name]) return g.__nodeBuiltins[name];
-        // 包名（非 ./ ../ 绝对路径）先按 node_modules 解析再交给调用方；
-        // 打包进去的模块由调用方自己的 require 处理。
+        // A package name (not ./ ../ or absolute) is resolved from node_modules first and
+        // then handed to the caller; bundled modules are handled by the caller's own require.
         if (name.charAt(0) !== "/" && name.charAt(0) !== "." && g.require.rootDir) {
             const resolved = resolveNodeModules(g.require.rootDir, name);
             if (resolved !== name) return loadFile(resolved);
         }
-        // Next 在运行期按绝对路径 require JSON 清单（middleware-manifest 等）。
-        // 静态依赖已被 esbuild 打进 bundle，这里只补动态的文件读取：JSON 走
-        // 同步 fs，形状与 Node 的 require('.json') 一致（每次都重新解析，不缓存）。
+        // Next requires JSON manifests by absolute path at runtime (middleware-manifest etc.).
+        // Static dependencies are already bundled by esbuild; this only fills in dynamic file
+        // reads: JSON goes through sync fs, with the same shape as Node's require('.json')
+        // (re-parsed every time, not cached).
         if (name.charAt(0) === "/" && /\.json$/.test(name) && g.qzjs.fs.existsSync(name)) {
             return JSON.parse(g.qzjs.fs.readFileSync(name));
         }
-        // Next 的服务端代码按绝对路径 require 页面/路由 chunk（运行时才拼出的路径）。
-        // 静态依赖已打进 bundle，这里只补动态加载：JSON 清单走同步 fs；
-        // 页面 chunk 是 turbopack CJS，注入 module/exports 后用带源名的 eval 执行，
-        // 相对 require 按引用者所在目录解析（与 Node 一致）。
+        // Next's server code requires page/route chunks by absolute path (paths assembled at
+        // runtime). Static dependencies are bundled; this only fills in dynamic loading: JSON
+        // manifests via sync fs; page chunks are turbopack CJS, executed after injecting
+        // module/exports with a source-named eval, and relative requires resolve against the
+        // referrer's directory (like Node).
         var file = name;
         if (file.charAt(0) !== "/" && requireDir) file = resolvePath(requireDir + "/" + file);
-        // 无扩展名的相对 require（'./work-async-storage-instance'）按 Node 规则补全。
+        // Extensionless relative require ('./work-async-storage-instance') is completed the Node way.
         if (file.charAt(0) === "/" && !g.qzjs.fs.existsSync(file)) {
             for (const ext of [".js", ".json", "/index.js", ".mjs", ".cjs", "/index.mjs", "/index.cjs"]) {
                 if (g.qzjs.fs.existsSync(file + ext)) { file = file + ext; break; }
@@ -101,47 +110,50 @@ if (!g.require) {
         }
         if (file.charAt(0) === "/" && g.qzjs.fs.existsSync(file)) {
             if (/\.json$/.test(file)) return JSON.parse(g.qzjs.fs.readFileSync(file));
-            // 同一文件只加载一次（Node 的 require 缓存）：turbopack runtime 等 chunk
-            // 重复执行会因顶层 let/const 重声明而 SyntaxError。
+            // Each file loads once (Node's require cache): re-running a chunk such as the
+            // turbopack runtime would be a SyntaxError from top-level let/const redeclaration.
             if (/\.js$/.test(file) && typeof g.qzjs.evalScript === "function") return loadFile(file);
         }
         const e: any = new Error("Cannot find module '" + spec + "'");
         e.code = "MODULE_NOT_FOUND";
         throw e;
     };
-    // esbuild 的 CJS 包装为每个模块传 (exports, module, require)，模块被动态
-    // 加载时这三个全局必须指向该模块（turbopack chunk 依赖它）。
+    // esbuild's CJS wrapper passes (exports, module, require) per module; when a module is
+    // loaded dynamically these globals must point at that module (turbopack chunks rely on it).
     g.module = { exports: {} };
     g.exports = g.module.exports;
-    // require.resolve 必须返回真实存在的路径：Next 的 require-hook 在加载期
-    // 把 path.dirname(resolve("styled-jsx/package.json")) 之类的值当目录用。
+    // require.resolve must return a really existing path: Next's require-hook treats values
+    // like path.dirname(resolve("styled-jsx/package.json")) as directories at load time.
     g.require.resolve = function (spec: unknown): string { return resolveNodeModules(g.require.rootDir || "/", String(spec)); };
-    // Node 的 require.resolve 带 filename 字段（turbopack runtime 用
-    // path.resolve(__filename, ...) 求自己的根目录）。没有真实文件它会解析到 "/"，
-    // 让按 chunk 路径 require 的页面/路由 chunk 全部找错地方。
+    // Node's require.resolve carries a filename field (the turbopack runtime uses
+    // path.resolve(__filename, ...) to find its own root). Without a real file it resolves to "/",
+    // making every page/route chunk required by chunk path look in the wrong place.
     (g.require.resolve as any).filename = String(g.__qzEntryDir || (g.process && g.process.cwd ? g.process.cwd() : "/")) + "/.qz-entry.js";
     g.require.cache = moduleCache;
-    // 包名解析的根：standalone 产物以入口所在目录为根（server.js 会 chdir 到它）。
-    // 必须在 require 定义之后赋值：上面的闭包读的是 g.require.rootDir。
+    // Root for package resolution: the standalone output is rooted at the entry directory
+    // (server.js chdirs into it). Must be assigned after require is defined: the closure
+    // above reads g.require.rootDir.
     g.require.rootDir = String(g.__qzEntryDir || (typeof __dirname !== "undefined" ? __dirname
         : (g.process && g.process.cwd ? g.process.cwd() : "/")));
 }
-// rootDir 也要在全局 require 上可见：本文件会被重复 require，旧闭包 / 其它包装层
-// 读的是同一个对象。
+// rootDir must also be visible on the global require: this file is required repeatedly,
+// and old closures / other wrappers read the same object.
 g.require.rootDir = g.require.rootDir || String(g.__qzEntryDir || "/");
-// Next 的 config/TS 钩子读写 require.extensions（见 next-config-ts/require-hook）：
-// 它在加载期就读取 require.extensions['.js'] 作为 oldJSHook，卸载钩子时还会
-// `delete require.extensions[ext]`。兼容层的 require 不走 extensions 机制，
-// 这里给出 Node 默认的三项；真有人经由它们加载时明确报错，而不是静默成功。
+// Next's config/TS hook reads and writes require.extensions (see next-config-ts/require-hook):
+// it reads require.extensions['.js'] as oldJSHook at load time and also does
+// `delete require.extensions[ext]` when uninstalling the hook. The compat require does not
+// go through the extensions mechanism; provide Node's three default entries here; if
+// something really loads through them, fail loudly instead of silently succeeding.
 //
-// 注意：deregisterHook 的 delete 会真的删掉这些键，而宿主 require 的
-// extensions 属性本身删不掉（delete 静默失败）且没人重新填充它，于是下一次
-// 读取就是 undefined。所以不能靠“启动时填一次”：每次 deregisterHook 之后
-// 把缺的键补回来。
+// Note: deregisterHook's delete really removes these keys, while the host require's
+// extensions property itself cannot be deleted (delete fails silently) and nobody
+// refills it, so the next read is undefined. Hence "fill once at startup" is not
+// enough: restore missing keys after every deregisterHook.
 if (!g.require.extensions) g.require.extensions = {};
-// 用访问器保存钩子值：deregisterHook 的 `delete require.extensions['.js']` 只删
-// 访问器，默认钩子值仍在下面的闭包里，被删后立即重新安装（删不掉的键上 delete
-// 仍返回 true，所以不能等 “下次加载再补”）。
+// Store hook values behind accessors: deregisterHook's `delete require.extensions['.js']`
+// only removes the accessor, the default hook value stays in the closure below and is
+// reinstalled immediately after deletion (delete on an undeletable key still returns
+// true, so waiting for "the next load" is not an option).
 const requireHooks: Record<string, any> = g.__qzRequireHooks || (g.__qzRequireHooks = {});
 function installExtensionAccessor(ext: string): void {
     Object.defineProperty(g.require.extensions, ext, {
@@ -150,9 +162,9 @@ function installExtensionAccessor(ext: string): void {
         set: function (v: any): void { requireHooks[ext] = v; },
     });
 }
-// 入口文件本身也是模块：兼容层的 require 由调用方的模块系统提供，而宿主
-// 加载器的默认 exports 是空的，所以这里把入口真正的导出对象补到 module 上
-// （require(".js") 的真实消费者靠它拿到 API）。
+// The entry file is itself a module: the compat require is provided by the caller's
+// module system, and the host loader's default exports is empty, so copy the entry's
+// real exports object onto module (the real consumer of require(".js") gets the API there).
 if (g.module && g.exports && g.exports !== g.module.exports) g.module.exports = g.exports;
 function seedRequireExtensions(): void {
     for (const ext of [".js", ".json", ".node"]) {
@@ -165,11 +177,11 @@ function seedRequireExtensions(): void {
     }
 }
 seedRequireExtensions();
-// 宿主模块加载器每次 require 都会重跑本文件，deregisterHook 删掉的键在下一次
-// 加载时补回（见上）。
+// The host module loader re-runs this file on every require, so keys removed by
+// deregisterHook are restored on the next load (see above).
 
-// readable-stream 的加载推迟到 stream 段（见那里的注释）：它在加载期就
-// require buffer / events / string_decoder / process / stream，这些必须已注册。
+// readable-stream is loaded later in the stream section (see the comment there): at load
+// time it requires buffer / events / string_decoder / process / stream, which must be registered already.
 let rs: any;
 
 if (!g.process) {
@@ -180,10 +192,10 @@ if (!g.process) {
         exit: function (code: number) { throw new Error("process.exit(" + (code || 0) + ")"); },
     };
 }
-// Node 的 require("process") 返回同一个 process 对象（readable-stream 会用到）。
+// Node's require("process") returns the same process object (readable-stream uses it).
 registerBuiltin("process", g.process);
 
-// ── UTF-8 编解码（纯函数） ─────────────────────────────────────────────────
+// ── UTF-8 codec (pure functions) ──────────────────────────────────────────
 function utf8Encode(input: string): Uint8Array {
     const text: string = input === undefined ? "" : input;
     const out: number[] = [];
@@ -218,7 +230,7 @@ function utf8Decode(input?: Uint8Array): string {
     return out;
 }
 
-// ── 其他字节编码（Buffer.toString 的底座）────────────────────────────────
+// ── Other byte encodings (the base of Buffer.toString) ────────────────────
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function hexEncode(bytes: Uint8Array): string {
     let out = "";
@@ -386,15 +398,16 @@ if (!g.Buffer) {
     }
     g.Buffer = Buffer;
 }
-// 固定住我们自己的 Buffer：某些打包产物会在运行中替换 globalThis.Buffer
-// （Next 的 buffer polyfill 是 SafeBuffer，没有静态方法）。
+// Pin our own Buffer: some bundles replace globalThis.Buffer at runtime
+// (Next's buffer polyfill is SafeBuffer, which lacks the static methods).
 if (!g.__qzBuffer) g.__qzBuffer = g.Buffer;
 
 // ── path ──────────────────────────────────────────────────────────────────
 const path = {
     sep: "/",
-    // 固定形参而非 rest：wasm 侧动态方法调用（method_call）目前不打包第 5 个起的实参，
-    // rest 数组会丢参数（emitter 限制）。路径段数上限 8 对演示足够。
+    // Fixed parameters rather than rest: the wasm-side dynamic method call (method_call)
+    // does not pack arguments from the 5th on for now, and a rest array would lose them
+    // (emitter limitation). The 8-segment path cap is enough for the demo.
     join: function (p0?: string, p1?: string, p2?: string, p3?: string, p4?: string, p5?: string, p6?: string, p7?: string): string {
         const parts: (string | undefined)[] = [p0, p1, p2, p3, p4, p5, p6, p7];
         let out = "";
@@ -453,15 +466,16 @@ const path = {
     },
 };
 if (!g.path) g.path = path;
-// Node 的 path.posix 在 POSIX 平台上就是同一个模块。
+// Node's path.posix is the same module on POSIX platforms.
 if (!g.path.posix) g.path.posix = g.path;
 if (!g.path.win32) g.path.win32 = g.path;
 registerBuiltin("path", g.path);
 registerBuiltin("path/posix", g.path.posix);
 registerBuiltin("path/win32", g.path.win32);
 
-// Node 的 module 内建：Next 的 require-hook 读取 prototype.require 与 _resolveFilename
-// 并给它们打补丁。给出最小可补丁形状，实际解析仍委托给兼容层的 require。
+// Node's module builtin: Next's require-hook reads prototype.require and _resolveFilename
+// and patches them. Provide the minimal patchable shape; real resolution still delegates
+// to the compat require.
 (function (): void {
     const Module: any = function Module(): void {};
     Module.prototype.require = g.require;
@@ -469,9 +483,9 @@ registerBuiltin("path/win32", g.path.win32);
     registerBuiltin("module", Module);
 })();
 
-// cwd 是兼容层内的虚拟状态：qzjs 没有进程级 cwd。
-// next standalone 的 server.js 先 process.chdir(__dirname)，之后的相对 fs 路径
-// 由兼容层的 fs 模块按 process.cwd() 解析。
+// cwd is virtual state inside the compat layer: qzjs has no process-level cwd.
+// next standalone's server.js first does process.chdir(__dirname), and later relative
+// fs paths are resolved against process.cwd() by the compat fs module.
 if (!g.process.chdir) {
     let cwd = g.process.cwd ? g.process.cwd() : "/";
     g.process.cwd = function (): string { return cwd; };
@@ -480,8 +494,8 @@ if (!g.process.chdir) {
 
 // ── EventEmitter ─────────────────────────────────────────────────────────
 if (!g.EventEmitter) {
-    // 必须是 ES5 风格的函数构造器：readable-stream 的 Stream 用
-    // `EE.call(this, opts)` 调父类，ES class 不能这样调用
+    // Must be an ES5-style function constructor: readable-stream's Stream calls
+    // `EE.call(this, opts)` on the parent, which an ES class cannot do
     // （TypeError: class constructors must be invoked with 'new'）。
     type Listener = (...args: unknown[]) => void;
     interface EmitterLike {
@@ -551,19 +565,19 @@ if (!g.EventEmitter) {
 // ── os / crypto ─────────────────────────────────────────────────────────
 if (!g.os) g.os = { platform: function () { return "linux"; }, tmpdir: function () { return "/tmp"; }, EOL: "\n" };
 registerBuiltin("os", g.os);
-// 部分宿主把 crypto 定义为只读 getter：只在缺失时赋值。
+// Some hosts define crypto as a read-only getter: assign only when missing.
 if (!g.crypto) g.crypto = {};
 if (!g.crypto.randomUUID) {
     g.crypto.randomUUID = function (): string {
         const b = new Uint8Array(16);
         if (typeof g.crypto.getRandomValues === "function") g.crypto.getRandomValues(b);
-        else for (let i = 0; i < 16; i++) b[i] = (Math.random() * 256) | 0;   // 仅演示，非安全随机
+        else for (let i = 0; i < 16; i++) b[i] = (Math.random() * 256) | 0;   // demo only, not secure randomness
         b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
         const h = Array.from(b).map((x: number) => (x < 16 ? "0" : "") + x.toString(16)).join("");
         return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
     };
 }
-// ── 其他内建模块（Node 形状，实现在 qzjs 全局之上）───────────────────────
+// ── Other builtin modules (Node shape, implemented over qzjs globals) ────
 function registerBuiltin(name: string, value: any): void {
     if (!g.__nodeBuiltins[name]) g.__nodeBuiltins[name] = value;
 }
@@ -583,7 +597,7 @@ registerBuiltin("buffer", {
     kMaxLength: 0x7fffffff,
 });
 
-// url：file URL 与路径互转是 Next 读取 chunk 路径的入口。
+// url: file URL <-> path conversion is how Next reads chunk paths.
 function fileURLToPath(u: any): string {
     const s = String(u && u.href ? u.href : u);
     let p = s.indexOf("file://") === 0 ? s.slice(7) : s;
@@ -657,7 +671,7 @@ assertMod.fail = function (msg?: any): void { throw assertionError(String(msg ||
 registerBuiltin("assert", assertMod);
 registerBuiltin("assert/strict", assertMod);
 
-// string_decoder：TextDecoder 的增量包装。
+// string_decoder: an incremental wrapper around TextDecoder.
 function StringDecoder(enc: string) {
     this.encoding = enc || "utf8";
     this._dec = new g.TextDecoder(this.encoding);
@@ -669,7 +683,7 @@ StringDecoder.prototype.write = function (chunk: any): string {
 StringDecoder.prototype.end = function (chunk: any): string { return this._dec.decode(chunk || undefined); };
 registerBuiltin("string_decoder", { StringDecoder: StringDecoder });
 
-// os 补充
+// os additions
 g.os.homedir = function (): string { return (g.process.env && g.process.env.HOME) || "/"; };
 g.os.arch = function (): string { return "x64"; };
 g.os.endianness = function (): string { return "LE"; };
@@ -681,9 +695,9 @@ g.os.hostname = function (): string { return "qzjs"; };
 g.os.freemem = function (): number { return 0; };
 g.os.totalmem = function (): number { return 0; };
 
-// crypto：WebCrypto 全局 + Node 的同步辅助面。
-// createHash 需要同步摘要；WebCrypto 只有异步 digest，所以这里用纯 JS
-// 实现 Next 实际用到的 sha1 / sha256。
+// crypto: the WebCrypto globals + Node's synchronous helpers.
+// createHash needs a synchronous digest; WebCrypto only has async digest, so
+// implement the sha1 / sha256 Next actually uses in pure JS here.
 function rotr32(x: number, n: number): number { return (x >>> n) | (x << (32 - n)); }
 
 function sha1(data: Uint8Array): Uint8Array {
@@ -823,7 +837,7 @@ const cryptoMod: any = {
 };
 registerBuiltin("crypto", cryptoMod);
 
-// process 的流与常用字段
+// process streams and common fields
 if (!g.process.stdout) {
     g.process.stdout = { isTTY: false, write: function (s: any): boolean { console.log(String(s).replace(/\n$/, "")); return true; },
         on: function (): any { return this; }, once: function (): any { return this; }, end: function (): void {} };
@@ -877,7 +891,7 @@ if (!g.process.getuid) g.process.getuid = function (): number { return 1000; };
 if (!g.process.getgid) g.process.getgid = function (): number { return 1000; };
 if (!g.process.exitCode) g.process.exitCode = 0;
 
-// Node 的 setImmediate 是全局；qzjs 只有 setTimeout。
+// Node's setImmediate is a global; qzjs only has setTimeout.
 if (!g.setImmediate) {
     g.setImmediate = function (fn: any, ...args: any[]): any {
         const api: any = g.qzjs && g.qzjs.asyncContext;
@@ -895,16 +909,17 @@ if (!g.setImmediate) {
 }
 if (!g.clearImmediate) g.clearImmediate = function (id: any): void { clearTimeout(id); };
 
-// Node 的 timers 模块就是这些全局函数（Next 用 require("node:timers")）。
+// Node's timers module is just these globals (Next uses require("node:timers")).
 registerBuiltin("timers", {
     setTimeout: g.setTimeout, clearTimeout: g.clearTimeout,
     setInterval: g.setInterval, clearInterval: g.clearInterval,
     setImmediate: g.setImmediate, clearImmediate: g.clearImmediate,
 });
 
-// Node 的 worker_threads：单线程宿主里永远是主线程（Next 的 turbopack runtime
-// 只用它转发 workerData 里的全局）。没有真正起线程的能力，就不假装有：
-// Worker 构造器抛错，而不是静默起一个假 worker。
+// Node's worker_threads: in a single-threaded host it is always the main thread
+// (Next's turbopack runtime only uses it to forward globals from workerData).
+// Without the ability to really start threads, do not pretend:
+// the Worker constructor throws instead of silently starting a fake worker.
 registerBuiltin("worker_threads", {
     isMainThread: true,
     parentPort: null,
@@ -919,8 +934,9 @@ registerBuiltin("worker_threads", {
 
 
 // ── fs ───────────────────────────────────────────────────────────────────
-// 同步面建在 qzjs.fs 的 sync 原语上；相对路径先按兼容层的虚拟 cwd 解析
-// （宿主进程的真实 cwd 与 process.cwd() 不是一回事）。
+// The sync surface is built on qzjs.fs sync primitives; relative paths resolve
+// against the compat layer's virtual cwd first (the host process's real cwd is
+// not the same as process.cwd()).
 if (!g.__nodeBuiltins.fs) {
     const qfs: any = g.qzjs.fs;
     function abs(p: any): string { return path.isAbsolute(String(p)) ? String(p) : path.resolve(g.process.cwd(), String(p)); }
@@ -1089,7 +1105,7 @@ if (!g.__nodeBuiltins.fs) {
         realpath: async function (p: any): Promise<string> { return fs.realpathSync(p); },
         access: async function (p: any, m: any): Promise<void> { fs.accessSync(p, m); },
     };
-    // 回调式 API：以同步实现为底，回调放到 nextTick（Node 的异步契约）。
+    // Callback-style API: built on the sync implementation, with the callback on nextTick (Node's async contract).
     function nodeCallback(fn: any, self: any): any {
         return function (a?: any, b?: any, c?: any, d?: any, e?: any, f?: any): void {
             const args = Array.prototype.slice.call(arguments);
@@ -1138,14 +1154,15 @@ if (!g.__nodeBuiltins.fs) {
     g.__nodeBuiltins["fs/promises"] = fs.promises;
 }
 
-// ── stream（readable-stream：Node 官方 stream 的 userland 移植）─────────
+// ── stream (readable-stream: Node's official stream ported to userland) ──
 if (!g.__nodeBuiltins.stream) {
-    // readable-stream 的入口在加载期 require("stream")（只为 READABLE_STREAM=disable
-    // 分支取构造器）。stream 内建本身由 readable-stream 构成：先放占位对象让这次
-    // 解析成功，加载完成后用真实导出替换。
+    // readable-stream's entry requires("stream") at load time (only to get constructors
+    // for the READABLE_STREAM=disable branch). The stream builtin is itself made of
+    // readable-stream: put a placeholder object first so this resolution succeeds, and
+    // replace it with the real exports after loading.
     g.__nodeBuiltins.stream = {};
     rs = require("readable-stream");
-    // readable-stream 的入口本身是 Stream 构造器，与 Node 的 require("stream") 同形。
+    // readable-stream's entry is itself the Stream constructor, the same shape as Node's require("stream").
     const streamMod: any = rs.Stream || rs.Readable;
     streamMod.Readable = rs.Readable;
     streamMod.Writable = rs.Writable;
@@ -1171,9 +1188,10 @@ if (!g.__nodeBuiltins.stream) {
     registerBuiltin("stream/web", { ReadableStream: g.ReadableStream, WritableStream: g.WritableStream,
         TransformStream: g.TransformStream, TextEncoderStream: g.TextEncoderStream, TextDecoderStream: g.TextDecoderStream });
 
-    // readable-stream 的 fromWeb/toWeb 依赖可选的 web-streams-adapter，未安装时调用即
-    // TypeError（Next 的 render 管线里 Readable.fromWeb 是必经之路）。用 qzjs 全局
-    // WHATWG 流自备适配：web 读 → node 读用 async iterator pump，node 读 → web 读用 pull。
+    // readable-stream's fromWeb/toWeb rely on the optional web-streams-adapter; without it
+    // the call throws TypeError (Readable.fromWeb is unavoidable in Next's render pipeline).
+    // Provide the adapter from qzjs's global WHATWG streams: web read -> node read pumps
+    // with an async iterator, node read -> web read uses pull.
     function fromWebAdapter(webStream: { [Symbol.asyncIterator](): AsyncIterator<unknown> }, opts?: { objectMode?: boolean }): any {
         const out = new rs.Readable({
             objectMode: opts?.objectMode === true,
@@ -1195,7 +1213,7 @@ if (!g.__nodeBuiltins.stream) {
         function pump(): void {
             const chunk = nodeStream.read();
             if (chunk !== null) { controller.current?.enqueue(chunk); return; }
-            // readableEnded 只在 end 事件后为真；push(null) 之后 _readableState.ended 已为真。
+            // readableEnded is true only after the end event; after push(null) _readableState.ended is already true.
             if (nodeStream.readableEnded || nodeStream._readableState?.ended) { controller.current?.close(); return; }
             nodeStream.once("readable", pump);
         }
@@ -1206,7 +1224,7 @@ if (!g.__nodeBuiltins.stream) {
         });
     }
 
-    // 上游实现存在时先用它；缺 web-streams-adapter 时它抛 TypeError("... is not a function")。
+    // Use the upstream implementation when present; without web-streams-adapter it throws TypeError("... is not a function").
     function withFallback<T extends unknown[], R>(
         primary: ((...args: T) => R) | undefined,
         fallback: (...args: T) => R,
@@ -1242,15 +1260,15 @@ if (!g.__nodeBuiltins.http) {
     }
     function incomingMessage(requestObj: any): any {
         const S: any = g.__nodeBuiltins.stream;
-        // Node 的 IncomingMessage 是 Readable；用 readable-stream 而不是普通 emitter。
+        // Node's IncomingMessage is a Readable; use readable-stream rather than a plain emitter.
         const req: any = new S.Readable({ read: function (): void {} });
         req.method = requestObj.method;
         req.url = requestObj.url;
         req.httpVersion = "1.1";
         req.httpVersionMajor = 1;
         req.httpVersionMinor = 1;
-        // Node 的 headers 是带 Object.prototype 的普通对象；
-        // qzjs 解析器出于安全给的是 null-prototype 对象，这里转换。
+        // Node's headers is a plain object with Object.prototype; qzjs's parser
+        // deliberately returns null-prototype objects for safety, so convert here.
         req.headers = {};
         req.rawHeaders = [];
         if (requestObj.headers) {
@@ -1259,7 +1277,7 @@ if (!g.__nodeBuiltins.http) {
                 req.rawHeaders.push(k, requestObj.headers[k]);
             }
         }
-        // 兼容层还没有真正的流式压缩（zlib 入口是形状），不向 Next 宣告可压缩。
+        // The compat layer has no real streaming compression yet (the zlib entry is a shape); do not advertise compressibility to Next.
         if (req.headers["accept-encoding"]) req.headers["accept-encoding"] = "identity";
         req.complete = false;
         req.socket = { remoteAddress: "127.0.0.1", remoteFamily: "IPv4",
@@ -1284,7 +1302,7 @@ if (!g.__nodeBuiltins.http) {
 
     function serverResponse(done: any): any {
         const S: any = g.__nodeBuiltins.stream;
-        // Node 的 ServerResponse 是 Writable；finish/close/背压都交给 readable-stream。
+        // Node's ServerResponse is a Writable; finish/close/backpressure all go to readable-stream.
         const res: any = new S.Writable({
             write: function (chunk: any, enc: any, cb: any): void {
                 res._chunks.push(toBytes(chunk, enc));
@@ -1484,7 +1502,7 @@ if (!g.__nodeBuiltins.http) {
         execFileSync: function (): any { throw new Error("child_process.execFileSync is not supported (node-compat)"); },
         fork: function (): any { throw new Error("child_process.fork is not supported (node-compat)"); },
     });
-    // v8 的堆统计按契约不提供真实数据；只给形状，内存监控读到 0。
+    // v8's heap statistics deliberately carry no real data; shape only, memory monitors read 0.
     registerBuiltin("v8", {
         getHeapStatistics: function (): any {
             return { total_heap_size: 0, total_heap_size_executable: 0, total_physical_size: 0,
@@ -1501,7 +1519,7 @@ if (!g.__nodeBuiltins.http) {
         ReadStream: function () {},
         WriteStream: function () {},
     });
-    // vm：只给宿主 eval 的最小形状；V8 专属行为按契约不支持。
+    // vm: only the minimal shape over the host eval; V8-specific behavior is unsupported by contract.
     registerBuiltin("vm", {
         runInThisContext: function (code: any): any { return (0, eval)(String(code)); },
         runInNewContext: function (code: any): any { return (0, eval)(String(code)); },
@@ -1562,8 +1580,8 @@ if (!g.__nodeBuiltins.http) {
         resolve: function (): any { return Promise.resolve(["127.0.0.1"]); },
         resolve4: function (): any { return Promise.resolve(["127.0.0.1"]); },
     });
-    // zlib：同步压缩不在 qzjs 公开面内，模块形状保留、调用时响亮失败；
-    // 异步/流式入口先退化为透传，等真正被调用时再补。
+    // zlib: synchronous compression is not in qzjs's public surface; keep the module shape and fail loudly on call;
+    // async/streaming entries degrade to passthrough for now, to be filled in when actually called.
     const zlibNotSupported = function (name: string): any {
         return function (): any { throw new Error("zlib." + name + " is not supported (node-compat)"); };
     };
@@ -1581,7 +1599,7 @@ if (!g.__nodeBuiltins.http) {
         gzip: function (b: any, cb: any): void { cb(null, b); },
         gunzip: function (b: any, cb: any): void { cb(null, b); },
     });
-    // inspector 按契约不支持：url() 返回 undefined 表示未附加调试器。
+    // inspector is unsupported by contract: url() returns undefined, meaning no debugger attached.
     registerBuiltin("inspector", {
         url: function (): any { return undefined; },
         open: function (): void {},
@@ -1594,8 +1612,8 @@ if (!g.__nodeBuiltins.http) {
             this.once = function (): any { return this; };
         },
     });
-    // AsyncLocalStorage：上下文由引擎跨 promise reaction 传播
-    // （qzjs.asyncContext）。宿主没有该能力时退化为单 store 近似。
+    // AsyncLocalStorage: context is propagated by the engine across promise reactions
+    // (qzjs.asyncContext). When the host lacks it, degrade to a single-store approximation.
     const asyncCtxApi: any = g.qzjs && g.qzjs.asyncContext;
     let alsSeq = 0;
     function cloneCtx(ctx: any): any {
@@ -1696,8 +1714,8 @@ if (!g.__nodeBuiltins.http) {
     });
 }
 
-// OpenTelemetry：Next 把 @opentelemetry/api 打成可选依赖。没有真实导出时给
-// no-op 形状，保证 tracing 代码可以调用而不改变行为。
+// OpenTelemetry: Next bundles @opentelemetry/api as an optional dependency. With no real
+// exports, provide a no-op shape so tracing code can call it without changing behavior.
 function NoopTracerProvider() {}
 const otelNoop: any = {
     trace: {
@@ -1741,7 +1759,7 @@ const otelNoop: any = {
 registerBuiltin("next/dist/compiled/@opentelemetry/api", otelNoop);
 registerBuiltin("@opentelemetry/api", otelNoop);
 
-// V8 CallSite 形状补全：QuickJS 的 call site 少了 depd 等库直接调用的方法。
+// V8 CallSite shape completion: QuickJS's call site lacks methods that libraries such as depd call directly.
 (function (): void {
     const probe: any = {};
     const saved = Error.prepareStackTrace;

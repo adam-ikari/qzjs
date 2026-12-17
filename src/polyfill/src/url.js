@@ -33,7 +33,7 @@ export function setupURL() {
           // Sequence of [key, value] pairs
           for (const pair of init) {
             if (Array.isArray(pair) && pair.length >= 1) {
-              /* 单元素 pair [name] → value ''（WHATWG） */
+              /* Single-element pair [name] -> value '' (WHATWG) */
               this._params.push([String(pair[0]), pair.length >= 2 ? String(pair[1]) : '']);
             }
           }
@@ -236,10 +236,11 @@ export function setupURL() {
     }
 
     _parse(url, baseUrl) {
-      /* WebIDL:构造器/`href=` 的参数先转 USVString 再解析。浏览器里
-       * `new URL(window.location)` 走 location.toString() → href;数字、
-       * 带 toString 的对象同理。此前对非字符串直接抛 "URL must be a string",
-       * docs.python.org 的 sphinx_highlight.js 因此整段中断(实测 warn)。 */
+      /* WebIDL: constructor/`href=` arguments are converted to USVString before
+       * parsing. In browsers `new URL(window.location)` goes through
+       * location.toString() -> href; numbers and objects with toString behave the
+       * same. We used to throw "URL must be a string" for non-strings, which broke
+       * sphinx_highlight.js on docs.python.org entirely (observed as a warning). */
       url = String(url).trim();
 
       // Regex for URL parsing
@@ -258,9 +259,10 @@ export function setupURL() {
       if (!protocol && !baseUrl) {
         throw new TypeError('Relative URL without base: ' + url);
       }
-      /* WHATWG "special authority ignoring"：special scheme 后无 '//' 时，
-       * 第一个路径段即 host（'http:foo' → 'http://foo/'、'http:/foo' → 'http://foo/'）。
-       * 非 special scheme（mailto:/data: 等）保持原样。 */
+      /* WHATWG "special authority ignoring": for a special scheme without '//',
+       * the first path segment is the host ('http:foo' -> 'http://foo/',
+       * 'http:/foo' -> 'http://foo/'). Non-special schemes (mailto:/data: etc.)
+       * are left as-is. */
       const SPECIAL_SCHEMES = { http: 1, https: 1, ws: 1, wss: 1, ftp: 1 };
       const protoName = protocol ? protocol.toLowerCase() : '';
       if (protoName && SPECIAL_SCHEMES[protoName] && !host && path) {
@@ -270,7 +272,7 @@ export function setupURL() {
         if (sl < 0) { host = rest; path = '/'; }
         else { host = rest.slice(0, sl); path = rest.slice(sl); }
       }
-      /* special scheme（file 除外）必须有非空 host；空 host 抛 TypeError */
+      /* A special scheme (except file) must have a non-empty host; empty host throws TypeError */
       if (protoName && SPECIAL_SCHEMES[protoName] && !host && protoName !== 'file') {
         throw new TypeError('Invalid URL: ' + url);
       }
@@ -301,13 +303,13 @@ export function setupURL() {
       this._protocol = (protocol || '').toLowerCase();
       this._username = username || '';
       this._password = password || '';
-      /* host 统一 lowercase（含 IPv6 十六进制）；port 校验 0-65535 */
+      /* host is lowercased uniformly (including IPv6 hex); port validated 0-65535 */
       const hostName = host ? String(host).toLowerCase() : '';
       let portStr = port || '';
       if (portStr !== '') {
         const portNum = Number(portStr);
         if (!Number.isInteger(portNum) || portNum < 0 || portNum > 65535) {
-          portStr = '';   /* 越界 → 忽略（validation error） */
+          portStr = '';   /* Out of range -> ignore (validation error) */
         }
       }
       this._host = hostName;
@@ -387,7 +389,7 @@ export function setupURL() {
       v = String(v);
       let hostPart = v, portPart = '';
       if (v[0] === '[') {
-        /* IPv6 括号形式：[::1] 或 [::1]:8080 */
+        /* Bracketed IPv6 form: [::1] or [::1]:8080 */
         const close = v.indexOf(']');
         if (close >= 0) {
           hostPart = v.slice(0, close + 1);
@@ -403,7 +405,7 @@ export function setupURL() {
       }
       if (portPart !== '') {
         const pn = Number(portPart);
-        if (!Number.isInteger(pn) || pn < 0 || pn > 65535) return;   /* 非法 → no-op */
+        if (!Number.isInteger(pn) || pn < 0 || pn > 65535) return;   /* Invalid -> no-op */
       }
       this._host = hostPart.toLowerCase();
       this._port = portPart === '' ? '' : String(Number(portPart));
@@ -420,7 +422,7 @@ export function setupURL() {
       if (Number.isInteger(pn) && pn >= 0 && pn <= 65535) {
         this._port = String(pn);
       }
-      /* 非法端口：no-op（规范） */
+      /* Invalid port: no-op (per spec) */
     }
 
     set pathname(v) {

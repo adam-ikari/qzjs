@@ -1,19 +1,22 @@
-// 最小复现 / 度量：普通递归看 JS 栈能到多深。
+// Minimal reproduction / measurement: how deep plain recursion can go in the JS stack.
 //
-// 默认（JS_DEFAULT_STACK_SIZE = 1MB）约 1100 层就抛 RangeError；Node 同深度
-// 可达上万层。二分最大深度，便于比较不同 QZ_JS_STACK_SIZE 的构建：
+// With the default (JS_DEFAULT_STACK_SIZE = 1MB) a RangeError is thrown after
+// about 1100 frames; Node can reach tens of thousands at the same depth.
+// Binary-search the max depth to compare builds with different QZ_JS_STACK_SIZE:
 //
 //   build/qzjs examples/node-compat/stack-depth-probe.js
 //   node      examples/node-compat/stack-depth-probe.js
 //
-// 栈预算放大不预留额外内存：qzjs 的线程栈由 libuv 按 RLIMIT_STACK 预留
-// （Linux 常见 8MB），JS 预算只是引擎的检查上限；RSS 只在真正递归更深时增长。
+// A larger stack budget does not reserve extra memory: qzjs's thread stack is
+// reserved by libuv according to RLIMIT_STACK (commonly 8MB on Linux), and the
+// JS budget is only the engine's check limit; RSS grows only when recursion
+// actually goes deeper.
 
 function recurse(n) {
     return n <= 0 ? 0 : 1 + recurse(n - 1);
 }
 
-// 单点复现：1200 层。
+// Single-point reproduction: 1200 frames.
 try {
     recurse(1200);
     console.log("r(1200): ok");
@@ -21,7 +24,7 @@ try {
     console.log("r(1200): " + e.name + ": " + e.message);
 }
 
-// 二分最大深度：每次探测用 try/catch，溢出异常可捕获。
+// Binary-search the max depth: each probe uses try/catch, so the overflow exception is catchable.
 let lo = 1;
 let hi = 1 << 20;
 while (lo < hi) {

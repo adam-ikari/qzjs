@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
 project(qz_examples C)
 
-# ISOLATED 进程模型：C 示例二进制与 qzjs-rt 不在同目录，注入 RT 路径供 setenv
+# ISOLATED process model: the C example binaries live in a different directory
+# from qzjs-rt, so inject the RT path for setenv
 add_compile_definitions(QZ_RT_SERVER_PATH="${CMAKE_BINARY_DIR}/qzjs-rt")
 
 # Add example subdirectories
@@ -40,7 +41,8 @@ foreach(_ex_js IN ITEMS
     add_custom_target(example_${_ex_name} DEPENDS "${_ex_bc}")
     list(APPEND _ex_targets example_${_ex_name})
 endforeach()
-# qjsc 编译校验挂 ALL（顶层 qz_cli 定义在 add_subdirectory(examples) 之后，
-# 此处无法 add_dependencies 到它）；qjsc 编译器经此依赖先行就绪。
+# The qjsc compile check is attached to ALL (the top-level qz_cli is defined
+# after add_subdirectory(examples), so add_dependencies on it is impossible
+# here); this dependency brings the qjsc compiler up first.
 add_custom_target(examples_js_compile_check ALL DEPENDS ${_ex_targets})
 add_dependencies(examples_js_compile_check qjsc)

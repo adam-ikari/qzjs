@@ -1,10 +1,10 @@
-/* in-module 异步回流原型宿主（§10.4 import 拉模型）
+/* in-module async reflow prototype host (section 10.4 import-pull model)
  *
- * fs_read：起线程延迟读文件，完成后入队（模拟 uv_io 异步完成）
- * drain  ：guest 拉队列 → 写 wasm 内存
+ * fs_read: start a thread that reads the file with a delay and enqueues on completion (mimics uv_io async completion)
+ * drain  : guest pulls the queue -> writes wasm memory
  *
- * 关键：host 侧无 JSValue；事件是字节。resolve 由 guest 内完成（此原型
- * 用整型 op_id + 内存回传替代，真实版是 guest 持的 JSValue）。
+ * Key: no JSValue on the host side; events are bytes. resolve happens inside the guest (this prototype
+ * substitutes an integer op_id + memory hand-back; the real version is a JSValue held by the guest).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,14 +21,14 @@ static ev_t g_q[MAXQ];
 static int g_head = 0, g_tail = 0;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int32_t g_next_op = 1;
-static wasm_module_inst_t g_inst = NULL;   /* 供线程读内存（this proto: 只需文件 I/O） */
+static wasm_module_inst_t g_inst = NULL;   /* for the thread to read memory (this proto: only file I/O needed) */
 
 typedef struct { int32_t op_id; char path[128]; } job_t;
 
 static void *worker(void *arg)
 {
     job_t *j = (job_t *)arg;
-    /* 模拟异步延迟 */
+    /* simulate async delay */
     struct timespec ts = { 0, 5 * 1000 * 1000 };  /* 5ms */
     nanosleep(&ts, NULL);
 
@@ -77,7 +77,7 @@ static int64_t host_now(wasm_exec_env_t exec_env)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* qz_host.drain(ptr, max) -> nbytes（写 [ptr,ptr+max)，0=无事件） */
+/* qz_host.drain(ptr, max) -> nbytes (writes [ptr,ptr+max), 0=no event) */
 static int32_t host_drain(wasm_exec_env_t exec_env, int32_t ptr, int32_t max)
 {
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
@@ -90,7 +90,7 @@ static int32_t host_drain(wasm_exec_env_t exec_env, int32_t ptr, int32_t max)
     g_head++;
     pthread_mutex_unlock(&g_lock);
 
-    /* 序列化：[op_id:i32][len:i32][bytes] */
+    /* serialize: [op_id:i32][len:i32][bytes] */
     int32_t copy = e.len;
     if (8 + copy > max) copy = max - 8;
     memcpy(dst, &e.op_id, 4);
@@ -132,7 +132,7 @@ int main(int argc, char **argv)
     g_inst = inst;
     wasm_exec_env_t env = wasm_runtime_create_exec_env(inst, 8192);
 
-    printf("=== 异步回流：fs_read → drain（import 拉模型）===\n");
+    printf("=== async reflow: fs_read -> drain (import-pull model) ===\n");
     wasm_function_inst_t run = wasm_runtime_lookup_function(inst, "run_async");
     if (!run) { fprintf(stderr, "lookup run_async fail\n"); return 1; }
     uint32_t r[1] = {0};
@@ -141,14 +141,14 @@ int main(int argc, char **argv)
         return 1;
     }
     int32_t *st = (int32_t *)wasm_runtime_addr_app_to_native(inst, 0);
-    printf("  → op_id=%d, drain 轮数=%d, 收到字节数=%d\n", st[0], st[1], st[2]);
+    printf("  -> op_id=%d, drain rounds=%d, bytes received=%d\n", st[0], st[1], st[2]);
     int32_t evlen; memcpy(&evlen, (char *)wasm_runtime_addr_app_to_native(inst, 128) + 4, 4);
     char *evdata = (char *)wasm_runtime_addr_app_to_native(inst, 128) + 8;
-    printf("  → 事件负载 len=%d: \"%.*s\"\n", evlen, evlen, evdata);
+    printf("  -> event payload len=%d: \"%.*s\"\n", evlen, evlen, evdata);
 
     int ok = (st[0] > 0 && st[2] > 0);
-    printf("\n%s: 异步回流 %s（guest 发起 → 宿主线程完成 → guest drain 取回）\n",
-           ok ? "OK" : "FAIL", ok ? "通" : "断");
+    printf("\n%s: async reflow %s (guest initiates -> host thread completes -> guest drains it back)\n",
+           ok ? "OK" : "FAIL", ok ? "works" : "broken");
 
     wasm_runtime_destroy_exec_env(env);
     wasm_runtime_deinstantiate(inst);

@@ -1,6 +1,6 @@
-// 差分审计语料（第三批）：参数语义 / 循环闭包 / 内建方法覆盖 / 调用可选链 / 计算属性名 / 类静态访问器 / 其它角落。
+// Differential audit corpus (batch 3): parameter semantics / loop closures / builtin method coverage / optional chaining calls / computed property names / class static accessors / other corners.
 module.exports = [
-  // ---------- 参数语义 ----------
+  // ---------- parameter semantics ----------
   { name: "param-default", fn: "f", ts: `export function f(a: any, b: any = 5, c: any = a + 1): any {
   function g(x: any, y: any = 10, z: any = y * 2) { return "" + x + "," + y + "," + z; }
   const out: any = [];
@@ -37,7 +37,7 @@ module.exports = [
   function g() { return arguments.length + ":" + arguments[0]; }
   return g(9, 8);
 }` },
-  // ---------- 循环闭包（let 每迭代绑定） ----------
+  // ---------- loop closures (let binds per iteration) ----------
   { name: "loop-closure-let", fn: "f", ts: `export function f(): any {
   const fns: any = [];
   for (let i = 0; i < 3; i++) fns.push(function () { return i; });
@@ -55,7 +55,7 @@ module.exports = [
   while (i < 3) { const j = i; fns.push(function () { return j; }); i++; }
   return fns.map((g: any) => g()).join(",");
 }` },
-  // ---------- 内建方法覆盖（数组） ----------
+  // ---------- builtin method coverage (arrays) ----------
   { name: "arr-more-methods", fn: "f", ts: `export function f(): any {
   const a = [1, 2, 3, 4, 5];
   const out: any = [];
@@ -109,7 +109,7 @@ module.exports = [
   out.push(a.join(","));
   return out.join("|");
 }` },
-  // ---------- 内建方法覆盖（字符串） ----------
+  // ---------- builtin method coverage (strings) ----------
   { name: "str-more-methods", fn: "f", ts: `export function f(): any {
   const s = "  Hello World  ";
   const out: any = [];
@@ -190,7 +190,7 @@ module.exports = [
   out.push(Math.expm1 ? Math.expm1(0) : -1);
   out.push(Math.clz32 ? Math.clz32(1) : -1);
   return out.join("|");
-}`, envdiff: "Math.cbrt 精度是实现相关（ECMA 允许近似）：qzjs/quickjs-ng 给 3.0000000000000004，V8 oracle 给 3" },
+}`, envdiff: "Math.cbrt precision is implementation-defined (ECMA allows approximation): qzjs/quickjs-ng gives 3.0000000000000004, the V8 oracle gives 3" },
   { name: "json-edges", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push(JSON.stringify({ a: undefined, b: 1, c: null }));
@@ -217,7 +217,7 @@ module.exports = [
   out.push(Boolean(" ") ? 1 : 0);
   return out.join("|");
 }` },
-  // ---------- 调用/访问角落 ----------
+  // ---------- call/access corners ----------
   { name: "opt-call", fn: "f", ts: `export function f(o: any): any {
   const out: any = [];
   out.push(typeof o?.m);

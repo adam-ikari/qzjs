@@ -1,6 +1,6 @@
-// 差分审计语料（第十批）：this 绑定 / Function.prototype 三件套 / 原型 / 访问器边界 / 数组洞 / 正则 / 异常边界。
+// Differential audit corpus (batch 10): this binding / the Function.prototype trio / prototypes / accessor edges / array holes / regexp / exception edges.
 module.exports = [
-  // ---------- this 绑定 ----------
+  // ---------- this binding ----------
   { name: "this-arrow-vs-fn", fn: "f", ts: `class C {
   v: any = 1;
   m1(): any { return [1].map((x: any) => this.v)[0]; }
@@ -33,7 +33,7 @@ export function f(): any {
   out.push(g.toString().startsWith("function") ? 1 : 0);
   return out.join("|");
 }` },
-  // ---------- 原型 ----------
+  // ---------- prototypes ----------
   { name: "obj-create-proto", fn: "f", ts: `export function f(): any {
   const proto: any = { greet(): any { return "hi"; }, v: 1 };
   const o: any = Object.create(proto);
@@ -60,7 +60,7 @@ export function f(): any {
   out.push(Object.keys(spread).sort().join(","));
   return out.join("|");
 }` },
-  // ---------- 访问器 / 描述符边界 ----------
+  // ---------- accessors / descriptor edges ----------
   { name: "accessor-this-chain", fn: "f", ts: `class Base { _v: any = 0; get v(): any { return this._v + 100; } set v(x: any) { this._v = x * 2; } }
 class Sub extends Base { get double(): any { return this.v * 2; } }
 export function f(): any {
@@ -97,7 +97,7 @@ export function f(): any {
   out.push("after");
   return out.join("|");
 }` },
-  // ---------- 数组洞 / 稀疏 ----------
+  // ---------- array holes / sparse ----------
   { name: "array-holes-methods", fn: "f", ts: `export function f(): any {
   const a: any = new Array(3);
   const out: any = [];
@@ -127,7 +127,7 @@ export function f(): any {
   out.push(a.length, a.join(","));
   return out.join("|");
 }` },
-  // ---------- 正则 ----------
+  // ---------- regexp ----------
   { name: "regex-exec-flags", fn: "f", ts: `export function f(): any {
   const re = /(\\d)(\\w)/g;
   const out: any = [];
@@ -154,7 +154,7 @@ export function f(): any {
   out.push("aaa".replaceAll("a", "b"));
   return out.join("|");
 }` },
-  // ---------- 异常边界 ----------
+  // ---------- exception edges ----------
   { name: "throw-primitives", fn: "f", ts: `export function f(): any {
   const out: any = [];
   function t(v: any): any { try { throw v; } catch (e: any) { return typeof e + ":" + e; } }
@@ -191,7 +191,7 @@ export function f(): any {
   const r = g(1);
   return log.join(",") + "|" + r;
 }` },
-  // ---------- 数值/字符串边界 ----------
+  // ---------- number/string edges ----------
   { name: "num-format-edge", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push((1e21).toString());
@@ -210,7 +210,7 @@ export function f(): any {
 }` },
   { name: "str-escapes-unicode", fn: "f", ts: `export function f(): any {
   const out: any = [];
-  out.push("\\u0041\\x42");   // 八进制转义在严格模式非法（tsc/node 会抛）
+  out.push("\\u0041\\x42");   // octal escapes are illegal in strict mode (tsc/node throw)
   out.push("\\u{1F600}".length);
   out.push("a\\u0301".length);
   out.push("\\t|\\n".length);
@@ -223,7 +223,7 @@ export function f(): any {
   out.push(String.fromCharCode(65, 66));
   return out.join("|");
 }` },
-  // ---------- 深层调用 / ABI ----------
+  // ---------- deep calls / ABI ----------
   { name: "many-args-abi", fn: "f", ts: `export function f(): any {
   function six(a: any, b: any, c: any, d: any, e: any, g: any): any { return [a, b, c, d, e, g].join("-"); }
   function rest(...xs: any[]): any { return xs.length + ":" + xs.join("+"); }

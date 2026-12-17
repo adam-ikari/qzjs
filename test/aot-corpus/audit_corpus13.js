@@ -1,4 +1,4 @@
-// 差分审计语料（第十三批）：别名/共享/原型链/this 绑定/键序（整数键）/shallow 语义/提取方法。
+// Differential audit corpus (batch 13): aliasing/sharing/prototype chains/this binding/key order (integer keys)/shallow semantics/extracted methods.
 module.exports = [
   { name: "alias-object-shared", fn: "f", ts: `export function f(): any {
   const a: any = { x: 1, inner: { v: 1 } };

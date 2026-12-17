@@ -1,6 +1,6 @@
-// M6b e2e：内建全局（builtin/builtin_value/builtin_fn/builtin_member/instanceof_builtin）
-//   直驱 libqzvm 导出 + 真实 emitter 产物（Math/parseInt/String）两条路径。
-// 注意：strId 需宿主经 __set_strtab 注入产物字符串表（emit 时 info.strings）。
+// M6b e2e: builtin globals (builtin/builtin_value/builtin_fn/builtin_member/instanceof_builtin)
+//   two paths: direct libqzvm exports + real emitter artifact (Math/parseInt/String).
+// Note: strId needs the host to inject the artifact string table via __set_strtab (info.strings at emit time).
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)
 wasi.initialize(li);
 const L = li.exports, mem = L.memory;
 const rt = L.qz_create(0, 0);
-if (!rt) { console.error('FAIL: qz_create 返回 0'); process.exit(1); }
+if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const view = () => new DataView(mem.buffer);
 const TAG = (0x7FF9n << 48n);
 const box = (x) => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, x); return d.getBigInt64(0); };
@@ -27,7 +27,7 @@ const readStr = (h) => { const off = Number(BigInt.asUintN(64, h) & 0xFFFFFFFFn)
 const writeStr = (s) => { const b = Buffer.from(s, 'utf8'); const off = L.alloc(b.length + 4);
   view().setUint32(off, b.length, true); new Uint8Array(mem.buffer, off + 4, b.length).set(b);
   return (0x7FFAn << 48n) | BigInt(off); };
-// 注入字符串表：[count][off,len]×count + 字节块
+// inject string table: [count][off,len] x count + byte blob
 const setStrTab = (names) => {
   const blob = names.map((n) => Buffer.from(n, 'utf8'));
   const tbl = 4 + blob.length * 8;
@@ -44,60 +44,60 @@ let failed = 0;
 const chk = (l, g, w) => { const ok = Object.is(g, w); if (!ok) failed++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${l} = ${JSON.stringify(g)}${ok ? '' : ' want ' + JSON.stringify(w)}`); };
 
-// ── 1. 直驱原语 ──
+// -- 1. direct primitives --
 setStrTab(['Math.floor', 'Math.max', 'Math.PI', 'String', 'parseInt', 'toUpperCase', 'push']);
 chk('builtin Math.floor(3.7)', unbox(L.builtin(0, 1, box(3.7), TAG, TAG, TAG, TAG)), 3);
 chk('builtin Math.max(1,9)', unbox(L.builtin(1, 2, box(1), box(9), TAG, TAG, TAG, TAG)), 9);
 chk('builtin Math.PI', unbox(L.builtin(2, 0, TAG, TAG, TAG, TAG, TAG)), Math.PI);
 chk('builtin parseInt("42")', unbox(L.builtin(4, 1, writeStr('42'), TAG, TAG, TAG, TAG)), 42);
-chk('builtin_value String 是函数句柄', typeof L.builtin_value(3), 'bigint');
+chk('builtin_value String is a function handle', typeof L.builtin_value(3), 'bigint');
 chk('method_call "abc".toUpperCase()', readStr(L.method_call(writeStr('abc'), 5, TAG, TAG, TAG, TAG, TAG)), 'ABC');
-chk('instanceof_builtin 非实例 → 0', L.instanceof_builtin(box(1), 3), 0);
+chk('instanceof_builtin on non-instance -> 0', L.instanceof_builtin(box(1), 3), 0);
 
-// ── 1.5 内建宿主承载（C 档）：[[Call]] 各按规范，new 形态经 qz.new_builtin → 宿主句柄 0x7FFD ──
+// -- 1.5 builtin host hosting (C tier): [[Call]] per spec, the new form goes via qz.new_builtin -> host handle 0x7FFD --
 const T = ['Math.floor', 'Math.max', 'Math.PI', 'String', 'parseInt', 'toUpperCase', 'push',
            'Map', 'Set', 'Error', 'TypeError', 'Object', 'get', 'size', 'has', 'name',
            'Date', 'getTime', 'getFullYear', 'message', 'Array', 'length'];
 setStrTab(T);
 const IDX = Object.fromEntries(T.map((n, i) => [n, i]));
-// 规范：Map/Set/WeakMap/WeakSet/Proxy 无 [[Call]] → qz.builtin 普通调用必须 TypeError
-// （new 形态由发射端走 builtin_fn + new_dynamic，不经 builtin 分支）。
+// Spec: Map/Set/WeakMap/WeakSet/Proxy have no [[Call]] -> a plain qz.builtin call must throw TypeError
+// (the new form goes through builtin_fn + new_dynamic in the emitter, not the builtin branch).
 L.take_err();
 const mapPlain = L.builtin(IDX.Map, -1, TAG, TAG, TAG, TAG, TAG);      // Map()
-chk('Map() 普通调用 → undefined 槽', (mapPlain >> 48n).toString(16), '7ff9');
+chk('Map() plain call -> undefined slot', (mapPlain >> 48n).toString(16), '7ff9');
 const perr = BigInt(L.take_err());
-chk('Map() 普通调用 → 可捕获 TypeError（真对象，有 message）',
+chk('Map() plain call -> catchable TypeError (real object with message)',
     perr !== 0n && readStr(L.prop_get(perr, IDX.message)) === 'Constructor Map requires \'new\'', true);
 const mapH = L.new_dynamic(L.builtin_fn(IDX.Map), TAG, TAG, TAG, TAG);  // new Map()
-chk('new Map() 宿主句柄 hi=0x7ffd', (mapH >> 48n).toString(16), '7ffd');
+chk('new Map() host handle hi=0x7ffd', (mapH >> 48n).toString(16), '7ffd');
 const arrOff = L.alloc(16); view().setInt32(arrOff, 0, true); view().setInt32(arrOff + 8, arrOff + 16, true);
-const arrH = (0x7FFBn << 48n) | BigInt(arrOff);                       // 空实参数组
-// Date 特殊：[[Call]] 产字符串（规范），construct 才得对象 → 宿主承载必须经 new_builtin
-chk('Date(0) 普通调用 → 字符串 0x7ffa',
+const arrH = (0x7FFBn << 48n) | BigInt(arrOff);                       // empty args array
+// Date is special: [[Call]] yields a string (spec), only construct yields an object -> host hosting must go via new_builtin
+chk('Date(0) plain call -> string 0x7ffa',
     (L.builtin(IDX.Date, -1, box(0), TAG, TAG, TAG, TAG) >> 48n).toString(16), '7ffa');
 const dateH = L.new_builtin(IDX.Date, 1, box(0), TAG, TAG, TAG, TAG);  // new Date(0)
-chk('Date 宿主方法经 0x7FFD 派发 getTime', unbox(L.method_spread(dateH, IDX.getTime, arrH)), 0);
-chk('Date 原型方法经 0x7FFD 派发 getFullYear', unbox(L.method_spread(dateH, IDX.getFullYear, arrH)), 1970);
+chk('Date host method dispatched via 0x7FFD getTime', unbox(L.method_spread(dateH, IDX.getTime, arrH)), 0);
+chk('Date prototype method dispatched via 0x7FFD getFullYear', unbox(L.method_spread(dateH, IDX.getFullYear, arrH)), 1970);
 chk('d instanceof Date', L.instanceof_builtin(dateH, IDX.Date), 1);
 chk('m instanceof Map', L.instanceof_builtin(mapH, IDX.Map), 1);
 chk('new Error().name', readStr(L.prop_get(L.builtin(IDX.Error, -1, TAG, TAG, TAG, TAG, TAG), IDX.name)), 'Error');
 const teH = L.builtin(IDX.TypeError, -1, TAG, TAG, TAG, TAG, TAG);
 chk('TypeError() instanceof Error', L.instanceof_builtin(teH, IDX.Error), 1);
-chk('Map 别名经 new_dynamic 构造', (L.new_dynamic(L.builtin_fn(IDX.Map), TAG, TAG, TAG, TAG) >> 48n).toString(16), '7ffd');
-// new_builtin 的 n 决定「实参已提供」：显式 undefined 与未用槽位在 tagged 表示里同形，
-// 只有 n 能分开 —— new Array(undefined) 长度 1，new Array() 长度 0（两档一致）。
-chk('new_builtin(Array, n=1, undefined 实参) → length 1',
+chk('Map alias constructed via new_dynamic', (L.new_dynamic(L.builtin_fn(IDX.Map), TAG, TAG, TAG, TAG) >> 48n).toString(16), '7ffd');
+// n in new_builtin decides "argument provided": explicit undefined and unused slots look identical in the tagged representation,
+// only n can tell them apart - new Array(undefined) has length 1, new Array() length 0 (consistent across both tiers).
+chk('new_builtin(Array, n=1, undefined arg) -> length 1',
     unbox(L.prop_get(L.new_builtin(IDX.Array, 1, TAG, TAG, TAG, TAG, arrH), IDX.length)), 1);
 chk('new_builtin(Array, n=0) → length 0',
     unbox(L.prop_get(L.new_builtin(IDX.Array, 0, TAG, TAG, TAG, TAG, arrH), IDX.length)), 0);
-chk('new_builtin(Map, n=0) → 宿主句柄 0x7ffd',
+chk('new_builtin(Map, n=0) -> host handle 0x7ffd',
     (L.new_builtin(IDX.Map, 0, TAG, TAG, TAG, TAG, arrH) >> 48n).toString(16), '7ffd');
-chk('new_dynamic 宿主构造失败 → loud + undefined 槽',
+chk('new_dynamic host construct failure -> loud + undefined slot',
     (() => { L.take_err(); const h = L.new_dynamic(L.builtin_fn(IDX.Map), writeStr('x'), TAG, TAG, TAG);
-             const bad = (h >> 48n) !== 0x7FFFn; const e = BigInt(L.take_err()); return bad && e !== 0n; })(), true);   // new Map("x") 非可迭代 → TypeError
-chk('builtin_fn 非函数 → loud（Math.PI）', (() => { L.take_err(); L.builtin_fn(IDX['Math.PI']); const e = BigInt(L.take_err()); return e !== 0n; })(), true);
+             const bad = (h >> 48n) !== 0x7FFFn; const e = BigInt(L.take_err()); return bad && e !== 0n; })(), true);   // new Map("x") not iterable -> TypeError
+chk('builtin_fn non-function -> loud (Math.PI)', (() => { L.take_err(); L.builtin_fn(IDX['Math.PI']); const e = BigInt(L.take_err()); return e !== 0n; })(), true);
 
-// ── 2. 真实产物 ──
+// -- 2. real artifact --
 const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
 const dir = mkdtempSync(join(tmpdir(), 'qzbi-'));
 const tsPath = join(dir, 'b.ts'), wasmPath = join(dir, 'b.wasm');
@@ -113,7 +113,7 @@ export function mapIter(): any { const m: any = new Map([["k", 7]]); let out = "
 export function errCatch(): any { try { JSON.parse("{"); return "no-throw"; } catch (e: any) { return "caught:" + String(e instanceof SyntaxError); } }
 `);
 const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
-setStrTab(info.strings || []);   // 产物 strId → 名字
+setStrTab(info.strings || []);   // artifact strId -> name
 
 const prod = new WebAssembly.Module(readFileSync(wasmPath));
 const qz = { memory: mem, __indirect_function_table: L.__indirect_function_table };
@@ -123,19 +123,19 @@ for (const im of WebAssembly.Module.imports(prod)) {
   if (typeof L[im.name] === 'function') qz[im.name] = L[im.name];
   else missing.push(im.name);
 }
-if (missing.length) { console.error('FAIL: libqzvm 缺原语 ' + missing.join(' ')); process.exit(1); }
+if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
-chk('产物 fl(3.7)', P.fl(3.7), 3);
-chk('产物 mx(2,9)', unbox(P.mx(box(2), box(9))), 9);
-chk('产物 pi()', unbox(P.pi()), Math.PI);
-chk('产物 parse("42")', unbox(P.parse(writeStr('42'))), 42);
-chk('产物 str(7)', readStr(P.str(box(7))), '7');
-// 内建宿主承载（0x7FFD）端到端：构造/方法/属性/迭代/可捕获异常
-chk('产物 new Map()', readStr(P.mapBasic()), '1:2');
-chk('产物 new Set', readStr(P.setBasic()), '2');
-chk('产物 Map 迭代', readStr(P.mapIter()), 'k=7');
-chk('产物 JSON 抛错可 catch + instanceof', readStr(P.errCatch()), 'caught:true');
+chk('artifact fl(3.7)', P.fl(3.7), 3);
+chk('artifact mx(2,9)', unbox(P.mx(box(2), box(9))), 9);
+chk('artifact pi()', unbox(P.pi()), Math.PI);
+chk('artifact parse("42")', unbox(P.parse(writeStr('42'))), 42);
+chk('artifact str(7)', readStr(P.str(box(7))), '7');
+// builtin host hosting (0x7FFD) end to end: construct/method/property/iteration/catchable exception
+chk('artifact new Map()', readStr(P.mapBasic()), '1:2');
+chk('artifact new Set', readStr(P.setBasic()), '2');
+chk('artifact Map iteration', readStr(P.mapIter()), 'k=7');
+chk('artifact JSON throws catchable + instanceof', readStr(P.errCatch()), 'caught:true');
 
 L.qz_destroy(rt);
-if (failed) { console.error(`FAIL: ${failed} 项`); process.exit(1); }
-console.log('PASS: 内建全局分派（直驱 + 真实产物）');
+if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
+console.log('PASS: builtin global dispatch (direct + real artifact)');

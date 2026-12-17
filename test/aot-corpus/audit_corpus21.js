@@ -1,4 +1,4 @@
-// 差分审计语料（第二十一批）：类与继承细节 / 闭包模式 / 高阶数组链 / 协议方法 / 描述符交互 / 短路副作用。
+// Differential audit corpus (batch 21): class and inheritance details / closure patterns / higher-order array chains / protocol methods / descriptor interactions / short-circuit side effects.
 module.exports = [
   { name: "ctor-super-args-chain", fn: "f", ts: `class A { id: any; constructor(id: any) { this.id = id; } tag(): any { return "A" + this.id; } }
 class B extends A { extra: any; constructor(id: any, extra: any) { super(id * 10); this.extra = extra; } tag(): any { return super.tag() + "/B" + this.extra; } }

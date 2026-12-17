@@ -1,4 +1,4 @@
-/* 嵌套 MessagePort e2e：孙 worker。收下父再转移来的 port，监听并回 echo。 */
+/* Nested MessagePort e2e: grandchild worker. Takes the port re-transferred from its parent, listens and echoes back. */
 onmessage = function (e) {
   var p = e.ports && e.ports[0];
   if (!p) { postMessage({ err: 'no port in event.ports' }); return; }

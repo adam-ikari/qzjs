@@ -1,6 +1,6 @@
-// test_polyfill_gtest.cpp — polyfill 各模块（执行模型 A / mock_libuv）
-// Console/Encoding/Url 同步求值；Timer/Storage/Fetch 异步，用 host_poll_until_value
-// 轮询（每次 host_eval 都跑一轮 loop + 冲刷微任务）。
+// test_polyfill_gtest.cpp -- polyfill modules (execution model A / mock_libuv)
+// Console/Encoding/Url evaluate synchronously; Timer/Storage/Fetch are async, polled with
+// host_poll_until_value (each host_eval runs one loop turn and flushes microtasks).
 #include "test_host.h"
 #include <cstring>
 #include <cstdlib>
@@ -21,7 +21,7 @@ protected:
 TEST_F(PolyfillTest, Console) {
     std::string out;
     ASSERT_TRUE(host_eval(h, "console.log('hello', 'polyfill'); 1", &out));
-    EXPECT_NE(std::string::npos, out.find("\"ok\":true"));   /* 无异常即通过 */
+    EXPECT_NE(std::string::npos, out.find("\"ok\":true"));   /* passes when no exception thrown */
 }
 
 TEST_F(PolyfillTest, Timer) {
@@ -43,7 +43,7 @@ TEST_F(PolyfillTest, Encoding) {
     ASSERT_TRUE(host_value(h, "atob('aGVsbG8=')", &v));
     EXPECT_NE(std::string::npos, v.find("hello"));
 #else
-    /* textcodec OFF：JS 平行实现已删，btoa/atob 必须抛 TypeError */
+    /* textcodec OFF: the parallel JS implementation is gone, btoa/atob must throw TypeError */
     ASSERT_TRUE(host_value(h,
         "var errs = [];\n"
         "try { btoa('hello'); } catch(e) { errs.push(String(e)); }\n"
@@ -77,10 +77,10 @@ TEST_F(PolyfillTest, Url) {
     EXPECT_NE(std::string::npos, v.find("\"path\":\"/path\""));
 }
 
-/* WebIDL:URL 构造器把参数当 USVString 转换 —— 不是字符串也能用。
- * 浏览器里 `new URL(window.location)` 取的是 location.toString() → href。
- * 此前非字符串直接抛 "URL must be a string",docs.python.org 的
- * sphinx_highlight.js 在 highlightSearchWords 这一行整段中断(实测 warn)。 */
+/* WebIDL: the URL constructor converts its argument as USVString -- non-strings work too.
+ * In browsers `new URL(window.location)` takes location.toString() -> href.
+ * Previously non-strings threw "URL must be a string", and docs.python.org's
+ * sphinx_highlight.js broke off at the highlightSearchWords line (observed as a warning). */
 TEST_F(PolyfillTest, UrlCoercesNonStringInput) {
     std::string v;
     ASSERT_TRUE(host_value(h,
@@ -191,23 +191,23 @@ TEST_F(PolyfillTest, ErrorEventAndEvent) {
 
 TEST_F(PolyfillTest, StructuredCloneTransferArrayBuffer) {
     std::string v;
-    /* transfer 一个 ArrayBuffer：克隆结果保留内容，原 buffer 被 detach */
+    /* transfer an ArrayBuffer: the clone keeps the contents, the original buffer is detached */
     ASSERT_TRUE(host_value(h,
         "var ab = new ArrayBuffer(4);\n"
         "new Uint8Array(ab).set([1,2,3,4]);\n"
         "var c = structuredClone(ab, {transfer:[ab]});\n"
         "JSON.stringify({src: ab.byteLength, c: new Uint8Array(c).join(',')})", &v));
-    EXPECT_NE(std::string::npos, v.find("\"src\":0")) << "got: " << v;      /* 原 buffer detached */
+    EXPECT_NE(std::string::npos, v.find("\"src\":0")) << "got: " << v;      /* original buffer detached */
     EXPECT_NE(std::string::npos, v.find("\"c\":\"1,2,3,4\"")) << "got: " << v;
 
-    /* 不带 transfer：原 buffer 不被 detach */
+    /* no transfer: the original buffer is not detached */
     ASSERT_TRUE(host_value(h,
         "var ab = new ArrayBuffer(4);\n"
         "var c = structuredClone(ab);\n"
         "JSON.stringify(ab.byteLength)", &v));
     EXPECT_NE(std::string::npos, v.find("4")) << "got: " << v;
 
-    /* transfer 列表含不可转移对象（普通对象）→ DataCloneError */
+    /* transfer list contains a non-transferable object (plain object) -> DataCloneError */
     ASSERT_TRUE(host_value(h,
         "var r = 'no-error';\n"
         "try { structuredClone({}, {transfer:[{}]}); }\n"
@@ -215,7 +215,7 @@ TEST_F(PolyfillTest, StructuredCloneTransferArrayBuffer) {
         "JSON.stringify(r)", &v));
     EXPECT_NE(std::string::npos, v.find("\"DataCloneError\"")) << "got: " << v;
 
-    /* transfer 列表重复对象 → DataCloneError */
+    /* duplicate object in the transfer list -> DataCloneError */
     ASSERT_TRUE(host_value(h,
         "var ab = new ArrayBuffer(4);\n"
         "var r = 'no-error';\n"
@@ -227,15 +227,15 @@ TEST_F(PolyfillTest, StructuredCloneTransferArrayBuffer) {
 
 TEST_F(PolyfillTest, StructuredCloneTransferMessagePort) {
     std::string v;
-    /* transfer 一个 MessagePort：不抛错，原 port 被标记 detached */
+    /* transfer a MessagePort: no throw, the original port is marked detached */
     ASSERT_TRUE(host_value(h,
         "var ch = new MessageChannel();\n"
         "var c = structuredClone({p: ch.port1}, {transfer:[ch.port1]});\n"
         "JSON.stringify({d: ch.port1._detached, hasP: c.p instanceof MessagePort})", &v));
-    EXPECT_NE(std::string::npos, v.find("\"d\":true")) << "got: " << v;   /* 原 port detached */
+    EXPECT_NE(std::string::npos, v.find("\"d\":true")) << "got: " << v;   /* original port detached */
     EXPECT_NE(std::string::npos, v.find("\"hasP\":true")) << "got: " << v;
 
-    /* 值里的 MessagePort（不在 transfer）不可克隆 → DataCloneError */
+    /* a MessagePort in the value (not in transfer) cannot be cloned -> DataCloneError */
     ASSERT_TRUE(host_value(h,
         "var r = 'no-error';\n"
         "try { structuredClone(new MessageChannel().port1); }\n"
@@ -263,34 +263,33 @@ TEST_F(PolyfillTest, Storage) {
     ASSERT_TRUE(host_poll_until_value(h, "_delOk", "yes", &v));
 }
 
-/* localStorage（Web Storage Storage 接口，同步 + 持久化）。
- * 用 QZ_LOCALSTORAGE_FILE 指向独立临时文件，避免触碰默认 ~/.qzjs/
- * localstorage.json。 */
+/* localStorage (Web Storage Storage interface, synchronous + persisted).
+ * QZ_LOCALSTORAGE_FILE points at a dedicated temp file instead of the default ~/.qzjs/localstorage.json. */
 TEST_F(PolyfillTest, LocalStorageBasic) {
     char tmpl[] = "/tmp/qz_ls_basic_XXXXXX";
     int fd = ::mkstemp(tmpl);
     ASSERT_GE(fd, 0);
     ::close(fd);
-    ::remove(tmpl);   /* 从空文件开始（mkstemp 建的空文件，读空串解析失败→空） */
+    ::remove(tmpl);   /* start from an empty file (mkstemp creates an empty file; parsing an empty string fails -> empty) */
     setenv("QZ_LOCALSTORAGE_FILE", tmpl, 1);
-    /* runtime 在 polyfill 注入时解析持久化路径，必须先设好 env 再建 host */
+    /* the runtime resolves the persistence path when injecting the polyfill, so set env before creating the host */
     host_destroy(h);
     h = host_create();
     ASSERT_NE(nullptr, h);
     std::string v;
 
-    /* getItem/setItem/removeItem/length/key + 键/值强制 String */
+    /* getItem/setItem/removeItem/length/key + keys/values coerced to String */
     ASSERT_TRUE(host_value(h,
         "var r = [];\n"
-        "r.push(localStorage.getItem('k1'));\n"          /* 缺失 → null */
+        "r.push(localStorage.getItem('k1'));\n"          /* missing -> null */
         "localStorage.setItem('k1', 'v1');\n"
-        "localStorage.setItem(42, 'v42');\n"             /* 键强制 '42' */
-        "localStorage.setItem('k3', 3);\n"               /* 值强制 '3' */
+        "localStorage.setItem(42, 'v42');\n"             /* key coerced to '42' */
+        "localStorage.setItem('k3', 3);\n"               /* value coerced to '3' */
         "r.push(localStorage.getItem('k1'));\n"
         "r.push(localStorage.length);\n"
         "r.push(localStorage.key(0));\n"
         "r.push(localStorage.key(1));\n"
-        "r.push(localStorage.key(99));\n"                /* 越界 → null */
+        "r.push(localStorage.key(99));\n"                /* out of range -> null */
         "r.push(localStorage.getItem('42'));\n"
         "r.push(localStorage.getItem('k3'));\n"
         "localStorage.removeItem('k1');\n"
@@ -299,14 +298,14 @@ TEST_F(PolyfillTest, LocalStorageBasic) {
         "JSON.stringify(r)", &v));
     EXPECT_EQ("[null,\"v1\",3,\"k1\",\"42\",null,\"v42\",\"3\",null,2]", v) << "got: " << v;
 
-    /* Storage 接口实例：named properties 可枚举（issue #31），接口方法
-     * （getItem/setItem/…）仍不可枚举。此时剩 2 键（removeItem('k1') 后）。 */
+    /* Storage interface instance: named properties are enumerable (issue #31), interface
+     * methods (getItem/setItem/...) are still non-enumerable. 2 keys remain here (after removeItem('k1')). */
     ASSERT_TRUE(host_value(h,
         "r=Object.keys(localStorage);"
         "JSON.stringify([r.length, r.indexOf('getItem')>=0, r.indexOf('setItem')>=0])", &v));
     EXPECT_EQ("[2,false,false]", v) << "got: " << v;
 
-    /* clear() 清空 */
+    /* clear() empties it */
     ASSERT_TRUE(host_value(h,
         "localStorage.clear();\n"
         "JSON.stringify([localStorage.length, localStorage.getItem('k3')])", &v));
@@ -316,11 +315,11 @@ TEST_F(PolyfillTest, LocalStorageBasic) {
     ::remove(tmpl);
 }
 
-/* M-P4 §10.2：所有者侧 storage 请求处理（__qz_storage_dispatch__）——
- * worker 经 kind=STORAGE 信封发来的 op 编排在这里执行。进程往返本身由
- * test/test_mp4_storage_crash_e2e.sh 覆盖（真两进程）；本用例单测所有者
- * 编排的语义与回包线格式（op 执行、异常封装、kind=4/source 回显），不需要
- * 进程后端——THREAD 基线上直接驱动。 */
+/* M-P4 §10.2: owner-side storage request handling (__qz_storage_dispatch__) --
+ * ops sent by a worker through a kind=STORAGE envelope are orchestrated here. The
+ * process round-trip is covered by test/test_mp4_storage_crash_e2e.sh (real two
+ * processes); this case unit-tests owner orchestration semantics and reply wire
+ * format (op execution, exception wrapping, kind=4/source echo), no process backend -- driven directly on the THREAD baseline. */
 TEST_F(PolyfillTest, StorageOwnerDispatch) {
     char tmpl[] = "/tmp/qz_ls_dispatch_XXXXXX";
     int fd = ::mkstemp(tmpl);
@@ -334,8 +333,8 @@ TEST_F(PolyfillTest, StorageOwnerDispatch) {
     std::string v;
 
     ASSERT_TRUE(host_value(h,
-        /* 截获回包（进程路径里 __qz_worker_post__ 由 worker.js 注册；这里
-         * 直接替换为记录器，观察所有者发出的帧） */
+        /* intercept the reply (on the process path __qz_worker_post__ is registered by
+         * worker.js; here it is replaced with a recorder to observe the frames the owner sends) */
         "globalThis.__replies = [];\n"
         "globalThis.__qz_worker_post__ = function (src, bytes, kind) {\n"
         "  __replies.push({s: src, k: kind, r: __qz_deserialize__(bytes)});\n"
@@ -353,21 +352,21 @@ TEST_F(PolyfillTest, StorageOwnerDispatch) {
         "out.push(req('length'));\n"
         "out.push(req('key', 0));\n"
         "out.push(req('get', 'a'));\n"
-        "out.push(req('bogus-op'));\n"     /* 未知 op → {e:{name:'Error'}} 形状 */
+        "out.push(req('bogus-op'));\n"     /* unknown op -> {e:{name:'Error'}} shape */
         "out.push(req('remove', 'a'));\n"
         "out.push(req('length'));\n"
         "JSON.stringify(out.map(function (x) {\n"
         "  return [x.s, x.k, x.r.v !== undefined ? x.r.v\n"
         "          : (x.r.e ? x.r.e.name : null)];\n"
         "}))", &v));
-    /* source 回显 1001、kind 恒 4（STORAGE）；op 语义与同进程一致；错误封装为
-     * {e:{name}}（代理侧据此重建异常）。配额异常的跨进程传播由 e2e 与
-     * LocalStorageQuotaExceeded 覆盖，这里不重复。 */
+    /* source echoes 1001, kind is always 4 (STORAGE); op semantics match in-process; errors wrap as
+     * {e:{name}} (the proxy side rebuilds the exception from it). Quota errors across
+     * processes are covered by e2e and LocalStorageQuotaExceeded, not repeated here. */
     EXPECT_EQ("[[1001,4,null],[1001,4,null],[1001,4,1],[1001,4,\"a\"],"
               "[1001,4,\"A\"],[1001,4,\"Error\"],"
               "[1001,4,null],[1001,4,0]]", v) << "got: " << v;
-    /* sessionStorage 域路由：storageDomain='sessionStorage' → 独立区（ssArea），
-     * 与 localStorage 同 key 互不污染；缺省/其他域 → localStorage。 */
+    /* sessionStorage domain routing: storageDomain='sessionStorage' -> separate area (ssArea),
+     * no cross-contamination with localStorage on the same key; default/other domain -> localStorage. */
     ASSERT_TRUE(host_value(h,
         "sessionStorage.clear();\n"
         "localStorage.clear();\n"
@@ -375,11 +374,11 @@ TEST_F(PolyfillTest, StorageOwnerDispatch) {
         "var out = [];\n"
         "req('set', 'shared', 'ss', 'sessionStorage');\n"
         "out.push(req('get', 'shared', undefined, 'sessionStorage').r.v);\n"
-        "out.push(req('get', 'shared').r.v);\n"               /* 缺省域 → localStorage */
+        "out.push(req('get', 'shared').r.v);\n"               /* default domain -> localStorage */
         "out.push(req('length', undefined, undefined, 'sessionStorage').r.v);\n"
         "out.push(req('remove', 'shared', undefined, 'sessionStorage').r.v);\n"
         "out.push(req('get', 'shared', undefined, 'sessionStorage').r.v);\n"
-        "out.push(req('get', 'shared').r.v);\n"               /* localStorage 不受 session remove 影响 */
+        "out.push(req('get', 'shared').r.v);\n"               /* localStorage unaffected by session remove */
         "JSON.stringify(out)", &v));
     EXPECT_EQ("[\"ss\",\"ls\",1,null,null,\"ls\"]", v) << "got: " << v;
 
@@ -387,7 +386,7 @@ TEST_F(PolyfillTest, StorageOwnerDispatch) {
     ::remove(tmpl);
 }
 
-/* 持久化：setItem 后销毁 runtime，用同一文件重建 → 数据仍在（跨重启）。 */
+/* persistence: after setItem destroy the runtime, rebuild with the same file -> data still there (across restart). */
 TEST_F(PolyfillTest, LocalStoragePersistsAcrossRestart) {
     char tmpl[] = "/tmp/qz_ls_persist_XXXXXX";
     int fd = ::mkstemp(tmpl);
@@ -395,7 +394,7 @@ TEST_F(PolyfillTest, LocalStoragePersistsAcrossRestart) {
     ::close(fd);
     ::remove(tmpl);
     setenv("QZ_LOCALSTORAGE_FILE", tmpl, 1);
-    /* runtime 在 polyfill 注入时解析持久化路径，必须先设好 env 再建 host */
+    /* the runtime resolves the persistence path when injecting the polyfill, so set env before creating the host */
     host_destroy(h);
     h = host_create();
     ASSERT_NE(nullptr, h);
@@ -407,7 +406,7 @@ TEST_F(PolyfillTest, LocalStoragePersistsAcrossRestart) {
         "JSON.stringify([localStorage.length, localStorage.getItem('pk')])", &v));
     EXPECT_EQ("[2,\"pv\"]", v) << "got: " << v;
 
-    /* 模拟重启：销毁 runtime，同一持久化文件重建 */
+    /* simulate restart: destroy the runtime, rebuild with the same persistence file */
     host_destroy(h);
     h = host_create();
     ASSERT_NE(nullptr, h);
@@ -417,7 +416,7 @@ TEST_F(PolyfillTest, LocalStoragePersistsAcrossRestart) {
         "localStorage.getItem('pn')])", &v));
     EXPECT_EQ("[2,\"pv\",\"7\"]", v) << "got: " << v;
 
-    /* 文件落盘为 JSON 对象 */
+    /* file is stored on disk as a JSON object */
     FILE *f = fopen(tmpl, "rb");
     ASSERT_NE(nullptr, f);
     char buf[256];
@@ -430,7 +429,7 @@ TEST_F(PolyfillTest, LocalStoragePersistsAcrossRestart) {
     ::remove(tmpl);
 }
 
-/* 配额（5 MiB 键+值 code units）：超限抛 QuotaExceededError，状态不变、不落盘。 */
+/* quota (5 MiB of key+value code units): over the limit throws QuotaExceededError, state unchanged, nothing written */
 TEST_F(PolyfillTest, LocalStorageQuotaExceeded) {
     char tmpl[] = "/tmp/qz_ls_quota_XXXXXX";
     int fd = ::mkstemp(tmpl);
@@ -438,13 +437,13 @@ TEST_F(PolyfillTest, LocalStorageQuotaExceeded) {
     ::close(fd);
     ::remove(tmpl);
     setenv("QZ_LOCALSTORAGE_FILE", tmpl, 1);
-    /* runtime 在 polyfill 注入时解析持久化路径，必须先设好 env 再建 host */
+    /* the runtime resolves the persistence path when injecting the polyfill, so set env before creating the host */
     host_destroy(h);
     h = host_create();
     ASSERT_NE(nullptr, h);
     std::string v;
 
-    /* 单个超配额值 → 抛错，length 0，未落盘 */
+    /* a single over-quota value -> throws, length 0, nothing written */
     ASSERT_TRUE(host_value(h,
         "var big = 'x'.repeat(6 * 1024 * 1024);\n"
         "var name = 'no-error';\n"
@@ -453,9 +452,9 @@ TEST_F(PolyfillTest, LocalStorageQuotaExceeded) {
         "JSON.stringify([name, localStorage.length, localStorage.getItem('big')])", &v));
     EXPECT_EQ("[\"QuotaExceededError\",0,null]", v) << "got: " << v;
     FILE *f = fopen(tmpl, "rb");
-    EXPECT_EQ(nullptr, f) << "配额失败不应创建持久化文件";
+    EXPECT_EQ(nullptr, f) << "quota failure should not create the persistence file";
 
-    /* 配额内多个 2MiB 键可写入；累加推过 5MiB 后抛错且长度不变 */
+    /* multiple 2MiB keys within quota can be written; once the total passes 5MiB it throws and the length stays */
     ASSERT_TRUE(host_value(h,
         "var two = 'y'.repeat(2 * 1024 * 1024);\n"
         "localStorage.setItem('a', two);\n"
@@ -469,9 +468,9 @@ TEST_F(PolyfillTest, LocalStorageQuotaExceeded) {
     unsetenv("QZ_LOCALSTORAGE_FILE");
     ::remove(tmpl);
 }
-/* sessionStorage：独立域（纯内存区，生命周期 = runtime 会话）——与 localStorage
- * 同 key 完全隔离、全 op 语义一致、超限同 QUOTA（5 MiB）、不落盘（数据不写进
- * localStorage 持久文件）。 */
+/* sessionStorage: separate domain (pure in-memory area, lifetime = runtime session) -- fully
+ * isolated from localStorage on the same key, same op semantics, same QUOTA limit (5 MiB),
+ * never persisted (data is not written into the localStorage file). */
 TEST_F(PolyfillTest, SessionStorageBasic) {
     char tmpl[] = "/tmp/qz_ss_basic_XXXXXX";
     int fd = ::mkstemp(tmpl);
@@ -484,29 +483,29 @@ TEST_F(PolyfillTest, SessionStorageBasic) {
     ASSERT_NE(nullptr, h);
     std::string v;
 
-    /* 同 key 隔离（双向）+ 全 op（getItem/setItem/removeItem/clear/length/key）
-     * + 键/值强制 String */
+    /* same-key isolation (both directions) + all ops (getItem/setItem/removeItem/clear/length/key)
+     * + keys/values coerced to String */
     ASSERT_TRUE(host_value(h,
         "var r = [];\n"
         "localStorage.setItem('k', 'ls-v');\n"
         "sessionStorage.setItem('k', 'ss-v');\n"
-        "r.push(sessionStorage.getItem('k'));\n"        /* 'ss-v'：session 读自己的 */
-        "r.push(localStorage.getItem('k'));\n"          /* 'ls-v'：反向隔离 */
+        "r.push(sessionStorage.getItem('k'));\n"        /* 'ss-v': session reads its own */
+        "r.push(localStorage.getItem('k'));\n"          /* 'ls-v': reverse isolation */
         "r.push(sessionStorage.length);\n"
         "r.push(sessionStorage.key(0));\n"
-        "sessionStorage.setItem(7, 8);\n"               /* 键/值强制 String */
+        "sessionStorage.setItem(7, 8);\n"               /* key/value coerced to String */
         "r.push(sessionStorage.getItem('7'));\n"
         "sessionStorage.removeItem('k');\n"
         "r.push(sessionStorage.getItem('k'));\n"        /* null */
         "r.push(sessionStorage.length);\n"
-        "r.push(localStorage.getItem('k'));\n"          /* localStorage 不受 session 操作影响 */
+        "r.push(localStorage.getItem('k'));\n"          /* localStorage unaffected by session operations */
         "sessionStorage.clear();\n"
         "r.push(sessionStorage.length);\n"
         "r.push(localStorage.length);\n"
         "JSON.stringify(r)", &v));
     EXPECT_EQ("[\"ss-v\",\"ls-v\",1,\"k\",\"8\",null,1,\"ls-v\",0,1]", v) << "got: " << v;
 
-    /* 超限同 QUOTA：单次 key+value > 5 MiB → QuotaExceededError，状态不变 */
+    /* same QUOTA limit: a single key+value > 5 MiB -> QuotaExceededError, state unchanged */
     ASSERT_TRUE(host_value(h,
         "var name = 'no-error';\n"
         "try { sessionStorage.setItem('big', 'x'.repeat(6 * 1024 * 1024)); }\n"
@@ -514,11 +513,11 @@ TEST_F(PolyfillTest, SessionStorageBasic) {
         "JSON.stringify([name, sessionStorage.length, sessionStorage.getItem('big')])", &v));
     EXPECT_EQ("[\"QuotaExceededError\",0,null]", v) << "got: " << v;
 
-    /* 接口面：方法/访问器不可枚举（与 localStorage 一致） */
+    /* interface surface: methods/accessors non-enumerable (same as localStorage) */
     ASSERT_TRUE(host_value(h, "JSON.stringify(Object.keys(sessionStorage).length)", &v));
     EXPECT_EQ("0", v) << "got: " << v;
 
-    /* sessionStorage 不落盘：localStorage 持久文件只含 localStorage 数据 */
+    /* sessionStorage is not persisted: the localStorage file holds only localStorage data */
     std::ifstream f(tmpl);
     std::string contents((std::istreambuf_iterator<char>(f)),
                          std::istreambuf_iterator<char>());
@@ -531,8 +530,8 @@ TEST_F(PolyfillTest, SessionStorageBasic) {
     ::remove(tmpl);
 }
 
-/* 默认持久化路径：无 QZ_LOCALSTORAGE_FILE → $HOME/.qzjs/localstorage.json；
- * HOME 缺失 → 当前目录 .qzjs-localstorage.json。 */
+/* default persistence path: no QZ_LOCALSTORAGE_FILE -> $HOME/.qzjs/localstorage.json;
+ * HOME missing -> .qzjs-localstorage.json in the current directory. */
 TEST_F(PolyfillTest, LocalStorageDefaultPath) {
     unsetenv("QZ_LOCALSTORAGE_FILE");
     std::string v;
@@ -575,7 +574,7 @@ TEST_F(PolyfillTest, Fetch) {
 
 TEST_F(PolyfillTest, ReadableByteStreamGlobals) {
     std::string v;
-    /* 三个 BYOB 接口必须暴露为构造函数 */
+    /* the three BYOB interfaces must be exposed as constructors */
     ASSERT_TRUE(host_value(h,
         R"(JSON.stringify([typeof ReadableByteStreamController,
           typeof ReadableStreamBYOBReader, typeof ReadableStreamBYOBRequest]))", &v));
@@ -584,14 +583,14 @@ TEST_F(PolyfillTest, ReadableByteStreamGlobals) {
 
 TEST_F(PolyfillTest, ByteStreamByobReaderMode) {
     std::string v;
-    /* bytes stream + getReader({mode:'byob'}) → BYOBReader 实例 + 锁住 */
+    /* bytes stream + getReader({mode:'byob'}) -> BYOBReader instance + locked */
     ASSERT_TRUE(host_value(h,
         R"(var s = new ReadableStream({type:'bytes'});
         var r = s.getReader({mode:'byob'});
         JSON.stringify([r instanceof ReadableStreamBYOBReader, s.locked]))", &v));
     EXPECT_NE(std::string::npos, v.find("true")) << "got: " << v;
 
-    /* 非 bytes stream + byob mode → TypeError */
+    /* non-bytes stream + byob mode -> TypeError */
     ASSERT_TRUE(host_value(h,
         R"(var s2 = new ReadableStream();
         var err = 'none';
@@ -599,7 +598,7 @@ TEST_F(PolyfillTest, ByteStreamByobReaderMode) {
         JSON.stringify(err))", &v));
     EXPECT_NE(std::string::npos, v.find("\"TypeError\"")) << "got: " << v;
 
-    /* 非 bytes stream + 无参 getReader() → default reader（保持兼容） */
+    /* non-bytes stream + getReader() without args -> default reader (stays compatible) */
     ASSERT_TRUE(host_value(h,
         R"(var s3 = new ReadableStream();
         var r3 = s3.getReader();
@@ -609,7 +608,7 @@ TEST_F(PolyfillTest, ByteStreamByobReaderMode) {
 
 TEST_F(PolyfillTest, ByobReadFromQueue) {
     std::string v;
-    /* source 在 start 里 enqueue 两个 Uint8Array 后 close；BYOB read 填充用户 view */
+    /* source enqueues two Uint8Arrays in start then closes; BYOB read fills the user view */
     ASSERT_TRUE(host_eval(h,
         R"(var _byob_r = null;
         var _byob_r2 = null;
@@ -628,7 +627,7 @@ TEST_F(PolyfillTest, ByobReadFromQueue) {
         0)", &v));
     ASSERT_TRUE(host_poll_until_value(h, "_byob_r", "\"b\":[1,2,3,4]", &v));
 
-    /* 第二次读剩余 chunk [5,6]：value 部分填充，长度为 2 */
+    /* second read gets the remaining chunk [5,6]: value partially filled, length 2 */
     ASSERT_TRUE(host_eval(h,
         R"(reader.read(new Uint8Array(4)).then(function(res){
           _byob_r2 = JSON.stringify({d: res.done, b: Array.from(res.value), l: res.value.length});
@@ -642,7 +641,7 @@ TEST_F(PolyfillTest, ByobReadFromQueue) {
 
 TEST_F(PolyfillTest, ByobReadClosedEmpty) {
     std::string v;
-    /* 空队列 + 已 close → read 返回 {done:true} */
+    /* empty queue + already closed -> read returns {done:true} */
     ASSERT_TRUE(host_eval(h,
         R"(var _byob_d = null;
         var s = new ReadableStream({type:'bytes', start:function(c){ c.close(); }});
@@ -656,7 +655,7 @@ TEST_F(PolyfillTest, ByobReadClosedEmpty) {
 
 TEST_F(PolyfillTest, ByobRequestRespond) {
     std::string v;
-    /* pull 里经 controller.byobRequest.view 写数据 + respond(n) 完成一次 BYOB read */
+    /* pull writes through controller.byobRequest.view and respond(n) completes one BYOB read */
     ASSERT_TRUE(host_eval(h,
         R"(var _byob_req = null;
         var pulled = 0;
@@ -691,9 +690,9 @@ TEST_F(PolyfillTest, ByobRequestRespond) {
 #if QZ_WITH_CRYPTO_EXT
 TEST_F(PolyfillTest, CryptoGlobals) {
     std::string v;
-    /* Crypto / SubtleCrypto 构造函数暴露为 globalThis，且实例关系正确。
-     * SubtleCrypto 仅在原生 crypto 扩展存在时安装（ext_crypto 的 init 钩子调
-     * pal.__installCryptoSubtle__），故该测试随扩展门控。 */
+    /* Crypto / SubtleCrypto constructors exposed as globalThis, with correct instance relations.
+     * SubtleCrypto is installed only when the native crypto extension exists (ext_crypto's init hook
+     * calls pal.__installCryptoSubtle__), so this test is gated on the extension. */
     ASSERT_TRUE(host_value(h,
         R"(JSON.stringify([typeof Crypto, typeof SubtleCrypto,
           globalThis.crypto instanceof Crypto,
@@ -701,7 +700,7 @@ TEST_F(PolyfillTest, CryptoGlobals) {
     EXPECT_NE(std::string::npos, v.find("\"function\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("true")) << "got: " << v;
 
-    /* getRandomValues 回归：返回同一 typed array，填充正确字节数 */
+    /* getRandomValues regression: returns the same typed array, fills the right number of bytes */
     ASSERT_TRUE(host_value(h,
         R"(var u8 = new Uint8Array(16);
         var r = globalThis.crypto.getRandomValues(u8);
@@ -712,7 +711,7 @@ TEST_F(PolyfillTest, CryptoGlobals) {
 
 TEST_F(PolyfillTest, PerformanceGlobals) {
     std::string v;
-    /* Performance 构造函数暴露为 globalThis，且实例关系正确 */
+    /* Performance constructor exposed as globalThis, with correct instance relations */
     ASSERT_TRUE(host_value(h,
         R"(JSON.stringify([typeof Performance,
           globalThis.performance instanceof Performance,
@@ -720,7 +719,7 @@ TEST_F(PolyfillTest, PerformanceGlobals) {
     EXPECT_NE(std::string::npos, v.find("\"function\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("true")) << "got: " << v;
 
-    /* performance.now 回归：返回数字（毫秒） */
+    /* performance.now regression: returns a number (milliseconds) */
     ASSERT_TRUE(host_value(h,
         R"(var t = globalThis.performance.now();
         JSON.stringify([typeof t, t >= 0]))", &v));
@@ -742,8 +741,8 @@ TEST_F(PolyfillTest, FetchRequestOptions) {
 
 TEST_F(PolyfillTest, StreamTeeCancel) {
     std::string v;
-    /* 单分支取消不应传播到源（另一分支仍活跃）；两分支都取消后才释放源锁
-     * 并触发 underlying source 的 cancel（WHATWG tee 语义）。 */
+    /* cancelling one branch must not propagate to the source (the other branch is still live); only
+     * after both branches cancel is the source lock released and the underlying source's cancel called (WHATWG tee semantics). */
     ASSERT_TRUE(host_eval(h,
         R"(var _tc = null;
         var srcCancelled = false;
@@ -754,9 +753,9 @@ TEST_F(PolyfillTest, StreamTeeCancel) {
         });
         var branches = s.tee();
         var afterOne;
-        /* 规范 tee cancel：分支 cancel promise 须两分支都取消才 resolve，
-         * 但源 cancel（srcCancelled）只在两分支都取消后触发——先取消 b0，
-         * 下一 tick 采样（此时 b1 未取消，源必未被 cancel），再取消 b1。 */
+        /* spec tee cancel: a branch cancel promise resolves only when both branches cancelled,
+         * but the source cancel (srcCancelled) fires only after both -- cancel b0 first,
+         * sample on the next tick (b1 not yet cancelled, so the source must not be cancelled), then cancel b1. */
         branches[0].cancel();
         Promise.resolve().then(function(){
           afterOne = JSON.stringify({src: srcCancelled});
@@ -770,7 +769,7 @@ TEST_F(PolyfillTest, StreamTeeCancel) {
 
 TEST_F(PolyfillTest, PipeToPreventAbort) {
     std::string v;
-    /* preventAbort:true：源 errored 时 pipeTo 仍 reject，但 writer 不被 abort */
+    /* preventAbort:true: pipeTo still rejects when the source errors, but the writer is not aborted */
     ASSERT_TRUE(host_eval(h,
         R"(var _pa = null;
         var abortCalled = false;
@@ -785,13 +784,13 @@ TEST_F(PolyfillTest, PipeToPreventAbort) {
         p.then(function(){ _pa = 'resolved:' + abortCalled; },
                function(e){ _pa = 'rejected:' + abortCalled; });
         0)", &v));
-    /* pipeTo reject 且 abort 未被调用 */
+    /* pipeTo rejects and abort was not called */
     ASSERT_TRUE(host_poll_until_value(h, "_pa", "rejected:false", &v)) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, PipeToPreventClose) {
     std::string v;
-    /* preventClose:true：源读完时 pipeTo resolve，但 writer 不被 close */
+    /* preventClose:true: pipeTo resolves when the source is drained, but the writer is not closed */
     ASSERT_TRUE(host_eval(h,
         R"(var _pc = null;
         var closeCalled = false;
@@ -806,13 +805,13 @@ TEST_F(PolyfillTest, PipeToPreventClose) {
         p.then(function(){ _pc = 'resolved:' + closeCalled; },
                function(e){ _pc = 'rejected:' + closeCalled; });
         0)", &v));
-    /* pipeTo resolve 且 close 未被调用 */
+    /* pipeTo resolves and close was not called */
     ASSERT_TRUE(host_poll_until_value(h, "_pc", "resolved:false", &v)) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, PipeToBackpressureSerial) {
     std::string v;
-    /* write 返回 pending promise：pump 必须等待其完成才读下一个 chunk（串行） */
+    /* write returns a pending promise: the pump must wait for it before reading the next chunk (serial) */
     ASSERT_TRUE(host_eval(h,
         R"(var _bp = null;
         var writes = '';
@@ -829,14 +828,14 @@ TEST_F(PolyfillTest, PipeToBackpressureSerial) {
         p.then(function(){ _bp = writes; },
                function(e){ _bp = 'error:' + e.message; });
         0)", &v));
-    /* 串行写入：1、2、3 顺序到达，无并发重入 */
+    /* serial writes: 1, 2, 3 arrive in order, no concurrent reentry */
     ASSERT_TRUE(host_poll_until_value(h, "_bp", "123", &v)) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, StreamPipeToAbort) {
     std::string v;
-    /* dest write 失败 → pipeTo reject，且源流被 cancel（preventCancel 缺省为 false）；
-     * 同时验证背压：writer.write 返回 pending 时 pump 不并发推进 */
+    /* dest write fails -> pipeTo rejects and the source stream is cancelled (preventCancel defaults to false);
+     * also verifies backpressure: when writer.write returns pending the pump does not advance concurrently */
     ASSERT_TRUE(host_eval(h,
         R"(var _pt = null;
         var srcCancelled = false;
@@ -856,24 +855,24 @@ TEST_F(PolyfillTest, StreamPipeToAbort) {
           _pt = JSON.stringify([srcCancelled, e.message]);
         });
         0)", &v));
-    /* 期望：源 cancelled=true，错误消息为 'sink boom' */
+    /* expectation: source cancelled=true, error message 'sink boom' */
     ASSERT_TRUE(host_poll_until_value(h, "_pt", "true", &v));
     std::string v2;
     ASSERT_TRUE(host_value(h, "_pt", &v2));
     EXPECT_NE(std::string::npos, v2.find("sink boom")) << "got: " << v2;
 
-    /* 背压：写端第一次 write 是 pending(30ms)，期间不应发起第二次 read ——
-     * d2 失败时 d3 尚未被读走（pump 串行）。验证失败时源只 abort，不 cancel。 */
+    /* backpressure: the first write on the sink is pending (30ms), and no second read should start meanwhile --
+     * when d2 fails, d3 has not been read yet (serial pump). On failure the source is only aborted, not cancelled. */
     ASSERT_TRUE(host_value(h, "JSON.stringify(writeCount)", &v));
-    EXPECT_EQ(0, v.compare("2")) << "写端并发推进了: got " << v;
+    EXPECT_EQ(0, v.compare("2")) << "concurrent advance on the write side: got " << v;
 }
 
 
 TEST_F(PolyfillTest, PipeToReleasesWriterLock) {
     std::string v;
-    /* WHATWG ReadableStreamPipeTo 收尾必须释放 dest writer 锁——否则 pipeTo
-     * 完成后 dest.getWriter() 抛 "already has a writer"。三路径:正常收尾 /
-     * preventClose / 出错(源 errored)都必须解锁。 */
+    /* WHATWG ReadableStreamPipeTo must release the dest writer lock on teardown -- otherwise after
+     * pipeTo completes dest.getWriter() throws "already has a writer". Three paths: normal finish /
+     * preventClose / error (source errored) must all unlock. */
     ASSERT_TRUE(host_eval(h,
         R"(var _rl = null;
         var relocked = function(dest){
@@ -904,11 +903,11 @@ TEST_F(PolyfillTest, PipeToReleasesWriterLock) {
 
 TEST_F(PolyfillTest, ReleaseLockRejectsPendingRead) {
     std::string v;
-    /* reader.releaseLock() 时有 pending read:该 read 必须被 reject(TypeError),
-     * 而非永久挂起(规范 readableStreamReaderGenericRelease)。 */
+    /* reader.releaseLock() with a pending read: that read must be rejected (TypeError),
+     * not hang forever (spec readableStreamReaderGenericRelease). */
     ASSERT_TRUE(host_eval(h,
         R"(var _rl2 = null;
-        var s = new ReadableStream();   // 无数据 → read() 挂 pending
+        var s = new ReadableStream();   // no data -> read() stays pending
         var r = s.getReader();
         r.read().then(function(x){ _rl2 = 'resolved:' + JSON.stringify(x); },
                        function(e){ _rl2 = 'rejected:' + (e && e.name); });
@@ -919,8 +918,8 @@ TEST_F(PolyfillTest, ReleaseLockRejectsPendingRead) {
 
 TEST_F(PolyfillTest, ReadAfterReleaseRejects) {
     std::string v;
-    /* releaseLock 后再 read():必须 reject TypeError("Reader has been released"),
-     * 而非返回 {done:true}(规范)。 */
+    /* read() after releaseLock: must reject with TypeError("Reader has been released"),
+     * not return {done:true} (spec). */
     ASSERT_TRUE(host_eval(h,
         "var _rar = null;\n"
         "var s = new ReadableStream({ start: function(c){ c.enqueue(1); } });\n"
@@ -933,9 +932,9 @@ TEST_F(PolyfillTest, ReadAfterReleaseRejects) {
 
 TEST_F(PolyfillTest, TeeSingleCancelClosesBranch) {
     std::string v;
-    /* 单分支取消:该分支关闭(后续 read 返回 done),另一分支继续工作(规范
-     * ReadableStreamTee)。规范中分支 cancel promise 须两分支都取消才
-     * resolve,故这里不 await cancel(),直接读两分支验证语义。 */
+    /* single branch cancel: that branch closes (later reads return done), the other keeps working (spec
+     * ReadableStreamTee). Per spec a branch cancel promise resolves only when both branches cancel,
+     * so this does not await cancel(), it reads both branches to verify semantics. */
     ASSERT_TRUE(host_eval(h,
         R"(var _tee3 = null;
         var s = new ReadableStream({
@@ -943,8 +942,8 @@ TEST_F(PolyfillTest, TeeSingleCancelClosesBranch) {
         });
         var b = s.tee();
         b[0].cancel();
-        /* 取消不 await（其 promise 须双分支都取消才 resolve）；setTimeout
-         * 走宿主宏任务 tick（与 pipeTo 用例同模式），保证 cancel 已生效。 */
+        /* cancelling is not awaited (its promise resolves only when both branches cancel); setTimeout
+         * goes through a host macrotask tick (same pattern as the pipeTo cases) so the cancel has taken effect. */
         setTimeout(function(){
           var r0 = b[0].getReader();
           r0.read().then(function(x){
@@ -956,15 +955,15 @@ TEST_F(PolyfillTest, TeeSingleCancelClosesBranch) {
           });
         }, 0);
         0)", &v));
-    /* 取消的分支读返回 done,活跃分支仍读到数据 */
+    /* the cancelled branch reads done, the active branch still gets data */
     ASSERT_TRUE(host_poll_until_value(h, "_tee3", "\"done\":true", &v)) << "got: " << v;
     ASSERT_TRUE(host_poll_until_value(h, "_tee3", "\"a\"", &v)) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, PipeThroughValidation) {
     std::string v;
-    /* pipeThrough 规范校验:transform 缺 readable/writable 或源流已 locked
-     * 必须同步抛 TypeError。 */
+    /* pipeThrough spec validation: a transform without readable/writable, or an already locked source stream,
+     * must throw TypeError synchronously. */
     ASSERT_TRUE(host_value(h,
         "var e1 = null, e2 = null, e3 = null;\n"
         "var s = new ReadableStream();\n"
@@ -979,10 +978,10 @@ TEST_F(PolyfillTest, PipeThroughValidation) {
 
 TEST_F(PolyfillTest, TextDecoderStreamMultibyte) {
     std::string v;
-    /* 3 字节 UTF-8 字符（€ = E2 82 AC）跨 chunk 边界写入 TextDecoderStream：
-       第一个 chunk 只含首字节，第二个 chunk 含剩余两字节。writable 两次 write
-       必须靠 TextDecoder stream:true 的残留缓冲正确拼接，readable 输出一个字符。
-       用 charCodeAt 断言避免 C++/JSON 非 ASCII 编码歧义（0x20AC = 8364）。 */
+    /* a 3-byte UTF-8 character (euro sign = E2 82 AC) written across a chunk boundary into TextDecoderStream:
+the first chunk holds only the first byte, the second holds the remaining two. Two writes to writable
+must be joined correctly by TextDecoder's stream:true residual buffer, readable outputs one character.
+Assert with charCodeAt to avoid C++/JSON non-ASCII encoding ambiguity (0x20AC = 8364). */
     ASSERT_TRUE(host_eval(h,
         R"(var _tdec = null;
         var s = new TextDecoderStream('utf-8');
@@ -1001,7 +1000,7 @@ TEST_F(PolyfillTest, TextDecoderStreamMultibyte) {
         }
         pump();
         0)", &v));
-    /* 输出恰好 1 个字符，码点 0x20AC (8364) */
+    /* exactly 1 character out, code point 0x20AC (8364) */
     ASSERT_TRUE(host_poll_until_value(h, "_tdec", "8364", &v)) << "got: " << v;
     ASSERT_TRUE(host_poll_until_value(h, "_tdec", "[1,", &v)) << "got: " << v;
 }
@@ -1009,21 +1008,21 @@ TEST_F(PolyfillTest, TextDecoderStreamMultibyte) {
 TEST_F(PolyfillTest, TextDecoderEdgeCases) {
     std::string v;
 
-    /* 1. 多字节 + 代理对正确解码（€=E2 82 AC；😀=F0 9F 98 80） */
+    /* 1. multibyte + surrogate pairs decode correctly (euro sign=E2 82 AC; emoji=F0 9F 98 80) */
     ASSERT_TRUE(host_value(h,
         "var t = new TextDecoder();\n"
         "JSON.stringify([t.decode(new Uint8Array([0xE2,0x82,0xAC])), t.decode(new Uint8Array([0xF0,0x9F,0x98,0x80]))])", &v));
     EXPECT_NE(std::string::npos, v.find("\"€\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("\"😀\"")) << "got: " << v;
 
-    /* 2. 非 fatal：非法字节 → U+FFFD (0xFFFD) */
+    /* 2. non-fatal: invalid bytes -> U+FFFD (0xFFFD) */
     ASSERT_TRUE(host_value(h,
         "var t = new TextDecoder();\n"
         "var s = t.decode(new Uint8Array([0x41, 0x80]));\n"
         "JSON.stringify([s.length, s.charCodeAt(1)])", &v));
     EXPECT_NE(std::string::npos, v.find("[2,65533]")) << "got: " << v;
 
-    /* 3. fatal:true：遇非法字节应抛 TypeError */
+    /* 3. fatal:true: invalid bytes must throw TypeError */
     ASSERT_TRUE(host_value(h,
         "var t = new TextDecoder('utf-8', {fatal:true});\n"
         "var err = null;\n"
@@ -1031,7 +1030,7 @@ TEST_F(PolyfillTest, TextDecoderEdgeCases) {
         "JSON.stringify([err !== null, /TypeError/.test(err)])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true]")) << "got: " << v;
 
-    /* 4. 流式半字符：{stream:true} 跨调用残留，后续调用补全出完整字符 */
+    /* 4. streaming half character: {stream:true} leaves a residue across calls, a later call completes the character */
     ASSERT_TRUE(host_value(h,
         "var t = new TextDecoder();\n"
         "var a = t.decode(new Uint8Array([0xE2]), {stream:true});\n"
@@ -1040,7 +1039,7 @@ TEST_F(PolyfillTest, TextDecoderEdgeCases) {
         "JSON.stringify([a.length, b.charCodeAt(0), c.length])", &v));
     EXPECT_NE(std::string::npos, v.find("[0,8364,0]")) << "got: " << v;
 
-    /* 5. BOM：默认剥离（EF BB BF → 不输出 U+FEFF）；ignoreBOM:true 保留 U+FEFF */
+    /* 5. BOM: stripped by default (EF BB BF -> no U+FEFF output); ignoreBOM:true keeps U+FEFF */
     ASSERT_TRUE(host_value(h,
         "var bom = new Uint8Array([0xEF,0xBB,0xBF,0x41]);\n"
         "var d = new TextDecoder();\n"
@@ -1083,7 +1082,7 @@ TEST_F(PolyfillTest, TextDecoderWindows1252) {
 TEST_F(PolyfillTest, UrlSearchParamsEdgeCases) {
     std::string v;
 
-    /* 1. 解析：重复键、%20 解码、+ 解码为空格 */
+    /* 1. parsing: duplicate keys, %20 decoding, + decoded as space */
     ASSERT_TRUE(host_value(h,
         "var p = new URLSearchParams('a=1&a=2&b=hello%20world&c=x+y');\n"
         "JSON.stringify([p.get('a'), p.getAll('a').join(','), p.get('b'), p.get('c')])", &v));
@@ -1092,16 +1091,16 @@ TEST_F(PolyfillTest, UrlSearchParamsEdgeCases) {
     EXPECT_NE(std::string::npos, v.find("\"hello world\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("\"x y\"")) << "got: " << v;
 
-    /* 2. 编码：空格→+、特殊字符 !'()* → %XX 大写、中文 UTF-8 */
+    /* 2. encoding: space->+, special chars !'()* -> uppercase %XX, CJK as UTF-8 */
     ASSERT_TRUE(host_value(h,
         "var p = new URLSearchParams();\n"
-        "p.set('q', 'a b'); p.set('s', '!\\'()*'); p.set('z', '中文');\n"
+        "p.set('q', 'a b'); p.set('s', '!\\'()*'); p.set('z', '\u4e2d\u6587');\n"
         "JSON.stringify(p.toString())", &v));
     EXPECT_NE(std::string::npos, v.find("q=a+b")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("%21%27%28%29%2A")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("%E4%B8%AD%E6%96%87")) << "got: " << v;
 
-    /* 3. append 重复键 + delete + has + toString 顺序 */
+    /* 3. append duplicate key + delete + has + toString order */
     ASSERT_TRUE(host_value(h,
         "var p = new URLSearchParams('a=1&a=2&b=3');\n"
         "p.append('a', '4');\n"
@@ -1114,14 +1113,14 @@ TEST_F(PolyfillTest, UrlSearchParamsEdgeCases) {
     EXPECT_NE(std::string::npos, v.find("a=4")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("false")) << "got: " << v;
 
-    /* 4. sort() 按键排序 */
+    /* 4. sort() sorts by key */
     ASSERT_TRUE(host_value(h,
         "var p = new URLSearchParams('c=3&a=1&b=2');\n"
         "p.sort();\n"
         "JSON.stringify(p.toString())", &v));
     EXPECT_NE(std::string::npos, v.find("a=1&b=2&c=3")) << "got: " << v;
 
-    /* 5. 迭代器：for..of / entries / keys / values / forEach */
+    /* 5. iterators: for..of / entries / keys / values / forEach */
     ASSERT_TRUE(host_value(h,
         "var p = new URLSearchParams('a=1&b=2');\n"
         "var e = [], k = [], vals = [], f = [];\n"
@@ -1135,7 +1134,7 @@ TEST_F(PolyfillTest, UrlSearchParamsEdgeCases) {
     EXPECT_NE(std::string::npos, v.find("1,2")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("a=1;b=2")) << "got: " << v;
 
-    /* 6. URL.searchParams 与 URL.search 双向同步 */
+    /* 6. URL.searchParams and URL.search stay in sync both ways */
     ASSERT_TRUE(host_value(h,
         "var u = new URL('https://x.com/p?q=1');\n"
         "u.searchParams.set('q', '2');\n"
@@ -1152,7 +1151,7 @@ TEST_F(PolyfillTest, UrlSearchParamsEdgeCases) {
 TEST_F(PolyfillTest, StreamEdgeCases) {
     std::string v;
 
-    /* 1. tee() 双分支独立消费：同一 chunk 应同时进入两个分支，互不阻塞 */
+    /* 1. tee() branches consumed independently: the same chunk reaches both branches without blocking each other */
     ASSERT_TRUE(host_eval(h,
         R"(var _tee2 = null;
         var s = new ReadableStream({
@@ -1169,7 +1168,7 @@ TEST_F(PolyfillTest, StreamEdgeCases) {
         0)", &v));
     ASSERT_TRUE(host_poll_until_value(h, "_tee2", "\"a\"", &v)) << "got: " << v;
 
-    /* 2. BYOB reader 对 non-byte stream 抛 TypeError */
+    /* 2. BYOB reader on a non-byte stream throws TypeError */
     ASSERT_TRUE(host_value(h,
         "var s = new ReadableStream();\n"
         "var err = null;\n"
@@ -1177,7 +1176,7 @@ TEST_F(PolyfillTest, StreamEdgeCases) {
         "JSON.stringify([err !== null, /TypeError/.test(err)])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true]")) << "got: " << v;
 
-    /* 3. cancel() 多次调用幂等：第二次直接返回 resolved，不重复触发源 cancel */
+    /* 3. cancel() is idempotent: the second call resolves immediately without triggering source cancel again */
     ASSERT_TRUE(host_eval(h,
         R"(var _cidem = null;
         var cancelCount = 0;
@@ -1194,7 +1193,7 @@ TEST_F(PolyfillTest, StreamEdgeCases) {
     ASSERT_TRUE(host_poll_until_value(h, "_cidem", "[1,", &v)) << "got: " << v;
     ASSERT_TRUE(host_poll_until_value(h, "_cidem", "false", &v)) << "got: " << v;
 
-    /* 4. locked 时 getReader 抛 TypeError，且 locked 为 true */
+    /* 4. getReader throws TypeError while locked, and locked is true */
     ASSERT_TRUE(host_value(h,
         "var s = new ReadableStream({ start: function(c){ c.enqueue('x'); } });\n"
         "var r = s.getReader();\n"
@@ -1207,7 +1206,7 @@ TEST_F(PolyfillTest, StreamEdgeCases) {
 TEST_F(PolyfillTest, EventTargetEdgeCases) {
     std::string v;
 
-    /* 1. {once:true} 触发一次后自动移除 */
+    /* 1. {once:true} removes itself after firing once */
     ASSERT_TRUE(host_value(h,
         "var et = new EventTarget();\n"
         "var count = 0;\n"
@@ -1217,7 +1216,7 @@ TEST_F(PolyfillTest, EventTargetEdgeCases) {
         "JSON.stringify(count)", &v));
     EXPECT_NE(std::string::npos, v.find("1")) << "got: " << v;
 
-    /* 2. 重复添加相同回调不重复注册 */
+    /* 2. adding the same callback twice does not register it twice */
     ASSERT_TRUE(host_value(h,
         "var et = new EventTarget();\n"
         "var count = 0;\n"
@@ -1228,7 +1227,7 @@ TEST_F(PolyfillTest, EventTargetEdgeCases) {
         "JSON.stringify(count)", &v));
     EXPECT_NE(std::string::npos, v.find("1")) << "got: " << v;
 
-    /* 3. removeEventListener 移除后不再触发 */
+    /* 3. after removeEventListener the listener no longer fires */
     ASSERT_TRUE(host_value(h,
         "var et = new EventTarget();\n"
         "var count = 0;\n"
@@ -1239,7 +1238,7 @@ TEST_F(PolyfillTest, EventTargetEdgeCases) {
         "JSON.stringify(count)", &v));
     EXPECT_NE(std::string::npos, v.find("0")) << "got: " << v;
 
-    /* 4. dispatchEvent 返回值：默认阻止返回 false，否则 true */
+    /* 4. dispatchEvent return value: false when default prevented, otherwise true */
     ASSERT_TRUE(host_value(h,
         "var et = new EventTarget();\n"
         "var ev = new Event('x', {cancelable:true});\n"
@@ -1249,7 +1248,7 @@ TEST_F(PolyfillTest, EventTargetEdgeCases) {
         "JSON.stringify([r1, r2])", &v));
     EXPECT_NE(std::string::npos, v.find("[false,true]")) << "got: " << v;
 
-    /* 5. AbortSignal abort 后 addEventListener 立即回调（微任务调度） */
+    /* 5. after an AbortSignal aborts, addEventListener fires immediately (microtask scheduled) */
     ASSERT_TRUE(host_eval(h,
         "var _et5 = null;\n"
         "var ac = new AbortController();\n"
@@ -1263,7 +1262,7 @@ TEST_F(PolyfillTest, EventTargetEdgeCases) {
 TEST_F(PolyfillTest, BlobEdgeCases) {
     std::string v;
 
-    /* 1. blobParts 非对象/无 @@iterator → TypeError；undefined → 空 Blob */
+    /* 1. blobParts that is not an object/has no @@iterator -> TypeError; undefined -> empty Blob */
     ASSERT_TRUE(host_value(h,
         "function t(x){ try { new Blob(x); return false; } catch(e){ return /TypeError/.test(String(e)); } }\n"
         "var r = [t(null), t(true), t(0), t('fail'), t({}), t(new Date())];\n"
@@ -1272,7 +1271,7 @@ TEST_F(PolyfillTest, BlobEdgeCases) {
         "JSON.stringify(r)", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true,true,true,true,true,[0,\"\"]]")) << "got: " << v;
 
-    /* 2. type 规范化：只去 0x09/0x0A/0x0D，保留空格；`' image/gif '` 保留空格 */
+    /* 2. type normalization: strip only 0x09/0x0A/0x0D, keep spaces; `' image/gif '` keeps its spaces */
     ASSERT_TRUE(host_value(h,
         "var a = new Blob(['x'], {type: ' Image/GIF '});\n"
         "var b = new Blob(['x'], {type: '\\timage/gif\\t'});\n"
@@ -1280,7 +1279,7 @@ TEST_F(PolyfillTest, BlobEdgeCases) {
     EXPECT_NE(std::string::npos, v.find("\" image/gif \"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("\"image/gif\"")) << "got: " << v;
 
-    /* 3. 字符串元素 UTF-8 编码：非 ASCII 内容 text() 应正确 */
+    /* 3. string elements encoded as UTF-8: text() of non-ASCII content is correct */
     ASSERT_TRUE(host_eval(h,
         R"(var _bt = null;
         var b = new Blob(['€']);
@@ -1288,7 +1287,7 @@ TEST_F(PolyfillTest, BlobEdgeCases) {
         0)", &v));
     ASSERT_TRUE(host_poll_until_value(h, "_bt", "[1,8364]", &v)) << "got: " << v;
 
-    /* 4. slice 负值/小数 + contentType */
+    /* 4. slice with negative/fractional values + contentType */
     ASSERT_TRUE(host_eval(h,
         R"(var _bs = null;
         var b = new Blob(['0123456789']);
@@ -1309,7 +1308,7 @@ TEST_F(PolyfillTest, BlobEdgeCases) {
 TEST_F(PolyfillTest, HeadersEdgeCases) {
     std::string v;
 
-    /* 1. 构造：undefined/空对象/序列/record/拷贝 */
+    /* 1. construction: undefined/empty object/sequence/record/copy */
     ASSERT_TRUE(host_value(h,
         "var h1 = new Headers();\n"
         "var h2 = new Headers(undefined);\n"
@@ -1320,7 +1319,7 @@ TEST_F(PolyfillTest, HeadersEdgeCases) {
         "JSON.stringify([h1.get('a'), h4.get('a'), h4.get('b'), h5.get('x'), h6.get('a')])", &v));
     EXPECT_NE(std::string::npos, v.find("[null,\"1\",\"2\",\"3\",\"1\"]")) << "got: " << v;
 
-    /* 2. append/set/get/has/delete + 大小写不敏感 + 逗号合并 */
+    /* 2. append/set/get/has/delete + case-insensitive + comma joining */
     ASSERT_TRUE(host_value(h,
         "var h = new Headers();\n"
         "h.append('X-Key', 'a');\n"
@@ -1334,7 +1333,7 @@ TEST_F(PolyfillTest, HeadersEdgeCases) {
         "JSON.stringify([g, afterSet, has, afterDel])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"a, b\",\"c\",true,null]")) << "got: " << v;
 
-    /* 3. 迭代器：keys/values/entries/Symbol.iterator/forEach */
+    /* 3. iterators: keys/values/entries/Symbol.iterator/forEach */
     ASSERT_TRUE(host_value(h,
         "var h = new Headers([['a','1'],['b','2']]);\n"
         "var ks = [], vs = [], es = [];\n"
@@ -1348,7 +1347,7 @@ TEST_F(PolyfillTest, HeadersEdgeCases) {
     EXPECT_NE(std::string::npos, v.find("1,2")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("a:1;b:2")) << "got: " << v;
 
-    /* 4. new Headers(null) 抛 TypeError；3 元素 pair 抛 TypeError */
+    /* 4. new Headers(null) throws TypeError; a 3-element pair throws TypeError */
     ASSERT_TRUE(host_value(h,
         "function t(f){ try { f(); return false; } catch(e){ return /TypeError/.test(String(e)); } }\n"
         "var r = [t(function(){ new Headers(null); }),\n"
@@ -1357,7 +1356,7 @@ TEST_F(PolyfillTest, HeadersEdgeCases) {
         "JSON.stringify(r)", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true,true]")) << "got: " << v;
 
-    /* 5. 非法 name/value 抛 TypeError */
+    /* 5. invalid name/value throws TypeError */
     ASSERT_TRUE(host_value(h,
         "function t(f){ try { f(); return false; } catch(e){ return /TypeError/.test(String(e)); } }\n"
         "var h = new Headers();\n"
@@ -1369,7 +1368,7 @@ TEST_F(PolyfillTest, HeadersEdgeCases) {
 
 TEST_F(PolyfillTest, EncodeIntoEdgeCases) {
     std::string v;
-    /* read/written 精确语义（对齐 WPT encodeInto.any.js 数据向量） */
+    /* exact read/written semantics (matching WPT encodeInto.any.js data vectors) */
     ASSERT_TRUE(host_value(h,
         "function enc(s, len) {\n"
         "  var buf = new ArrayBuffer(64);\n"
@@ -1383,7 +1382,7 @@ TEST_F(PolyfillTest, EncodeIntoEdgeCases) {
     EXPECT_NE(std::string::npos, v.find("[2,4,[240,157,140,134]]")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("[0,0,[]]")) << "got: " << v;
 
-    /* 孤立代理对 → U+FFFD (EF BF BD)；有效代理对完整 4 字节 */
+    /* lone surrogate -> U+FFFD (EF BF BD); valid surrogate pair -> full 4 bytes */
     ASSERT_TRUE(host_value(h,
         "function enc(s, len) {\n"
         "  var view = new Uint8Array(new ArrayBuffer(64), 0, len);\n"
@@ -1396,7 +1395,7 @@ TEST_F(PolyfillTest, EncodeIntoEdgeCases) {
     EXPECT_NE(std::string::npos, v.find("[2,4,[239,191,189,65]]")) << "got: " << v;  /* U+FFFD + 'A' */
     EXPECT_NE(std::string::npos, v.find("[2,4,[65,239,191,189]]")) << "got: " << v;  /* 'A' + U+FFFD */
 
-    /* 非 Uint8Array 目标（DataView/Int8Array/ArrayBuffer）抛 TypeError */
+    /* non-Uint8Array target (DataView/Int8Array/ArrayBuffer) throws TypeError */
     ASSERT_TRUE(host_value(h,
         "function t(f){ try { f(); return false; } catch(e){ return /TypeError/.test(String(e)); } }\n"
         "var te = new TextEncoder();\n"
@@ -1406,14 +1405,14 @@ TEST_F(PolyfillTest, EncodeIntoEdgeCases) {
         "JSON.stringify(r)", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true,true]")) << "got: " << v;
 
-    /* 多字节字符无法完整放入剩余空间时不部分写入（read 停在前一个完整字符） */
+    /* a multibyte character that does not fully fit in the remaining space is not partially written (read stops before it) */
     ASSERT_TRUE(host_value(h,
         "var view = new Uint8Array(new ArrayBuffer(3), 0, 3);\n"
         "var r = new TextEncoder().encodeInto('A\\u{1D306}', view);\n"
         "JSON.stringify([r.read, r.written, Array.from(view)])", &v));
     EXPECT_NE(std::string::npos, v.find("[1,1,[65,0,0]]")) << "got: " << v;
 
-    /* 6. DOMString 转换：非字符串输入应 String() 后编码（undefined→'undefined'） */
+    /* 6. DOMString conversion: non-string input is String()ed then encoded (undefined->'undefined') */
     ASSERT_TRUE(host_value(h,
         "var view = new Uint8Array(new ArrayBuffer(64), 0, 64);\n"
         "var r = new TextEncoder().encodeInto(123, view);\n"
@@ -1424,19 +1423,19 @@ TEST_F(PolyfillTest, EncodeIntoEdgeCases) {
 TEST_F(PolyfillTest, RandomUuidAndNavigator) {
     std::string v;
 
-    /* 1. crypto.randomUUID() 返回 v4 UUID 格式 */
+    /* 1. crypto.randomUUID() returns a v4 UUID format */
     ASSERT_TRUE(host_value(h,
         "var u = crypto.randomUUID();\n"
         "JSON.stringify([typeof u, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(u), u.length])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"string\",true,36]")) << "got: " << v;
 
-    /* 2. 多次调用不同 */
+    /* 2. distinct across calls */
     ASSERT_TRUE(host_value(h,
         "var a = crypto.randomUUID(); var b = crypto.randomUUID();\n"
         "JSON.stringify(a !== b)", &v));
     EXPECT_NE(std::string::npos, v.find("true")) << "got: " << v;
 
-    /* 3. navigator.userAgent 非空 string */
+    /* 3. navigator.userAgent is a non-empty string */
     ASSERT_TRUE(host_value(h,
         "JSON.stringify([typeof navigator, typeof navigator.userAgent, navigator.userAgent.length > 0])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"object\",\"string\",true]")) << "got: " << v;
@@ -1445,7 +1444,7 @@ TEST_F(PolyfillTest, RandomUuidAndNavigator) {
 TEST_F(PolyfillTest, EventTargetAdvanced) {
     std::string v;
 
-    /* 1. composedPath 返回数组含 target */
+    /* 1. composedPath returns an array containing target */
     ASSERT_TRUE(host_value(h,
         "var et = new EventTarget(); var ev = new Event('x');\n"
         "var p = et.dispatchEvent(ev) || 1;\n"
@@ -1453,7 +1452,7 @@ TEST_F(PolyfillTest, EventTargetAdvanced) {
         "JSON.stringify([Array.isArray(cp), cp.length >= 0])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true]")) << "got: " << v;
 
-    /* 2. stopImmediatePropagation：后续监听器不触发 */
+    /* 2. stopImmediatePropagation: later listeners do not fire */
     ASSERT_TRUE(host_value(h,
         "var et = new EventTarget(); var order = [];\n"
         "et.addEventListener('x', function(e){ order.push('a'); e.stopImmediatePropagation(); });\n"
@@ -1462,7 +1461,7 @@ TEST_F(PolyfillTest, EventTargetAdvanced) {
         "JSON.stringify(order)", &v));
     EXPECT_NE(std::string::npos, v.find("[\"a\"]")) << "got: " << v;
 
-    /* 3. capture 监听器先于 bubble 触发 */
+    /* 3. capture listener fires before bubble */
     ASSERT_TRUE(host_value(h,
         "var et = new EventTarget(); var order = [];\n"
         "et.addEventListener('x', function(){ order.push('bubble'); });\n"
@@ -1472,7 +1471,7 @@ TEST_F(PolyfillTest, EventTargetAdvanced) {
     EXPECT_NE(std::string::npos, v.find("\"capture\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("[\"capture\",\"bubble\"]")) << "got: " << v;
 
-    /* 4. 子类化：class extends EventTarget */
+    /* 4. subclassing: class extends EventTarget */
     ASSERT_TRUE(host_value(h,
         "var Cls = class extends EventTarget { constructor(){ super(); } };\n"
         "var o = new Cls(); var hit = false;\n"
@@ -1485,7 +1484,7 @@ TEST_F(PolyfillTest, EventTargetAdvanced) {
 TEST_F(PolyfillTest, PerformanceApi) {
     std::string v;
 
-    /* 1. now() 返回 number，单调递增 */
+    /* 1. now() returns a number, monotonically increasing */
     ASSERT_TRUE(host_value(h,
         "var t1 = performance.now(); var t2 = performance.now();\n"
         "JSON.stringify([typeof t1, t1 >= 0, t2 >= t1])", &v));
@@ -1508,7 +1507,7 @@ TEST_F(PolyfillTest, PerformanceApi) {
     EXPECT_NE(std::string::npos, v.find("\"dur\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("\"measure\"")) << "got: " << v;
 
-    /* 4. clearMarks() 清除 mark 条目 */
+    /* 4. clearMarks() clears mark entries */
     ASSERT_TRUE(host_value(h,
         "performance.mark('x'); performance.clearMarks('x');\n"
         "JSON.stringify(performance.getEntriesByType('mark').filter(function(e){ return e.name === 'x'; }).length)", &v));
@@ -1518,14 +1517,14 @@ TEST_F(PolyfillTest, PerformanceApi) {
 TEST_F(PolyfillTest, AbortSignalStatic) {
     std::string v;
 
-    /* 1. AbortSignal.abort() 返回已 aborted 的 signal */
+    /* 1. AbortSignal.abort() returns an already aborted signal */
     ASSERT_TRUE(host_value(h,
         "var s = AbortSignal.abort('boom');\n"
         "JSON.stringify([s.aborted, s.reason])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("\"boom\"")) << "got: " << v;
 
-    /* 2. throwIfAborted：未 aborted 不抛，aborted 抛 */
+    /* 2. throwIfAborted: no throw when not aborted, throws when aborted */
     ASSERT_TRUE(host_value(h,
         "var s1 = new AbortController().signal;\n"
         "var s2 = AbortSignal.abort('err');\n"
@@ -1535,7 +1534,7 @@ TEST_F(PolyfillTest, AbortSignalStatic) {
         "JSON.stringify([r1, r2])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true]")) << "got: " << v;
 
-    /* 3. AbortSignal.any([signal])：任一 abort 则组合 signal abort */
+    /* 3. AbortSignal.any([signal]): the combined signal aborts when any aborts */
     ASSERT_TRUE(host_value(h,
         "var ac = new AbortController();\n"
         "var combined = AbortSignal.any([ac.signal]);\n"
@@ -1545,7 +1544,7 @@ TEST_F(PolyfillTest, AbortSignalStatic) {
     EXPECT_NE(std::string::npos, v.find("[false,true,")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("\"reason1\"")) << "got: " << v;
 
-    /* 4. AbortSignal.timeout(ms)：超时后 signal abort（异步轮询） */
+    /* 4. AbortSignal.timeout(ms): the signal aborts after the timeout (async polling) */
     ASSERT_TRUE(host_eval(h,
         "var _at = null;\n"
         "var s = AbortSignal.timeout(50);\n"
@@ -1557,13 +1556,13 @@ TEST_F(PolyfillTest, AbortSignalStatic) {
 TEST_F(PolyfillTest, UrlSearchParamsBoundary) {
     std::string v;
 
-    /* 1. searchParams 同一性：同一 url 多次取返回同一对象 */
+    /* 1. searchParams identity: repeated access on the same url returns the same object */
     ASSERT_TRUE(host_value(h,
         "var u = new URL('https://x.com/p?a=1');\n"
         "JSON.stringify(u.searchParams === u.searchParams)", &v));
     EXPECT_NE(std::string::npos, v.find("true")) << "got: " << v;
 
-    /* 2. strict 模式下 searchParams 赋值抛 TypeError（getter-only） */
+    /* 2. in strict mode assigning searchParams throws TypeError (getter-only) */
     ASSERT_TRUE(host_value(h,
         "var u = new URL('https://x.com/p?a=1');\n"
         "var err = null;\n"
@@ -1572,8 +1571,8 @@ TEST_F(PolyfillTest, UrlSearchParamsBoundary) {
         "JSON.stringify([err !== null, /TypeError/.test(err)])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true]")) << "got: " << v;
 
-    /* 3. search='??a=b'：searchParams 解析出 a=b（url.js 简化实现不编码多余 ?，
-     *     WPT 期望 ?%3Fa=b，需完整 URL 解析，高难度，已知限制） */
+    /* 3. search='??a=b': searchParams parses a=b (url.js's simplified impl does not encode the extra ?;
+     *     WPT expects ?%3Fa=b, which needs full URL parsing -- hard, a known limitation) */
     ASSERT_TRUE(host_value(h,
         "var u = new URL('https://x.com/p');\n"
         "u.search = '??a=b';\n"
@@ -1581,7 +1580,7 @@ TEST_F(PolyfillTest, UrlSearchParamsBoundary) {
     EXPECT_NE(std::string::npos, v.find("\"b\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("true")) << "got: " << v;
 
-    /* 4. searchParams 修改反向同步到 url.search */
+    /* 4. modifying searchParams syncs back to url.search */
     ASSERT_TRUE(host_value(h,
         "var u = new URL('https://x.com/p');\n"
         "u.searchParams.set('q', 'hello world');\n"
@@ -1591,7 +1590,7 @@ TEST_F(PolyfillTest, UrlSearchParamsBoundary) {
 
 TEST_F(PolyfillTest, QueueMicrotask) {
     std::string v;
-    /* 1. 存在 + 类型校验：非函数参数抛 TypeError */
+    /* 1. presence + type check: non-function argument throws TypeError */
     ASSERT_TRUE(host_value(h,
         "var r = [typeof queueMicrotask];\n"
         "var err = null;\n"
@@ -1600,7 +1599,7 @@ TEST_F(PolyfillTest, QueueMicrotask) {
         "JSON.stringify(r)", &v));
     EXPECT_NE(std::string::npos, v.find("[\"function\",true,true]")) << "got: " << v;
 
-    /* 2. 微任务在同步代码之后、按注册顺序执行 */
+    /* 2. microtasks run after sync code, in registration order */
     ASSERT_TRUE(host_eval(h,
         "var _qm = null;\n"
         "var order = [];\n"
@@ -1617,19 +1616,19 @@ TEST_F(PolyfillTest, QueueMicrotask) {
 TEST_F(PolyfillTest, BtoaAtobEdgeCases) {
 #if QZ_WITH_TEXTCODEC
     std::string v;
-    /* 1. btoa 非 Latin1 字符抛错（> 0xFF） */
+    /* 1. btoa throws on non-Latin1 characters (> 0xFF) */
     ASSERT_TRUE(host_value(h,
         "var err = null; try { btoa('\\u0100'); } catch(e) { err = String(e); }\n"
         "JSON.stringify([err !== null, err.length > 0])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true]")) << "got: " << v;
 
-    /* 2. atob 非法 base64 抛错 */
+    /* 2. atob throws on invalid base64 */
     ASSERT_TRUE(host_value(h,
         "var err = null; try { atob('!!!invalid'); } catch(e) { err = String(e); }\n"
         "JSON.stringify([err !== null, err.length > 0])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true]")) << "got: " << v;
 
-    /* 3. 往返一致性：btoa → atob 还原原串 */
+    /* 3. round-trip consistency: btoa -> atob restores the original string */
     ASSERT_TRUE(host_value(h,
         "var s = 'Hello, World!';\n"
         "var encoded = btoa(s); var decoded = atob(encoded);\n"
@@ -1637,12 +1636,12 @@ TEST_F(PolyfillTest, BtoaAtobEdgeCases) {
     EXPECT_NE(std::string::npos, v.find("\"Hello, World!\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("true")) << "got: " << v;
 
-    /* 4. 空串往返 */
+    /* 4. empty-string round trip */
     ASSERT_TRUE(host_value(h,
         "JSON.stringify([btoa(''), atob('')])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"\",\"\"]")) << "got: " << v;
 #else
-    /* textcodec OFF：API 必须抛 TypeError（含 build 错误提示），不再有 JS 查表 */
+    /* textcodec OFF: the API must throw TypeError (with a build hint), no JS lookup table anymore */
     std::string v;
     ASSERT_TRUE(host_value(h,
         "var errs = [];\n"
@@ -1655,37 +1654,37 @@ TEST_F(PolyfillTest, BtoaAtobEdgeCases) {
 
 TEST_F(PolyfillTest, StructuredCloneDeepTypes) {
     std::string v;
-    /* 1. Date 深拷贝：新对象，值相等 */
+    /* 1. Date deep copy: new object, equal value */
     ASSERT_TRUE(host_value(h,
         "var d = new Date(1234567890); var c = structuredClone(d);\n"
         "JSON.stringify([c instanceof Date, c.getTime() === d.getTime(), c !== d])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true,true]")) << "got: " << v;
 
-    /* 2. Map 深拷贝：键值深拷贝 */
+    /* 2. Map deep copy: keys and values deep-copied */
     ASSERT_TRUE(host_value(h,
         "var m = new Map([['k', {v: 1}]]); var c = structuredClone(m);\n"
         "JSON.stringify([c instanceof Map, c.size, c.get('k').v])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,1,1]")) << "got: " << v;
 
-    /* 3. Set 深拷贝 */
+    /* 3. Set deep copy */
     ASSERT_TRUE(host_value(h,
         "var s = new Set([1, 2, 3]); var c = structuredClone(s);\n"
         "JSON.stringify([c instanceof Set, c.size, c.has(2)])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,3,true]")) << "got: " << v;
 
-    /* 4. RegExp 深拷贝 */
+    /* 4. RegExp deep copy */
     ASSERT_TRUE(host_value(h,
         "var r = /test/gi; var c = structuredClone(r);\n"
         "JSON.stringify([c instanceof RegExp, c.source, c.flags, c !== r])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,\"test\",\"gi\",true]")) << "got: " << v;
 
-    /* 5. 循环引用：不无限递归，保持自引用 */
+    /* 5. cyclic reference: no infinite recursion, self-reference kept */
     ASSERT_TRUE(host_value(h,
         "var a = {x: 1}; a.self = a; var c = structuredClone(a);\n"
         "JSON.stringify([c.x, c.self === c, c.self !== a])", &v));
     EXPECT_NE(std::string::npos, v.find("[1,true,true]")) << "got: " << v;
 
-    /* 6. 嵌套对象深拷贝：修改副本不影响原 */
+    /* 6. nested object deep copy: mutating the copy does not affect the original */
     ASSERT_TRUE(host_value(h,
         "var orig = {nested: {val: 10}}; var c = structuredClone(orig);\n"
         "c.nested.val = 99;\n"
@@ -1695,7 +1694,7 @@ TEST_F(PolyfillTest, StructuredCloneDeepTypes) {
 
 TEST_F(PolyfillTest, DomException) {
     std::string v;
-    /* 1. 构造器 + name/code 映射 + 继承 Error */
+    /* 1. constructor + name/code mapping + inherits Error */
     ASSERT_TRUE(host_value(h,
         "var e = new DOMException('aborted', 'AbortError');\n"
         "JSON.stringify([e.message, e.name, e.code, e instanceof Error])", &v));
@@ -1703,13 +1702,13 @@ TEST_F(PolyfillTest, DomException) {
     EXPECT_NE(std::string::npos, v.find("\"AbortError\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find(",20,true]")) << "got: " << v;
 
-    /* 2. 默认 name='Error', code=0 */
+    /* 2. defaults name='Error', code=0 */
     ASSERT_TRUE(host_value(h,
         "var e = new DOMException('oops');\n"
         "JSON.stringify([e.name, e.code])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"Error\",0]")) << "got: " << v;
 
-    /* 3. 常见 code 映射 */
+    /* 3. common code mapping */
     ASSERT_TRUE(host_value(h,
         "JSON.stringify([new DOMException('','NotSupportedError').code,\n"
         "  new DOMException('','InvalidStateError').code,\n"
@@ -1719,14 +1718,14 @@ TEST_F(PolyfillTest, DomException) {
 
 TEST_F(PolyfillTest, BroadcastChannel) {
     std::string v;
-    /* 1. 存在 + name 属性 */
+    /* 1. exists + has name */
     ASSERT_TRUE(host_value(h,
         "var bc = new BroadcastChannel('test-ch');\n"
         "JSON.stringify([typeof BroadcastChannel, bc.name])", &v));
     EXPECT_NE(std::string::npos, v.find("\"function\"")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("\"test-ch\"")) << "got: " << v;
 
-    /* 2. postMessage：同名 channel 收到 message 事件（同步 dispatch） */
+    /* 2. postMessage: a channel with the same name receives the message event (sync dispatch) */
     ASSERT_TRUE(host_value(h,
         "var rcv = new BroadcastChannel('ch2'); var got = null;\n"
         "rcv.onmessage = function(e){ got = [e.data, e.type]; };\n"
@@ -1735,7 +1734,7 @@ TEST_F(PolyfillTest, BroadcastChannel) {
         "JSON.stringify([got !== null, got[0] && got[0].hello, got[1]])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,\"world\",\"message\"]")) << "got: " << v;
 
-    /* 3. 不同名 channel 不收到 */
+    /* 3. a channel with a different name receives nothing */
     ASSERT_TRUE(host_value(h,
         "var rcv = new BroadcastChannel('chA'); var got = false;\n"
         "rcv.onmessage = function(){ got = true; };\n"
@@ -1743,7 +1742,7 @@ TEST_F(PolyfillTest, BroadcastChannel) {
         "JSON.stringify(got)", &v));
     EXPECT_NE(std::string::npos, v.find("false")) << "got: " << v;
 
-    /* 4. close()：关闭后不收到消息 */
+    /* 4. close(): no messages after closing */
     ASSERT_TRUE(host_value(h,
         "var rcv = new BroadcastChannel('ch3'); var got = false;\n"
         "rcv.onmessage = function(){ got = true; };\n"
@@ -1755,11 +1754,11 @@ TEST_F(PolyfillTest, BroadcastChannel) {
 
 TEST_F(PolyfillTest, PerformanceObserver) {
     std::string v;
-    /* 1. 存在 */
+    /* 1. exists */
     ASSERT_TRUE(host_value(h, "JSON.stringify(typeof PerformanceObserver)", &v));
     EXPECT_NE(std::string::npos, v.find("\"function\"")) << "got: " << v;
 
-    /* 2. observe + mark → callback 收到 entry（微任务） */
+    /* 2. observe + mark -> callback receives the entry (microtask) */
     ASSERT_TRUE(host_eval(h,
         "var _po = null;\n"
         "var obs = new PerformanceObserver(function(list){\n"
@@ -1772,7 +1771,7 @@ TEST_F(PolyfillTest, PerformanceObserver) {
     ASSERT_TRUE(host_poll_until_value(h, "_po", "\"test-mark\"", &v, 3000)) << "got: " << v;
     ASSERT_TRUE(host_poll_until_value(h, "_po", "\"mark\"", &v, 3000)) << "got: " << v;
 
-    /* 3. disconnect 后不收到 */
+    /* 3. nothing after disconnect */
     ASSERT_TRUE(host_eval(h,
         "var _po2 = 'none';\n"
         "var obs2 = new PerformanceObserver(function(){ _po2 = 'received'; });\n"
@@ -1780,16 +1779,16 @@ TEST_F(PolyfillTest, PerformanceObserver) {
         "obs2.disconnect();\n"
         "performance.mark('after-disconnect');\n"
         "JSON.stringify(_po2)", &v));
-    /* host_eval 返回 JSON 包装的字符串，v 形如 "\"none\""（JSON 串内嵌 JSON 串）
-     * 但实际内容包含 "none" 子串（无引号），所以查找 none 即可。 */
+    /* host_eval returns a JSON-wrapped string, v looks like "\"none\"" (a JSON string inside a JSON
+     * string) but the actual content contains the substring none (without quotes), so searching for none is enough. */
     EXPECT_NE(std::string::npos, v.find("none")) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, CacheStorageEdgeCases) {
     std::string v;
-    /* 1. caches 全局存在。CacheStorage 是纯 JS lazy 模块（index.js lazyUnit
-     * 无条件注册），无 QZ_WITH_* 编译开关、任何构建恒存在——无条件硬断言，
-     * 不做运行时探测 skip。 */
+    /* 1. caches exists globally. CacheStorage is a pure-JS lazy module (index.js lazyUnit
+     * registers it unconditionally), no QZ_WITH_* build switch, present in every build -- hard assert,
+     * no runtime probe skip. */
     ASSERT_TRUE(host_value(h, "JSON.stringify(typeof caches)", &v));
     EXPECT_NE(std::string::npos, v.find("\"object\"")) << "got: " << v;
 
@@ -1814,14 +1813,14 @@ TEST_F(PolyfillTest, CacheStorageEdgeCases) {
 }
 
 // ================================================================
-// EventSource — 完整 WHATWG 语义（mock 流式数据源：patch __native__.
-// httpRequestStream 捕获回调，直接喂状态码/数据块/结束，不发起真实连接）
+// EventSource -- full WHATWG semantics (mock streaming source: patch __native__.
+// httpRequestStream to capture callbacks and feed status code/data chunks/end directly, no real connection)
 // ================================================================
 
 TEST_F(PolyfillTest, EventSourceParsing) {
     std::string v;
-    /* patch httpRequestStream 捕获回调；记录消息（onmessage 只接 message 类型，
-     * addEventListener('custom') 接自定义事件名）。 */
+    /* patch httpRequestStream to capture callbacks; record messages (onmessage only takes message type,
+     * addEventListener('custom') takes custom event names). */
     ASSERT_TRUE(host_value(h,
         "var _esConns = [];\n"
         "__native__.httpRequestStream = function(url, method, headers, body, onHeaders, onData, onEnd) {\n"
@@ -1839,12 +1838,12 @@ TEST_F(PolyfillTest, EventSourceParsing) {
         "  _rec += 'C[' + ev.data.replace(/\\n/g, '<LF>') + '|' + ev.lastEventId + '];';\n"
         "});\n"
         "JSON.stringify(typeof EventSource)", &v));
-    /* EventSource 是纯 JS lazy 模块（index.js lazyUnit 无条件注册），无
-     * QZ_WITH_* 编译开关、任何构建恒存在——无条件硬断言，不做运行时探测。 */
+    /* EventSource is a pure-JS lazy module (index.js lazyUnit registers it unconditionally), no
+     * QZ_WITH_* build switch, present in every build -- hard assert, no runtime probe. */
     EXPECT_NE(std::string::npos, v.find("\"function\"")) << "got: " << v;
 
-    /* 200 + 分块喂入：BOM / 注释 / CRLF / CR / LF / 多 data 行 / 空 data /
-     * 自定义 event / id / 跨 chunk 字段拆分。 */
+    /* 200 + chunked feed: BOM / comment / CRLF / CR / LF / multiple data lines / empty data /
+     * custom event / id / field split across chunks. */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onHeaders(200, '{}');\n"
         "_esConns[0].onData(new TextEncoder().encode('\\uFEFF:comment\\r\\nevent: custom\\rdata: alpha\\r').buffer);\n"
@@ -1853,13 +1852,13 @@ TEST_F(PolyfillTest, EventSourceParsing) {
         "_esConns[0].onData(new TextEncoder().encode('data: line\\n\\n').buffer);\n"
         "es.close();\n"
         "JSON.stringify([_rec, _om, _open])", &v));
-    /* 事件1：event: custom + 多 data 行（"alpha\\n beta\\ngamma"，data: 只剥一个空格）+ id=7 */
+    /* event 1: event: custom + multiple data lines ("alpha\n beta\ngamma", data: strips only one space) + id=7 */
     EXPECT_NE(std::string::npos, v.find("C[alpha<LF> beta<LF>gamma|7]")) << "got: " << v;
-    /* 事件2：data: 空值 → 空串消息（仍触发 onmessage），lastEventId 沿用 7，origin 序列化 */
+    /* event 2: empty data value -> empty-string message (onmessage still fires), lastEventId keeps 7, origin serialized */
     EXPECT_NE(std::string::npos, v.find("M[|7|http://x]")) << "got: " << v;
-    /* 事件3：跨 chunk 拆分的 data 行连接成 "multi\\nline" */
+    /* event 3: a data line split across chunks joins into "multi\nline" */
     EXPECT_NE(std::string::npos, v.find("M[multi<LF>line|7|http://x]")) << "got: " << v;
-    /* onmessage 只统计 message 类型（2 次，custom 走 addEventListener）；open 触发一次 */
+    /* onmessage counts only message-type events (2; custom goes through addEventListener); open fires once */
     EXPECT_NE(std::string::npos, v.find(",2,1]")) << "got: " << v;
 }
 
@@ -1877,14 +1876,14 @@ TEST_F(PolyfillTest, EventSourceEventTarget) {
         "JSON.stringify([es instanceof EventTarget,\n"
         "  typeof es.dispatchEvent, typeof es.removeEventListener,\n"
         "  es.readyState, es.CONNECTING, es.OPEN, es.CLOSED])", &v));
-    /* EventTarget 继承 + 方法存在 + readyState 初始 CONNECTING(0) */
+    /* EventTarget inheritance + methods present + readyState starts CONNECTING(0) */
     EXPECT_NE(std::string::npos, v.find("[true,\"function\",\"function\",0,0,1,2]")) << "got: " << v;
-    /* 200 → open 事件：addEventListener + onopen 都收到（1 + 10）；readyState OPEN(1) */
+    /* 200 -> open event: both addEventListener and onopen receive it (1 + 10); readyState OPEN(1) */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onHeaders(200, '{}');\n"
         "JSON.stringify([_l, es.readyState])", &v));
     EXPECT_NE(std::string::npos, v.find("[11,1]")) << "got: " << v;
-    /* close() → CLOSED(2)；随后 onEnd 不触发重连（_esConns 仍 1 个连接） */
+    /* close() -> CLOSED(2); a later onEnd does not reconnect (_esConns still has 1 connection) */
     ASSERT_TRUE(host_value(h,
         "es.close();\n"
         "_esConns[0].onEnd(0);\n"
@@ -1904,19 +1903,19 @@ TEST_F(PolyfillTest, EventSourceReconnectLastEventId) {
         "es.onerror = function(){ _err++; };\n"
         "es.onmessage = function(ev){ _data += ev.data + '|' + ev.lastEventId + ';'; };\n"
         "0", &v));
-    /* 首连 200：retry: 10 缩短重连延时；id: 42 + data */
+    /* first connection 200: retry: 10 shortens the reconnect delay; id: 42 + data */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onHeaders(200, '{}');\n"
         "_esConns[0].onData(new TextEncoder().encode('retry: 10\\nid: 42\\ndata: hello\\n\\n').buffer);\n"
         "JSON.stringify([_data, _err, es.readyState])", &v));
     EXPECT_NE(std::string::npos, v.find("hello|42;")) << "got: " << v;
-    EXPECT_NE(std::string::npos, v.find(",0,1]")) << "got: " << v;   /* 无 error，OPEN */
-    /* onEnd → 重连：error 事件 + readyState CONNECTING(0) */
+    EXPECT_NE(std::string::npos, v.find(",0,1]")) << "got: " << v;   /* no error, OPEN */
+    /* onEnd -> reconnect: error event + readyState CONNECTING(0) */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onEnd(0);\n"
         "JSON.stringify([_err, es.readyState])", &v));
     EXPECT_NE(std::string::npos, v.find("[1,0]")) << "got: " << v;
-    /* 轮询第二次连接（retry 10ms）；第二次请求带 Last-Event-ID: 42 */
+    /* poll for the second connection (retry 10ms); the second request carries Last-Event-ID: 42 */
     ASSERT_TRUE(host_poll_until_value(h, "JSON.stringify(_esConns.length)", "2", &v, 2000));
     ASSERT_TRUE(host_value(h,
         "var _h = JSON.parse(_esConns[1].headers);\n"
@@ -1936,22 +1935,22 @@ TEST_F(PolyfillTest, EventSourceNon200NoReconnect) {
         "es.onerror = function(){ _err++; };\n"
         "es.onopen = function(){ _open++; };\n"
         "0", &v));
-    /* 非 200：不 OPEN、触发 error、readyState CLOSED；onEnd 不再补发重连 */
+    /* non-200: does not OPEN, fires error, readyState CLOSED; onEnd does not re-add a reconnect */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onHeaders(404, '{}');\n"
         "_esConns[0].onEnd(0);\n"
         "JSON.stringify([_err, _open, es.readyState])", &v));
     EXPECT_NE(std::string::npos, v.find("[1,0,2]")) << "got: " << v;
-    /* fail the connection = 永不重连：400ms 内连接数保持 1 */
+    /* fail the connection = never reconnect: connection count stays 1 within 400ms */
     EXPECT_FALSE(host_poll_until_value(h, "JSON.stringify(_esConns.length)", "2", &v, 400));
 }
 
 TEST_F(PolyfillTest, EventSourceRetryBackoffTiming) {
-    /* P1-6 补课：retry: 改变重连延时的"时间维度"验证。既有
-     * EventSourceReconnectLastEventId 只验证重连发生 + 头带 Last-Event-ID，
-     * 未验证延时本身——retry 被忽略/单位错/写死 0 都测不出来。
-     * mock_libuv 的 timer 按单调时钟触发，host_poll_until_value 的预算按
-     * 真实流逝时间记账，可安全断言窗口。 */
+    /* P1-6 follow-up: the time dimension of retry: changing the reconnect delay. The existing
+     * EventSourceReconnectLastEventId only verifies that a reconnect happens + the Last-Event-ID header,
+     * not the delay itself -- a retry that is ignored, unit-broken or hardcoded to 0 would not be caught.
+     * mock_libuv timers fire on the monotonic clock, and host_poll_until_value budgets in
+     * real elapsed time, so the window can be asserted safely. */
     std::string v;
     ASSERT_TRUE(host_value(h,
         "var _esConns = [];\n"
@@ -1960,21 +1959,21 @@ TEST_F(PolyfillTest, EventSourceRetryBackoffTiming) {
         "};\n"
         "var es = new EventSource('http://x/s');\n"
         "'ok'", &v));
-    /* 首连 200 + retry: 50 → 重连延时从默认 3000ms 缩到 50ms */
+    /* first connection 200 + retry: 50 -> reconnect delay shrinks from the default 3000ms to 50ms */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onHeaders(200, '{}');\n"
         "_esConns[0].onData(new TextEncoder().encode('retry: 50\\n\\n').buffer);\n"
         "globalThis.__t0 = performance.now();\n"
         "_esConns[0].onEnd(0);\n"
         "'ok'", &v));
-    /* 40ms 预算内第二次连接不得出现（retry 生效 → 延时 50ms > 40ms）；
-     * 若 retry 被忽略（仍 3000ms）或被写成 0（立即重连），这里都会抓到。 */
+    /* no second connection within a 40ms budget (retry effective -> 50ms > 40ms);
+     * if retry were ignored (still 3000ms) or set to 0 (immediate reconnect), this would catch it. */
     EXPECT_FALSE(host_poll_until_value(h, "JSON.stringify(_esConns.length)", "2", &v, 40));
     ASSERT_TRUE(host_poll_until_value(h, "JSON.stringify(_esConns.length)", "2", &v, 1000)) << v;
-    /* 第二次连接发生在 ~50ms 量级而非 3000ms 量级：上一步 1s 预算成功即覆盖。
-     * reconnection time 是 EventSource 对象级状态：retry 设置后跨流持久，
-     * 不因新连接重置回 3000ms。第三次重连仍应在 ~50ms 量级出现；若实现
-     * 每流重置，500ms 预算内不会有第三次连接。 */
+    /* the second connection happens on the ~50ms scale instead of ~3000ms: the 1s budget of the previous step already covers that.
+     * reconnection time is EventSource object-level state: once retry is set it persists across streams,
+     * not reset to 3000ms by a new connection. The third reconnect should still appear on the ~50ms scale; if the implementation
+     * reset it per stream, no third connection would appear within a 500ms budget. */
     ASSERT_TRUE(host_value(h,
         "_esConns[1].onEnd(0);\n"
         "'ok'", &v));
@@ -1982,9 +1981,9 @@ TEST_F(PolyfillTest, EventSourceRetryBackoffTiming) {
 }
 
 TEST_F(PolyfillTest, EventSourceReconnectDropsPartialBufferedData) {
-    /* P1-6 补课：跨流解析器状态隔离。流 1 收到未终结的 data: 行（无空行
-     * dispatch）后 onEnd → 重连。已缓冲的 "stale" 不得在流 2 泄漏派发，
-     * 否则重连后消费端收到不属于新流的数据。 */
+    /* P1-6 follow-up: parser state isolation across streams. Stream 1 receives an unterminated data: line (no blank-line
+     * dispatch) then onEnd -> reconnect. Buffered "stale" must not leak and be dispatched in stream 2,
+     * otherwise the consumer after reconnecting gets data that does not belong to the new stream. */
     std::string v;
     ASSERT_TRUE(host_value(h,
         "var _esConns = [];\n"
@@ -1995,14 +1994,14 @@ TEST_F(PolyfillTest, EventSourceReconnectDropsPartialBufferedData) {
         "var _rec = '';\n"
         "es.onmessage = function(ev){ _rec += '[' + ev.data.replace(/\\n/g, '<LF>') + '|' + ev.lastEventId + ']'; };\n"
         "'ok'", &v));
-    /* 流 1：retry: 10 + 无空行收尾的 data 行 → 不派发，重连 */
+    /* stream 1: retry: 10 + a data line not terminated by a blank line -> not dispatched, reconnect */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onHeaders(200, '{}');\n"
         "_esConns[0].onData(new TextEncoder().encode('retry: 10\\ndata: stale\\n').buffer);\n"
         "_esConns[0].onEnd(0);\n"
         "JSON.stringify([_rec, es.readyState])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"\",0]")) << "got: " << v;
-    /* 流 2：一行完整 data + 空行 → 只派发 fresh，无 stale */
+    /* stream 2: one complete data line + blank line -> only fresh dispatched, no stale */
     ASSERT_TRUE(host_poll_until_value(h, "JSON.stringify(_esConns.length)", "2", &v, 2000));
     ASSERT_TRUE(host_value(h,
         "_esConns[1].onHeaders(200, '{}');\n"
@@ -2012,10 +2011,10 @@ TEST_F(PolyfillTest, EventSourceReconnectDropsPartialBufferedData) {
 }
 
 TEST_F(PolyfillTest, EventSourceParserFieldEdgeCases) {
-    /* P1-6 补课：字段词法边界。①无冒号行（整行是字段名、值空 → 已知字段
-     * 都不命中）；②retry: 非数字 → 不改变重连延时；③id 值含 NUL → 该 id
-     * 忽略（Last-Event-ID 不得带上）；④未知字段 → 忽略不崩。
-     * 防的 bug：parseInt 宽松解析、NUL 混入请求头、词法分支把无冒号行当
+    /* P1-6 follow-up: field lexical boundaries. (1) a line without a colon (whole line is the field name, empty value -> no
+     * known field matches); (2) retry: non-numeric -> reconnect delay unchanged; (3) id value containing NUL -> that id is
+     * ignored (must not go into Last-Event-ID); (4) unknown field -> ignored, no crash.
+     * Bugs guarded against: lenient parseInt, NUL leaking into request headers, a lexical branch treating a colon-less line as
      * data。 */
     std::string v;
     ASSERT_TRUE(host_value(h,
@@ -2028,31 +2027,31 @@ TEST_F(PolyfillTest, EventSourceParserFieldEdgeCases) {
         "es.onmessage = function(ev){ _rec += '[' + ev.data + ']'; };\n"
         "es.onerror = function(){ _err++; };\n"
         "'ok'", &v));
-    /* 无冒号 data/event/retry 变体 + 非法 retry + NUL id + 未知字段 + 真数据 */
+    /* colon-less data/event/retry variants + invalid retry + NUL id + unknown field + real data */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onHeaders(200, '{}');\n"
         "_esConns[0].onData(new TextEncoder().encode('data\\nevent\\nretry: abc\\nbogus x\\nid: bad\\u0000id\\ndata: real\\n\\n').buffer);\n"
         "_esConns[0].onEnd(0);\n"
         "JSON.stringify([_rec.replace(/\\n/g, '<LF>'), _err, es.readyState])", &v));
-    /* 恰好派发一条 real（data 行的值含换行拼接 LF——无冒号 data 行贡献空串）；
-     * 错误事件恰一次（onEnd 重连） */
+    /* exactly one real dispatched (the data line value joins with LF -- the colon-less data line contributes an empty string);
+     * exactly one error event (onEnd reconnect) */
     EXPECT_NE(std::string::npos, v.find("\"[<LF>real]\",1,0")) << "got: " << v;
-    /* 重连延时保持默认 3000ms：400ms 内第二次连接不得出现 */
+    /* reconnect delay stays at the default 3000ms: no second connection within 400ms */
     EXPECT_FALSE(host_poll_until_value(h, "JSON.stringify(_esConns.length)", "2", &v, 400));
-    /* 等默认延时重连，验证 NUL id 没进 Last-Event-ID 头 */
+    /* wait for the default-delay reconnect, verify the NUL id did not get into the Last-Event-ID header */
     ASSERT_TRUE(host_poll_until_value(h, "JSON.stringify(_esConns.length)", "2", &v, 3500));
     ASSERT_TRUE(host_value(h,
         "var _h = JSON.parse(_esConns[1].headers);\n"
         "JSON.stringify([_h['Last-Event-ID'] === undefined ? null : _h['Last-Event-ID']])", &v));
-    /* NUL id 被忽略 → 不设 Last-Event-ID 头（键不存在 → 序列化为 [null]） */
+    /* NUL id ignored -> no Last-Event-ID header set (key absent -> serialized as [null]) */
     EXPECT_NE(std::string::npos, v.find("[null]")) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, EventSourceConnectThrowReconnects) {
-    /* P1-6 补课：连接发起阶段同步 throw（httpRequestStream 抛错）必须按网络
-     * 错误处理：error 事件 + 按延时重连，而不是冒泡出构造/挂死/CLOSED。
-     * 让第二次连接抛错（而非首连）——首连的 error 在构造器内同步派发，此时
-     * 调用方还没机会绑定 onerror，可观察面只剩"重连发生"。 */
+    /* P1-6 follow-up: a synchronous throw while starting a connection (httpRequestStream throws) must be handled as a network
+     * error: error event + reconnect after the delay, not bubbling out of the constructor / hanging / CLOSED.
+     * Make the second connection throw (not the first) -- the first connection's error is dispatched synchronously inside the constructor, when the
+     * caller has no chance to bind onerror yet, leaving only "a reconnect happened" observable. */
     std::string v;
     ASSERT_TRUE(host_value(h,
         "var _attempts = 0; var _esConns = [];\n"
@@ -2065,26 +2064,26 @@ TEST_F(PolyfillTest, EventSourceConnectThrowReconnects) {
         "var _err = 0;\n"
         "es.onerror = function(){ _err++; };\n"
         "'ok'", &v));
-    /* 首连 200 + retry: 10 缩短重连延时；onEnd → 网络错误：error + CONNECTING */
+    /* first connection 200 + retry: 10 shortens the reconnect delay; onEnd -> network error: error + CONNECTING */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onHeaders(200, '{}');\n"
         "_esConns[0].onData(new TextEncoder().encode('retry: 10\\n\\n').buffer);\n"
         "_esConns[0].onEnd(0);\n"
         "JSON.stringify([_err, es.readyState])", &v));
     EXPECT_NE(std::string::npos, v.find("[1,0]")) << "got: " << v;
-    /* 第二次连接同步 throw → 按网络错误处理：error 计到 2、该尝试不入列，
-     * 且继续重连（第三次尝试入列）。终态 [_attempts,_err,_esConns,readyState]
-     * = [3,2,2,0]；若 catch 缺失，异常会冒泡使构造/定时器回调中断，终态不再
-     * 出现；若不重连，_esConns.length 停在 1。 */
+    /* the second connection throws synchronously -> handled as a network error: errors counted 2, that attempt not queued,
+     * and reconnecting continues (third attempt queued). Final [_attempts,_err,_esConns,readyState]
+     * = [3,2,2,0]; without catch the exception would bubble and break the constructor/timer callback, so the final state would never
+     * appear; without reconnect, _esConns.length would stay at 1. */
     ASSERT_TRUE(host_poll_until_value(h,
         "JSON.stringify([_attempts, _err, _esConns.length, es.readyState])",
         "[3,2,2,0]", &v, 2000)) << v;
 }
 
 TEST_F(PolyfillTest, EventSourceCloseMidStreamInert) {
-    /* P1-6 补课：close() 之后迟到的 onData/onEnd 必须全部失效——不派发
-     * 消息、不触发 error、不重连。防的 bug：close 后回调仍写解析器状态或
-     * 触发重连（连接关不掉 = 断开后无限重连风暴）。 */
+    /* P1-6 follow-up: late onData/onEnd after close() must all be inert -- no message dispatched,
+     * no error, no reconnect. Bugs guarded against: callbacks after close still writing parser state or
+     * reconnecting (a connection that cannot be closed = reconnect storm after disconnect). */
     std::string v;
     ASSERT_TRUE(host_value(h,
         "var _esConns = [];\n"
@@ -2096,7 +2095,7 @@ TEST_F(PolyfillTest, EventSourceCloseMidStreamInert) {
         "es.onmessage = function(ev){ _rec += '[' + ev.data + ']'; };\n"
         "es.onerror = function(){ _err++; };\n"
         "'ok'", &v));
-    /* OPEN 后 close，再喂完整事件 + 流结束 */
+    /* after OPEN close, then feed a complete event + stream end */
     ASSERT_TRUE(host_value(h,
         "_esConns[0].onHeaders(200, '{}');\n"
         "es.close();\n"
@@ -2104,24 +2103,24 @@ TEST_F(PolyfillTest, EventSourceCloseMidStreamInert) {
         "_esConns[0].onEnd(0);\n"
         "JSON.stringify([_rec, _err, es.readyState, _esConns.length])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"\",0,2,1]")) << "got: " << v;
-    /* 400ms 无重连（若 onEnd 击穿 closed 防护会重连） */
+    /* no reconnect within 400ms (would happen if onEnd broke through the closed guard) */
     EXPECT_FALSE(host_poll_until_value(h, "JSON.stringify(_esConns.length)", "2", &v, 400));
 }
 
 // ================================================================
 // ECMA-429 Minimum Common Web API gap coverage
-// （已实现但此前无 gtest 覆盖的规范表面）
+// (spec surface that was implemented but had no gtest coverage before)
 // ================================================================
 
 TEST_F(PolyfillTest, Ecma429CustomEvent) {
     std::string v;
-    /* 1. CustomEvent 全局存在；detail 透传 options；继承 Event */
+    /* 1. CustomEvent exists globally; detail passes options through; inherits Event */
     ASSERT_TRUE(host_value(h,
         "var ev = new CustomEvent('x', {detail: {a: 1}});\n"
         "JSON.stringify([typeof CustomEvent, ev instanceof Event, ev.type, ev.detail.a])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"function\",true,\"x\",1]")) << "got: " << v;
 
-    /* 2. 无 options → detail 默认 null；bubbles/cancelable 默认 false */
+    /* 2. no options -> detail defaults to null; bubbles/cancelable default to false */
     ASSERT_TRUE(host_value(h,
         "var ev = new CustomEvent('y');\n"
         "JSON.stringify([ev.detail, ev.bubbles, ev.cancelable])", &v));
@@ -2130,7 +2129,7 @@ TEST_F(PolyfillTest, Ecma429CustomEvent) {
 
 TEST_F(PolyfillTest, Ecma429PromiseRejectionEvent) {
     std::string v;
-    /* 1. 构造 + promise/reason 属性透传 */
+    /* 1. construction + promise/reason properties passed through */
     ASSERT_TRUE(host_value(h,
         "var p = Promise.reject('r'); p.catch(function(){});\n"
         "var ev = new PromiseRejectionEvent('unhandledrejection', {promise: p, reason: 'r'});\n"
@@ -2148,12 +2147,12 @@ TEST_F(PolyfillTest, Ecma429PromiseRejectionEvent) {
 
 TEST_F(PolyfillTest, GlobalErrorHandlerProperties) {
     std::string v;
-    /* 1. self === globalThis；reportError 存在 */
+    /* 1. self === globalThis; reportError exists */
     ASSERT_TRUE(host_value(h,
         "JSON.stringify([self === globalThis, typeof reportError])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,\"function\"]")) << "got: " << v;
 
-    /* 2. onerror 赋值 → dispatch error 事件触发；getter 返回；置 null 移除 */
+    /* 2. assigning onerror -> dispatching an error event triggers it; getter returns it; setting null removes it */
     ASSERT_TRUE(host_value(h,
         "var got = null;\n"
         "globalThis.onerror = function(e){ got = e.type; };\n"
@@ -2163,7 +2162,7 @@ TEST_F(PolyfillTest, GlobalErrorHandlerProperties) {
         "JSON.stringify([got, g !== null, globalThis.onerror === null])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"error\",true,true]")) << "got: " << v;
 
-    /* 3. reportError 分发 ErrorEvent 到全局 error 处理器 */
+    /* 3. reportError dispatches an ErrorEvent to the global error handler */
     ASSERT_TRUE(host_value(h,
         "var got2 = null;\n"
         "globalThis.onerror = function(e){ got2 = [e.type, e.message, e.error instanceof Error]; };\n"
@@ -2172,7 +2171,7 @@ TEST_F(PolyfillTest, GlobalErrorHandlerProperties) {
         "JSON.stringify(got2)", &v));
     EXPECT_NE(std::string::npos, v.find("[\"error\",\"kaboom\",true]")) << "got: " << v;
 
-    /* 4. onunhandledrejection / onrejectionhandled 事件处理器属性 */
+    /* 4. onunhandledrejection / onrejectionhandled handler properties */
     ASSERT_TRUE(host_value(h,
         "var gotU = null; var gotH = null;\n"
         "globalThis.onunhandledrejection = function(e){ gotU = [e.type, e.reason]; };\n"
@@ -2187,13 +2186,13 @@ TEST_F(PolyfillTest, GlobalErrorHandlerProperties) {
 
 TEST_F(PolyfillTest, TextEncoderStreamApi) {
     std::string v;
-    /* 1. 全局存在；readable/writable 是流实例 */
+    /* 1. exists globally; readable/writable are stream instances */
     ASSERT_TRUE(host_value(h,
         "var es = new TextEncoderStream();\n"
         "JSON.stringify([typeof TextEncoderStream, es.encoding, es.readable instanceof ReadableStream, es.writable instanceof WritableStream])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"function\",\"utf-8\",true,true]")) << "got: " << v;
 
-    /* 2. 写入字符串 → readable 产出 UTF-8 字节（'hé' = 0x68 0xC3 0xA9） */
+    /* 2. write a string -> readable yields UTF-8 bytes ('hé' = 0x68 0xC3 0xA9) */
     ASSERT_TRUE(host_eval(h,
         "var _enc = null;\n"
         "var es = new TextEncoderStream();\n"
@@ -2212,8 +2211,8 @@ TEST_F(PolyfillTest, QueuingStrategies) {
         "var s = new ByteLengthQueuingStrategy({highWaterMark: 1024});\n"
         "var u = new Uint8Array(4);\n"
         "JSON.stringify([s.highWaterMark, s.size(u), s.size('str'), typeof s.size])", &v));
-    /* 规范 ByteLengthQueuingStrategy.size = chunk => chunk.byteLength：
-     * 无 byteLength 属性 → undefined（JSON null），旧 shim 的 ??0 是扩展。 */
+    /* spec ByteLengthQueuingStrategy.size = chunk => chunk.byteLength:
+     * no byteLength property -> undefined (JSON null); the old shim's ??0 was an extension. */
     EXPECT_NE(std::string::npos, v.find("[1024,4,null,\"function\"]")) << "got: " << v;
 
     /* 2. CountQueuingStrategy：highWaterMark + size()=1 */
@@ -2225,13 +2224,13 @@ TEST_F(PolyfillTest, QueuingStrategies) {
 
 TEST_F(PolyfillTest, TransformStreamApi) {
     std::string v;
-    /* 1. 全局存在 + 基本结构 */
+    /* 1. exists globally + basic structure */
     ASSERT_TRUE(host_value(h,
         "var ts = new TransformStream();\n"
         "JSON.stringify([typeof TransformStream, ts.readable instanceof ReadableStream, ts.writable instanceof WritableStream])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"function\",true,true]")) << "got: " << v;
 
-    /* 2. transform 映射 + flush 回调 */
+    /* 2. transform mapping + flush callback */
     ASSERT_TRUE(host_eval(h,
         "var _ts = null;\n"
         "var flushed = false;\n"
@@ -2241,7 +2240,7 @@ TEST_F(PolyfillTest, TransformStreamApi) {
         "});\n"
         "var w = ts.writable.getWriter(); var r = ts.readable.getReader();\n"
         "var out = [];\n"
-        /* 规范默认 HWM=0：readable 不读则 writable 背压挂起——先起读取循环（pump），再写。 */
+        /* spec default HWM=0: writable backpressure while readable is not read -- start a read loop (pump) first, then write. */
         "var pump = (function loop(){ return r.read().then(function(x){\n"
         "  if (x.done) { out.push(x.done); return; } out.push(x.value); return loop(); }); })();\n"
         "w.write('a').then(function(){ return w.write('b'); }).then(function(){ return w.close(); })\n"
@@ -2256,7 +2255,7 @@ TEST_F(PolyfillTest, TransformStreamApi) {
 
 TEST_F(PolyfillTest, BroadcastChannelCloneIsolation) {
     std::string v;
-    /* 1. 发送者自身不接收自己的消息 */
+    /* 1. the sender does not receive its own message */
     ASSERT_TRUE(host_value(h,
         "var bc = new BroadcastChannel('bc-self'); var got = false;\n"
         "bc.onmessage = function(){ got = true; };\n"
@@ -2265,7 +2264,7 @@ TEST_F(PolyfillTest, BroadcastChannelCloneIsolation) {
         "JSON.stringify(got)", &v));
     EXPECT_NE(std::string::npos, v.find("false")) << "got: " << v;
 
-    /* 2. postMessage 快照隔离：发送后改原对象，接收方看到 post 时快照 */
+    /* 2. postMessage snapshot isolation: mutate the original after posting, the receiver sees the snapshot at post time */
     ASSERT_TRUE(host_value(h,
         "var rcv = new BroadcastChannel('bc-snap'); var got = null;\n"
         "rcv.onmessage = function(e){ got = e.data.x; };\n"
@@ -2276,11 +2275,11 @@ TEST_F(PolyfillTest, BroadcastChannelCloneIsolation) {
     EXPECT_NE(std::string::npos, v.find("1")) << "got: " << v;
 }
 
-/* ---- 消息层三规范偏差回归（WHATWG DOM / HTML） ---- */
+/* ---- regressions for three spec deviations in the messaging layer (WHATWG DOM / HTML) ---- */
 
-/* Bug 1 回归：once 监听器须在 invoke 前移除（WHATWG DOM §observing event
- * listeners, step 2.2：remove 先于 invoke）。同类型嵌套 dispatch 时 once 不再
- * 被二次调用；恰好执行 1 次。 */
+/* Bug 1 regression: a once listener must be removed before invoke (WHATWG DOM §observing event
+ * listeners, step 2.2: remove precedes invoke). On nested dispatch of the same type, once is no longer
+ * called a second time; it runs exactly once. */
 TEST_F(PolyfillTest, EventTargetOnceRemovedBeforeInvoke) {
     std::string v;
     ASSERT_TRUE(host_value(h,
@@ -2294,10 +2293,10 @@ TEST_F(PolyfillTest, EventTargetOnceRemovedBeforeInvoke) {
     EXPECT_NE(std::string::npos, v.find("1")) << "got: " << v;
 }
 
-/* Bug 2 回归：MessagePort 本地路径 clone 失败须向 postMessage 调用方抛
+/* Bug 2 regression: a local-path MessagePort clone failure must throw to the
  * DataCloneError（HTML §message-port-post-steps step 6：failed clone →
- * throw a "DataCloneError" DOMException）；messageerror 只用于接收端
- * 反序列化失败。断言 throw 且对端无 messageerror。 */
+ * throw a "DataCloneError" DOMException); messageerror is only for receiver-side
+ * deserialization failures. Assert the throw and no messageerror on the other end. */
 TEST_F(PolyfillTest, MessagePortLocalCloneFailureThrows) {
     std::string v;
     ASSERT_TRUE(host_value(h,
@@ -2310,8 +2309,8 @@ TEST_F(PolyfillTest, MessagePortLocalCloneFailureThrows) {
     EXPECT_NE(std::string::npos, v.find("[\"DataCloneError\",false]")) << "got: " << v;
 }
 
-/* Bug 3 回归：BroadcastChannel 每 peer 独立副本（HTML §dom-broadcastchannel-
- * postmessage：serialise 每 target 各一次）。peer B 改收到的对象，peer C 不变。 */
+/* Bug 3 regression: BroadcastChannel gives each peer an independent copy (HTML §dom-broadcastchannel-
+ * postmessage: serialise once per target). Mutating what peer B received leaves peer C unchanged. */
 TEST_F(PolyfillTest, BroadcastChannelPerPeerIndependentClone) {
     std::string v;
     ASSERT_TRUE(host_value(h,
@@ -2328,11 +2327,11 @@ TEST_F(PolyfillTest, BroadcastChannelPerPeerIndependentClone) {
 
 TEST_F(PolyfillTest, CacheStorageExtended) {
     std::string v;
-    /* 跳过条件同 CacheStorageEdgeCases */
+    /* skip condition same as CacheStorageEdgeCases */
     ASSERT_TRUE(host_value(h, "JSON.stringify(typeof caches)", &v));
-    EXPECT_NE(std::string::npos, v.find("\"object\"")) << "got: " << v;  /* CacheStorage 恒存在（纯 JS lazy 模块），硬断言 */
+    EXPECT_NE(std::string::npos, v.find("\"object\"")) << "got: " << v;  /* CacheStorage always exists (pure-JS lazy module), hard assert */
 
-    /* 1. caches.has / keys / delete 生命周期 */
+    /* 1. caches.has / keys / delete lifecycle */
     ASSERT_TRUE(host_eval(h,
         "var _cs2 = null;\n"
         "caches.open('ex1').then(function(){ return caches.has('ex1'); })\n"
@@ -2343,7 +2342,7 @@ TEST_F(PolyfillTest, CacheStorageExtended) {
         "0", &v));
     ASSERT_TRUE(host_poll_until_value(h, "_cs2", "[true,true,true,false]", &v)) << "got: " << v;
 
-    /* 2. cache.put → matchAll → keys → delete 生命周期 */
+    /* 2. cache.put -> matchAll -> keys -> delete lifecycle */
     ASSERT_TRUE(host_eval(h,
         "var _cs3 = null;\n"
         "caches.open('ex2').then(function(c){\n"
@@ -2361,7 +2360,7 @@ TEST_F(PolyfillTest, CacheStorageExtended) {
     ASSERT_TRUE(host_poll_until_value(h, "_cs3", "\"https://x.com/1\"", &v)) << "got: " << v;
     ASSERT_TRUE(host_poll_until_value(h, "_cs3", ",1,200,true,1]", &v)) << "got: " << v;
 
-    /* 3. put 非 Response → TypeError */
+    /* 3. put with a non-Response -> TypeError */
     ASSERT_TRUE(host_eval(h,
         "var _cs4 = null;\n"
         "caches.open('ex3').then(function(c){\n"
@@ -2372,7 +2371,7 @@ TEST_F(PolyfillTest, CacheStorageExtended) {
         "0", &v));
     ASSERT_TRUE(host_poll_until_value(h, "_cs4", "TypeError", &v)) << "got: " << v;
 
-    /* 4. match 未命中 → undefined；命中两次返回独立 clone */
+    /* 4. match miss -> undefined; a hit twice returns independent clones */
     ASSERT_TRUE(host_eval(h,
         "var _cs5 = null; var miss = null;\n"
         "caches.open('ex4').then(function(c){\n"
@@ -2387,8 +2386,8 @@ TEST_F(PolyfillTest, CacheStorageExtended) {
 
 TEST_F(PolyfillTest, MessageChannelMessaging) {
     std::string v;
-    /* 1. 同上下文消息往返：onmessage 赋值自动 start；数据/类型透传。
-     * 投递是异步 task（微任务），故轮询结果而不是同步读取。 */
+    /* 1. same-context message round trip: assigning onmessage starts it automatically; data/type pass through.
+     * Delivery is an async task (microtask), so poll the result instead of reading it synchronously. */
     ASSERT_TRUE(host_value(h,
         "var ch = new MessageChannel(); var got = [];\n"
         "ch.port2.onmessage = function(e){ got.push([e.data, e.type]); };\n"
@@ -2398,7 +2397,7 @@ TEST_F(PolyfillTest, MessageChannelMessaging) {
         "0", &v));
     ASSERT_TRUE(host_poll_until_value(h, "_done1", "[[[\"m1\",\"message\"],[\"m2\",\"message\"]],true]", &v)) << "got: " << v;
 
-    /* 2. 未 start 的 port：消息排队，start() 后按序 flush */
+    /* 2. unstarted port: messages queue, flushed in order after start() */
     ASSERT_TRUE(host_value(h,
         "var ch = new MessageChannel(); var got2 = [];\n"
         "ch.port2.addEventListener('message', function(e){ got2.push(e.data); });\n"
@@ -2410,7 +2409,7 @@ TEST_F(PolyfillTest, MessageChannelMessaging) {
         "0", &v));
     ASSERT_TRUE(host_poll_until_value(h, "_done2", "[\"q1\",\"q2\"]", &v)) << "got: " << v;
 
-    /* 3. close() 后不再投递 */
+    /* 3. no delivery after close() */
     ASSERT_TRUE(host_value(h,
         "var ch = new MessageChannel(); var got3 = false;\n"
         "ch.port2.onmessage = function(){ got3 = true; };\n"
@@ -2420,12 +2419,12 @@ TEST_F(PolyfillTest, MessageChannelMessaging) {
     EXPECT_NE(std::string::npos, v.find("false")) << "got: " << v;
 }
 
-/* 回归：postMessage 的 structured clone 必须在调用时完成，而不是投递时。
- * 同线程投递是微任务；若克隆推迟到微任务里执行，调用方在 postMessage 返回后
- * 转移（detach）同一个 ArrayBuffer，投递时就会读到已 detach 的 buffer，接收
- * 方拿到 0 长度而不是发送时的内容（甚至在投递任务里抛 "ArrayBuffer is
- * detached"）。这里先以数据发送、再转移同一个 buffer，断言接收方看到发送时
- * 的 8 字节内容。 */
+/* Regression: postMessage's structured clone must happen at call time, not delivery time.
+ * Same-thread delivery is a microtask; if the clone were deferred into the microtask, the caller
+ * could transfer (detach) the same ArrayBuffer after postMessage returns, and delivery would read the detached buffer, giving the
+ * receiver 0 length instead of the content at send time (or even throwing "ArrayBuffer is
+ * detached" in the delivery task). Here send the data first, then transfer the same buffer, and assert the receiver sees the 8-byte
+ * content from send time. */
 TEST_F(PolyfillTest, MessagePortClonesAtPostTime) {
     std::string v;
     ASSERT_TRUE(host_value(h,
@@ -2441,17 +2440,17 @@ TEST_F(PolyfillTest, MessagePortClonesAtPostTime) {
 }
 
 // ================================================================
-// qzjs.fs — 异步文件系统 API 覆盖（ROADMAP A1）
-// 异步原语走 uv_io_*；mock_libuv 在 uv_fs_* 调用点同步执行真实文件系统并
-// 立即回调，promise 在下一轮 host_eval（跑 loop + 冲刷微任务）后可见。
-// 临时路径 /tmp/qz_fs_<tag>_<pid>_<id>：唯一且绝对（guard 只拒 ".." 组件）。
+// qzjs.fs -- async filesystem API coverage (ROADMAP A1)
+// The async primitives go through uv_io_*; mock_libuv runs the real filesystem synchronously at the uv_fs_* call
+// site and calls back immediately, so the promise is visible after the next host_eval (loop turn + microtask flush).
+// Temp path /tmp/qz_fs_<tag>_<pid>_<id>: unique and absolute (the guard only rejects ".." components).
 // ================================================================
 
 #include <unistd.h>
 #include <sys/stat.h>
 
 namespace {
-// 每个测试一个唯一 /tmp 路径（同进程 pid 相同，静态计数保证唯一）。
+// one unique /tmp path per test (same pid within a process, a static counter ensures uniqueness).
 std::string fs_tmp(const char *tag) {
     static std::atomic<int> n{0};
     int id = n.fetch_add(1) + 1;
@@ -2462,7 +2461,7 @@ std::string fs_tmp(const char *tag) {
 
 TEST_F(PolyfillTest, FsApiSurface) {
     std::string v;
-    /* 内部实现面：8 个 async fs API 全部挂载 */
+    /* internal surface: all 8 async fs APIs are mounted */
     ASSERT_TRUE(host_value(h,
         "JSON.stringify([typeof qzjs.fs.readFile, typeof qzjs.fs.readFileBinary,\n"
         "  typeof qzjs.fs.writeFile, typeof qzjs.fs.exists,\n"
@@ -2473,7 +2472,7 @@ TEST_F(PolyfillTest, FsApiSurface) {
     while ((p = v.find("\"function\"", p)) != std::string::npos) { cnt++; p += 10; }
     EXPECT_EQ(8, cnt) << "got: " << v;
 
-    /* W3C 面：handle 类 + navigator.storage.getDirectory */
+    /* W3C surface: handle classes + navigator.storage.getDirectory */
     ASSERT_TRUE(host_value(h,
         "JSON.stringify([typeof qzjs.fs.FileSystemFileHandle,\n"
         "  typeof qzjs.fs.FileSystemDirectoryHandle, typeof qzjs.fs.File,\n"
@@ -2483,9 +2482,9 @@ TEST_F(PolyfillTest, FsApiSurface) {
     EXPECT_EQ(5, cnt) << "got: " << v;
 }
 
-// 注意：所有轮询目标全局都必须先初始化为非 undefined 哨兵（'pending'）——
-// host_poll_until_value 在表达式求值为 undefined（无 "v" 字段）时会立即失败返回
-// false，而不是继续轮询；异步 .then 若未在该轮 eval 内冲刷微任务，就会误报。
+// Note: every poll target global must be initialized to a non-undefined sentinel ('pending') first --
+// host_poll_until_value fails and returns false immediately when the expression evaluates to undefined
+// (no "v" field) instead of polling on; an async .then not flushed within that eval would be a false negative.
 TEST_F(PolyfillTest, FsWriteReadRoundtrip) {
     std::string path = fs_tmp("rw");
     std::string plit = JSON_string(path.c_str());
@@ -2495,16 +2494,16 @@ TEST_F(PolyfillTest, FsWriteReadRoundtrip) {
         ", 'hello fs world').then(function(){ globalThis._w = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_w", "done", &v));
 
-    /* 异步 readFile 往返 */
+    /* async readFile round trip */
     ASSERT_TRUE(host_eval(h, ("globalThis._rd = 'pending'; qzjs.fs.readFile(" + plit +
         ").then(function(d){ globalThis._rd = d; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_rd", "hello fs world", &v));
 
-    /* 原生 fsReadSync 交叉验证（worker 脚本加载走同一同步读） */
+    /* cross-check with native fsReadSync (worker script loading uses the same sync read) */
     ASSERT_TRUE(host_value(h, ("__native__.fsReadSync(" + plit + ")").c_str(), &v));
     EXPECT_NE(std::string::npos, v.find("hello fs world")) << "got: " << v;
 
-    /* 清理 */
+    /* cleanup */
     ASSERT_TRUE(host_eval(h, ("globalThis._del = 'pending'; qzjs.fs.unlink(" + plit +
         ").then(function(){ globalThis._del = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_del", "done", &v));
@@ -2515,12 +2514,12 @@ TEST_F(PolyfillTest, FsExistsUnlink) {
     std::string plit = JSON_string(path.c_str());
     std::string out, v;
 
-    /* 不存在 → false */
+    /* missing -> false */
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.exists(" + plit +
         ").then(function(b){ globalThis._e = b; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_e", "false", &v));
 
-    /* 写入 → true */
+    /* write -> true */
     ASSERT_TRUE(host_eval(h, ("globalThis._w = 'pending'; qzjs.fs.writeFile(" + plit +
         ", 'x').then(function(){ globalThis._w = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_w", "done", &v));
@@ -2542,17 +2541,17 @@ TEST_F(PolyfillTest, FsReadFileBinary) {
     std::string plit = JSON_string(path.c_str());
     std::string out, v;
 
-    /* 二进制往返：NUL + 0x7f（<0x80 保证 UTF-8 单字节映射，字节精确） */
+    /* binary round trip: NUL + 0x7f (<0x80 keeps the UTF-8 single-byte mapping, byte-exact) */
     ASSERT_TRUE(host_eval(h, ("globalThis._w = 'pending'; qzjs.fs.writeFile(" + plit +
         ", '\\x00\\x01\\x02\\x7f').then(function(){ globalThis._w = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_w", "done", &v));
 
-    /* readFileBinary → ArrayBuffer → Uint8Array 逐字节核对 */
+    /* readFileBinary -> ArrayBuffer -> Uint8Array checked byte by byte */
     ASSERT_TRUE(host_eval(h, ("globalThis._b = 'pending'; qzjs.fs.readFileBinary(" + plit +
         ").then(function(ab){ globalThis._b = Array.from(new Uint8Array(ab)); }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "JSON.stringify(_b)", "0,1,2,127", &v));
 
-    /* 清理 */
+    /* cleanup */
     ASSERT_TRUE(host_eval(h, ("globalThis._del = 'pending'; qzjs.fs.unlink(" + plit +
         ").then(function(){ globalThis._del = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_del", "done", &v));
@@ -2572,13 +2571,13 @@ TEST_F(PolyfillTest, FsReaddir) {
         JSON_string(f2.c_str()) + ", '2').then(function(){ globalThis._w2 = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_w2", "done", &v));
 
-    /* readdir 列出两个文件（顺序无关，逐个断言存在） */
+    /* readdir lists both files (order-independent, asserted one by one) */
     ASSERT_TRUE(host_eval(h, ("globalThis._dl = 'pending'; qzjs.fs.readdir(" +
         JSON_string(dir.c_str()) + ").then(function(a){ globalThis._dl = a.join(','); }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_dl", "one.txt", &v));
     ASSERT_TRUE(host_poll_until_value(h, "_dl", "two.txt", &v));
 
-    /* 清理：unlink 两文件 + 移除目录 */
+    /* cleanup: unlink both files + remove the directory */
     ASSERT_TRUE(host_eval(h, ("globalThis._d1 = 'pending'; qzjs.fs.unlink(" +
         JSON_string(f1.c_str()) + ").then(function(){ globalThis._d1 = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_d1", "done", &v));
@@ -2590,7 +2589,7 @@ TEST_F(PolyfillTest, FsReaddir) {
 
 TEST_F(PolyfillTest, FsTraversalGuard) {
     std::string out, v;
-    /* 全部异步 fs op 都在调用点拒绝 ".." 组件（同步 throw → async 包装变 rejection） */
+    /* every async fs op rejects a ".." component at the call site (sync throw -> rejection via the async wrapper) */
     const char *ops[] = {
         "qzjs.fs.writeFile('../q_x', 'x')",
         "qzjs.fs.readFile('../q_x')",
@@ -2601,7 +2600,7 @@ TEST_F(PolyfillTest, FsTraversalGuard) {
     };
     for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
         char gname[24];
-        snprintf(gname, sizeof gname, "_g%zu", i);   /* 每轮独立全局，避免上一轮残留误匹配 */
+        snprintf(gname, sizeof gname, "_g%zu", i);   /* independent global each round, so a leftover from the previous round cannot match */
         std::string code = "globalThis['" + std::string(gname) + "'] = 'pending'; " +
             std::string(ops[i]) +
             ".then(function(){ globalThis['" + gname + "'] = 'ok'; },"
@@ -2613,13 +2612,13 @@ TEST_F(PolyfillTest, FsTraversalGuard) {
 }
 
 /* ────────────────────────────────────────────────────────────────
- * F2 覆盖率补测：fs 错误路径。
- * 正常路径（往返/exists/二进制/readdir/穿越守卫）已被上面用例覆盖；
- * 这里补齐 uv_io_fs_* 的失败分支：读不存在文件、读目录当文件、
- * 写不存在目录、readdir 不存在目录、unlink 不存在、多块读取扩容、
- * readdir 条目扩容。mock_libuv 的 uv_fs_* 在调用点同步走真实文件
- * 系统并立即回调，promise 在下一轮 host_eval 后可见；错误经
- * bridge_io_done 以字符串 reject（如 "file not found"）。
+ * F2 coverage follow-up: fs error paths.
+ * Normal paths (round trip/exists/binary/readdir/traversal guard) are covered above;
+ * this fills in the uv_io_fs_* failure branches: reading a missing file, reading a directory as a file,
+ * writing into a missing directory, readdir on a missing directory, unlink of a missing file, multi-block read growth,
+ * readdir entry growth. mock_libuv's uv_fs_* runs the real filesystem synchronously at the call
+ * site and calls back immediately, so the promise is visible after the next host_eval; errors come through
+ * bridge_io_done as string rejections (e.g. "file not found").
  * ──────────────────────────────────────────────────────────────── */
 
 TEST_F(PolyfillTest, FsReadFileMissing) {
@@ -2627,13 +2626,13 @@ TEST_F(PolyfillTest, FsReadFileMissing) {
     std::string plit = JSON_string(path.c_str());
     std::string out, v;
 
-    /* 读不存在的文件 → rejection（PAL 边界包成 NotFoundError，原文保留） */
+    /* reading a missing file -> rejection (the PAL boundary wraps it as NotFoundError, original text kept) */
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.readFile(" + plit +
         ").then(function(){ globalThis._e = 'ok'; },"
         " function(e){ globalThis._e = 'rej:' + e.name + ':' + e.message; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_e", "rej:NotFoundError:file not found", &v)) << "got: " << v;
 
-    /* readFileBinary 同路径 */
+    /* readFileBinary on the same path */
     ASSERT_TRUE(host_eval(h, ("globalThis._b = 'pending'; qzjs.fs.readFileBinary(" + plit +
         ").then(function(){ globalThis._b = 'ok'; },"
         " function(e){ globalThis._b = 'rej:' + e.name + ':' + e.message; }); 0").c_str(), &out));
@@ -2641,7 +2640,7 @@ TEST_F(PolyfillTest, FsReadFileMissing) {
 }
 
 TEST_F(PolyfillTest, FsWriteToMissingDir) {
-    /* 写不存在的目录 → open 失败 "cannot open file for writing"（uv_io_fs_write_open_cb） */
+    /* writing into a missing directory -> open fails "cannot open file for writing" (uv_io_fs_write_open_cb) */
     std::string path = fs_tmp("no_dir") + "/x.txt";
     std::string out, v;
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.writeFile(" +
@@ -2652,7 +2651,7 @@ TEST_F(PolyfillTest, FsWriteToMissingDir) {
 }
 
 TEST_F(PolyfillTest, FsReaddirMissingDir) {
-    /* 不存在的目录 → scandir 失败 "scandir error"（uv_io_fs_list_cb result<0） */
+    /* missing directory -> scandir fails "scandir error" (uv_io_fs_list_cb result<0) */
     std::string dir = fs_tmp("no_dir2");
     std::string out, v;
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.readdir(" +
@@ -2662,7 +2661,7 @@ TEST_F(PolyfillTest, FsReaddirMissingDir) {
 }
 
 TEST_F(PolyfillTest, FsUnlinkMissing) {
-    /* unlink 不存在文件 → "not found"（uv_io_fs_remove_cb ENOENT 分支） */
+    /* unlink of a missing file -> "not found" (uv_io_fs_remove_cb ENOENT branch) */
     std::string path = fs_tmp("no_unlink");
     std::string out, v;
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.unlink(" +
@@ -2672,8 +2671,8 @@ TEST_F(PolyfillTest, FsUnlinkMissing) {
 }
 
 TEST_F(PolyfillTest, FsReadLargeFileMultiChunk) {
-    /* >8KB 文件触发多块读取与缓冲区增长（uv_io_fs_read_cb 的 realloc/grow 分支）。
-     * PAL_UV_FS_BUF_INIT=4096：首读 4096 → iov.len=0 触发扩容（×2）→ 续读至 EOF。 */
+    /* a >8KB file triggers multi-block reads and buffer growth (uv_io_fs_read_cb's realloc/grow branch).
+     * PAL_UV_FS_BUF_INIT=4096: first read 4096 -> iov.len=0 triggers growth (x2) -> keep reading to EOF. */
     std::string path = fs_tmp("big");
     std::string data(30000, 'z');
     std::string plit = JSON_string(path.c_str());
@@ -2684,19 +2683,19 @@ TEST_F(PolyfillTest, FsReadLargeFileMultiChunk) {
         ", " + dlit + ").then(function(){ globalThis._w = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_w", "done", &v));
 
-    /* 读回：长度精确 + 首尾字节正确（无截断/错位） */
+    /* read back: exact length + first and last byte correct (no truncation/misalignment) */
     ASSERT_TRUE(host_eval(h, ("globalThis._r = 'pending'; qzjs.fs.readFile(" + plit +
         ").then(function(d){ globalThis._r = d.length + ':' + d[0] + d[d.length-1]; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_r", "30000:zz", &v)) << "got: " << v;
 
-    /* 清理 */
+    /* cleanup */
     ASSERT_TRUE(host_eval(h, ("globalThis._d = 'pending'; qzjs.fs.unlink(" + plit +
         ").then(function(){ globalThis._d = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_d", "done", &v));
 }
 
 TEST_F(PolyfillTest, FsReaddirManyEntries) {
-    /* >32 条目触发 fs_list 的 names 扩容分支（cap 32 → 64 → …） */
+    /* >32 entries triggers the fs_list names growth branch (cap 32 -> 64 -> ...) */
     const int N = 36;
     std::string dir = fs_tmp("many");
     ASSERT_EQ(0, ::mkdir(dir.c_str(), 0700));
@@ -2712,11 +2711,11 @@ TEST_F(PolyfillTest, FsReaddirManyEntries) {
             JSON_string(files[i].c_str()) + ", 'x').then(function(){ globalThis._w = 'done'; }); 0").c_str(), &out));
         ASSERT_TRUE(host_poll_until_value(h, "_w", "done", &v));
     }
-    /* 36 个条目全列出 */
+    /* all 36 entries listed */
     ASSERT_TRUE(host_eval(h, ("globalThis._dl = 'pending'; qzjs.fs.readdir(" +
         JSON_string(dir.c_str()) + ").then(function(a){ globalThis._dl = a.length; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_dl", "36", &v)) << "got: " << v;
-    /* 清理 */
+    /* cleanup */
     for (int i = 0; i < N; i++) {
         ASSERT_TRUE(host_eval(h, ("globalThis._d = 'pending'; qzjs.fs.unlink(" +
             JSON_string(files[i].c_str()) + ").then(function(){ globalThis._d = 'done'; }); 0").c_str(), &out));
@@ -2732,7 +2731,7 @@ TEST_F(PolyfillTest, FsStatAndRmdir) {
     ASSERT_EQ(0, ::mkdir(dir.c_str(), 0700));
     std::string out, v;
 
-    /* 文件 stat：{type:"file", size:5} */
+    /* file stat: {type:"file", size:5} */
     ASSERT_TRUE(host_eval(h, ("globalThis._w = 'pending'; qzjs.fs.writeFile(" +
         JSON_string(file.c_str()) + ", 'hello').then(function(){ globalThis._w = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_w", "done", &v));
@@ -2740,18 +2739,18 @@ TEST_F(PolyfillTest, FsStatAndRmdir) {
         JSON_string(file.c_str()) + ").then(function(s){ globalThis._st = s.type + ':' + s.size; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_st", "file:5", &v)) << "got: " << v;
 
-    /* 目录 stat */
+    /* directory stat */
     ASSERT_TRUE(host_eval(h, ("globalThis._sd = 'pending'; qzjs.fs.stat(" +
         JSON_string(dir.c_str()) + ").then(function(s){ globalThis._sd = s.type; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_sd", "directory", &v)) << "got: " << v;
 
-    /* 不存在 → NotFoundError */
+    /* missing -> NotFoundError */
     ASSERT_TRUE(host_eval(h, ("globalThis._sm = 'pending'; qzjs.fs.stat(" +
         JSON_string((dir + "/nope").c_str()) +
         ").then(function(){ globalThis._sm = 'ok'; }, function(e){ globalThis._sm = e.name; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_sm", "NotFoundError", &v)) << "got: " << v;
 
-    /* 非空目录 rmdir → "directory not empty" */
+    /* rmdir on a non-empty directory -> "directory not empty" */
     ASSERT_TRUE(host_eval(h, ("globalThis._wi = 'pending'; qzjs.fs.writeFile(" +
         JSON_string(inner.c_str()) + ", 'x').then(function(){ globalThis._wi = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_wi", "done", &v));
@@ -2760,7 +2759,7 @@ TEST_F(PolyfillTest, FsStatAndRmdir) {
         " function(e){ globalThis._r1 = e.message; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_r1", "directory not empty", &v)) << "got: " << v;
 
-    /* 清空后 rmdir 成功，再 stat → NotFoundError */
+    /* rmdir succeeds once empty, stat then -> NotFoundError */
     ASSERT_TRUE(host_eval(h, ("globalThis._u = 'pending'; qzjs.fs.unlink(" +
         JSON_string(inner.c_str()) + ").then(function(){ globalThis._u = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_u", "done", &v));
@@ -2786,7 +2785,7 @@ TEST_F(PolyfillTest, FsSyncFace) {
     std::string dlit = JSON_string(dir.c_str());
     std::string v;
 
-    /* 文本往返 + stat */
+    /* text round trip + stat */
     ASSERT_TRUE(host_value(h, ("qzjs.fs.writeFileSync(" + plit + ", 'hello sync');"
         "qzjs.fs.readFileSync(" + plit + ")").c_str(), &v));
     EXPECT_EQ("hello sync", v);
@@ -2794,13 +2793,13 @@ TEST_F(PolyfillTest, FsSyncFace) {
         "_st.type + ':' + _st.size").c_str(), &v));
     EXPECT_EQ("file:10", v);
 
-    /* fd 读：open('r') + readSync 当前偏移 */
+    /* fd read: open('r') + readSync at the current offset */
     ASSERT_TRUE(host_value(h, ("var _fd = qzjs.fs.openSync(" + plit + ", 'r');"
         "var _ab = qzjs.fs.readSync(_fd, 5); qzjs.fs.closeSync(_fd);"
         "new TextDecoder().decode(_ab)").c_str(), &v));
     EXPECT_EQ("hello", v);
 
-    /* fd 写：open('w') 截断后 writeSync */
+    /* fd write: open('w') truncates then writeSync */
     ASSERT_TRUE(host_value(h, ("var _wf = qzjs.fs.openSync(" + p2lit + ", 'w');"
         "qzjs.fs.writeSync(_wf, new TextEncoder().encode('abc')); qzjs.fs.closeSync(_wf);"
         "qzjs.fs.readFileSync(" + p2lit + ")").c_str(), &v));
@@ -2821,7 +2820,7 @@ TEST_F(PolyfillTest, FsSyncFace) {
     ASSERT_TRUE(host_value(h, "qzjs.fs.realpathSync('/tmp')", &v));
     EXPECT_EQ("/tmp", v);
 
-    /* 清理 */
+    /* cleanup */
     ASSERT_TRUE(host_value(h, ("qzjs.fs.unlinkSync(" + plit + ");"
         "qzjs.fs.rmdirSync(" + ablit + ");"
         "qzjs.fs.rmdirSync(" + alit + ");"
@@ -2833,13 +2832,13 @@ TEST_F(PolyfillTest, FsSyncFace) {
 TEST_F(PolyfillTest, FsSyncErrors) {
     std::string missing = fs_tmp("syncmiss");
     std::string v;
-    /* 读不存在 → TypeError，消息带 strerror 与路径 */
+    /* read of a missing path -> TypeError, message carries strerror and the path */
     ASSERT_TRUE(host_value(h, ("try { qzjs.fs.statSync(" + JSON_string(missing.c_str()) +
         "); 'NO_THROW'; } catch (e) { e.message; }").c_str(), &v));
     EXPECT_NE(std::string::npos, v.find("No such file")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find(missing)) << "got: " << v;
 
-    /* 打开未知 flags → 明确报错，不静默 */
+    /* unknown open flags -> explicit error, not silent */
     ASSERT_TRUE(host_value(h, "try { qzjs.fs.openSync('/etc/hostname', 'bogus'); 'NO_THROW'; }"
         " catch (e) { e.message; }", &v));
     EXPECT_NE(std::string::npos, v.find("unknown flags")) << "got: " << v;
@@ -2955,12 +2954,12 @@ TEST_F(PolyfillTest, W3CFileSystemReadOnlyMode) {
     ASSERT_EQ(0, ::rmdir(root.c_str()));
 }
 
-/* F4 安全审计回归：structuredClone 反序列化端遇到 '__proto__' 键必须落为
- * 普通 own 属性（defineProperty），不得触发原型 setter 污染 Object.prototype。 */
+/* F4 security-audit regression: structuredClone deserialization must turn a '__proto__' key into a
+ * plain own property (defineProperty), never triggering the prototype setter and polluting Object.prototype. */
 TEST_F(PolyfillTest, CloneProtoPollutionGuard) {
     std::string v;
-    /* 1. 恶意对象：own enumerable '__proto__' 键（defineProperty 绕过 setter
-     *    才能造出来），序列化后其键进入字节流；克隆端不得改写原型。 */
+    /* 1. malicious object: own enumerable '__proto__' key (only constructible with defineProperty
+     *     bypassing the setter), its key enters the byte stream on serialization; the clone side must not rewrite the prototype. */
     ASSERT_TRUE(host_value(h,
         "var evil = {};\n"
         "Object.defineProperty(evil, '__proto__', { value: {polluted: 1}, enumerable: true });\n"
@@ -2971,13 +2970,13 @@ TEST_F(PolyfillTest, CloneProtoPollutionGuard) {
         "JSON.stringify([protoOk, globalOk, ownOk])", &v));
     EXPECT_NE(std::string::npos, v.find("[true,true,true]")) << "got: " << v;
 
-    /* 2. 循环引用仍正常（defineProperty 路径不破坏 0x1E ref 解析）。 */
+    /* 2. cyclic references still work (the defineProperty path does not break 0x1E ref resolution). */
     ASSERT_TRUE(host_value(h,
         "var a = {x: 1}; a.self = a; var c = structuredClone(a);\n"
         "JSON.stringify([c.x, c.self === c])", &v));
     EXPECT_NE(std::string::npos, v.find("[1,true]")) << "got: " << v;
 
-    /* 3. 普通属性的可枚举/可写语义保持不变。 */
+    /* 3. enumerable/writable semantics of ordinary properties unchanged. */
     ASSERT_TRUE(host_value(h,
         "var c = structuredClone({p: 5});\n"
         "var d = Object.getOwnPropertyDescriptor(c, 'p');\n"
@@ -2985,11 +2984,11 @@ TEST_F(PolyfillTest, CloneProtoPollutionGuard) {
     EXPECT_NE(std::string::npos, v.find("[5,true,true,true]")) << "got: " << v;
 }
 
-/* F4 安全审计回归：反序列化长度字段来自不可信字节流。截断/巨量长度必须
- * 抛 DataCloneError，不得越界读或按 0xFFFFFFFF 分配。 */
+/* F4 security-audit regression: deserialized length fields come from untrusted byte streams. Truncated/huge lengths must
+ * throw DataCloneError, never read out of bounds or allocate 0xFFFFFFFF. */
 TEST_F(PolyfillTest, CloneTruncatedLengthGuard) {
     std::string v;
-    /* 1. 对象键声明超长字符串长度（tag 0x1D + count 1 + key len=0xFFFFFFFF）→ str() 越界拒绝。 */
+    /* 1. object key claims an oversized string length (tag 0x1D + count 1 + key len=0xFFFFFFFF) -> str() rejects out of bounds. */
     ASSERT_TRUE(host_value(h,
         "var b = new Uint8Array([0x1D, 1,0,0,0, 0xFF,0xFF,0xFF,0xFF]);\n"
         "var r; try { __qz_deserialize__(b.buffer); r = 'no-throw'; }\n"
@@ -2997,7 +2996,7 @@ TEST_F(PolyfillTest, CloneTruncatedLengthGuard) {
         "r.indexOf('DataCloneError') >= 0 ? 'guarded' : 'leak:' + r", &v));
     EXPECT_EQ("guarded", v) << "got: " << v;
 
-    /* 2. TypedArray 声明巨量字节长度（tag 0x0D + len=0xFFFFFFFF）→ bytes() 拒绝。 */
+    /* 2. TypedArray claims a huge byte length (tag 0x0D + len=0xFFFFFFFF) -> bytes() rejects. */
     ASSERT_TRUE(host_value(h,
         "var b = new Uint8Array([0x0D, 0xFF,0xFF,0xFF,0xFF]);\n"
         "var r; try { __qz_deserialize__(b.buffer); r = 'no-throw'; }\n"
@@ -3005,7 +3004,7 @@ TEST_F(PolyfillTest, CloneTruncatedLengthGuard) {
         "r === 'DataCloneError' ? 'guarded' : 'leak:' + r", &v));
     EXPECT_EQ("guarded", v) << "got: " << v;
 
-    /* 3. 合法数据不受影响：正常 round-trip 仍工作。 */
+    /* 3. valid data unaffected: a normal round-trip still works. */
     ASSERT_TRUE(host_value(h,
         "var c = structuredClone({s: 'hello', arr: [1,2,3]});\n"
         "JSON.stringify([c.s, c.arr.join(',')])", &v));
@@ -3013,11 +3012,11 @@ TEST_F(PolyfillTest, CloneTruncatedLengthGuard) {
 }
 
 /* ================================================================
- * External 模式（QZ_POLYFILL_MODE=external）加载契约：磁盘 bytecode 必须与
- * 编译期内嵌的 SHA-256 一致（「固定版防篡改」，见
- * brain/pages/polyfill-bundling-policy.md）。篡改任意一比特必须被拒，且不得
- * 把字节码交给 JS_ReadObject；未篡改的官方文件必须照常装载。
- * 仅 external 构建编译——其余模式 bytecode 编进二进制，无此攻击面。
+ * External mode (QZ_POLYFILL_MODE=external) loading contract: the on-disk bytecode must match the
+ * SHA-256 embedded at compile time ("pinned version, tamper-proof", see
+ * brain/pages/polyfill-bundling-policy.md). Tampering with any single bit must be rejected, and the
+ * bytecode must not be handed to JS_ReadObject; the untampered official file must load normally.
+ * Compiled only in external builds -- other modes embed the bytecode in the binary, no such attack surface.
  * ================================================================ */
 #if QZ_POLYFILL_MODE == QZ_POLYFILL_MODE_EXTERNAL
 

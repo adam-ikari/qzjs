@@ -104,8 +104,9 @@ export function setupFetch(pal) {
     return str;
   }
 
-  /* WHATWG method：合法 HTTP token，规范化（大写）。与 /^[A-Z]+$/ 相比接受
-   * 完整 token 字符集（如 'PATCH'、'MKCOL'），并拒绝空串/含空格等非法值。 */
+  /* WHATWG method: a valid HTTP token, normalized (uppercase). Compared with
+   * /^[A-Z]+$/ this accepts the full token character set (e.g. 'PATCH', 'MKCOL'),
+   * and rejects invalid values such as the empty string or strings with spaces. */
   function normalizeMethod(method) {
     var m = String(method);
     if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(m)) {
@@ -114,8 +115,8 @@ export function setupFetch(pal) {
     return m.toUpperCase();
   }
 
-  /* Response 构造的 status 校验：整数且在 200-599（WHATWG Response 构造器）。
-   * Response.error()/opaqueredirect 走内部路径绕开（status 0）。 */
+  /* Status validation for the Response constructor: an integer in 200-599 (WHATWG Response constructor).
+   * Response.error()/opaqueredirect go through an internal path that bypasses this (status 0). */
   function validateStatus(status) {
     if (!Number.isInteger(status) || status < 200 || status > 599) {
       throw new RangeError('Invalid status code: ' + status);
@@ -123,7 +124,7 @@ export function setupFetch(pal) {
     return status;
   }
 
-  /* 构造规范化后的 URL href；非法 URL 抛 TypeError（WHATWG fetch 要求绝对 URL）。 */
+  /* Build the normalized URL href; an invalid URL throws TypeError (WHATWG fetch requires an absolute URL). */
   function normalizeUrl(url) {
     return new URL(String(url)).href;
   }
@@ -221,7 +222,7 @@ export function setupFetch(pal) {
 
   Headers.prototype.get = function(name) {
     var value = this._map.get(normalizeName(name));
-    /* 命中但值为空串时返回 ''，未命中才返回 null */
+    /* A hit with an empty-string value returns '', only a miss returns null */
     return value === undefined ? null : value;
   };
 
@@ -283,8 +284,8 @@ export function setupFetch(pal) {
     if (body === null || body === undefined) {
       return '';
     }
-    /* 字节 body（SW 回话重建的 Response / 非流式网络回退）按 UTF-8 解码，
-     * 而非 String(Uint8Array) 的逗号字节列表 */
+    /* Byte bodies (the Response rebuilt from an SW reply / non-streaming network fallback) are
+     * decoded as UTF-8, not as String(Uint8Array)'s comma-separated byte list */
     if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
       return new TextDecoder().decode(body);
     }
@@ -427,7 +428,7 @@ export function setupFetch(pal) {
 
     var status = init.status !== undefined ? Number(init.status) : 200;
     this._status = validateStatus(status);
-    /* statusText 默认空串；STATUS_TEXTS 仅由内部 fetch 路径显式提供 */
+    /* statusText defaults to the empty string; STATUS_TEXTS is only supplied explicitly by the internal fetch path */
     this._statusText = init.statusText !== undefined ? String(init.statusText) : '';
     this._headers = new Headers(init.headers);
     this._bodyUsed = false;
@@ -498,9 +499,10 @@ export function setupFetch(pal) {
       throw new TypeError('Cannot clone a Response whose body has been used');
     }
     if (this._bodyStream) {
-      /* WHATWG：流式 clone = tee。原流被 tee 锁定 reader 后不能再 getReader，
-       * 必须整体替换为分支流；本对象与 clone 各持一个分支（SW-2 cache.put
-       * 依赖此语义：put 存副本，调用方继续用原 response）。 */
+      /* WHATWG: a streaming clone = tee. Once the original stream is locked to a reader by tee it
+       * can no longer getReader, so it must be replaced wholesale by the branch streams; this object
+       * and the clone each hold one branch (SW-2 cache.put relies on this: put stores a copy and the
+       * caller keeps using the original response). */
       var branches = this._bodyStream.tee();
       this._bodyStream = branches[0];
       var cloned = new Response(branches[1], {
@@ -611,7 +613,7 @@ export function setupFetch(pal) {
   // Static methods
 
   Response.error = function() {
-    /* status 0 是内部错误响应的合法值，绕开构造器 200-599 校验 */
+    /* status 0 is valid for the internal error response, bypassing the constructor's 200-599 check */
     var response = new Response(null, { statusText: '' });
     response._status = 0;
     response._type = 'error';
@@ -696,14 +698,15 @@ export function setupFetch(pal) {
     var streamController = null;
     var abandoned = false;   /* this hop's stream was abandoned due to a redirect */
     var streamCancelled = false; /* consumer cancelled the response body stream */
-    /* 本跳底层传输的 abort 句柄：pal.httpRequestStream 返回的 op id。
-     * 信号 abort / body cancel 时调 pal.httpRequestAbort(opId) 真正中止
-     * libuv 连接（关闭 socket、触发 on_end），而非只丢弃回调。0 = 无 op。 */
+    /* Abort handle for this hop's underlying transport: the op id returned by pal.httpRequestStream.
+     * On signal abort / body cancel, pal.httpRequestAbort(opId) really aborts the libuv connection
+     * (closes the socket, triggers on_end) instead of just dropping the callbacks. 0 = no op. */
     var opId = 0;
 
-    var resolved = false;    /* fetch promise 已 settle(防 onEnd 重复 reject) */
-    /* 首跳请求体的已序列化字节。307/308 重定向需重发 body，但流式 body 已被
-     * serializeBody 读走，不能复用原 Request._body，只能用这份字节。 */
+    var resolved = false;    /* fetch promise already settled (prevents onEnd from rejecting twice) */
+    /* The first hop's serialized request body. 307/308 redirects must resend the body, but a
+     * streaming body has already been read by serializeBody, so the original Request._body cannot
+     * be reused -- only these bytes can. */
     var sentBodyBytes = null;
     var sentBodyReady = false;
     if (request.signal) {
@@ -716,9 +719,10 @@ export function setupFetch(pal) {
         if (streamController) {
           try { streamController.error(reason); } catch (e) {}
         }
-        /* 连接级中止：让 C 层关闭底层 socket（on_end 触发，aborted 已置位
-         * 故 fetch promise 不会重复 reject）。opId 为 0（请求体还在序列化、
-         * op 未创建）时由 whenBodyReady 的 aborted 检查跳过创建。 */
+        /* Connection-level abort: let the C layer close the underlying socket (on_end fires, and
+         * aborted is already set so the fetch promise is not rejected twice). When opId is 0 (the
+         * request body is still being serialized and the op is not created yet), whenBodyReady's
+         * aborted check skips creation. */
         if (opId && typeof pal.httpRequestAbort === 'function') {
           try { pal.httpRequestAbort(opId); } catch (e) {}
         }
@@ -752,17 +756,18 @@ export function setupFetch(pal) {
       }
     }
 
-    /* SW-1：Service Worker fetch 拦截。存在 activated 控制器时把请求交给
-     * service-worker.js 的 __qz_sw_intercept__（request + 已序列化 body）。
-     * 返回 true = SW 接管本请求；超时 / SW 回退时由其调用 onFallback(bytes)
-     * 续走网络路径（bytes 复用，避免二次消费流式 body）。SW 明确回退后
-     * swBypassed 置位，同一请求不再重复派发（防 SW-网络-SW 死循环）。
-     * abort：SW 接管后由信号监听器把 AbortError 交给 reject（正常网络路径
-     * 同样如此），settle 后 settleHook 移除监听器。 */
+    /* SW-1: Service Worker fetch interception. When an activated controller exists, hand the
+     * request to service-worker.js's __qz_sw_intercept__ (request + serialized body).
+     * Returns true = the SW took over this request; on timeout / SW fallback it calls
+     * onFallback(bytes) to continue on the network path (bytes are reused, avoiding a second
+     * consumption of a streaming body). Once the SW explicitly falls back, swBypassed is set so
+     * the same request is never dispatched again (prevents an SW-network-SW loop).
+     * abort: once the SW takes over, the signal listener rejects with AbortError (exactly as on
+     * the normal network path), and the settle hook removes the listener after settling. */
     var swBypassed = false;
     function swDispatch(bytes, onFallback) {
       if (swBypassed) return false;
-      if (globalThis.__qz_sw_mode__) return false; /* SW 线程内不递归拦截 */
+      if (globalThis.__qz_sw_mode__) return false; /* no recursive interception inside the SW thread */
       var svc = globalThis.navigator && globalThis.navigator.serviceWorker;
       if (!svc || typeof svc.__qz_sw_intercept__ !== 'function') return false;
       var settleHook = null;
@@ -887,8 +892,8 @@ export function setupFetch(pal) {
             mode: request.mode,
             credentials: request.credentials
           };
-          /* 301/302 (POST→GET) 和 303 丢弃 body；307/308 保留 method+body。
-           * 307/308 重发已序列化字节（流式 body 首跳已读走）。 */
+          /* 301/302 (POST→GET) and 303 drop the body; 307/308 keep method+body.
+           * 307/308 resend the serialized bytes (a streaming body was already read by the first hop). */
           if (status === 303 ||
               (status === 301 && request.method === 'POST') ||
               (status === 302 && request.method === 'POST')) {
@@ -913,7 +918,7 @@ export function setupFetch(pal) {
         url: request.url
       });
 
-      resolved = true;       /* 之后 onEnd 的 EOF 只 close 流,不再 reject */
+      resolved = true;       /* later EOF from onEnd only closes the stream, never rejects */
       resolve(resp);
     }
 
@@ -929,8 +934,8 @@ export function setupFetch(pal) {
         // String fallback
         arr = stringToUint8Array(String(chunk));
       }
-      /* 全局 ReadableStream 的 controller.enqueue 在流被 cancel/close/error
-       * 后会抛 TypeError；body 被消费端放弃后不应让桥接回调崩掉。 */
+      /* The global ReadableStream's controller.enqueue throws TypeError once the stream has been
+       * cancelled/closed/errored; a body abandoned by the consumer must not crash the bridge callback. */
       try { streamController.enqueue(arr); } catch (e) {}
     }
 
@@ -940,21 +945,21 @@ export function setupFetch(pal) {
 
       if (aborted || abandoned || streamCancelled) return;
 
-      /* 网络错误(连接/握手/TLS 失败/代理拒绝)且 fetch promise 尚未 settle:
-       * 必须 reject，否则 fetch 永远 pending。errorStatus 语义：
-       *   0      — 正常完成；
-       *   < 0    — qzjs 错误码（网络/TLS/无效参数…）；
-       *   > 0    — 代理拒绝时透传的 HTTP 状态（407/403，来自 CONNECT 失败）。 */
+      /* Network error (connect/handshake/TLS failure/proxy refusal) and the fetch promise has not
+       * settled yet: must reject, otherwise fetch stays pending forever. errorStatus semantics:
+       *   0      -- normal completion;
+       *   < 0    -- qzjs error code (network/TLS/invalid argument...);
+       *   > 0    -- HTTP status passed through when a proxy refuses (407/403, from a CONNECT failure). */
       if (errorStatus !== 0 && !resolved) {
         if (errorStatus > 0) {
           reject(new TypeError('fetch failed: proxy error HTTP ' + errorStatus));
         } else if (errorStatus === -6) {
-          /* QZ_ERR_INVALID_ARG：多为无效/不支持的代理 URL（含 https:// 代理） */
+          /* QZ_ERR_INVALID_ARG: usually an invalid/unsupported proxy URL (including https:// proxies) */
           reject(new TypeError('fetch failed: invalid proxy URL'));
         } else {
-          /* errorMsg 是 C 层传来的具体原因（"TLS certificate verification
-           * failed" / "DNS resolution failed" / mbedtls_strerror 文本…）。
-           * 只报 errorStatus 会把完全不同的失败压成同一个 -5，无法诊断。 */
+          /* errorMsg is the specific reason from the C layer ("TLS certificate verification
+           * failed" / "DNS resolution failed" / mbedtls_strerror text...).
+           * Reporting only errorStatus would squash completely different failures into the same -5, undiagnosable. */
           reject(new TypeError('fetch failed: network error ' + errorStatus +
             (errorMsg ? ' (' + errorMsg + ')' : '')));
         }
@@ -970,13 +975,13 @@ export function setupFetch(pal) {
       }
     }
 
-    // Call PAL streaming HTTP once the request body is ready. SW 回退时用
-    // 同一份已序列化 body bytes 重进网络路径（流式 body 已消费，不可重读）。
+    // Call PAL streaming HTTP once the request body is ready. On SW fallback the
+    // same serialized body bytes re-enter the network path (a streaming body is consumed and cannot be re-read).
     whenBodyReady(function startNetwork(bytes) {
       if (aborted) return;
       if (swDispatch(bytes, startNetwork)) return;
-      /* 返回值 = 底层传输的 op id（C 层 uv_io_http_request_stream）。0 = 同步
-       * 失败（op 未创建）。信号 abort / body cancel 用它精确定位并关闭连接。 */
+      /* Return value = op id of the underlying transport (C layer uv_io_http_request_stream). 0 =
+       * synchronous failure (op not created). Signal abort / body cancel use it to locate and close the connection precisely. */
       opId = pal.httpRequestStream(request.url, request.method, headersJson, bytes, onHeaders, onData, onEnd) || 0;
     });
   }

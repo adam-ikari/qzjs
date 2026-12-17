@@ -1,6 +1,6 @@
-// 反复制造含引用环的垃圾（web streams 内部大量环），验证 CLI 的阈值 GC
-// 安全网：默认配置下堆应有界；--gc-threshold=0（纯确定性 GC）下线性增长。
-// 用法：qzjs gc_cycles.js   （固定 20 万轮，供 test_cli_gtest 的 RSS 判据用）
+// Repeatedly create garbage containing reference cycles (web streams have many internal cycles) to verify the CLI's threshold-GC
+// safety net: the heap should stay bounded with the default config, and grow linearly with --gc-threshold=0 (pure deterministic GC).
+// Usage: qzjs gc_cycles.js   (fixed 200k rounds, used by the RSS criterion in test_cli_gtest)
 var N = 200000;
 var inflight = 8;
 var done = 0;

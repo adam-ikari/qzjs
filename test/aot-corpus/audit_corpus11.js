@@ -1,4 +1,4 @@
-// 差分审计语料（第十一批）：类表达式 / IIFE / 表达式运算符 / 标签 / switch 边界 / Map·Set 边界 / 访问器定义 / 模板标签函数。
+// Differential audit corpus (batch 11): class expressions / IIFE / expression operators / labels / switch edges / Map·Set edges / accessor definitions / tagged template functions.
 module.exports = [
   { name: "class-expression", fn: "f", ts: `export function f(): any {
   const C = class { v: any = 1; m(): any { return this.v + 1; } };
@@ -256,7 +256,7 @@ export function f(): any {
   out.push(names.filter((n: any) => n.toLowerCase().startsWith("a")).join(","));
   out.push(names.findIndex((n: any) => n === "cherry"));
   return out.join("|");
-}`, envdiff: "localeCompare 无 ICU（qzjs）按码元序；V8 按 ICU collation（大小写次序不同）" },
+}`, envdiff: "localeCompare without ICU (qzjs) orders by code unit; V8 uses ICU collation (different case order)" },
   { name: "closure-counter-methods", fn: "f", ts: `export function f(): any {
   function makeCounter(): any {
     let n = 0;

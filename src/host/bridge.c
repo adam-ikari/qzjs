@@ -1,5 +1,5 @@
 /*
- * qzjs C Bridge Layer (执行模型 A)
+ * qzjs C Bridge Layer (execution model A)
  *
  * Creates the internal 'pal' JS object whose primitives map directly onto the
  * qzjs thread's libuv loop and the host message boundary. All libuv callbacks
@@ -20,10 +20,11 @@
  *       main-RT uplink); __qz_dispatch__ handles inbound host JSON (source 0).
  */
 
-/* realpath() / dirname() 属 XSI 而非纯 POSIX：-D_POSIX_C_SOURCE=200809L 的构建
- *（test/ 目标用它统一特性集）下 stdlib.h/libgen.h 不声明它们，隐式声明在
- * -Werror=implicit-function-declaration 下直接编译失败。这里补 _XOPEN_SOURCE
- * 700（XSI + POSIX.1-2008 超集），必须在任何头文件之前定义。 */
+/* realpath() / dirname() are XSI, not plain POSIX: in builds with
+ * -D_POSIX_C_SOURCE=200809L (the test/ targets use it for a uniform feature set)
+ * stdlib.h/libgen.h do not declare them, and the implicit declaration fails to
+ * compile under -Werror=implicit-function-declaration. So define _XOPEN_SOURCE 700
+ * (XSI + POSIX.1-2008 superset) here; it must come before any header. */
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 700
 #endif
@@ -34,13 +35,14 @@
 #include <stdbool.h>
 #include <sys/stat.h>
 #include <errno.h>
-#include <unistd.h>   /* pread/pwrite/ftruncate/fsync/close — SyncAccessHandle 底层 */
+#include <unistd.h>   /* pread/pwrite/ftruncate/fsync/close -- SyncAccessHandle internals */
 #include <fcntl.h>    /* open() */
-#include <dirent.h>   /* opendir/readdir/closedir — 同步 readdir 原语 */
-#include <libgen.h>   /* dirname() — strict 模式解析不存在路径的父目录 */
-#include <limits.h>   /* PATH_MAX — strict 模式 realpath 缓冲 */
-/* ipc_envelope.h 是纯 C99（无 uv 依赖），mock 构建也要它——THREAD 路径的
- * msgq flags 与 kind 常量同源（bridge_kind_arg / QZ_MSG_FLAG_PORT_TRANSFER）。 */
+#include <dirent.h>   /* opendir/readdir/closedir -- synchronous readdir primitive */
+#include <libgen.h>   /* dirname() -- strict mode resolving the parent of a nonexistent path */
+#include <limits.h>   /* PATH_MAX -- strict mode realpath buffer */
+/* ipc_envelope.h is pure C99 (no uv dependency), so mock builds need it too --
+ * the THREAD path's msgq flags and kind constants share one source
+ * (bridge_kind_arg / QZ_MSG_FLAG_PORT_TRANSFER). */
 #include "ipc/ipc_envelope.h"
 #ifndef QZ_USE_MOCK_LIBUV
 #include "ipc/ipc_process.h"
@@ -157,10 +159,12 @@ static qz_cb_data_t *alloc_cb_data(qz_ctx_t *cctx, JSValue resolve, JSValue reje
     return cbd;
 }
 
-/* 调用 fn(this_val, argv) 并丢弃返回值；若 JS_Call 抛异常，用 JS_GetException
- * 取出并释放 pending exception（否则异常对象悬挂在异常槽里，污染后续调用 /
- * 泄漏）。用于 resolve/reject 回调、流式 on_headers/on_data/on_end、消息派发
- * 等"调用后不检查返回值"的异步回调。args 由调用方自行释放。 */
+/* Call fn(this_val, argv) and discard the return value; if JS_Call throws, take
+ * out and free the pending exception with JS_GetException (otherwise the exception
+ * object hangs in the exception slot, polluting later calls / leaking). Used for
+ * resolve/reject callbacks, streaming on_headers/on_data/on_end, message dispatch
+ * and other async callbacks whose return value is not checked after the call.
+ * args are the caller's to free. */
 static void qz_js_call_cleanup(JSContext *ctx, JSValueConst fn,
                                  JSValueConst this_val, int argc,
                                  JSValueConst *argv)
@@ -256,19 +260,22 @@ void qz_timer_cancel(qz_ctx_t *cctx, int idx)
 
 /* pal.nativeEvalScript(code, filename) → value
  *
- * 用显式源名执行一段源码。JS 里的 eval 无法给自己的源码命名（quickjs-ng 把
- * 间接 eval 的源名固定成 "<input>"），所以宿主拿到"某个文件的内容"当字符串
- * 再送进运行时时——CLI 的 {"cmd":"eval"} 通道——栈帧 / Error().stack / 调试器
- * 断点都会记成 <input>。而断点是拿 JS_Eval 的源名做精确 strcmp 匹配的
- * （qz_debug.h："the host must eval with the real source path"），于是按真实
- * 路径设的断点永远不命中。把字符串来源的文件名一起送进来，引擎就用它命名
- * 这次求值。
+ * Evaluate source with an explicit source name. JS eval cannot name its own
+ * source (quickjs-ng pins indirect eval's source name to "<input>"), so when the
+ * host takes "the contents of some file" as a string and feeds it to the runtime
+ * -- the CLI's {"cmd":"eval"} channel -- stack frames / Error().stack / debugger
+ * breakpoints all record <input>. And breakpoints are matched by exact strcmp on
+ * JS_Eval's source name (qz_debug.h: "the host must eval with the real source
+ * path"), so breakpoints set on the real path never hit. Pass the file name the
+ * string came from and the engine names this evaluation with it.
  *
- * - filename 省略 / undefined / null → "<input>"（与原来的 (0, eval) 一致）。
- * - 按 *脚本* 语义执行（JS_EVAL_TYPE_GLOBAL，顶层 var/函数进全局），与 node
- *   跑一个文件一致；间接 eval 对 strict 代码会另开变量环境，那条语义留在
- *   无文件名的调用（-e / REPL）里不变。
- * - 抛出的异常原样向上传播（调用方 try/catch 拿到同一个 Error）。 */
+ * - filename omitted / undefined / null → "<input>" (same as the old (0, eval)).
+ * - Runs with *script* semantics (JS_EVAL_TYPE_GLOBAL, top-level var/functions go
+ *   global), like node running a file; indirect eval opens a separate variable
+ *   environment for strict code, and that semantics stays on the nameless call
+ *   (-e / REPL).
+ * - Thrown exceptions propagate unchanged (the caller's try/catch gets the same
+ *   Error). */
 static JSValue js_pal_native_eval_script(JSContext *ctx, JSValueConst this_val,
                                           int argc, JSValueConst *argv)
 {
@@ -294,11 +301,12 @@ static JSValue js_pal_native_eval_script(JSContext *ctx, JSValueConst this_val,
                           JS_EVAL_TYPE_GLOBAL);
     JS_FreeCString(ctx, code);
     if (file) JS_FreeCString(ctx, file);
-    return ret;   /* JS_EXCEPTION 原样上抛：调用方 try/catch 拿到同一个 Error */
+    return ret;   /* JS_EXCEPTION propagates as is: the caller's try/catch gets the same Error */
 }
 
-/* pal.asyncContextGet() -> 当前异步上下文（引擎在 promise reaction 间传播）。
- * 值存在 global 的隐藏槽里，qzjs 的 JS 层再包成 qzjs.asyncContext。 */
+/* pal.asyncContextGet() -> the current async context (the engine propagates it
+ * across promise reactions). The value lives in a hidden global slot; qzjs's JS
+ * layer wraps it as qzjs.asyncContext. */
 static JSValue js_pal_async_context_get(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
@@ -363,10 +371,11 @@ static JSValue js_pal_log(JSContext *ctx, JSValueConst this_val, int argc, JSVal
         msg_needs_free = 1;
     }
 
-    /* Web 运行时 console 行为：log/info/debug → stdout；warn/error → stderr。
-     * 去掉 [qzjs:N] 前缀，对齐 node/deno 的 console 输出形态。
-     * fflush 保证输出即使在全缓冲的管道/重定向场景下也即时可见——否则 server
-     * 常驻进程（listener 活跃、loop 不空）的输出会滞留缓冲直到退出才 flush。 */
+    /* Web runtime console behavior: log/info/debug → stdout; warn/error → stderr.
+     * The [qzjs:N] prefix is dropped to match node/deno console output.
+     * fflush makes output visible immediately even with fully buffered pipes or
+     * redirection -- otherwise a long-running server process (live listener,
+     * non-empty loop) would keep its output buffered until exit flushed it. */
     FILE *out = (level >= 2) ? stderr : stdout;
     fprintf(out, "%s\n", msg);
     fflush(out);
@@ -562,38 +571,43 @@ static bool bridge_validate_path(qz_t *rt, const char *path)
         p++;
     }
 
-    /* ── strict 模式：限根（brain/pages/strict-mode-sandbox.md）──
-     * 非 strict 直接放行（现状全开，trusted 场景兼容）。strict 但宿主没配
-     * sandbox_root → 拒所有 fs（宁拒不猜：没有根就没有边界）。 */
+    /* ── strict mode: root confinement (brain/pages/strict-mode-sandbox.md) ──
+     * Not strict → allow directly (everything open today, trusted scenarios stay
+     * compatible). Strict but the host configured no sandbox_root → reject all fs
+     * (rather reject than guess: no root means no boundary). */
     if (!rt || !rt->config.strict_mode) return true;
     if (!rt->strict_root) return false;
-    /* 相对路径在 strict 下拒绝：下游 uv_io_* 按进程 CWD 解析相对路径，而 CWD
-     * 在沙箱根之外（本项目的 qzjs-rt 从宿主 cwd 继承），把 root-relative 语义
-     * 在校验层"脑补"成放行会导致校验与实际解析不一致（校验过、读不到）。
-     * strict 的契约是「调用方给 sandbox_root 内的绝对路径」——显式、无歧义、
-     * 与实际解析一致。 */
+    /* Relative paths are rejected under strict: downstream uv_io_* resolves them
+     * against the process CWD, which is outside the sandbox root (qzjs-rt inherits
+     * the host cwd), so "assuming" root-relative semantics at the validation layer
+     * and allowing them would make validation disagree with actual resolution
+     * (passes the check, can't read the file). Strict's contract is "the caller
+     * passes an absolute path inside sandbox_root" -- explicit, unambiguous, and
+     * consistent with actual resolution. */
     if (path[0] != '/') return false;
 
     char root_real[PATH_MAX];
     if (!realpath(rt->strict_root, root_real)) return false;
     size_t root_len = strlen(root_real);
 
-    /* 候选绝对路径（strict 只接受绝对路径，见上）。 */
+    /* Candidate absolute path (strict accepts only absolute paths, see above). */
     char cand[PATH_MAX];
     if (snprintf(cand, sizeof cand, "%s", path) >= (int)sizeof cand) return false;
 
     char resolved[PATH_MAX];
     if (realpath(cand, resolved)) {
-        /* 存在：canonical 形式必须落在 root 内。边界判定要跟 '/'/'\0' 比——
-         * 只比前缀会让 /sandboxevil 通过 /sandbox 的检查。 */
+        /* Exists: the canonical form must fall inside root. The boundary check
+         * must compare against '/'/'\0' -- a bare prefix compare would let
+         * /sandboxevil pass the /sandbox check. */
         if (strncmp(resolved, root_real, root_len) != 0) return false;
         char tail = resolved[root_len];
         return tail == '/' || tail == '\0';
     }
 
-    /* 不存在（fs_write 待创建 / fs_read 会 ENOENT）：解析父目录。只校验父目录
-     * 就够——目标文件尚不存在时 realpath 必然失败，但父目录真实存在，逃逸与否
-     * 由此判定。basename 已在上面拒过 ".." 分量。 */
+    /* Does not exist (fs_write about to create / fs_read would hit ENOENT):
+     * resolve the parent directory. Checking only the parent is enough -- realpath
+     * must fail on the not-yet-existing target, but the parent really exists, and
+     * escape is decided by it. The basename's ".." components were rejected above. */
     char *dup = strdup(cand);
     if (!dup) return false;
     char *dir = dirname(dup);
@@ -610,7 +624,7 @@ static bool bridge_validate_path(qz_t *rt, const char *path)
     return true;
 }
 /* ================================================================
- * Async primitives — direct uv_io_* calls (执行模型 A)
+ * Async primitives — direct uv_io_* calls (execution model A)
  *
  * Each wrapper: JS_ToCString args → JS_NewPromiseCapability → alloc_cb_data
  * (takes ownership of resolve/reject) → call the uv_io entry, then free the
@@ -984,12 +998,14 @@ static JSValue js_pal_http_request_abort(JSContext *ctx, JSValueConst this_val, 
     return JS_UNDEFINED;
  }
 
-/* 6 个单参数 path/key 异步操作（fs_read/exists/remove/list + storage_get/del）
- * 骨架逐字节相同：rt/cctx 查找 → argc 检查 → ToCString →（可选）path 校验 →
- * PromiseCapability → alloc_cb_data → launch → 释放 → return promise。唯一差异
- * 是错误串 (opname/argname)、是否做 path 校验、末尾那个 uv_io_* launch 与其
- * done 回调。launch/done 分开传，避免为每个 op 写一个闭包。storage_get 用
- * storage_get_done（返回字符串带引号处理），其余用 bridge_io_done。 */
+/* The six single-argument path/key async ops (fs_read/exists/remove/list +
+ * storage_get/del) share a byte-for-byte skeleton: rt/cctx lookup → argc check →
+ * ToCString → (optional) path validation → PromiseCapability → alloc_cb_data →
+ * launch → release → return promise. The only differences are the error string
+ * (opname/argname), whether path validation runs, and the trailing uv_io_* launch
+ * and its done callback. launch/done are passed separately to avoid writing a
+ * closure per op. storage_get uses storage_get_done (its returned string needs
+ * quoting), the rest use bridge_io_done. */
 typedef void (*pal_io_launch_t)(qz_t *rt, const char *arg,
                                 qz_io_done_t done, void *cbd);
 static JSValue pal_path_promise_op(JSContext *ctx, int argc, JSValueConst *argv,
@@ -1167,8 +1183,9 @@ static JSValue js_pal_fs_write(JSContext *ctx, JSValueConst this_val, int argc, 
     return promise;
 }
 
-/* fsMkdir(path) -> Promise<void>。单目录创建（非递归）：父目录必须已存在，
- * 已存在报 "already exists"，权限不足报 "permission denied"。 */
+/* fsMkdir(path) -> Promise<void>. Single-directory creation (non-recursive): the
+ * parent must exist; an existing dir reports "already exists", insufficient
+ * permissions report "permission denied". */
 static JSValue js_pal_fs_mkdir(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val);
@@ -1184,7 +1201,7 @@ static JSValue js_pal_fs_stat(JSContext *ctx, JSValueConst this_val, int argc, J
                                uv_io_fs_stat, bridge_io_done);
 }
 
-/* fsRmdir(path) -> Promise<void>：删除空目录。 */
+/* fsRmdir(path) -> Promise<void>: remove an empty directory. */
 static JSValue js_pal_fs_rmdir(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val);
@@ -1192,10 +1209,11 @@ static JSValue js_pal_fs_rmdir(JSContext *ctx, JSValueConst this_val, int argc, 
                                uv_io_fs_rmdir, bridge_io_done);
 }
 
-/* ── fd 级同步访问（createSyncAccessHandle 的底层）─────────────────
- * 内部约定：fd 是宿主进程的 POSIX 描述符，guest 只透传；读写走
- * pread/pwrite（带偏移、无共享文件位置），truncate/fsync/close 一一对应。
- * 数据面：pread 返回 ArrayBuffer，pwrite 只接受 ArrayBuffer。 */
+/* ── fd-level synchronous access (the bottom of createSyncAccessHandle) ──
+ * Internal convention: fd is a POSIX descriptor of the host process, the guest
+ * only passes it through; reads/writes use pread/pwrite (with offset, no shared
+ * file position), truncate/fsync/close map one to one.
+ * Data plane: pread returns an ArrayBuffer, pwrite accepts only an ArrayBuffer. */
 static JSValue js_pal_fs_open_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val);
@@ -1207,8 +1225,9 @@ static JSValue js_pal_fs_open_sync(JSContext *ctx, JSValueConst this_val, int ar
         JS_FreeCString(ctx, path);
         return JS_ThrowTypeError(ctx, "Path traversal detected");
     }
-    /* 省略 flags 时保持旧行为（读写 + 不存在则创建），供 W3C handle 使用；
-       Node 兼容层传 "r"/"w"/"a" 等字符串或数字 flags。 */
+    /* Omitting flags keeps the old behavior (read/write + create if missing) for
+       the W3C handle; the Node compatibility layer passes "r"/"w"/"a" strings or
+       numeric flags. */
     int flags = O_RDWR | O_CREAT;
     int mode = 0644;
     if (argc >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) {
@@ -1333,11 +1352,13 @@ static JSValue js_pal_fs_close_sync(JSContext *ctx, JSValueConst this_val, int a
     return JS_UNDEFINED;
 }
 
-/* ── 路径级同步 fs ─────────────────────────────────────────────────
- * qzjs.fs 的 sync 面：C 只给能力原语，Node 的参数与错误语义由兼容层实现。
- * 失败统一 TypeError，消息带 strerror 与路径。 */
+/* ── Path-level synchronous fs ───────────────────────────────────────
+ * The sync surface of qzjs.fs: C provides only capability primitives; Node's
+ * argument and error semantics are implemented by the compatibility layer.
+ * Failures are uniformly TypeError with strerror and the path in the message. */
 
-/* Node 形状的 fs 错误：code/errno/syscall/path 可判，调用方按 code 分支。 */
+/* Node-shaped fs error: code/errno/syscall/path are inspectable, callers branch
+ * on code. */
 static JSValue bridge_throw_fs(JSContext *ctx, int err, const char *syscall, const char *path)
 {
     const char *code = "EIO";
@@ -1603,7 +1624,7 @@ static JSValue js_pal_fs_chmod_sync(JSContext *ctx, JSValueConst this_val, int a
     return JS_UNDEFINED;
 }
 
-/* mode：数字按 POSIX（F_OK=0, X_OK=1, W_OK=2, R_OK=4），字符串按 "rwx" 组合。 */
+/* mode: numbers follow POSIX (F_OK=0, X_OK=1, W_OK=2, R_OK=4), strings are "rwx" combinations. */
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val);
@@ -1815,15 +1836,18 @@ static JSValue js_pal_random_bytes(JSContext *ctx, JSValueConst this_val, int ar
  * MessagePort transfer — global port id allocator (Task: transferable)
  * ================================================================ */
 
-/* 全局递增 port id 池（跨线程原子分配；0 保留给无效 id）。每个
- * MessageChannel 分配一对连续 id（id1=port1, id2=port2，纠缠对）。
- * id 只用于跨线程路由标记，具体路由在 JS 层 polyfill 完成。
- * 项目严格 -std=c99 + CMAKE_C_EXTENSIONS OFF：不能裸用 C11 _Atomic
- * （libuv/quickjs 都靠补丁把 _Atomic 换成 __atomic_* 宏）。这里用普通
- * uint32_t + 内建原子操作（__atomic_fetch_add），见 js_pal_port_create。 */
+/* Global monotonically increasing port id pool (allocated atomically across
+ * threads; 0 is reserved for invalid ids). Each MessageChannel allocates a pair of
+ * consecutive ids (id1=port1, id2=port2, an entangled pair).
+ * Ids are only cross-thread routing tags; the actual routing is done by the JS
+ * polyfill layer.
+ * The project is strictly -std=c99 + CMAKE_C_EXTENSIONS OFF: C11 _Atomic cannot be
+ * used directly (libuv/quickjs both patch _Atomic into __atomic_* macros). So a plain
+ * uint32_t plus builtin atomics (__atomic_fetch_add) is used, see
+ * js_pal_port_create. */
 static uint32_t g_qz_next_port_id = 1;
 
-/* portCreate() -> {id1, id2}：分配一对全局唯一纠缠 port id。 */
+/* portCreate() -> {id1, id2}: allocate a pair of globally unique entangled port ids. */
 static JSValue js_pal_port_create(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv)
 {
@@ -1849,9 +1873,11 @@ static JSValue js_pal_post_message(JSContext *ctx, JSValueConst this_val,
     if (!rt) return JS_EXCEPTION;
     if (argc < 1) return JS_UNDEFINED;
 
-    /* JSON 序列化 JS 值 → C 字符串，再交出站漏斗（M-P7：宿主 rt = 邮箱，
-     * 主RT 子进程 = 上行通道；库不调用宿主函数，无「宿主没接回调就丢弃」
-     * 的分支——没人消费也只是箱内滞留，free 时统一回收）。 */
+    /* JSON-serialize the JS value → C string, then hand it to the outbound funnel
+     * (M-P7: host rt = mailbox, main RT child process = uplink channel; the library
+     * calls no host functions, and there is no "drop because the host set no
+     * callback" branch -- with no consumer it just sits in the mailbox until
+     * reclaimed at free). */
     JSValue str = JS_JSONStringify(ctx, argv[0], JS_UNDEFINED, JS_UNDEFINED);
     if (JS_IsException(str)) return JS_EXCEPTION;
     size_t len = 0;
@@ -1871,8 +1897,9 @@ static JSValue js_pal_post_message(JSContext *ctx, JSValueConst this_val,
  * Web Worker (Task 4) — parent/worker pal primitives
  * ================================================================ */
 
-/* 同步整文件读取（worker.js 的 new Worker(file://) 需要同步加载脚本；
- * polyfill 的 fs.js readFileSync 不可用，故补这一个同步原语）。 */
+/* Synchronous whole-file read (worker.js's new Worker(file://) must load the script
+ * synchronously; the polyfill's fs.js readFileSync is unavailable, hence this one
+ * sync primitive). */
 static JSValue js_pal_fs_read_sync(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
@@ -1921,8 +1948,9 @@ static JSValue js_pal_fs_read_sync(JSContext *ctx, JSValueConst this_val,
     return ret;
 }
 
-/* 递归创建目录链（mkdir -p），含最终目录组件。仅用于 fsWriteSync 的父目录
- * 预建（localStorage 首次写入 ~/.qzjs/ 时该目录可能尚不存在）。 */
+/* Recursively create a directory chain (mkdir -p), including the final component.
+ * Used only by fsWriteSync to pre-create the parent directory (on localStorage's
+ * first write to ~/.qzjs/ that directory may not exist yet). */
 static int bridge_mkdir_p(const char *dir)
 {
     size_t len = strlen(dir);
@@ -1930,7 +1958,8 @@ static int bridge_mkdir_p(const char *dir)
     char *tmp = (char *)malloc(len + 2);
     if (!tmp) return -1;
     memcpy(tmp, dir, len + 1);
-    /* 末尾补 '/', 使下方循环也创建最终目录组件（否则只建祖先目录） */
+    /* Append a trailing '/', so the loop below also creates the final directory
+     * component (otherwise only ancestors are created) */
     if (tmp[len - 1] != '/') {
         tmp[len] = '/';
         tmp[len + 1] = '\0';
@@ -1949,9 +1978,12 @@ static int bridge_mkdir_p(const char *dir)
     return 0;
 }
 
-/* 同步写文件原语（localStorage 持久化用）：原子写 —— 先写临时文件再 rename。
- * polyfill 的异步 fs.writeFile 无法在 setItem 返回前完成落盘，故补此同步原语。
- * 返回 void；失败抛 TypeError（调用方按需回滚内存态）。 */
+/* Synchronous file write primitive (for localStorage persistence): atomic write
+ * -- write a temp file first, then rename.
+ * The polyfill's async fs.writeFile cannot finish persisting before setItem
+ * returns, hence this sync primitive.
+ * Returns void; failures throw TypeError (the caller rolls back in-memory state as
+ * needed). */
 static JSValue js_pal_fs_write_sync(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv)
 {
@@ -1975,7 +2007,7 @@ static JSValue js_pal_fs_write_sync(JSContext *ctx, JSValueConst this_val,
         }
     }
 
-    /* 父目录 mkdir -p（首次写入 ~/.qzjs/ 时目录不存在） */
+    /* Parent directory mkdir -p (it does not exist on the first write to ~/.qzjs/) */
     const char *slash = strrchr(path, '/');
     if (slash && slash != path) {
         size_t dlen = (size_t)(slash - path);
@@ -1996,7 +2028,7 @@ static JSValue js_pal_fs_write_sync(JSContext *ctx, JSValueConst this_val,
         }
     }
 
-    /* 原子写：写 path.tmp 再 rename 到 path */
+    /* Atomic write: write path.tmp, then rename it to path */
     size_t path_len = strlen(path);
     char *tmp_path = (char *)malloc(path_len + 8);
     if (!tmp_path) {
@@ -2005,7 +2037,7 @@ static JSValue js_pal_fs_write_sync(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowOutOfMemory(ctx);
     }
     memcpy(tmp_path, path, path_len);
-    memcpy(tmp_path + path_len, ".tmp", 5);   /* 含 '\0' */
+    memcpy(tmp_path + path_len, ".tmp", 5);   /* includes '\0' */
 
     FILE *f = fopen(tmp_path, "wb");
     if (!f) {
@@ -2040,9 +2072,10 @@ static JSValue js_pal_fs_write_sync(JSContext *ctx, JSValueConst this_val,
 }
 
 /* pal.localStoragePath() -> string
- * localStorage 持久化文件路径：环境变量 QZ_LOCALSTORAGE_FILE 优先，否则
- * 默认 ~/.qzjs/localstorage.json（跨项目持久化；HOME 不可用回退当前目录
- * .qzjs-localstorage.json）。 */
+ * localStorage persistence file path: the QZ_LOCALSTORAGE_FILE environment
+ * variable wins, otherwise ~/.qzjs/localstorage.json (persistent across projects;
+ * if HOME is unavailable, fall back to .qzjs-localstorage.json in the current
+ * directory). */
 static JSValue js_pal_local_storage_path(JSContext *ctx, JSValueConst this_val,
                                          int argc, JSValueConst *argv)
 {
@@ -2064,7 +2097,8 @@ static JSValue js_pal_local_storage_path(JSContext *ctx, JSValueConst this_val,
     return JS_NewString(ctx, ".qzjs-localstorage.json");
 }
 
-/* 父侧 pal.spawnWorker：脚本字符串 → 阻塞创建 worker 线程，返回 worker id */
+/* Parent-side pal.spawnWorker: script string → create the worker thread (blocking),
+ * return the worker id */
 static JSValue js_pal_spawn_worker(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
@@ -2084,16 +2118,17 @@ static JSValue js_pal_spawn_worker(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, w->id);
 }
 
-/* pal 发送原语的可选 kind 参数（M-P3/M-P4）：argv[idx] 缺失/undefined →
- * MESSAGE。放行 PORT_TRANSFER（port 帧）与 STORAGE（M-P4 单所有者 storage
- * 代理回复）——CONTROL 是 C 侧协议面，不经 JS pal 发送路径。 */
+/* Optional kind argument for pal send primitives (M-P3/M-P4): argv[idx]
+ * missing/undefined → MESSAGE. PORT_TRANSFER (port frames) and STORAGE (M-P4
+ * single-owner storage proxy replies) are allowed through -- CONTROL is the C-side
+ * protocol surface and does not use the JS pal send path. */
 static int bridge_kind_arg(JSContext *ctx, int argc, JSValueConst *argv, int idx)
 {
     if (argc <= idx || JS_IsUndefined(argv[idx]))
         return IPC_ENV_KIND_MESSAGE;
     int32_t k = IPC_ENV_KIND_MESSAGE;
     if (JS_ToInt32(ctx, &k, argv[idx]) != 0) {
-        JS_FreeValue(ctx, JS_GetException(ctx));   /* 非法实参：退回 MESSAGE，不炸发送路径 */
+        JS_FreeValue(ctx, JS_GetException(ctx));   /* invalid argument: fall back to MESSAGE, never break the send path */
         return IPC_ENV_KIND_MESSAGE;
     }
     return k == IPC_ENV_KIND_PORT_TRANSFER ? IPC_ENV_KIND_PORT_TRANSFER
@@ -2101,7 +2136,7 @@ static int bridge_kind_arg(JSContext *ctx, int argc, JSValueConst *argv, int idx
                                           : IPC_ENV_KIND_MESSAGE;
 }
 
-/* 父侧 pal.workerPost：结构化克隆字节 → worker 入站队列 */
+/* Parent-side pal.workerPost: structured-clone bytes → the worker's inbound queue */
 static JSValue js_pal_worker_post(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv)
 {
@@ -2124,7 +2159,8 @@ static JSValue js_pal_worker_post(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-/* 父侧 pal.workerTerminate：请求 worker 退出（异步，父 teardown 时 join） */
+/* Parent-side pal.workerTerminate: ask the worker to exit (asynchronous, joined
+ * during parent teardown) */
 static JSValue js_pal_worker_terminate(JSContext *ctx, JSValueConst this_val,
                                        int argc, JSValueConst *argv)
 {
@@ -2135,23 +2171,25 @@ static JSValue js_pal_worker_terminate(JSContext *ctx, JSValueConst this_val,
     int32_t id;
     if (JS_ToInt32(ctx, &id, argv[0]) != 0) return JS_EXCEPTION;
     qz_worker_t *w = qz_worker_get(rt, id);
-    if (!w) return JS_UNDEFINED;   /* 已终止/不存在：幂等 */
+    if (!w) return JS_UNDEFINED;   /* already terminated/nonexistent: idempotent */
     qz_worker_terminate(rt, w);
     return JS_UNDEFINED;
 }
 
 #ifndef QZ_USE_MOCK_LIBUV
 /* ================================================================
- * 通用进程原语（spawn 分层化, Phase B）
+ * Generic process primitives (spawn layering, Phase B)
  *
- * C 层只给"启动任意可执行文件 + 信封字节通道（编解码仍在 C）"原语；
- * Worker 语义由 JS 层（polyfill/src/worker.js）封装。进程句柄是整数 id，
- * 注册在 rt->proc_handles[]，显式 processTerminate 释放（无 GC finalizer）。
+ * The C layer provides only "start any executable + envelope byte channel
+ * (encode/decode still in C)" primitives; Worker semantics are wrapped by the JS
+ * layer (polyfill/src/worker.js). A process handle is an integer id registered in
+ * rt->proc_handles[], released explicitly by processTerminate (no GC finalizer).
  * ================================================================ */
 
-/* JS 字符串数组 → C argv（calloc 数组 + 每元素 strdup；argv[n]=NULL）。
- * 返回 NULL 表示非数组 / 超长 / OOM；*out_n 为已填充元素数（失败时已
- * 释放，调用方按 0 处理）。上限防御任意大数组的 calloc 滥用。 */
+/* JS string array → C argv (calloc'd array + strdup per element; argv[n]=NULL).
+ * Returns NULL for non-array / too long / OOM; *out_n is the number of filled
+ * elements (already freed on failure, the caller treats it as 0). The cap guards
+ * against calloc abuse from arbitrarily large arrays. */
 static char **bridge_js_to_argv(JSContext *ctx, JSValueConst arr, int *out_n)
 {
     *out_n = 0;
@@ -2203,14 +2241,17 @@ static qz_proc_handle_t *bridge_proc_handle_get(qz_t *rt, int id)
     return NULL;
 }
 
-/* 读回调（父 loop 线程 = JS 线程，可直接 JS_Call）：信封 payload → JS
- * 回调(Uint8Array, kind, corr)；payload=NULL → peer-death/EOF，JS 回调(null,
- * kind, 0)。kind（M-P3）原样透传：PORT_TRANSFER 帧让 JS port 层走端点路由，
- * 普通帧交各消费者的应用派发；corr = STORAGE 中继关联 id（非 STORAGE 帧恒
- * 0），owner 的 __qz_storage_dispatch__ 按它原样回显回复。h 指向 qz_t
- * 内嵌数组元素，指针恒有效（terminate 只清字段不释放数组）。JS 回调内部可能
- * terminate 本句柄（proc 的释放是 uv_close 异步），回调返回后我们不再 touch
- * h，故无 UAF。source 对本消费者无意义。 */
+/* Read callback (parent loop thread = JS thread, so JS_Call is direct): envelope
+ * payload → JS callback(Uint8Array, kind, corr); payload=NULL → peer-death/EOF,
+ * JS callback(null, kind, 0). kind (M-P3) is passed through verbatim: PORT_TRANSFER
+ * frames let the JS port layer do endpoint routing, ordinary frames go to each
+ * consumer's application dispatch; corr = STORAGE relay correlation id (always 0
+ * for non-STORAGE frames), which the owner's __qz_storage_dispatch__ echoes
+ * verbatim in its reply. h points into qz_t's embedded array, so the pointer is
+ * always valid (terminate only clears fields, it never frees the array). The JS
+ * callback may terminate this handle internally (proc release is an async
+ * uv_close), but we never touch h after the callback returns, so no UAF. source is
+ * meaningless to this consumer. */
 static void bridge_proc_msg_cb(void *user, int8_t kind, int32_t source,
                                int32_t corr,
                                const uint8_t *payload, uint32_t len)
@@ -2220,9 +2261,11 @@ static void bridge_proc_msg_cb(void *user, int8_t kind, int32_t source,
     if (!h->live || !h->ctx || !h->ctx->jsctx) return;
     JSContext *ctx = h->ctx->jsctx;
     if (!JS_IsFunction(ctx, h->onmsg)) return;
-    /* JS_Call 期间必须持有一份引用：回调内部可能 processTerminate 本句柄
-     * （JS_FreeValue h->onmsg 使引用计数归零）。若直接传 h->onmsg，函数会在
-     * 调用栈帧内被 GC 释放 → UAF/堆损坏。dup 后回调返回再释放。 */
+    /* Hold a reference for the duration of JS_Call: the callback may
+     * processTerminate this handle (JS_FreeValue h->onmsg drops the refcount to
+     * zero). Passing h->onmsg directly would let the function be GC'd inside its
+     * own call frame → UAF/heap corruption. dup it, release after the callback
+     * returns. */
     JSValue fn = JS_DupValue(ctx, h->onmsg);
     JSValue arg = payload ? JS_NewArrayBufferCopy(ctx, payload, len)
                           : JS_NULL;
@@ -2230,10 +2273,12 @@ static void bridge_proc_msg_cb(void *user, int8_t kind, int32_t source,
     JSValue jcorr = JS_NewInt32(ctx, corr);
     if (JS_IsException(arg) || JS_IsException(jkind) ||
         JS_IsException(jcorr)) {
-        /* OOM 建 ArrayBuffer：跳过本帧。必须 JS_GetException 清掉挂起异常，
-         * 否则该异常会污染 context——后续每一帧的 JS_NewArrayBufferCopy /
-         * JS_Call 都立即返回同一个异常，读回调在 C 层照常解码但 JS 侧从此
-         * 收不到任何消息（洪水下 rcvd 卡死）。 */
+        /* OOM while building the ArrayBuffer: skip this frame. The pending
+         * exception must be cleared with JS_GetException, otherwise it pollutes
+         * the context -- every later frame's JS_NewArrayBufferCopy / JS_Call
+         * returns the same exception immediately, the read callback keeps
+         * decoding in C but the JS side never receives another message again
+         * (under a flood, rcvd stalls). */
         JS_FreeValue(ctx, JS_GetException(ctx));
         JS_FreeValue(ctx, arg);
         JS_FreeValue(ctx, jkind);
@@ -2249,26 +2294,29 @@ static void bridge_proc_msg_cb(void *user, int8_t kind, int32_t source,
     JS_FreeValue(ctx, jcorr);
 }
 
-/* pal.processSpawn(exe, argv, opts) → int handle id（>0）。
- * exe: 任意可执行文件路径；""/null → C 端 auto-resolve qzjs-rt。
- * argv: JS 字符串数组（argv[0]=程序名；含 --parent-fd 3 等子进程参数）。
- * opts: { role?: int（缺省 QZ_IPC_ROLE_WORKER）, id?: int（缺省 1）,
- *         handshake?: bool（缺省 true）}。
- * 失败抛 InternalError。 */
+/* pal.processSpawn(exe, argv, opts) → int handle id (>0).
+ * exe: path to any executable; ""/null → C side auto-resolves qzjs-rt.
+ * argv: JS string array (argv[0]=program name; includes child args like --parent-fd 3).
+ * opts: { role?: int (default QZ_IPC_ROLE_WORKER), id?: int (default 1),
+ *         handshake?: bool (default true) }.
+ * Throws InternalError on failure. */
 static JSValue js_pal_process_spawn(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val);
     qz_t *rt = qz_get_rt_from_ctx(ctx);
     if (!rt) return JS_ThrowInternalError(ctx, "processSpawn: no runtime");
-    /* §1.1 树形拓扑：worker 进程亦可 spawn 子 worker（嵌套 spawn）。进程后端
-     * 原语（socketpair/fork+exec/握手/读回调）不依赖「本 runtime 是主RT」，
-     * worker runtime 同样持有 proc_handles[] 与 uv loop，故不再按 worker_self
-     * 拒绝（THREAD 编译由下方 ISOLATED 守卫拒绝）。 */
+    /* §1.1 tree topology: a worker process may itself spawn child workers (nested
+     * spawn). The process backend primitives (socketpair/fork+exec/handshake/read
+     * callback) do not depend on "this runtime is the main RT", and a worker runtime
+     * holds proc_handles[] and a uv loop too, so it is no longer rejected based on
+     * worker_self (THREAD builds are rejected by the ISOLATED guard below). */
 
 #ifndef QZ_PROCESS_MODEL_ISOLATED
-    /* THREAD 编译未启用进程后端（§1.4：不静默降级——显式选 PROCESS 在求值点
-     * 报错，而不是悄悄退回线程后端）。mock 测试构建走不到此处（无 ipc 后端）。 */
+    /* THREAD builds have no process backend (§1.4: no silent degradation -- an
+     * explicit PROCESS choice errors at the evaluation point instead of quietly
+     * falling back to the thread backend). Mock test builds never reach here (no ipc
+     * backend). */
     return JS_ThrowInternalError(ctx,
         "processSpawn: QZ_PROCESS_MODEL=THREAD build has no process backend");
 #endif
@@ -2290,7 +2338,8 @@ static JSValue js_pal_process_spawn(JSContext *ctx, JSValueConst this_val,
     int role = QZ_IPC_ROLE_WORKER;
     int id = 1;
     int require_handshake = 1;
-    /* opts.source → 启动源码，经管道传给子进程（零落盘）。见 spawn 注释。 */
+    /* opts.source → startup source, sent to the child through a pipe (nothing on
+     * disk). See the spawn comments. */
     const char *script_src = NULL;
     size_t script_len = 0;
     if (argc >= 3 && JS_IsObject(argv[2])) {
@@ -2302,9 +2351,10 @@ static JSValue js_pal_process_spawn(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, ji);
         JSValue jh = JS_GetPropertyStr(ctx, argv[2], "handshake");
         if (!JS_IsUndefined(jh)) require_handshake = JS_ToBool(ctx, jh);
-        /* opts.source: 启动源码字符串。worker.js 用它替代「写临时文件 +
-         * 传 --script PATH」——源码经管道传给子进程，零落盘。非字符串/
-         * 缺失 → NULL（子进程走 --script PATH）。 */
+        /* opts.source: startup source string. worker.js uses it instead of
+         * "write a temp file + pass --script PATH" -- the source goes to the child
+         * through a pipe, nothing touches disk. Non-string/missing → NULL (the
+         * child uses --script PATH). */
         JSValue jsrc = JS_GetPropertyStr(ctx, argv[2], "source");
         if (!JS_IsUndefined(jsrc) && !JS_IsNull(jsrc)
             && JS_IsString(jsrc)) {
@@ -2321,9 +2371,9 @@ static JSValue js_pal_process_spawn(JSContext *ctx, JSValueConst this_val,
     }
     int rc = qz_proc_spawn(rt, proc, exe, cargv, role, id,
                             require_handshake, script_src, script_len,
-                            NULL, 0);   /* worker 路径只送源码，不送字节码 */
+                            NULL, 0);   /* the worker path sends only source, not bytecode */
     if (script_src) JS_FreeCString(ctx, script_src);
-    /* fork+exec 在 spawn 内同步完成，cargv 仅在调用期间需要 */
+    /* fork+exec completes synchronously inside spawn, cargv is only needed during the call */
     bridge_free_argv(cargv, nargv);
     if (exe) JS_FreeCString(ctx, exe);
 
@@ -2348,17 +2398,19 @@ static JSValue js_pal_process_spawn(JSContext *ctx, JSValueConst this_val,
     h->ctx = get_ctx_from_jsctx(rt, ctx);
     h->onmsg = JS_UNDEFINED;
     h->id = (int)(++rt->proc_handle_seq);
-    /* CTL-1：本进程是 runtime（主RT 或父 worker）——本通道到达的命令类
-     * CONTROL（worker 回执上行 / 子命令）在 C 层树路由，不进 JS 层。 */
+    /* CTL-1: this process is a runtime (main RT or parent worker) -- command-class
+     * CONTROL arriving on this channel (worker receipts going up / child commands)
+     * is tree-routed in C and never enters JS. */
     proc->ctl_route_id = qz_ctl_local_id(rt);
 
     qz_proc_start_read_cb(proc, bridge_proc_msg_cb, h);
     return JS_NewInt32(ctx, h->id);
 }
 
-/* pal.processPost(handle, bytes[, kind[, corr]]) → bool（I6 语义：false = 写
- * 失败 / 已死）。kind 缺省 MESSAGE；PORT_TRANSFER 让信封带 kind=1（M-P3）；
- * corr = STORAGE 中继关联 id（owner 回复回显请求 corr，缺省 0）。 */
+/* pal.processPost(handle, bytes[, kind[, corr]]) → bool (I6 semantics: false =
+ * write failed / peer dead). kind defaults to MESSAGE; PORT_TRANSFER makes the
+ * envelope carry kind=1 (M-P3); corr = STORAGE relay correlation id (the owner's
+ * reply echoes the request's corr, default 0). */
 static JSValue js_pal_process_post(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
@@ -2385,8 +2437,9 @@ static JSValue js_pal_process_post(JSContext *ctx, JSValueConst this_val,
     return JS_NewBool(ctx, rc == 0);
 }
 
-/* pal.processOnMessage(handle, callback) → void（callback(Uint8Array, kind)
- * 收消息；callback(null, kind) 表示 peer-death/EOF）。重复注册替换旧回调。 */
+/* pal.processOnMessage(handle, callback) → void (callback(Uint8Array, kind)
+ * receives messages; callback(null, kind) means peer-death/EOF). Re-registering
+ * replaces the old callback. */
 static JSValue js_pal_process_on_message(JSContext *ctx, JSValueConst this_val,
                                          int argc, JSValueConst *argv)
 {
@@ -2406,7 +2459,7 @@ static JSValue js_pal_process_on_message(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-/* pal.processTerminate(handle) → void（3-tier terminate + 释放句柄，幂等） */
+/* pal.processTerminate(handle) → void (3-tier terminate + release the handle, idempotent) */
 static JSValue js_pal_process_terminate(JSContext *ctx, JSValueConst this_val,
                                         int argc, JSValueConst *argv)
 {
@@ -2429,11 +2482,13 @@ static JSValue js_pal_process_terminate(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-/* pal.processPing(handle, timeoutMs) → int（liveness：检测 sub worker 事件
- * 循环阻塞。仅显式调用触发，无后台心跳。镜像 rt_host.c qz_ping：发
- * CONTROL{"qzjs":1,"ping":seq}（corr=seq）→ 阻塞等 sub worker 读回调 C 层直
- * 回的 PONG → 0=通畅 / 1=超时（对端 loop 阻塞）/ -1=通道死（EOF/状态错）。
- * 单飞行：JS 同步调用同一 handle 同时至多一个在途 ping。 */
+/* pal.processPing(handle, timeoutMs) → int (liveness: detects a blocked sub
+ * worker event loop. Triggered only by explicit calls, no background heartbeat.
+ * Mirrors qz_ping in rt_host.c: send CONTROL{"qzjs":1,"ping":seq} (corr=seq) →
+ * block waiting for the PONG the sub worker's read callback replies directly at
+ * the C layer → 0=responsive / 1=timeout (peer loop blocked) / -1=channel dead
+ * (EOF/state error).
+ * Single flight: at most one ping per handle in flight from synchronous JS calls. */
 static JSValue js_pal_process_ping(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
@@ -2451,10 +2506,12 @@ static JSValue js_pal_process_ping(JSContext *ctx, JSValueConst this_val,
 }
 #endif /* !QZ_USE_MOCK_LIBUV */
 
-/* pal.workerBackend → 'thread' | 'process'（当前 worker 后端，JS 层查询用）。
- * mock 构建（QZ_USE_MOCK_LIBUV）无 ipc_process.c → 恒 'thread'：JS 层据
- * 此走 pal.spawnWorker（线程）路径；若宿主在 mock 下仍设 PROCESS，spawnWorker
- * 照旧报 NOT_SUPPORTED（worker.c I4），与现状一致，无静默降级。 */
+/* pal.workerBackend → 'thread' | 'process' (the current worker backend, queried
+ * by the JS layer).
+ * Mock builds (QZ_USE_MOCK_LIBUV) have no ipc_process.c → always 'thread': the JS
+ * layer then takes the pal.spawnWorker (thread) path; if the host still sets
+ * PROCESS under mock, spawnWorker still reports NOT_SUPPORTED (worker.c I4),
+ * consistent with today, no silent degradation. */
 static JSValue js_pal_worker_backend(JSContext *ctx, JSValueConst this_val,
                                      int argc, JSValueConst *argv)
 {
@@ -2470,9 +2527,10 @@ static JSValue js_pal_worker_backend(JSContext *ctx, JSValueConst this_val,
 #endif
 }
 
-/* Worker 侧 pal.postMessage(bytes[, kind])：克隆字节 → 父入站队列
- * （source=worker id）。kind 缺省 MESSAGE；PORT_TRANSFER（M-P3）在进程后端
- * 让信封带 kind=1，线程后端落成 msgq flags（应用派发路径不变）。 */
+/* Worker-side pal.postMessage(bytes[, kind]): clone bytes → the parent's inbound
+ * queue (source=worker id). kind defaults to MESSAGE; PORT_TRANSFER (M-P3) makes
+ * the envelope carry kind=1 in the process backend and becomes msgq flags in the
+ * thread backend (the application dispatch path is unchanged). */
 static JSValue js_pal_worker_emit(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv)
 {
@@ -2500,7 +2558,8 @@ static JSValue js_pal_worker_emit(JSContext *ctx, JSValueConst this_val,
         rc = qz_msg_push(w->parent, (const char *)bytes, len, w->id,
                            kind == IPC_ENV_KIND_PORT_TRANSFER
                                ? QZ_MSG_FLAG_PORT_TRANSFER : 0);
-        /* 唤醒与容器解耦（M-P7）：入站调用点显式 wake 父 qzjs 线程。 */
+        /* Wakeup decoupled from the container (M-P7): inbound call sites wake the
+         * parent qzjs thread explicitly. */
         if (rc == 0) uv_async_send(&w->parent->wake);
     }
 #ifndef QZ_USE_MOCK_LIBUV
@@ -2513,7 +2572,8 @@ static JSValue js_pal_worker_emit(JSContext *ctx, JSValueConst this_val,
     return JS_NewBool(ctx, rc == 0);
 }
 
-/* Worker 侧 pal.workerClose：请求终止自身（不 join；父 teardown 时 join） */
+/* Worker-side pal.workerClose: request termination of self (does not join; the
+ * parent joins at teardown) */
 static JSValue js_pal_worker_close(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
@@ -2527,8 +2587,9 @@ static JSValue js_pal_worker_close(JSContext *ctx, JSValueConst this_val,
         qz_worker_terminate(w->parent, w);
     } else if (rt) {
 #ifndef QZ_USE_MOCK_LIBUV
-        /* M-P4 §9.3：进程后端先发 CONTROL{closing} 通知父「自愿退出」——父侧
-         * 收到后随后的 fd EOF 不再当作崩溃触发 Worker.onerror。 */
+        /* M-P4 §9.3: the process backend first sends CONTROL{closing} to tell the
+         * parent "voluntary exit" -- after receiving it, the parent no longer treats
+         * the following fd EOF as a crash and fires Worker.onerror. */
             qz_ipc_child_emit((int32_t)(w ? w->id : 0), 0,
                                 IPC_ENV_KIND_CONTROL,
                                 0,
@@ -2542,12 +2603,15 @@ static JSValue js_pal_worker_close(JSContext *ctx, JSValueConst this_val,
 }
 
 #ifndef QZ_USE_MOCK_LIBUV
-/* pal.storageSync(bytes) → Uint8Array（M-P4 §10.2 单所有者代理的 worker 半边）。
- * bytes = structured clone{op,key,value?,storageDomain} 请求；同步阻塞等待
- * 主RT 所有者执行后回的结果字节（C 层 child_storage_sync：poll/recv 等待，
- * 期间不派发任何 JS——同步 API 语义保持；父进程死亡 → EOF → 抛错，worker
- * 走 §9.4 孤儿自杀链）。仅 worker 进程可达；所有者/宿主调用报错（storage
- * 归主RT 独占执行，无代理场景）。 */
+/* pal.storageSync(bytes) → Uint8Array (the worker half of the M-P4 §10.2
+ * single-owner proxy).
+ * bytes = structured clone{op,key,value?,storageDomain} request; blocks
+ * synchronously waiting for the result bytes after the main RT owner executes it
+ * (C-level child_storage_sync: poll/recv wait, dispatching no JS meanwhile -- the
+ * synchronous API semantics hold; parent death → EOF → throw, and the worker
+ * follows the §9.4 orphan self-termination chain). Reachable only from a worker
+ * process; owner/host calls error (storage executes exclusively in the main RT,
+ * there is no proxy scenario). */
 static JSValue js_pal_storage_sync(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
@@ -2574,13 +2638,17 @@ static JSValue js_pal_storage_sync(JSContext *ctx, JSValueConst this_val,
     return ret;
 }
 
-/* pal.storageRelay(bytes, childId, corr) → bool（N-P4：非根 runtime 的 storage
- * 中继上游半边）。worker 收到子树发来的 kind=STORAGE 请求时调本函数：把请求
- * 原样上行给父（逐跳直到根/所有者），并登记「上行 corr → 发起子槽位 + 下行
- * corr（= 子进程帧携带的 corr，回复原样回传）」。owner 的回复沿父通道回来时
- * 由 process_rx 按 corr 配对下投（rt->storage_relays 表）。corr 由本节点
- * storage_corr_seq 单调分配（与自身同步 RPC 共用计数，杜绝撞号）。表满 → 返回
- * false（§10.2 单飞行兜底：并发子树请求超过槽位数时新请求不排队）。 */
+/* pal.storageRelay(bytes, childId, corr) → bool (N-P4: the upstream half of a
+ * non-root runtime's storage relay). Called by a worker when it receives a
+ * kind=STORAGE request from its subtree: forwards the request verbatim to the
+ * parent (hop by hop until the root/owner) and records "upstream corr →
+ * originating child slot + downstream corr (= the corr carried by the child's
+ * frame, echoed verbatim in the reply)". When the owner's reply comes back along
+ * the parent channel, process_rx matches it by corr and delivers it down (the
+ * rt->storage_relays table). corr is allocated monotonically from this node's
+ * storage_corr_seq (shared with its own sync RPC so numbers never collide). Table
+ * full → returns false (§10.2 single-flight fallback: new requests are not queued
+ * when concurrent subtree requests exceed the slot count). */
 static JSValue js_pal_storage_relay(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv)
 {
@@ -2606,7 +2674,7 @@ static JSValue js_pal_storage_relay(JSContext *ctx, JSValueConst this_val,
         if (rt->storage_relays[i].up_corr == 0) { slot = i; break; }
     }
     if (slot < 0)
-        return JS_FALSE;    /* 表满：并发子树请求超槽位数，不排队（§10.2） */
+        return JS_FALSE;    /* table full: concurrent subtree requests exceed the slot count, not queued (§10.2) */
     int32_t up_corr;
     do { up_corr = ++rt->storage_corr_seq; } while (up_corr == 0);
     rt->storage_relays[slot].up_corr = up_corr;
@@ -2623,9 +2691,10 @@ static JSValue js_pal_storage_relay(JSContext *ctx, JSValueConst this_val,
 }
 #endif /* !QZ_USE_MOCK_LIBUV */
 
-/* Worker 侧 pal.workerId：返回自身 worker id（>0）。worker 把 MessagePort
- * transfer 给父线程时，父侧需要真实 workerId 才能经 pal.workerPost 把消息
- * 路由回留在 worker 的对端 port——故此处必须暴露，不能用 'parent' 占位。 */
+/* Worker-side pal.workerId: returns its own worker id (>0). When a worker
+ * transfers a MessagePort to the parent thread, the parent needs the real
+ * workerId to route messages back to the peer port left in the worker via
+ * pal.workerPost -- so it must be exposed here, 'parent' cannot stand in. */
 static JSValue js_pal_worker_id(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
@@ -2638,16 +2707,19 @@ static JSValue js_pal_worker_id(JSContext *ctx, JSValueConst this_val,
 }
 
 /* ================================================================
- * Multi-context JS API (Task 5) — 父 runtime 上运行，宿主只见主 context。
- * spawn/suspend/resume/destroy 全部由 qzContext（context.js）经这里驱动；
- * C 只做边界转换 + 调用 context.c 的辅助函数，序列化逻辑在 JS 侧。
+ * Multi-context JS API (Task 5) -- runs on the parent runtime, the host only
+ * sees the main context.
+ * spawn/suspend/resume/destroy are all driven by qzContext (context.js) through here;
+ * C only does boundary conversion + calls context.c helpers; serialization
+ * logic lives on the JS side.
  * ================================================================ */
 
-/* pal.selfPath() → int[]（本 runtime 的 §8.2 path 链）。
- * 根 runtime（主RT/宿主）= []；子 = 父 path ++ [本节点槽位 id]。
- * ISOLATED 下 worker 的完整 path 由 spawn argv --path 传入（rt_main.c 写入
- * rt->self_path）；THREAD worker 无 argv 路径 → 退化为单元素 [workerId]
- * （THREAD 树恒为深度 1，语义与扁平一致）。 */
+/* pal.selfPath() → int[] (this runtime's §8.2 path chain).
+ * Root runtime (main RT/host) = []; child = parent path ++ [this node's slot id].
+ * Under ISOLATED a worker's full path comes in via spawn argv --path (rt_main.c
+ * writes rt->self_path); a THREAD worker has no argv path → degrades to the
+ * single element [workerId] (the THREAD tree is always depth 1, semantics equal
+ * to flat). */
 static JSValue js_pal_self_path(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
@@ -2665,7 +2737,7 @@ static JSValue js_pal_self_path(JSContext *ctx, JSValueConst this_val,
     return arr;
 }
 
-/* pal.contextSpawn(initScript)：新子 context，返回 ctx id */
+/* pal.contextSpawn(initScript): new child context, returns the ctx id */
 static JSValue js_pal_context_spawn(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv)
 {
@@ -2681,7 +2753,8 @@ static JSValue js_pal_context_spawn(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, id);
 }
 
-/* pal.contextSuspend(ctxId, statePath)：挂起 = 序列化全局克隆字节写盘 + 销毁 ctx */
+/* pal.contextSuspend(ctxId, statePath): suspend = serialize the global clone bytes to
+ * disk + destroy the ctx */
 static JSValue js_pal_context_suspend(JSContext *ctx, JSValueConst this_val,
                                       int argc, JSValueConst *argv)
 {
@@ -2699,7 +2772,8 @@ static JSValue js_pal_context_suspend(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-/* pal.contextResume(ctxId, scriptRef, statePath)：在原槽位重建 ctx + 恢复状态 */
+/* pal.contextResume(ctxId, scriptRef, statePath): rebuild the ctx in its original
+ * slot + restore state */
 static JSValue js_pal_context_resume(JSContext *ctx, JSValueConst this_val,
                                      int argc, JSValueConst *argv)
 {
@@ -2720,7 +2794,7 @@ static JSValue js_pal_context_resume(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, rc);
 }
 
-/* pal.contextDestroy(ctxId)：销毁子 context（active 的返回 BUSY） */
+/* pal.contextDestroy(ctxId): destroy a child context (BUSY if it is active) */
 static JSValue js_pal_context_destroy(JSContext *ctx, JSValueConst this_val,
                                       int argc, JSValueConst *argv)
 {
@@ -2735,10 +2809,11 @@ static JSValue js_pal_context_destroy(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-/* 主 context 入站派发：宿主 JSON 已解析成值；source0=host。 */
+/* Main context inbound dispatch: host JSON is already parsed into a value;
+ * source 0 = host. */
 void qz_dispatch_message(qz_t *rt, qz_msg_t *m)
 {
-    /* 主 context（第一个 context）上找 __qz_dispatch__ 并调用 */
+    /* Find __qz_dispatch__ on the main context (the first context) and call it */
     qz_ctx_t *cctx = rt->contexts[0];
     if (!cctx || !cctx->jsctx) return;
     JSContext *ctx = cctx->jsctx;
@@ -2748,14 +2823,14 @@ void qz_dispatch_message(qz_t *rt, qz_msg_t *m)
     if (JS_IsFunction(ctx, fn)) {
         JSValue src = JS_NewInt32(ctx, m->source);
         JSValue data;
-        /* 非宿主来源 = 进程/线程 worker 的克隆字节；kind 由 msgq flags 投影
-         * （PORT_TRANSFER 的 port 帧据此走端点路由）。宿主来源是 JSON 文本，
-         * 恒为 MESSAGE。 */
+        /* Non-host source = cloned bytes from a process/thread worker; kind is
+         * projected from the msgq flags (so PORT_TRANSFER port frames take the
+         * endpoint routing). Host source is JSON text, always MESSAGE. */
         JSValue kind = JS_NewInt32(ctx, m->source == QZ_MSG_SRC_HOST
                                         ? 0 : qz_msg_kind(m->flags));
         if (m->source == QZ_MSG_SRC_HOST) {
-            /* msgq 保证 m->data 以 '\0' 结尾（data[len]=='\0'），可直接喂
-             * JS_ParseJSON（quickjs-ng 无 JS_JSONParse）。 */
+            /* msgq guarantees m->data ends with '\0' (data[len]=='\0'), so it can
+             * be fed directly to JS_ParseJSON (quickjs-ng has no JS_JSONParse). */
             data = JS_ParseJSON(ctx, m->data, m->len, "<qzjs-msg>");
             if (JS_IsException(data)) {
                 /* spec §5: bad JSON → error envelope */
@@ -2772,16 +2847,19 @@ void qz_dispatch_message(qz_t *rt, qz_msg_t *m)
         JSValue args[3] = { data, src, kind };
         JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, 3, args);
         if (JS_IsException(ret)) {
-            /* spec §5: __qz_dispatch__ 抛异常 → error envelope。此前
-             * qz_js_call_cleanup 静默吞掉（JS_GetException + free），宿主
-             * 只见超时。OOM 是 uncatchable（is_uncatchable_error，与栈
-             * 溢出同类）：JS_GetException 取回的是 InternalError 对象或
-             * JS_NULL（引擎 OOM-of-OOM 退路，quickjs.c:8716-8717 "throw
-             * JS_NULL to avoid recursing"）。此时堆仍在上限，建 envelope
-             * 对象会再 OOM → 退静态 OOM 帧。 */
+            /* spec §5: __qz_dispatch__ throws → error envelope. Previously
+             * qz_js_call_cleanup swallowed it silently (JS_GetException + free)
+             * and the host only saw a timeout. OOM is uncatchable
+             * (is_uncatchable_error, same class as stack overflow):
+             * JS_GetException returns an InternalError object or JS_NULL (the
+             * engine's OOM-of-OOM fallback, quickjs.c:8716-8717 "throw JS_NULL to
+             * avoid recursing"). The heap is still at its limit then, so building
+             * the envelope object would OOM again → fall back to a static OOM
+             * frame. */
             JSValue exc = JS_GetException(ctx);
-            /* Error 对象的 message/stack 是非可枚举属性，JSON.stringify(err)
-             * → "{}"——须先 toString() 取字符串再放进 detail。 */
+            /* An Error's message/stack are non-enumerable, so JSON.stringify(err)
+             * → "{}" -- take a string via toString() first, then put it in
+             * detail. */
             size_t msglen = 0;
             const char *msg = (!JS_IsNull(exc) && !JS_IsException(exc))
                 ? JS_ToCStringLen(ctx, &msglen, exc) : NULL;
@@ -2815,7 +2893,7 @@ void qz_dispatch_message(qz_t *rt, qz_msg_t *m)
             }
             JS_FreeCString(ctx, msg);
             if (!posted) {
-                /* 双重 OOM（envelope 对象建不起来）或 stringify 失败 */
+                /* Double OOM (the envelope object cannot be built) or stringify failed */
                 static const char *oom =
                     "{\"type\":\"error\",\"error\":\"out-of-memory\"}";
                 qz_post_to_host(rt, oom, strlen(oom));
@@ -2848,7 +2926,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "asyncContextSet", JS_NewCFunction(jsctx, js_pal_async_context_set, "asyncContextSet", 1));
     JS_SetPropertyStr(jsctx, pal, "timeNow", JS_NewCFunction(jsctx, js_pal_time_now, "timeNow", 0));
     JS_SetPropertyStr(jsctx, pal, "hrtime", JS_NewCFunction(jsctx, js_pal_hrtime, "hrtime", 0));
-    /* 带源名的 eval（栈帧 / 断点匹配用，见 js_pal_native_eval_script） */
+    /* Eval with a source name (for stack frames / breakpoint matching, see js_pal_native_eval_script) */
     JS_SetPropertyStr(jsctx, pal, "nativeEvalScript",
                       JS_NewCFunction(jsctx, js_pal_native_eval_script, "nativeEvalScript", 2));
     JS_SetPropertyStr(jsctx, pal, "log", JS_NewCFunction(jsctx, js_pal_log, "log", 2));
@@ -2900,37 +2978,43 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     /* Sync CSPRNG */
     JS_SetPropertyStr(jsctx, pal, "randomBytes", JS_NewCFunction(jsctx, js_pal_random_bytes, "randomBytes", 1));
 
-    /* MessagePort transfer: 全局唯一 port id 对分配（worker/父都可用） */
+    /* MessagePort transfer: allocate a globally unique pair of port ids (usable by worker and parent) */
     JS_SetPropertyStr(jsctx, pal, "portCreate", JS_NewCFunction(jsctx, js_pal_port_create, "portCreate", 0));
 
-    /* 当前 worker 后端（'thread' | 'process'）——父/worker runtime 都可查 */
+    /* Current worker backend ('thread' | 'process') -- queryable from parent and worker runtimes */
     JS_SetPropertyStr(jsctx, pal, "workerBackend", JS_NewCFunction(jsctx, js_pal_worker_backend, "workerBackend", 0));
 
     /* Host message boundary / Web Worker (Task 4).
-     * worker runtime（rt->worker_self 非 NULL）：postMessage → 父入站（克隆
-     * 字节），另有 workerClose；worker 无宿主邮箱可见性（qz_post_to_host 丢弃），
-     * 但持有进程原语以支持
-     * §1.1 嵌套 spawn（worker 内 new Worker 起子进程）。父 runtime：
-     * postMessage → 宿主 JSON，另有 spawnWorker / workerPost / workerTerminate。 */
-    /* §8.2 path 链（父/worker runtime 都可查；JS port 层的端点身份来源） */
+     * worker runtime (rt->worker_self non-NULL): postMessage → parent inbound
+     * (cloned bytes), plus workerClose; a worker has no visibility into the host
+     * mailbox (qz_post_to_host drops it), but holds the process primitives to
+     * support §1.1 nested spawn (new Worker inside a worker starts a child
+     * process). Parent runtime: postMessage → host JSON, plus spawnWorker /
+     * workerPost / workerTerminate. */
+    /* §8.2 path chain (queryable from parent and worker runtimes; the endpoint identity source for the JS port layer) */
     JS_SetPropertyStr(jsctx, pal, "selfPath", JS_NewCFunction(jsctx, js_pal_self_path, "selfPath", 0));
     if (rt->worker_self) {
         JS_SetPropertyStr(jsctx, pal, "postMessage", JS_NewCFunction(jsctx, js_pal_worker_emit, "postMessage", 1));
         JS_SetPropertyStr(jsctx, pal, "workerClose", JS_NewCFunction(jsctx, js_pal_worker_close, "workerClose", 0));
         JS_SetPropertyStr(jsctx, pal, "workerId", JS_NewCFunction(jsctx, js_pal_worker_id, "workerId", 0));
 #ifndef QZ_USE_MOCK_LIBUV
-        /* M-P4 §10.2：同步 storage RPC（worker 进程 localStorage 代理 →
-         * 主RT 所有者）。mock 构建（无 ipc_process.c）不注册——THREAD worker
-         * 不挂 localStorage（基线不回归），workerBackend()==='thread' 时
-         * setupLocalStorage 直接 return，storageSync 不可达。 */
+        /* M-P4 §10.2: synchronous storage RPC (worker process localStorage proxy →
+         * main RT owner). Not registered in mock builds (no ipc_process.c) -- a
+         * THREAD worker has no localStorage (baseline does not regress), and with
+         * workerBackend()==='thread' setupLocalStorage returns immediately, so
+         * storageSync is unreachable. */
         JS_SetPropertyStr(jsctx, pal, "storageSync", JS_NewCFunction(jsctx, js_pal_storage_sync, "storageSync", 1));
-        /* N-P4：storage 中继 —— 非根 runtime 把子树的 kind=STORAGE 请求上行，
-         * owner（根）的回复由 process_rx 按登记下投（§10.2 单所有者代理的
-         * 嵌套延伸：孙的 localStorage 经各级到达主RT 所有者）。 */
+        /* N-P4: storage relay -- a non-root runtime forwards its subtree's
+         * kind=STORAGE requests upward, and the owner (root)'s replies are delivered
+         * down by process_rx per the registrations (§10.2 single-owner proxy,
+         * nested: a grandchild's localStorage reaches the main RT owner through each
+         * level). */
         JS_SetPropertyStr(jsctx, pal, "storageRelay", JS_NewCFunction(jsctx, js_pal_storage_relay, "storageRelay", 2));
-        /* §1.1 嵌套 spawn：worker 进程同样注册通用进程原语，JS 层 Worker
-         * 封装（worker.js）据此在 worker 内 new Worker 起子 worker 进程。
-         * 与父 runtime 同签名；读回调/槽位登记复用 bridge 既有实现。 */
+        /* §1.1 nested spawn: a worker process registers the generic process
+         * primitives too, so the JS Worker wrapper (worker.js) can start child
+         * worker processes with new Worker inside a worker. Same signatures as the
+         * parent runtime; read callbacks/slot registration reuse the existing
+         * bridge implementation. */
         JS_SetPropertyStr(jsctx, pal, "processSpawn", JS_NewCFunction(jsctx, js_pal_process_spawn, "processSpawn", 3));
         JS_SetPropertyStr(jsctx, pal, "processPost", JS_NewCFunction(jsctx, js_pal_process_post, "processPost", 2));
         JS_SetPropertyStr(jsctx, pal, "processOnMessage", JS_NewCFunction(jsctx, js_pal_process_on_message, "processOnMessage", 2));
@@ -2943,14 +3027,14 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
         JS_SetPropertyStr(jsctx, pal, "workerPost", JS_NewCFunction(jsctx, js_pal_worker_post, "workerPost", 2));
         JS_SetPropertyStr(jsctx, pal, "workerTerminate", JS_NewCFunction(jsctx, js_pal_worker_terminate, "workerTerminate", 1));
 #ifndef QZ_USE_MOCK_LIBUV
-        /* 通用进程原语（spawn 分层化, Phase B）——JS 层 Worker 封装用 */
+        /* Generic process primitives (spawn layering, Phase B) -- used by the JS Worker wrapper */
         JS_SetPropertyStr(jsctx, pal, "processSpawn", JS_NewCFunction(jsctx, js_pal_process_spawn, "processSpawn", 3));
         JS_SetPropertyStr(jsctx, pal, "processPost", JS_NewCFunction(jsctx, js_pal_process_post, "processPost", 2));
         JS_SetPropertyStr(jsctx, pal, "processOnMessage", JS_NewCFunction(jsctx, js_pal_process_on_message, "processOnMessage", 2));
         JS_SetPropertyStr(jsctx, pal, "processTerminate", JS_NewCFunction(jsctx, js_pal_process_terminate, "processTerminate", 1));
         JS_SetPropertyStr(jsctx, pal, "processPing", JS_NewCFunction(jsctx, js_pal_process_ping, "processPing", 2));
 #endif
-        /* Multi-context (Task 5) — 父 runtime 专属 */
+        /* Multi-context (Task 5) -- parent runtime only */
         JS_SetPropertyStr(jsctx, pal, "contextSpawn", JS_NewCFunction(jsctx, js_pal_context_spawn, "contextSpawn", 1));
         JS_SetPropertyStr(jsctx, pal, "contextSuspend", JS_NewCFunction(jsctx, js_pal_context_suspend, "contextSuspend", 2));
         JS_SetPropertyStr(jsctx, pal, "contextResume", JS_NewCFunction(jsctx, js_pal_context_resume, "contextResume", 3));

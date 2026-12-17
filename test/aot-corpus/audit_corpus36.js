@@ -1,5 +1,5 @@
-// 差分审计语料（第三十六批）：类内聚（toString/valueOf 强制转换、字段箭头函数、私有+静态 getter）、迭代器视图、
-// 递归数据结构、finally 抛错、标签跳转、== 与 === 边界、JSON reviver、闭包 getter、模块级 IIFE、可选链方法调用。
+// Differential audit corpus (batch 36): class cohesion (toString/valueOf coercion, field arrow functions, private+static getters), iterator views,
+// recursive data structures, throwing finally, label jumps, == and === edges, JSON reviver, closure getters, module-level IIFE, optional chaining method calls.
 module.exports = [
   { name: "class-coercion-methods", fn: "f", ts: `class Money {
   constructor(public amount: any) {}

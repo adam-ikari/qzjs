@@ -1,23 +1,24 @@
-/* qzjs example: broadcast — BroadcastChannel 跨上下文消息
+/* qzjs example: broadcast — BroadcastChannel cross-context messaging
  *
- * 演示 BroadcastChannel：同名的不同实例间广播（发送者实例不回投自己）。
- * 在真实场景里，实例可来自隔离的 worker / 上下文。
+ * Demonstrates BroadcastChannel: broadcast between different instances of the
+ * same-named channel (the sending instance does not receive its own message).
+ * In real scenarios, instances can come from isolated workers / contexts.
  *
- * 运行：
+ * Run:
  *   ./build/qzjs examples/broadcast/broadcast.js
  */
 const channel = new BroadcastChannel('jobs');
 
-// 一个"消费者"实例：收消息
+// One "consumer" instance: receives messages
 channel.onmessage = (e) => {
-  console.log('消费者收到:', JSON.stringify(e.data));
+  console.log('consumer received:', JSON.stringify(e.data));
   if (e.data.kind === 'shutdown') {
-    console.log('消费者关闭');
+    console.log('consumer closed');
     channel.close();
   }
 };
 
-// 两个"生产者"实例：发消息（不投给自己）
+// Two "producer" instances: send messages (not delivered to themselves)
 const p1 = new BroadcastChannel('jobs');
 const p2 = new BroadcastChannel('jobs');
 
@@ -25,7 +26,7 @@ p1.postMessage({ kind: 'job', id: 1, payload: 'do-something' });
 p2.postMessage({ kind: 'job', id: 2, payload: 'do-other' });
 p1.postMessage({ kind: 'shutdown' });
 
-// 收尾（让消息事件派发）
+// Wind down (lets the message events dispatch)
 setTimeout(() => {
   p1.close();
   p2.close();

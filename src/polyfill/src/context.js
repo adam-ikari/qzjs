@@ -1,27 +1,33 @@
 /**
  * qzjs Multi-Context + Soft Suspend/Resume (Task 5)
  *
- * 宿主只见主 context；子 context 由 qzContext.spawn 建立。挂起 = 把目标 ctx
- * 的"用户全局"收集成结构化克隆字节写盘（经 pal.contextSuspend），然后 C 销毁
- * 该 JSContext；恢复 = C 在原槽位重建 JSContext + 重注入 polyfill + 重 eval
- * init 脚本，再经 pal.contextResume 触发 __qz_ctx_restore__ 把状态写回。
+ * The host only sees the main context; child contexts are created by
+ * qzContext.spawn. Suspend = collect the target ctx's "user globals" into
+ * structured-clone bytes and write them to disk (via pal.contextSuspend), then
+ * have C destroy that JSContext; resume = C rebuilds the JSContext in the same
+ * slot + re-injects polyfills + re-evals the init script, then
+ * pal.contextResume triggers __qz_ctx_restore__ to write the state back.
  *
- * 关键：只捕获"快照之后新增的"枚举全局键（_pristine 在 setup 全部完成后、
- * 基础设施挂载前拍下），因此引擎内建与 polyfill 注入的 API 天然被排除——它们
- * 在恢复时由引擎/重注入重新建立。非可克隆属性（函数等）记入 skipped 跳过。
+ * Key point: only enumerable global keys added after the snapshot are captured
+ * (_pristine is taken once all setups finish, before infrastructure is
+ * mounted), so engine built-ins and polyfill-injected APIs are naturally
+ * excluded -- they are re-established by the engine/re-injection on restore.
+ * Non-cloneable properties (functions etc.) go into skipped.
  *
- * G4 设计限制（见 suspend-restore-design.md §5.1）：Object.keys 只捕获可枚举
- * 字符串键。非枚举属性（defineProperty enumerable:false）、Symbol 键属性、
- * getter 抛异常的属性不被捕获——恢复后丢失。用户应只用可枚举字符串键全局。
+ * G4 design limit (see suspend-restore-design.md §5.1): Object.keys only
+ * captures enumerable string keys. Non-enumerable properties
+ * (defineProperty enumerable:false), Symbol-keyed properties, and properties
+ * whose getter throws are not captured -- they are lost after restore. Users
+ * should only use enumerable string-keyed globals.
  */
 
 export function setupContext(pal) {
-  /* 快照：所有 polyfill setup 完成后、本模块挂载前的枚举全局键集合 */
+  /* Snapshot: the enumerable global keys present after all polyfill setups and before this module mounts */
   var _pristine = Object.create(null);
   var names = Object.keys(globalThis);
   for (var i = 0; i < names.length; i++) _pristine[names[i]] = 1;
 
-  /* 本模块自己的基础设施（快照之后挂载，且挂起时也要排除） */
+  /* This module's own infrastructure (mounted after the snapshot, and excluded on suspend too) */
   var _infra = {
     __qz_ctx_capture__: 1,
     __qz_ctx_restore__: 1,
@@ -38,8 +44,8 @@ export function setupContext(pal) {
       var v;
       try { v = globalThis[n]; } catch (e) { continue; }
       try {
-        /* F4 审计：props 无原型 + defineProperty 落 own 属性，防 '__proto__' 键
-         * 触发原型链 setter。 */
+        /* F4 audit: props is prototype-less and defineProperty creates own
+         * properties, so a '__proto__' key cannot hit a prototype-chain setter. */
         Object.defineProperty(props, n, { value: __qz_serialize__(v),
           writable: true, enumerable: true, configurable: true });
       } catch (e) {
@@ -59,8 +65,8 @@ export function setupContext(pal) {
       var v;
       try { v = __qz_deserialize__(p[n]); } catch (e) { continue; }
       try {
-        /* F4 审计：defineProperty 落 own 数据属性，防 '__proto__'/'constructor'
-         * 键改原型/污染全局。 */
+        /* F4 audit: defineProperty creates own data properties, so
+         * '__proto__'/'constructor' keys cannot change the prototype or pollute globals. */
         Object.defineProperty(globalThis, n, { value: v,
           writable: true, enumerable: true, configurable: true });
       } catch (e) {}

@@ -1,5 +1,5 @@
-// M6b e2e：闭包经 C 侧 call_indirect 分派。
-// 覆盖：纯函数闭包、带捕获变量的闭包、闭包作实参传递、闭包内调用闭包。
+// M6b e2e: closures dispatched via C-side call_indirect.
+// Covers: pure-function closure, closure with captured variable, closure passed as argument, closure called inside a closure.
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)
 wasi.initialize(li);
 const L = li.exports, mem = L.memory;
 const rt = L.qz_create(0, 0);
-if (!rt) { console.error('FAIL: qz_create 返回 0'); process.exit(1); }
+if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const view = () => new DataView(mem.buffer);
 const box = (x) => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, x); return d.getBigInt64(0); };
 const unbox = (b) => { const d = new DataView(new ArrayBuffer(8)); d.setBigInt64(0, BigInt.asIntN(64, b)); return d.getFloat64(0); };
@@ -25,10 +25,10 @@ let failed = 0;
 const chk = (l, g, w) => { const ok = Object.is(g, w); if (!ok) failed++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${l} = ${JSON.stringify(g)}${ok ? '' : ' want ' + JSON.stringify(w)}`); };
 
-// ── 1. 直驱 closure_call：手造闭包值 [slot][env][arity][nameStrId] ──
-// 蹦床由 emitter 产物装入；这里只能用真实产物。所以直驱断言跳过，全部走真实产物。
+// -- 1. direct closure_call: hand-built closure value [slot][env][arity][nameStrId] --
+// The trampoline is installed by the emitter artifact; only the real artifact works here. So direct assertions are skipped; everything goes through the real artifact.
 
-// ── 2. 真实产物 ──
+// -- 2. real artifact --
 const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
 const dir = mkdtempSync(join(tmpdir(), 'qzcl-'));
 const tsPath = join(dir, 'c.ts'), wasmPath = join(dir, 'c.wasm');
@@ -66,15 +66,15 @@ for (const im of WebAssembly.Module.imports(prod)) {
   if (typeof L[im.name] === 'function') qz[im.name] = L[im.name];
   else missing.push(im.name);
 }
-if (missing.length) { console.error('FAIL: libqzvm 缺原语 ' + missing.join(' ')); process.exit(1); }
+if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
-// 跳过 strtab 注入（这些函数没有字符串 strId）
+// skip strtab injection (these functions have no string strId)
 
-chk('doubler(5)', unbox(P.doubler(box(5))), 11);          // 纯函数闭包
-chk('counter(4)', unbox(P.counter(box(4))), 6);            // 带捕获变量
-chk('applyer(3)', unbox(P.applyer(box(3))), 9);           // 闭包作实参传递
-chk('nest(7)', unbox(P.nest(box(7))), 17);                // 嵌套闭包
+chk('doubler(5)', unbox(P.doubler(box(5))), 11);          // pure-function closure
+chk('counter(4)', unbox(P.counter(box(4))), 6);            // with captured variable
+chk('applyer(3)', unbox(P.applyer(box(3))), 9);           // closure passed as an argument
+chk('nest(7)', unbox(P.nest(box(7))), 17);                // nested closure
 
 L.qz_destroy(rt);
-if (failed) { console.error(`FAIL: ${failed} 项`); process.exit(1); }
-console.log('PASS: 闭包经 C 侧 call_indirect 分派（纯函数/捕获/作实参/嵌套）');
+if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
+console.log('PASS: closures dispatched via C-side call_indirect (pure/captured/as-argument/nested)');

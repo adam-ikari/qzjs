@@ -1,12 +1,12 @@
-/* SW-3 更新机制回归 e2e — 评审探针固化的两个场景：
- * ①revert-during-install（C1）：A active → 装 Bslow（install waitUntil 挂起，
- *   postMessage('Bslow-install') 显式信号）→ 文件回写 A 字节 → update() skip
- *   resolve，在途 Bslow 被 supersede 取消、controller 仍 A、B 永不 activate
- * ②overlapping-activation（C2）：A → B（activate 信号门控）→ C，B 激活中途被
- *   C 更新 supersede → 无孤儿中间 worker（A、B 均 redundant）、最终 controller
- *   是最后版本 C（引用相等 ===）。
- * 脚本路径由 wrapper 以参数传入（arguments[0]=临时副本，arguments[1]=fixture 目录）。
- * keepalive interval 必需：CLI eval 返回后 wait_idle 需要 loop 上有活动 handle。 */
+/* SW-3 update-mechanism regression e2e - two scenarios pinned by review probes:
+ * 1) revert-during-install (C1): A active -> install Bslow (install waitUntil suspends,
+ *   postMessage('Bslow-install') explicit signal) -> write A bytes back to the file -> update() skips
+ *   and resolves, the in-flight Bslow is superseded and cancelled, controller stays A, B never activates
+ * 2) overlapping-activation (C2): A -> B (activate gated by signal) -> C, B is superseded by the
+ *   C update mid-activation -> no orphan intermediate worker (both A and B redundant), final controller
+ *   is the last version C (reference equality ===).
+ * Script paths are passed in by the wrapper as arguments (arguments[0]=temp copy, arguments[1]=fixture directory).
+ * keepalive interval required: after CLI eval returns, wait_idle needs an active handle on the loop. */
 var SW_FILE = globalThis.arguments[0];
 var SW_URL = 'file://' + SW_FILE;
 var DIR = globalThis.arguments[1];
@@ -57,9 +57,9 @@ function fetchWho() {
   });
 }
 
-/* —— 场景⓪：并发同 URL register（I2）—— 首版 install 未完成时第二次
- *   register（同字节）必须 resolve 同一 registration，不得 reject 首个调用方。
- *   旧代码：第二次对在途 installing 调 failSW('superseded') → 首个 promise reject。 */
+/* -- scenario 0: concurrent register of the same URL (I2) - while the first install is unfinished, a second
+ *   register (same bytes) must resolve to the same registration and must not reject the first caller.
+ *   Old code: the second call did failSW('superseded') on the in-flight installing -> first promise rejected. -- */
 var regA = navigator.serviceWorker.register(SW_URL);
 var regB = navigator.serviceWorker.register(SW_URL);
 Promise.all([regA, regB]).then(function (rs) {
@@ -69,17 +69,17 @@ Promise.all([regA, regB]).then(function (rs) {
 }).then(function () {
   ctrlA = navigator.serviceWorker.controller;
   console.log('p1: state=' + ctrlA.state + ' cc=' + ccCount);
-  /* 改写为 Bslow → 慢 install 开始 */
+  /* rewrite as Bslow -> slow install begins */
   return copyFile(BSLOW_FILE);
 }).then(function () {
   var first = reg.update();
   bsw = reg.installing;
   first.then(function () {}, function () {});
-  /* 等 Bslow install 已启动（显式信号）→ 回滚：写回 A 字节 */
+  /* wait until Bslow install has started (explicit signal) -> roll back: write A bytes back */
   return waitMsg(bsw, 'Bslow-install').then(function () {
     return copyFile(A_FILE);
   }).then(function () {
-    /* update() 命中回滚 skip：在途 Bslow 被取消、沿用 active A */
+    /* update() hits the rollback skip: in-flight Bslow is cancelled, active A is kept */
     return reg.update().then(function (r) {
       console.log('p2: skipResolve=' + (r === reg) +
         ' installingNull=' + (reg.installing === null) +
@@ -90,8 +90,8 @@ Promise.all([regA, regB]).then(function (rs) {
     });
   });
 }).then(function () {
-  /* Bslow 已被取消：等 1000ms（> Bslow 500ms 慢 install）确认其从未 activate、
-   * controller 仍 A——旧代码下 Bslow 会在 500ms 后 install_done→activate 顶掉 A */
+  /* Bslow is cancelled: wait 1000ms (> Bslow's 500ms slow install) to confirm it never activated and
+   * the controller is still A - under the old code Bslow would install_done->activate after 500ms and displace A */
   return sleep(1000).then(function () {
     var cur = navigator.serviceWorker.controller;
     return fetchWho().then(function (body) {
@@ -99,23 +99,23 @@ Promise.all([regA, regB]).then(function (rs) {
     });
   });
 })
-/* —— 场景②：overlapping-activation —— */
+/* -- scenario 2: overlapping-activation -- */
 .then(function () {
-  /* 版本 B（activate 信号门控）：B 进入 activating 后等待主线程信号 */
+  /* version B (activate gated by signal): B waits for a main-thread signal after entering activating */
   return copyFile(B_FILE);
 }).then(function () {
   var upd = reg.update();
   bsw = reg.installing;
   upd.then(function () {}, function () {});
-  /* 等 B activate 顶部信号 → B 正处于 activating（C2：仍占 _waiting 槽） */
+  /* wait for B's top-of-activate signal -> B is activating (C2: still holds the _waiting slot) */
   return waitMsg(bsw, 'B-activate').then(function () {
-    /* B 激活中途 → 改成 C 再 update → B 必须被 supersede（不产生孤儿） */
+    /* mid-activation of B -> switch to C and update -> B must be superseded (no orphan) */
     return copyFile(C_FILE);
   }).then(function () {
     var upd2 = reg.update();
     csw = reg.installing;
     upd2.then(function () {}, function () {});
-    /* C activate 完成 → controller 替换为 C（cc=2） */
+    /* C finishes activate -> controller replaced by C (cc=2) */
     return waitCC(2).then(function () {
       var cur = navigator.serviceWorker.controller;
       return fetchWho().then(function (body) {

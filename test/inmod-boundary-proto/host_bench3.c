@@ -1,4 +1,4 @@
-/* in-module 跨界税 bench：空 import / 带负载 import / 纯 wasm / C 直调基线 */
+/* in-module cross-boundary tax bench: empty import / loaded import / pure wasm / direct C baseline */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -8,7 +8,7 @@
 
 static int32_t host_noop(wasm_exec_env_t e, int32_t x) { (void)e; return x + 1; }
 
-/* 带负载：读 wasm 内存 32B（模拟 pal.log 的 ptr+len 形态） */
+/* with payload: read 32B of wasm memory (mimics pal.log's ptr+len shape) */
 static volatile int32_t g_sink;
 static int32_t host_sink(wasm_exec_env_t e, int32_t ptr, int32_t len)
 {
@@ -20,7 +20,7 @@ static int32_t host_sink(wasm_exec_env_t e, int32_t ptr, int32_t len)
     return acc;
 }
 
-/* C 直调基线：同形态普通函数 */
+/* direct C baseline: plain functions of the same shape */
 static int32_t c_noop(int32_t x) { return x + 1; }
 static int32_t c_sink(const char *p, int32_t len) {
     int32_t acc = 0; for (int i = 0; i < len; i++) acc += p[i]; return acc;
@@ -81,18 +81,18 @@ int main(int argc, char **argv)
         t = now_ns(); wasm_runtime_call_wasm(env, tc, 1, a); double d = now_ns()-t; if (d<bc) bc=d;
         t = now_ns(); wasm_runtime_call_wasm(env, tp, 1, a);       d = now_ns()-t; if (d<bp) bp=d;
         t = now_ns(); wasm_runtime_call_wasm(env, tn, 1, a);       d = now_ns()-t; if (d<bn) bn=d;
-        /* C 直调基线 */
+        /* direct C baseline */
         t = now_ns(); { volatile int32_t s=0; for (int i=0;i<n;i++) s=c_noop(i); g_sink=s; } d=now_ns()-t; if(d<bcd) bcd=d;
         t = now_ns(); { volatile int32_t s=0; for (int i=0;i<n;i++) s=c_sink(payload,32); g_sink=s; } d=now_ns()-t; if(d<bpd) bpd=d;
     }
 
     printf("N = %d\n", n);
-    printf("  %-28s %9.3f ms → %7.2f ns/次\n", "wasm 空 import (noop)",   bc/1e6, bc/n);
-    printf("  %-28s %9.3f ms → %7.2f ns/次\n", "wasm 带负载 import (sink)", bp/1e6, bp/n);
-    printf("  %-28s %9.3f ms → %7.2f ns/次\n", "wasm 纯循环 (native)",      bn/1e6, bn/n);
-    printf("  %-28s %9.3f ms → %7.2f ns/次  ← C 直调基线\n", "C 空调用 (noop)", bcd/1e6, bcd/n);
-    printf("  %-28s %9.3f ms → %7.2f ns/次  ← C 直调基线\n", "C 带负载 (sink)", bpd/1e6, bpd/n);
-    printf("  ── 空跨界税 = %.2f ns（vs C 直调 %.2f ns，×%.1f）\n", bc/n, bcd/n, (bc/n)/(bcd/n));
+    printf("  %-28s %9.3f ms → %7.2f ns/call\n", "wasm empty import (noop)",   bc/1e6, bc/n);
+    printf("  %-28s %9.3f ms → %7.2f ns/call\n", "wasm loaded import (sink)", bp/1e6, bp/n);
+    printf("  %-28s %9.3f ms → %7.2f ns/call\n", "wasm pure loop (native)",      bn/1e6, bn/n);
+    printf("  %-28s %9.3f ms → %7.2f ns/call  <- direct C baseline\n", "C empty call (noop)", bcd/1e6, bcd/n);
+    printf("  %-28s %9.3f ms → %7.2f ns/call  <- direct C baseline\n", "C with payload (sink)", bpd/1e6, bpd/n);
+    printf("  -- empty cross-boundary tax = %.2f ns (vs direct C %.2f ns, x%.1f)\n", bc/n, bcd/n, (bc/n)/(bcd/n));
 
     wasm_runtime_destroy_exec_env(env);
     wasm_runtime_deinstantiate(inst);

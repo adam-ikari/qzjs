@@ -1,4 +1,4 @@
-// Task: localStorage 只在父 runtime 挂载；worker 内不自动挂（Web Storage
-// 保守默认——worker 无 DOM 场景，且每个 worker 是独立 JSRuntime）。
-// 回报 worker 上下文里 localStorage 的类型。
+// Task: localStorage is mounted only in the parent runtime; it is not auto-mounted inside a worker (Web Storage
+// conservative default -- a worker has no DOM, and each worker is its own JSRuntime).
+// Report the type of localStorage in the worker context.
 postMessage({ ls: String(typeof localStorage) });

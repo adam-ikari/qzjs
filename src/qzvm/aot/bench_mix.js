@@ -1,18 +1,19 @@
 #!/usr/bin/env node
-/* bench_mix.js — AOT 混合负载性能基准（AOT vs qzjs 解释器纯 JS）。
+/* bench_mix.js -- mixed-workload AOT performance benchmark (AOT vs the qzjs interpreter on plain JS).
  *
- * 复用仓库已有负载：
- *   mix.ts      : numWork（纯数值 / num 快路径）、objWork（tagged 对象循环）、bigAcc（精度）
- *   strwork.ts  : strWork（tagged 字符串原地追加）
+ * Reuses workloads already in the repo:
+ *   mix.ts      : numWork (pure numeric / num fast path), objWork (tagged object loop), bigAcc (precision)
+ *   strwork.ts  : strWork (tagged in-place string append)
  *
- * 每负载独立子进程：wasm 内 bump 分配器（global0）现由 glue 每次 __call 前重置到起点
- * （静态编译部分无 GC；一次调用的 arena 占用与调用时长解耦）。越界经 qzs_ckmem 显式 trap。
+ * Each workload runs in its own child process: the in-wasm bump allocator (global0) is now reset to
+ * the start by glue before every __call (no GC in statically compiled code; a call's arena usage is
+ * decoupled from its duration). Out-of-bounds traps explicitly via qzs_ckmem.
  *
- * 用法：
- *   node src/qzvm/aot/bench_mix.js            # 用已有 build/aot/{mix,str}.glue.js
- *   node src/qzvm/aot/bench_mix.js --build    # 先重建 AOT 产物
+ * Usage:
+ *   node src/qzvm/aot/bench_mix.js            # use existing build/aot/{mix,str}.glue.js
+ *   node src/qzvm/aot/bench_mix.js --build    # rebuild AOT artifacts first
  *
- * 环境：QZJS=<qzjs 二进制>（默认 build/dbg/qzjs）；WAMRC=<wamrc>（--build 时）。
+ * Env: QZJS=<qzjs binary> (default build/dbg/qzjs); WAMRC=<wamrc> (for --build).
  */
 "use strict";
 const fs = require("fs");
@@ -24,12 +25,13 @@ const ROOT = path.join(__dirname, "..", "..", "..");
 const OUT = path.join(ROOT, "build", "aot");
 const QZJS = path.resolve(process.env.QZJS || path.join(ROOT, "build", "dbg", "qzjs"));
 
-// 每负载：[glue 前缀, 导出名, 参数, interp 回退名单]
-// interp：这些函数不编 wasm，退到宿主解释器跑（`--interp`）。
-// strWork 曾因每轮 `s = s + i` 走 `qz.str_dup` 复制整串（Θ(n²)，200000 次直接 arena 溢出）
-// 而放弃 wasm 化。逃逸分析放宽「函数末尾纯返回」后累加器走 `qzs_append` 原地追加（O(n)），
-// 实测 200000 次 28ms vs 解释器 24ms —— 同档，故重新纳入 AOT 覆盖。
-// 纯数值/对象循环仍走 AOT（numWork 30x / objWork ~3x 对解释器）。
+// Per workload: [glue prefix, export name, arg, interp fallback list]
+// interp: these functions are not compiled to wasm and run on the host interpreter (`--interp`).
+// strWork was once dropped from wasm because each round's `s = s + i` went through `qz.str_dup`,
+// copying the whole string (Θ(n²); 200000 rounds overflowed the arena outright). After escape
+// analysis was relaxed for "pure return at function end", the accumulator uses `qzs_append`
+// in-place append (O(n)): measured 28ms for 200000 vs 24ms interpreted -- same tier, so it is back
+// in AOT coverage. Pure numeric/object loops still go AOT (numWork 30x / objWork ~3x vs interpreter).
 const LOADS = [
     { shim: "mix", name: "numWork", arg: 3000, interp: [] },
     { shim: "mix", name: "objWork", arg: 30000, interp: [] },
@@ -43,8 +45,8 @@ function runQzjs(script, cwd) {
     return line.trim();
 }
 
-// 生成 main 钩子：单次调用 + 计时（负载本身即循环；glue 每次 __call 已重置 bump）
-// performance.now() 毫秒浮点：Date.now 精度仅 1ms，objWork 等快负载会失真。
+// Generate the main hook: one call + timing (the workload is itself the loop; glue resets bump per __call).
+// performance.now() gives float milliseconds: Date.now is only 1ms precise, distorting fast workloads like objWork.
 function mainHook(name, arg) {
     return `
 globalThis.__main = function (__call) {
@@ -55,12 +57,12 @@ globalThis.__main = function (__call) {
 `;
 }
 
-// glue 运行时按自身 basename 读同目录 .wasm/.aot，故须原地改写 <prefix>.glue.js。
+// At runtime glue reads sibling .wasm/.aot by its own basename, so <prefix>.glue.js must be rewritten in place.
 function benchAot() {
     const out = {};
     for (const l of LOADS) {
         const glue = path.join(OUT, `${l.shim}.glue.js`);
-        if (!fs.existsSync(glue)) throw new Error(`缺 ${glue}，先跑 --build`);
+        if (!fs.existsSync(glue)) throw new Error(`missing ${glue}, run --build first`);
         const base = fs.readFileSync(glue, "utf8");
         const bak = glue + ".bak";
         fs.renameSync(glue, bak);
@@ -74,7 +76,7 @@ function benchAot() {
     return out;
 }
 
-// 解释器对照：qzjs 直接跑纯 JS（同语义负载）
+// Interpreter baseline: qzjs runs plain JS directly (same-semantics workloads)
 function benchInterp() {
     const js = `
 function fib(n){ if(n<2) return n; return fib(n-1)+fib(n-2); }
@@ -82,7 +84,7 @@ function numWork(it){ let s=0; for(let i=0;i<it;i++) s=s+fib(20+(i%5)); return s
 function objWork(n){ let t=0; for(let i=0;i<n;i++){ const r={id:i,sq:i*i,tag:"r"}; t=t+r.id+r.sq; } return t; }
 function strWork(n){ let s="0"; for(let i=0;i<n;i++) s=s+i; return s; }
 for (const [name, fn, arg] of [["numWork",numWork,3000],["objWork",objWork,30000],["strWork",strWork,200000]]) {
-  fn(arg); fn(arg);   // 预热
+  fn(arg); fn(arg);   // warmup
   const t=performance.now(); const r=fn(arg);
   console.log(name, "ms=", (performance.now()-t).toFixed(2), "check=", typeof r==="string"?r.length:r);
 }
@@ -99,7 +101,7 @@ for (const [name, fn, arg] of [["numWork",numWork,3000],["objWork",objWork,30000
     return out;
 }
 
-// 原生 V8 对照：同负载同语义，跑在 node（真实 JIT）——AOT 的上界参照。
+// Native V8 baseline: same workloads, same semantics, run on node (real JIT) -- the upper bound for AOT.
 function benchNative() {
     const js = `
 function fib(n){ if(n<2) return n; return fib(n-1)+fib(n-2); }
@@ -123,7 +125,7 @@ for (const [name,fn,arg] of [["numWork",numWork,3000],["objWork",objWork,30000],
 
 (function main() {
     if (process.argv.includes("--build")) {
-        // 每个 shim 收齐其下所有负载的 interp 名单（同一 .ts 只编译一次）
+        // Collect the interp list of all workloads under each shim (each .ts is compiled once)
         const perShim = new Map();
         for (const l of LOADS) {
             const cur = perShim.get(l.shim) || { src: l.shim + ".ts", interp: new Set() };
@@ -142,11 +144,11 @@ for (const [name,fn,arg] of [["numWork",numWork,3000],["objWork",objWork,30000],
     const interp = benchInterp();
     const native = benchNative();
     const ms = (s) => { const m = /ms= ([\d.]+)/.exec(s || ""); return m ? Number(m[1]) : NaN; };
-    console.log("\n负载          AOT(qzjs)    解释器(qzjs)  原生V8(node)  AOT:解释器  AOT:V8");
+    console.log("\nload          AOT(qzjs)    interp(qzjs)  nativeV8(node)  AOT:interp  AOT:V8");
     for (const l of LOADS) {
         const a = ms(aot[l.name]), i = ms(interp[l.name]), n = Number(native[l.name]);
-        // 倍速 = 对手耗时 / AOT 耗时：>1 = AOT 更快，<1 = AOT 更慢
-        const sp = (x) => { if (!(Number.isFinite(x) && Number.isFinite(a) && a > 0)) return "?"; const r = x / a; return r >= 1 ? r.toFixed(2) + "x快" : "1/" + (1 / r).toFixed(1) + "x慢"; };
+        // Speedup = rival time / AOT time: >1 = AOT faster, <1 = AOT slower
+        const sp = (x) => { if (!(Number.isFinite(x) && Number.isFinite(a) && a > 0)) return "?"; const r = x / a; return r >= 1 ? r.toFixed(2) + "x faster" : "1/" + (1 / r).toFixed(1) + "x slower"; };
         console.log(`${l.name.padEnd(10)}  ${(a.toFixed(2) + "ms").padEnd(12)}  ${(i.toFixed(2) + "ms").padEnd(12)}  ${(n.toFixed(2) + "ms").padEnd(12)}  ${sp(i).padEnd(10)}  ${sp(n)}`);
     }
 })();

@@ -1,4 +1,4 @@
-/* SW-0 e2e service worker — lifecycle logs + message echo（所有场景共用） */
+/* SW-0 e2e service worker - lifecycle logs + message echo (shared by all scenarios) */
 self.addEventListener('install', function () {
   console.log('SW install');
 });

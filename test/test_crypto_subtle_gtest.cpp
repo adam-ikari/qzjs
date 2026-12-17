@@ -1,9 +1,9 @@
-// test_crypto_subtle_gtest.cpp — crypto.subtle 宿主契约测试（执行模型 A / mock_libuv）
+// test_crypto_subtle_gtest.cpp -- crypto.subtle host contract test (execution model A / mock_libuv)
 //
-// 覆盖 test/wpt/crypto/subtle-digest.any.js 的测试向量：SHA-256 digest、
-// HMAC sign/verify/importKey/exportKey/generateKey、PBKDF2 deriveBits。
-// crypto.subtle 由 crypto 扩展（ext_crypto.c，QZ_WITH_CRYPTO_EXT=ON）在
-// runtime 初始化时安装，所有操作返回 Promise，测试用全局变量 + 轮询断言。
+// Covers the test vectors of test/wpt/crypto/subtle-digest.any.js: SHA-256 digest,
+// HMAC sign/verify/importKey/exportKey/generateKey, PBKDF2 deriveBits.
+// crypto.subtle is installed by the crypto extension (ext_crypto.c, QZ_WITH_CRYPTO_EXT=ON) at
+// runtime init; every operation returns a Promise, and tests assert with a global variable + polling.
 #include "test_host.h"
 #include <cstdio>
 #include <cstring>
@@ -19,9 +19,9 @@ protected:
     void TearDown() override { host_destroy(h); }
 };
 
-// 异步执行 code（结果写全局 var），轮询直到 var 的 JSON 值包含 expected。
-// timeout_ms 默认 5s；RSA 类用例在 ASan/UBSan 仪器化下 keygen+往返远超此值
-// （mbedtls 3.6.7 起 RSA 解密走常量时间路径，更慢），故允许逐例放宽。
+// Run code asynchronously (the result is written to the global var) and poll until var's JSON value contains expected.
+// timeout_ms defaults to 5s; under ASan/UBSan instrumentation RSA cases' keygen+round trip far exceed that
+// (since mbedtls 3.6.7 RSA decryption uses a constant-time path and is slower), so each case may relax it.
 static bool poll_until(HostCtx *h, const char *var, const char *code,
                        const char *expected, std::string *out,
                        int timeout_ms = 5000) {
@@ -31,7 +31,7 @@ static bool poll_until(HostCtx *h, const char *var, const char *code,
 }
 
 // ================================================================
-// crypto.subtle.digest — SHA-256 已知向量
+// crypto.subtle.digest — SHA-256 known vectors
 // ================================================================
 
 TEST_F(CryptoSubtleTest, DigestExists) {
@@ -112,7 +112,7 @@ TEST_F(CryptoSubtleTest, HmacVerifyRejectsTampered) {
         "\"ok\":false", &v));
 }
 
-// generateKey 产出的 CryptoKey 属性（algorithm.name / extractable）
+// CryptoKey attributes produced by generateKey (algorithm.name / extractable)
 TEST_F(CryptoSubtleTest, GenerateKeyCryptoKeyAttrs) {
     std::string v;
     ASSERT_TRUE(poll_until(h, "_a",
@@ -128,7 +128,7 @@ TEST_F(CryptoSubtleTest, GenerateKeyCryptoKeyAttrs) {
     EXPECT_NE(std::string::npos, v.find("\"extractable\":false"));
 }
 
-// importKey(raw) + exportKey(raw) 往返
+// importKey(raw) + exportKey(raw) round trip
 TEST_F(CryptoSubtleTest, HmacImportExportKey) {
     std::string v;
     ASSERT_TRUE(poll_until(h, "_e",
@@ -163,7 +163,7 @@ TEST_F(CryptoSubtleTest, Pbkdf2DeriveBits) {
         "  });\n"
         "'go'",
         "\"len\":16", &v));
-    // 输出非平凡（不是全 0）
+    // the output is non-trivial (not all zeros)
     EXPECT_NE(std::string::npos, v.find("\"hex\":\""));
     size_t hexpos = v.find("\"hex\":\"");
     ASSERT_NE(std::string::npos, hexpos);
@@ -191,7 +191,7 @@ TEST_F(CryptoSubtleTest, AesGcmRoundTrip) {
         "  });\n"
         "'go'",
         "\"txt\":\"aes-gcm roundtrip payload\"", &v));
-    /* GCM 输出 = 明文 + 16 字节 tag */
+    /* GCM output = plaintext + 16-byte tag */
     EXPECT_NE(std::string::npos, v.find("\"ctLen\":41")) << "got: " << v;
 }
 
@@ -357,11 +357,11 @@ TEST_F(CryptoSubtleTest, JwkImportExportRoundTrip) {
 // HKDF — importKey(raw) + deriveBits / deriveKey
 // ================================================================
 
-// JS 片段：把 ArrayBuffer/Uint8Array 转 hex 字符串（供本文件后续测试复用）
+// JS snippet: convert ArrayBuffer/Uint8Array to a hex string (reused by later tests in this file)
 static const char *kJsHex = "function _hx(b){var s='';var u=new Uint8Array(b);"
     "for(var i=0;i<u.length;i++)s+=u[i].toString(16).padStart(2,'0');return s;}";
 
-// RFC 5869 Test Case 1 已知向量 (SHA-256, L=336 bits=42 bytes)
+// RFC 5869 Test Case 1 known vector (SHA-256, L=336 bits=42 bytes)
 // OKM = 3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865
 TEST_F(CryptoSubtleTest, HkdfDeriveBitsRfc5869) {
     std::string v;
@@ -381,7 +381,7 @@ crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']).then(function
     EXPECT_NE(std::string::npos, v.find("\"len\":42")) << "got: " << v;
 }
 
-// deriveKey 派生 AES-GCM 密钥并完成加密往返（验证 deriveKey 路径与派生密钥可用）
+// deriveKey derives an AES-GCM key and completes an encryption round trip (verifying the deriveKey path and the derived key)
 TEST_F(CryptoSubtleTest, HkdfDeriveKeyRoundTrip) {
     std::string v;
     std::string code = std::string(kJsHex) + R"(
@@ -409,7 +409,7 @@ crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveKey']).then(function(
     EXPECT_NE(std::string::npos, v.find("\"usages\":[\"encrypt\",\"decrypt\"]")) << "got: " << v;
 }
 
-// 同一 IKM/salt/info 下 SHA-1/SHA-384/SHA-512 均可用，输出互不相同且非全零
+// With the same IKM/salt/info, SHA-1/SHA-384/SHA-512 all work, with distinct non-zero outputs
 TEST_F(CryptoSubtleTest, HkdfShaVariants) {
     std::string v;
     std::string code = std::string(kJsHex) + R"(
@@ -437,7 +437,7 @@ Promise.all([deriveH('SHA-1'), deriveH('SHA-384'), deriveH('SHA-512')]).then(fun
 }
 
 // ================================================================
-// AES-KW (RFC 3394) — wrapKey/unwrapKey roundtrip（wrap 后 unwrap 还原字节一致）
+// AES-KW (RFC 3394) -- wrapKey/unwrapKey roundtrip (unwrap restores identical bytes after wrap)
 // ================================================================
 
 TEST_F(CryptoSubtleTest, AesKwWrapUnwrapRoundTrip) {
@@ -466,13 +466,13 @@ crypto.subtle.generateKey({name:'AES-KW', length:256}, false, ['wrapKey','unwrap
 )";
     ASSERT_TRUE(poll_until(h, "_w", code.c_str(), "\"type\":\"secret\"", &v));
     EXPECT_NE(std::string::npos, v.find("\"match\":true")) << "got: " << v;
-    /* RFC 3394: wrapped = 明文(16B) + 8B 完整性块 => 24B */
+    /* RFC 3394: wrapped = plaintext(16B) + 8B integrity block => 24B */
     EXPECT_NE(std::string::npos, v.find("\"wrappedLen\":24")) << "got: " << v;
     EXPECT_NE(std::string::npos, v.find("\"orig\"")) << "got: " << v;
 }
 
 // ================================================================
-// ECDSA — generateKey / sign / verify 往返 + import/exportKey(jwk)
+// ECDSA -- generateKey / sign / verify round trip + import/exportKey(jwk)
 // ================================================================
 
 TEST_F(CryptoSubtleTest, EcdsaP256SignVerifyRoundTrip) {
@@ -498,7 +498,7 @@ TEST_F(CryptoSubtleTest, EcdsaP256SignVerifyRoundTrip) {
     EXPECT_NE(std::string::npos, v.find("\"usages\":[\"sign\"]")) << "got: " << v;
 }
 
-// 负例：篡改签名或消息后 verify 必须返回 false
+// Negative case: after tampering with the signature or message, verify must return false
 TEST_F(CryptoSubtleTest, EcdsaP256VerifyRejectsTampered) {
     std::string v;
     ASSERT_TRUE(poll_until(h, "_e",
@@ -520,7 +520,7 @@ TEST_F(CryptoSubtleTest, EcdsaP256VerifyRejectsTampered) {
     EXPECT_NE(std::string::npos, v.find("\"badMsg\":false")) << "got: " << v;
 }
 
-// exportKey('jwk', 私钥) -> importKey('jwk') 后仍能签出被原公钥验证的签名
+// exportKey('jwk', private key) -> importKey('jwk') still signs with a signature the original public key verifies
 TEST_F(CryptoSubtleTest, EcdsaP256ImportExportJwk) {
     std::string v;
     ASSERT_TRUE(poll_until(h, "_e",
@@ -552,7 +552,7 @@ TEST_F(CryptoSubtleTest, EcdsaP256ImportExportJwk) {
     EXPECT_NE(std::string::npos, v.find("\"pubX\":true")) << "got: " << v;
 }
 
-// 多曲线覆盖：P-384 sign/verify（r||s = 96B）
+// Multi-curve coverage: P-384 sign/verify (r||s = 96B)
 TEST_F(CryptoSubtleTest, EcdsaP384SignVerify) {
     std::string v;
     ASSERT_TRUE(poll_until(h, "_e",
@@ -572,7 +572,7 @@ TEST_F(CryptoSubtleTest, EcdsaP384SignVerify) {
 }
 
 // ================================================================
-// ECDH — 双方 generateKey 后 deriveBits 共享密钥一致 (P-256, 32B)
+// ECDH -- after both sides generateKey, deriveBits gives the same shared secret (P-256, 32B)
 // ================================================================
 
 TEST_F(CryptoSubtleTest, EcdhP256SharedSecret) {
@@ -657,7 +657,7 @@ TEST_F(CryptoSubtleTest, RsaSsaSignVerifyRoundTrip) {
     EXPECT_NE(std::string::npos, v.find("\"usages\":[\"sign\"]")) << "got: " << v;
 }
 
-// 负例：篡改签名或消息后 verify 必须返回 false
+// Negative case: after tampering with the signature or message, verify must return false
 TEST_F(CryptoSubtleTest, RsaSsaVerifyRejectsTampered) {
     std::string v;
     ASSERT_TRUE(poll_until(h, "_e",
@@ -680,7 +680,7 @@ TEST_F(CryptoSubtleTest, RsaSsaVerifyRejectsTampered) {
 }
 
 // ================================================================
-// RSA importKey/exportKey — spki（公钥）+ pkcs8（私钥）往返
+// RSA importKey/exportKey -- spki (public key) + pkcs8 (private key) round trip
 // ================================================================
 
 TEST_F(CryptoSubtleTest, RsaImportExportSpkiPkcs8) {
@@ -720,7 +720,7 @@ TEST_F(CryptoSubtleTest, RsaImportExportSpkiPkcs8) {
 }
 
 // ================================================================
-// RSA 密钥长度边界 — 1024 拒绝；3072 可用
+// RSA key size edges -- 1024 rejected; 3072 accepted
 // ================================================================
 
 TEST_F(CryptoSubtleTest, RsaRejectsModulus1024) {
@@ -748,11 +748,11 @@ crypto.subtle.generateKey({name:'RSA-OAEP', modulusLength:3072, hash:'SHA-256'},
   });
 'go'
 )";
-    /* gcov 插桩（-O0 --coverage）下 mbedTLS 3072 位 keygen + 往返是最慢的用例：
-     * 全部耗时计入 host_eval 的同步预算 + 下方 poll 预算。实测 2048 位在 coverage
-     * 下已需 ~10-40s，3072 位再慢约 3x——60s poll 在 CI 上偶发不足（本条曾在
-     * e4b2b866 绿、1b5dd3e5 红，边界抖动）。给足 120s 双向预算：这是最慢的单个
-     * 用例，多等一会儿不影响整体（coverage job 时限 60min）。 */
+    /* Under gcov instrumentation (-O0 --coverage) mbedTLS 3072-bit keygen + round trip is the slowest case:
+     * all the time counts against host_eval's synchronous budget + the poll budget below. Measured, 2048-bit under coverage
+     * already needs ~10-40s, and 3072-bit is about 3x slower -- a 60s poll is occasionally short on CI (this case was
+     * green at e4b2b866, red at 1b5dd3e5, boundary jitter). Give a full 120s budget both ways: it is the single slowest
+     * case, and waiting a bit longer does not matter overall (the coverage job limit is 60min). */
     if (!host_eval(h, code.c_str(), &v, 120000)) { FAIL() << "3072 setup eval failed"; }
     ASSERT_TRUE(host_poll_until_value(h, "_e", "\"match\":true", &v, 120000));
     EXPECT_NE(std::string::npos, v.find("\"ctLen\":384")) << "got: " << v;

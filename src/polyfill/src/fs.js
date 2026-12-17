@@ -1,13 +1,15 @@
 /**
  * qzjs Polyfill - File System Extension API
  *
- * 面向 WHATWG/W3C File System 标准（FileSystemHandle / DirectoryHandle /
- * FileHandle / File / Blob），不是 node:fs 的形状。node:fs 属于兼容层。
+ * Aimed at the WHATWG/W3C File System standard (FileSystemHandle /
+ * DirectoryHandle / FileHandle / File / Blob), not node:fs's shape. node:fs
+ * belongs to the compatibility layer.
  *
- * PAL 提供的原语：fsRead/fsReadBinary/fsWrite/fsMkdir/fsExists/fsList/fsRemove。
- * PAL 的 fsExists 返回 "true"/"false" 字符串，fsList 返回 JSON 数组字符串。
+ * PAL primitives: fsRead/fsReadBinary/fsWrite/fsMkdir/fsExists/fsList/fsRemove.
+ * PAL's fsExists returns the strings "true"/"false"; fsList returns a JSON array string.
  *
- * 内部实现面仍挂在 globalThis.qzjs.fs（loader 等内部消费者用）。
+ * The internal implementation surface stays on globalThis.qzjs.fs (used by
+ * internal consumers such as the loader).
  */
 
 function joinPath(dir, name) {
@@ -21,8 +23,9 @@ function domError(name, message) {
   return err;
 }
 
-/* PAL 拒绝的是裸字符串：在边界统一包成有 name 的 DOMException 风格错误。
- * 名字按原文归类，归不出来就 UnknownError（保留原文，不丢信息）。 */
+/* PAL rejects with bare strings: wrap them at the boundary into DOMException-style
+ * errors that carry a name. The name is classified from the original text; if it
+ * cannot be classified, use UnknownError (keeping the original text, losing nothing). */
 async function palCall(fn, args) {
   try {
     return await fn.apply(null, args);
@@ -38,7 +41,7 @@ async function palCall(fn, args) {
 }
 
 async function statEntry(pal, path) {
-  if (typeof pal.fsStat !== 'function') return null;   // 旧宿主：未知类型
+  if (typeof pal.fsStat !== 'function') return null;   // old host: unknown type
   try { return JSON.parse(await palCall(pal.fsStat, [path])); }
   catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
 }
@@ -80,12 +83,12 @@ class FileSystemHandle {
     this.name = name;
     this._path = path;
     this._pal = pal;
-    // 权限模式：'read' | 'readwrite'。默认 readwrite；调用方（getDirectory）
-    // 可显式降为 read，之后所有写操作被 NotAllowedError 拒绝。
+    // Permission mode: 'read' | 'readwrite'. Default readwrite; the caller (getDirectory)
+    // may explicitly downgrade to read, after which all writes are rejected with NotAllowedError.
     this._mode = mode === 'read' ? 'read' : 'readwrite';
   }
   async isSameEntry(other) { return other instanceof FileSystemHandle && other._path === this._path; }
-  // 无 UI 可弹：能给的权限直接 granted，给不了的返回 denied 而不是假装 granted。
+  // No UI to prompt with: permissions that can be given are granted directly, ones that cannot return denied rather than pretending to be granted.
   async queryPermission(options) {
     var want = (options && options.mode) || 'read';
     return want === 'read' || this._mode === 'readwrite' ? 'granted' : 'denied';
@@ -116,8 +119,8 @@ class FileSystemFileHandle extends FileSystemHandle {
       write: async function (data) { chunks.push(typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
       seek: async function () { throw domError('NotSupportedError', 'seek is not supported yet'); },
       truncate: async function () { throw domError('NotSupportedError', 'truncate is not supported yet'); },
-      // 关时装一次写：有 fd 面就走 pwrite+ftruncate（字节精确，任意二进制）；
-      // 旧宿主退回文本 fsWrite。
+      // Write once on close: with the fd surface use pwrite+ftruncate (byte-exact, any binary);
+      // old hosts fall back to textual fsWrite.
       close: async function () {
         if (closed) throw domError('InvalidStateError', 'writable is closed');
         closed = true;
@@ -137,8 +140,8 @@ class FileSystemFileHandle extends FileSystemHandle {
     };
   }
 
-  // W3C FileSystemSyncAccessHandle：同步随机访问。底层是 fd（pread/pwrite/
-  // ftruncate/fsync），不是路径级原语的模拟。
+  // W3C FileSystemSyncAccessHandle: synchronous random access. Backed by a real fd (pread/pwrite/
+  // ftruncate/fsync), not a simulation over path-level primitives.
   async createSyncAccessHandle() {
     this._requireWrite();
     var pal = this._pal;
@@ -247,7 +250,7 @@ class FileSystemDirectoryHandle extends FileSystemHandle {
   async *keys() { for await (var h of this.values()) yield h.name; }
   async *entries() { for await (var h of this.values()) yield [h.name, h]; }
 
-  // 返回从本目录到 possibleDescendant 的路径分量；不在子树内返回 null。
+  // Returns the path components from this directory to possibleDescendant; null if not in the subtree.
   async resolve(possibleDescendant) {
     if (!(possibleDescendant instanceof FileSystemHandle)) return null;
     if (possibleDescendant._path === this._path) return [];
@@ -262,23 +265,23 @@ export function setupFS(pal) {
   if (!globalThis.qzjs) globalThis.qzjs = {};
 
   var fs = {
-    // ── W3C File System 面 ────────────────────────────────────────────
+    // ── W3C File System surface ──────────────────────────────────────────
     File,
     Blob,
     FileSystemHandle,
     FileSystemFileHandle,
     FileSystemDirectoryHandle,
-    // OPFS 的根是每个来源的沙箱目录。qzjs 没有 Node 的 process/cwd 全局，
-    // 根目录由调用方给定（默认 "/"；"/" 通常不可写，测试/应用应传可写目录）。
-    // options.mode = "read" 得到只读句柄（写操作抛 NotAllowedError）；
-    // 默认 "readwrite"。
+    // The OPFS root is a per-origin sandbox directory. qzjs has no Node process/cwd globals,
+    // so the root is given by the caller (default "/"; "/" is usually not writable, tests/apps should pass a writable directory).
+    // options.mode = "read" yields read-only handles (writes throw NotAllowedError);
+    // default "readwrite".
     getDirectory: async function (root, options) {
       var p = root || '/';
       var name = p === '/' ? '/' : p.replace(/\/$/, '').split('/').pop();
       return new FileSystemDirectoryHandle(name, p, pal, options && options.mode);
     },
 
-    // ── 内部实现面（loader 等使用；不是 Node API）────────────────────
+    // ── Internal implementation surface (used by loaders etc.; not a Node API) ────
     async readFile(path, options) {
       return await palCall(pal.fsRead, [path]);
     },
@@ -304,7 +307,7 @@ export function setupFS(pal) {
       await palCall(pal.fsRmdir, [path]);
     },
 
-    // ── 同步面（Node 兼容层的底座；PAL 的 POSIX 同步原语）──────────────
+    // ── Synchronous surface (the base of the Node compat layer; PAL's POSIX sync primitives) ──────
     readFileSync(path) { return pal.fsReadSync(path); },
     readFileBinarySync(path) {
       var fd = pal.fsOpenSync(path, "r");
@@ -347,7 +350,7 @@ export function setupFS(pal) {
   if (!globalThis.navigator) globalThis.navigator = {};
   if (!globalThis.navigator.storage) globalThis.navigator.storage = {};
   if (!globalThis.navigator.storage.getDirectory) {
-    globalThis.navigator.storage.getDirectory = fs.getDirectory;   // 同一实现（可选 root 透传）
+    globalThis.navigator.storage.getDirectory = fs.getDirectory;   // same implementation (optional root passthrough)
   }
   globalThis.qzjs.fs = fs;
 }

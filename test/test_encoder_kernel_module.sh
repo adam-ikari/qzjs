@@ -13,8 +13,9 @@ text = 'export const v = "' + 'x' * (300 * 1024) + '";\nexport function main(): 
 open(path, 'w').write(text)
 PY
 QZC_TRACE_KERNEL=1 "$qzc" "$work/main.ts" -o "$work/out" >"$work/out.log" 2>"$work/err.log" || {
-    # 缺 Binaryen(wasm-merge)时 qzc 无法合并 guest/emitter 模块:本机无法验证,
-    # 明确 SKIP 并给原因,不算失败(CTest 按 SKIP_REGULAR_EXPRESSION 识别)。
+    # Without Binaryen (wasm-merge) qzc cannot merge the guest/emitter modules:
+    # cannot verify locally, so SKIP explicitly with a reason; not a failure
+    # (CTest recognizes it via SKIP_REGULAR_EXPRESSION).
     if grep -q 'wasm-merge not found' "$work/err.log"; then
         echo 'SKIP: wasm-merge is required for the AOT kernel module test (install Binaryen or set WASM_MERGE)'
         exit 0

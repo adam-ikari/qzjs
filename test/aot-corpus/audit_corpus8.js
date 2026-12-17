@@ -1,4 +1,4 @@
-// 差分审计语料（第八批）：Date / JSON / String 深水 / Array 扩展 / Object.freeze / Error 子类 / 数字边界。
+// Differential audit corpus (batch 8): Date / JSON / String deep water / Array extensions / Object.freeze / Error subclasses / number edges.
 module.exports = [
   // ---------- Date ----------
   { name: "date-epoch", fn: "f", ts: `export function f(): any {
@@ -35,7 +35,7 @@ module.exports = [
   out.push(typeof Date.now());
   return out.join("|");
 }` },
-  // ---------- JSON 深水 ----------
+  // ---------- JSON deep water ----------
   { name: "json-circular", fn: "f", ts: `export function f(): any {
   const o: any = {};
   o.self = o;
@@ -62,7 +62,7 @@ module.exports = [
   out.push(Object.prototype.toString.call(o));
   return out.join("|");
 }` },
-  // ---------- String 深水 ----------
+  // ---------- String deep water ----------
   { name: "str-pad-start-end", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push("5".padStart(3, "0"));
@@ -115,7 +115,7 @@ module.exports = [
   out.push("abc".split("", 2).join("-"));
   return out.join("|");
 }` },
-  // ---------- Array 扩展 ----------
+  // ---------- Array extensions ----------
   { name: "arr-flat-flatmap", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push([1, [2, [3]]].flat().join(","));
@@ -195,7 +195,7 @@ module.exports = [
   out.push(Object.isFrozen({}) ? 0 : 1);
   return out.join("|");
 }` },
-  // ---------- Error 子类 ----------
+  // ---------- Error subclasses ----------
   { name: "error-subclass-fields", fn: "f", ts: `class MyErr extends Error {
   code: any;
   constructor(msg: any, code: any) { super(msg); this.name = "MyErr"; this.code = code; }
@@ -223,7 +223,7 @@ export function f(): any {
   out.push(typeof e.stack);
   return out.join("|");
 }` },
-  // ---------- Number 边界 ----------
+  // ---------- Number edges ----------
   { name: "num-tostring-radix", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push((255).toString(16));
@@ -272,7 +272,7 @@ export function f(): any {
   out.push(Number([1, 2]));
   return out.join("|");
 }` },
-  // ---------- for-in 行为 ----------
+  // ---------- for-in behavior ----------
   { name: "for-in-shadow-prototo", fn: "f", ts: `class Base { x: any = 1; }
 class Derived extends Base { x: any = 2; y: any = 3; }
 export function f(): any {

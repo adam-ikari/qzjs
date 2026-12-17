@@ -1,6 +1,7 @@
-// test_host.h — 新宿主契约测试桩（gtest 用）。
-// M-P7：库不调用宿主函数——出站消息经 qz_recv_message 邮箱消费，shim 把
-// 箱内消息抽进本地 FIFO（单线程测试宿主 = 天然单消费者，无锁）。
+// test_host.h -- test stub for the new host contract (for gtest).
+// M-P7: the library never calls host functions -- outgoing messages are consumed
+// from the mailbox via qz_recv_message, and the shim pulls mailbox messages into a
+// local FIFO (a single-threaded test host = naturally a single consumer, lock-free).
 #pragma once
 #include "qzjs/qzjs.h"
 #ifdef QZ_USE_MOCK_LIBUV
@@ -15,7 +16,7 @@
 #include <ctime>
 #include <atomic>
 
-// C 串 → JSON 字符串字面量（转义反斜杠、引号、控制字符）。
+// C string -> JSON string literal (escaping backslashes, quotes, control characters).
 static inline std::string JSON_string(const char *s) {
     std::string out = "\"";
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
@@ -44,12 +45,12 @@ static inline std::string JSON_string(const char *s) {
 
 struct HostCtx {
     qz_t *rt = nullptr;
-    std::deque<std::string> inbox;   /* 邮箱抽取的本地 FIFO（单线程宿主，无锁） */
-    long replies = 0;                /* 累计收到的消息数 */
-    int eval_id = 0;                 /* 递增 eval 请求 id，用于响应配对 */
+    std::deque<std::string> inbox;   /* local FIFO drained from the mailbox (single-threaded host, lock-free) */
+    long replies = 0;                /* cumulative number of messages received */
+    int eval_id = 0;                 /* incrementing eval request id, used to pair responses */
 };
 
-// 抽邮箱进本地 inbox（单消费者）；timeout_ms > 0 时首条至多等这么久。
+// Drain the mailbox into the local inbox (single consumer); with timeout_ms > 0, wait at most that long for the first one.
 static inline void host_fill(HostCtx *h, int timeout_ms = 0) {
     for (;;) {
         char *json = nullptr; size_t len = 0;
@@ -57,14 +58,15 @@ static inline void host_fill(HostCtx *h, int timeout_ms = 0) {
         h->inbox.emplace_back(json, len);
         qz_free_message(json);
         h->replies++;
-        timeout_ms = 0;   /* 首条已到 → 其余纯排干 */
+        timeout_ms = 0;   /* first one arrived -> drain the rest without waiting */
     }
 }
 
-// 标准测试引导脚本：onmessage 命令通道（eval/echo）。
-// 用间接 eval（(0, eval)(...)）在全局作用域求值：直接 eval 会把顶层 var
-// 声明限定在 onmessage 函数作用域内，下一次消息就丢了 —— 跨 eval 的状态
-// （异步测试里 setup 写入、poll 读取的全局）必须落在 globalThis 上。
+// Standard test bootstrap script: onmessage command channel (eval/echo).
+// Uses indirect eval ((0, eval)(...)) to evaluate in global scope: a direct eval
+// confines top-level var declarations to the onmessage function scope, and the
+// next message loses them -- state across evals (globals written by setup in async
+// tests and read by poll) must live on globalThis.
 static const char *kTestBootstrap = R"JS(
 globalThis.onmessage = function (e) {
   var d = e.data;
@@ -87,8 +89,8 @@ static inline HostCtx *host_create(const char *script = kTestBootstrap) {
     return h;
 }
 
-// 带确定性随机种子建 runtime（qz_config_t.random_seed；0 = 时钟播种）。
-// 用于「同种子 → 逐位相同输出」的复现性断言（constraint ③ 随机源）。
+// Create a runtime with a deterministic random seed (qz_config_t.random_seed; 0 = clock seeding).
+// Used for "same seed -> bit-identical output" reproducibility assertions (constraint 3, random source).
 static inline HostCtx *host_create_seeded(uint64_t seed, const char *script = kTestBootstrap) {
     auto *h = new HostCtx();
     qz_config_t cfg;
@@ -100,8 +102,8 @@ static inline HostCtx *host_create_seeded(uint64_t seed, const char *script = kT
     return h;
 }
 
-// 带堆硬上限建 runtime（qz_config_t.memory_limit；0 = 不限）。用于验证
-// JS_SetMemoryLimit 的透传与 enforcement（constraint ③ 内存上限）。
+// Create a runtime with a heap hard limit (qz_config_t.memory_limit; 0 = unlimited). Used to verify
+// JS_SetMemoryLimit plumbing and enforcement (constraint 3, memory limit).
 static inline HostCtx *host_create_limited(size_t limit, const char *script = kTestBootstrap) {
     auto *h = new HostCtx();
     qz_config_t cfg;
@@ -119,29 +121,31 @@ static inline void host_destroy(HostCtx *h) {
     delete h;
 }
 
-// 单次 eval 的短超时：host_poll_until* 应持续重试直到总预算耗尽，而不是被
-// 单次慢的 eval 拖垮——Debug 高负载下 qzjs 线程处理 1MB 压缩/解压消息队列
-// 可能数秒，5s 的单次等待会让 poll 退化成一击即败。值取 3000ms：1MB
-// roundtrip 的压缩/解压在 C 侧完成、roundtrip 校验走 nativeBytesEqual
-// （memcmp），Debug 下单次 eval ~0.2-0.5s；3000ms 单次内完成不引入额外
-// 重试；高负载下超时后重试自愈。超时后残留的 eval 响应由 host_wait_msg
-// 清理，下一次 eval 从干净状态重试。
+// Short per-eval timeout: host_poll_until* should keep retrying until the total budget runs out rather
+// than being dragged down by one slow eval -- under Debug and heavy load the qzjs thread may take
+// seconds to process a 1MB compress/decompress message queue, and a 5s single wait would degrade poll
+// to one-shot. The value is 3000ms: a 1MB round trip's compression/decompression happens on the C side
+// and the round trip is verified with nativeBytesEqual (memcmp), so a single eval is ~0.2-0.5s in
+// Debug; 3000ms completes in one shot without extra retries; under heavy load a timeout is self-healed
+// by retrying. A leftover eval response after a timeout is cleaned up by host_wait_msg, and the next
+// eval retries from a clean state.
 #define HOST_POLL_SINGLE_MS 3000
 
-// 等待宿主收到一条消息；返回 true 并把内容写进 out。timeout_ms 内没到则 false。
+// Wait until the host receives a message; return true and write the content into out. False if none arrives within timeout_ms.
 static inline bool host_wait_msg(HostCtx *h, std::string *out, int timeout_ms = 5000) {
-    // 本地 FIFO 空 → 抽邮箱（poll 语义在 recv 内部：首条至多等 timeout_ms）。
+    // Local FIFO empty -> drain the mailbox (poll semantics live inside recv: wait at most timeout_ms for the first).
     if (h->inbox.empty()) host_fill(h, timeout_ms);
     if (!h->inbox.empty()) {
         *out = std::move(h->inbox.front());
         h->inbox.pop_front();
         return true;
     }
-    /* 超时：丢弃堆积的 eval 响应残留，防止下一条 eval 弹出旧响应导致
-     * 消息错位（一条 eval 超时后，其响应稍后到达会留在 inbox，污染
-     * 后续所有 host_eval 的"发一条/等一条"配对）。只清 eval 响应
-     * （{"ok":…} / {"type":"error…}），保留 worker/异步回调等其他
-     * 消息，避免误删其他测试依赖的异步消息。 */
+    /* Timeout: drop piled-up eval response leftovers so the next eval does not pop an
+     * old response and get out of sync (after one eval times out, its response arrives
+     * later and stays in the inbox, polluting the "send one / wait one" pairing of every
+     * following host_eval). Only eval responses are cleared
+     * ({"ok":...} / {"type":"error...}), keeping worker/async callback messages so
+     * other tests' async messages are not mistakenly deleted. */
     host_fill(h, 0);
     while (!h->inbox.empty()) {
         const std::string &f = h->inbox.front();
@@ -152,7 +156,7 @@ static inline bool host_wait_msg(HostCtx *h, std::string *out, int timeout_ms = 
     return false;
 }
 
-// 宿主对 qzjs 求值（经命令通道）；返回 {ok, v|e} 的原始 JSON。
+// Have the host evaluate against qzjs (through the command channel); returns the raw JSON {ok, v|e}.
 static inline bool host_eval(HostCtx *h, const char *code, std::string *out, int timeout_ms = 5000) {
     int id = ++h->eval_id;
     std::string payload = std::string("{\"cmd\":\"eval\",\"id\":") + std::to_string(id) +
@@ -163,7 +167,7 @@ static inline bool host_eval(HostCtx *h, const char *code, std::string *out, int
         std::string raw;
         if (!host_wait_msg(h, &raw, timeout_ms)) return false;
         if (raw.compare(0, 6, "{\"ok\":") != 0) {
-            /* 非 eval 响应（echo/worker 等）：原样返回，保持旧行为 */
+            /* non-eval response (echo/worker etc.): return as-is, preserving old behavior */
             *out = std::move(raw);
             return true;
         }
@@ -171,24 +175,26 @@ static inline bool host_eval(HostCtx *h, const char *code, std::string *out, int
             *out = std::move(raw);
             return true;
         }
-        /* 陈旧 eval 响应（之前超时的 eval 稍后到达）：id 不匹配，丢弃重试 */
+        /* stale eval response (a previously timed-out eval arriving late): id mismatch, drop and retry */
     }
 }
 
-/* ── CTL-0 控制面 helpers ──
- * 回执经邮箱进 inbox（顶层 "ctl":true 标记），与普通 postMessage 输出分流。
- * 等待时跳过非 ctl 回执（eval 响应等），按 correl 配对。 */
+/* -- CTL-0 control-plane helpers --
+ * Receipts reach the inbox through the mailbox (marked with a top-level "ctl":true),
+ * separated from ordinary postMessage output. While waiting, non-ctl receipts (eval
+ * responses etc.) are skipped and pairing is done by correl. */
 
-// 发送控制命令。返回 0 成功，-1 失败（OFF 档等）。
+// Send a control command. Returns 0 on success, -1 on failure (OFF mode etc.).
 static inline int host_control(HostCtx *h, const std::string &json) {
     return qz_control(h->rt, json.data(), json.size());
 }
 
-// 等待 correl 匹配的控制回执；跳过非 ctl 消息与不匹配 correl 的回执。
-// 返回 true 并写回回执 JSON；timeout 内未到则 false。
-/* CLOCK_MONOTONIC 毫秒时钟：poll 预算按真实流逝时间记账。原先"单次 eval
- * 超时最多烧 3s 真实时间却只记 25ms 预算"，5s 名义预算可放大成 ~200 次
- * 重试 ×3s ≈ 10 分钟 —— 即 brain 记录的"单跑偶发挂起 >120s"。 */
+// Wait for the control receipt matching correl; skips non-ctl messages and receipts with a different correl.
+// Returns true and writes the receipt JSON; false if it does not arrive within timeout.
+/* CLOCK_MONOTONIC millisecond clock: the poll budget is accounted in real elapsed time. Before,
+ * "one eval timeout could burn 3s of real time while accounting only 25ms of budget", so a nominal
+ * 5s budget could balloon into ~200 retries x 3s ~ 10 minutes -- the "single-run occasional hang >120s"
+ * recorded in brain. */
 static inline long long mono_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -202,7 +208,7 @@ static inline bool host_wait_ctl(HostCtx *h, const char *correl,
     for (;;) {
         int remain = (int)(deadline - mono_ms());
         if (remain <= 0) {
-            /* 超时：把跳过的消息放回 inbox，避免污染后续测试 */
+            /* timeout: put the skipped messages back into the inbox so later tests are not polluted */
             for (auto it = skip.rbegin(); it != skip.rend(); ++it)
                 h->inbox.push_front(*it);
             return false;
@@ -218,15 +224,15 @@ static inline bool host_wait_ctl(HostCtx *h, const char *correl,
                 *out = std::move(raw);
                 return true;
             }
-            skip.push_back(std::move(raw));   /* 其他命令的回执：暂存 */
+            skip.push_back(std::move(raw));   /* receipt of another command: stash it */
             continue;
         }
-        /* 非 ctl 消息（JS onmessage 输出）：暂存等待循环继续 */
+        /* non-ctl message (JS onmessage output): stash it and keep the wait loop going */
         skip.push_back(std::move(raw));
     }
 }
 
-// 组 eval 命令 JSON（ctx_id 缺省）。
+// Build the eval command JSON (ctx_id defaults).
 static inline std::string ctl_eval_json(const char *correl, const char *script,
                                         int timeout_ms = 0) {
     std::string s = "{\"op\":\"eval\",\"correl\":\"";
@@ -242,11 +248,12 @@ static inline std::string ctl_eval_json(const char *correl, const char *script,
 }
 
 
-// 轮询直到表达式求值结果包含 expected_substring。每次 host_eval 都会跑一轮
-// loop + 冲刷微任务，所以异步结果（promise/timer/storage）在下一次 eval 可见。
-// 每次未命中先睡 25ms 再计 25ms 预算：让 timeout_ms 对应真实时间，否则一轮
-// 轮询只有 ~0.1ms 真实耗时，100ms 的 timer 永远等不到触发预算就耗尽。
-// 返回 true 并把最后一次求值结果写入 out；timeout_ms 内未满足则 false。
+// Poll until the eval result contains expected_substring. Every host_eval runs one loop round and
+// flushes microtasks, so async results (promise/timer/storage) are visible on the next eval.
+// On each miss, sleep 25ms and then charge 25ms of budget: this makes timeout_ms correspond to real
+// time; otherwise one poll round costs only ~0.1ms of real time and a 100ms timer would exhaust the
+// budget before ever firing.
+// Returns true and writes the last eval result into out; false if not satisfied within timeout_ms.
 static inline void host_poll_sleep(void) {
     struct timespec ts = {0, 25 * 1000000L};
     nanosleep(&ts, NULL);
@@ -262,9 +269,10 @@ static inline bool host_poll_until(HostCtx *h, const char *expr,
         long long remain = deadline - mono_ms();
         int single = remain > HOST_POLL_SINGLE_MS ? HOST_POLL_SINGLE_MS : (int)remain;
         if (!host_eval(h, expr, &last, single)) {
-            /* 单次 eval 超时/异常：qzjs 线程忙（处理长消息队列）或 eval 读到
-             * 中间状态。残留响应已被 host_wait_msg 清理，短暂 sleep 后重试。
-             * 预算按真实时间记账：超时烧掉几秒就扣几秒，不再放大。 */
+            /* One eval timed out/failed: the qzjs thread is busy (long message queue) or eval read
+             * an intermediate state. The leftover response has been cleaned by host_wait_msg; sleep
+             * briefly and retry. The budget is charged in real time: seconds burned by a timeout are
+             * deducted, no longer amplified. */
             host_poll_sleep();
             continue;
         }
@@ -278,8 +286,8 @@ static inline bool host_poll_until(HostCtx *h, const char *expr,
     return false;
 }
 
-// 解码一个 JSON 字符串字面量（含首尾引号，如 "\"abc\"" 或 "{\"a\":1}"）
-// 的内容；格式不合法则返回 false。只处理 BMP \uXXXX。
+// Decode the content of a JSON string literal (including the surrounding quotes,
+// e.g. "\"abc\"" or "{\"a\":1}"); false if malformed. Only BMP \uXXXX is handled.
 static inline bool json_unescape(const std::string &s, std::string *out) {
     if (s.size() < 2 || s.front() != '"' || s.back() != '"') return false;
     std::string r;
@@ -319,35 +327,35 @@ static inline bool json_unescape(const std::string &s, std::string *out) {
             }
             break;
         }
-        default: return false;   /* 未知转义 */
+        default: return false;   /* unknown escape */
         }
     }
     *out = r;
     return true;
 }
 
-// 解析 host_eval 的原始 JSON 响应，把 v 字段解码成明文写进 out。
-// v 字段是经 JSON.stringify 编码的字符串（bootstrap 先 stringify 一次、
-// 桥接层序列化时再转义一次），所以字符串/对象需解码两次：
-//   数字/布尔 → 裸值（"3"、"true"）；
-//   字符串 → 如 "\"aGVsbG8=\"" 解码为 aGVsbG8=；
-//   对象 → 如 "\"{\\\"status\\\":200}\"" 解码为 {"status":200}。
-// ok:false 或无 v 字段则返回 false。
+// Parse host_eval's raw JSON response and decode the v field into out as plain text.
+// The v field is a JSON.stringify-encoded string (the bootstrap stringifies once, the
+// bridge layer escapes it again when serializing), so strings/objects need two decodes:
+//   number/boolean -> bare value ("3", "true");
+//   string -> e.g. "\"aGVsbG8=\"" decodes to aGVsbG8=;
+//   object -> e.g. "\"{\\\"status\\\":200}\"" decodes to {"status":200}.
+// Returns false on ok:false or no v field.
 static inline bool host_value(HostCtx *h, const char *code, std::string *out,
                               int timeout_ms = 5000) {
     std::string raw;
     if (!host_eval(h, code, &raw, timeout_ms)) return false;
     size_t p = raw.find("\"v\":");
     if (p == std::string::npos) return false;
-    p += 4;   /* 跳过 "v": */
+    p += 4;   /* skip "v": */
     if (p >= raw.size()) return false;
     if (raw[p] != '"') {
-        /* 裸值：数字/true/false/null，读到下一个 , 或 } */
+        /* bare value: number/true/false/null, read up to the next , or } */
         size_t e = raw.find_first_of(",}", p);
         *out = raw.substr(p, (e == std::string::npos ? raw.size() : e) - p);
         return true;
     }
-    /* 引号：收集完整 JSON 字符串字面量（处理转义，找配对的闭合引号） */
+    /* quoted: collect the complete JSON string literal (handle escapes, find the matching closing quote) */
     std::string lit;
     lit += raw[p++];
     bool in_esc = false;
@@ -356,11 +364,11 @@ static inline bool host_value(HostCtx *h, const char *code, std::string *out,
         lit += c;
         if (in_esc) { in_esc = false; continue; }
         if (c == '\\') { in_esc = true; continue; }
-        if (c == '"') break;   /* 闭合引号 */
+        if (c == '"') break;   /* closing quote */
     }
     std::string t;
     if (!json_unescape(lit, &t)) return false;
-    /* 解码一次后仍是带引号的 JSON 字符串（底层值是 string/object），再解一次 */
+    /* after one decode it is still a quoted JSON string (the underlying value is a string/object), decode again */
     if (!t.empty() && t.front() == '"' && t.back() == '"') {
         std::string t2;
         if (json_unescape(t, &t2)) { *out = t2; return true; }
@@ -369,8 +377,8 @@ static inline bool host_value(HostCtx *h, const char *code, std::string *out,
     return true;
 }
 
-// 轮询直到表达式求值结果（解码后的 v 值）包含 expected_substring。
-// 预算与 host_poll_until 一样按真实时间记账。
+// Poll until the eval result (the decoded v value) contains expected_substring.
+// The budget is accounted in real time, same as host_poll_until.
 static inline bool host_poll_until_value(HostCtx *h, const char *expr,
                                          const char *expected_substring,
                                          std::string *out, int timeout_ms = 5000) {
@@ -380,7 +388,7 @@ static inline bool host_poll_until_value(HostCtx *h, const char *expr,
         long long remain = deadline - mono_ms();
         int single = remain > HOST_POLL_SINGLE_MS ? HOST_POLL_SINGLE_MS : (int)remain;
         if (!host_value(h, expr, &last, single)) {
-            /* 同 host_poll_until：预算按真实时间记账，超时不放大。 */
+            /* same as host_poll_until: the budget is charged in real time, timeouts are not amplified. */
             host_poll_sleep();
             continue;
         }
@@ -394,10 +402,11 @@ static inline bool host_poll_until_value(HostCtx *h, const char *expr,
     return false;
 }
 
-// 整文件读/写：测试读产物与状态快照、写篡改副本共用，避免各文件重复
-// fopen/fread/fclose 样板（单一事实来源）。写失败覆盖「打开失败 / 短写 /
-// close 未干净退出」三种；读失败覆盖「打开失败 / 读错误」。具体 errno 由
-// 调用点的断言消息带路径呈现（helper 不自己打印，免得与 gtest 断言重复）。
+// Whole-file read/write: shared by tests reading artifacts and state snapshots and writing tampered
+// copies, avoiding repeated fopen/fread/fclose boilerplate in every file (single source of truth). A
+// write failure covers "open failed / short write / close did not exit cleanly"; a read failure covers
+// "open failed / read error". The concrete errno is presented with the path by the caller's assertion
+// message (the helper does not print, to avoid duplicating gtest assertions).
 static inline bool host_read_file(const std::string &path, std::string *out_bytes) {
     FILE *f = fopen(path.c_str(), "rb");
     if (!f) return false;

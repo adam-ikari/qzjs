@@ -43,21 +43,22 @@ typedef struct qz_proc_s qz_proc_t;
 
 #define QZ_IPC_PROTO_VERSION    1
 #define QZ_IPC_ROLE_WORKER      0
-#define QZ_IPC_ROLE_MAIN        1   /* M-P2：主RT 进程（宿主↔主RT 通道） */
+#define QZ_IPC_ROLE_MAIN        1   /* M-P2: main RT process (host↔main RT channel) */
 
-/* 主RT 通道的本地标签（§4.3 逐跳相对寻址）：宿主=0，主RT=1。 */
+/* Local labels of the main RT channel (§4.3 hop-relative addressing): host=0, main RT=1. */
 #define QZ_IPC_HOST_ID          0
 #define QZ_IPC_MAIN_ID          1
 #define QZ_IPC_HANDSHAKE_TIMEOUT_MS  5000
 #define QZ_IPC_TERMINATE_TIMEOUT_MS  2000
 #define QZ_IPC_READ_BUF_SIZE    65536
 
-/* 子进程通道 fd 固定值（spawn 分层化）：调用方拼 argv 时 --parent-fd 一律
- * 写 3；qz_proc_spawn 内部 socketpair 后，fork 出的 child 把子端
- * dup2 到这个固定 fd 再 execv。固定值让调用方在运行时 fd 未知时也能拼
- * argv（POSIX 约定 0/1/2 为 stdio，3 是第一个可自由使用的 fd；child 拥有
- * 自己的 fd 表，dup2 无条件覆盖 3）。JS 侧（polyfill/src/worker.js）拼 argv
- * 时硬编码 "--parent-fd" "3"，与本常量同步维护。 */
+/* Fixed child channel fd (spawn layering): when building argv, callers always
+ * write 3 for --parent-fd; inside qz_proc_spawn, after the socketpair, the forked
+ * child dup2's its end onto this fixed fd before execv. The fixed value lets callers
+ * build argv even when the fd is unknown at runtime (POSIX reserves 0/1/2 for stdio,
+ * 3 is the first free fd; the child has its own fd table, so dup2 unconditionally
+ * overwrites 3). The JS side (polyfill/src/worker.js) hardcodes "--parent-fd" "3"
+ * when building argv; keep it in sync with this constant. */
 #define QZ_IPC_CHANNEL_FD    3
 
 
@@ -83,91 +84,113 @@ size_t qz_ipc_build_handshake(char *out, size_t cap, int role, int id);
  * Returns string length (excl NUL). cap must be >= 24. */
 size_t qz_ipc_build_ack(char *out, size_t cap, int ok);
 
-/* ── M-P2 主RT 通道 CONTROL 协议（§6.1）──
- * payload = 带 "qzjs" 标记的 JSON（cJSON 解析，与握手同裁决：不手写）：
- *   {"qzjs":1,"ready":V}      V=1 初始化就绪 / 0 失败（宿主据此决定 qz_create）
- *   {"qzjs":1,"idle":V}       V=0 宿主请求 idle / 1 主RT 已排空并判 idle（ack）
- *   {"qzjs":1,"shutdown":1}   优雅关停（与 M-P1 的 {"cmd":"shutdown"} 并存）
- * 无 "qzjs" 标记的 CONTROL payload 归上层（控制面消息/应用），classify 返回 NONE。 */
+/* ── M-P2 main RT channel CONTROL protocol (§6.1) ──
+ * payload = JSON tagged with "qzjs" (parsed with cJSON, same ruling as the handshake:
+ * do not hand-roll it):
+ *   {"qzjs":1,"ready":V}      V=1 init ready / 0 failed (host decides qz_create from it)
+ *   {"qzjs":1,"idle":V}       V=0 host requests idle / 1 main RT drained and judged idle (ack)
+ *   {"qzjs":1,"shutdown":1}   graceful shutdown (coexists with M-P1's {"cmd":"shutdown"})
+ * CONTROL payloads without the "qzjs" tag belong to the layer above (control-plane
+ * messages/application); classify returns NONE for them. */
 #define QZ_IPC_CTL_READY_OK   "{\"qzjs\":1,\"ready\":1}"
 #define QZ_IPC_CTL_READY_ERR  "{\"qzjs\":1,\"ready\":0}"
 #define QZ_IPC_CTL_IDLE_REQ   "{\"qzjs\":1,\"idle\":0}"
 #define QZ_IPC_CTL_IDLE_ACK   "{\"qzjs\":1,\"idle\":1}"
 #define QZ_IPC_CTL_SHUTDOWN_MSG "{\"qzjs\":1,\"shutdown\":1}"
-#define QZ_IPC_CTL_CLOSING      "{\"qzjs\":1,\"closing\":1}"   /* M-P4 §9.3：
-                                         * worker 自 close 前通知父（EOF 不再
-                                         * 当作崩溃触发 onerror） */
-#define QZ_IPC_CTL_PING_MSG   "{\"qzjs\":1,\"ping\":1}"   /* liveness 探测：
-                                         * 宿主→对端；对端 C 层读回调就地直回。
-                                         * 跨层形态加 "tp":[u16 链]（§8.2
-                                         * root-relative 槽位链，宿主→任意
-                                         * worker）：中间节点按链下投（读回调
-                                         * 转发，不消费），目标读回调直回。 */
-#define QZ_IPC_CTL_PONG_MSG   "{\"qzjs\":1,\"pong\":1}"   /* liveness 应答：
-                                         * 对端读回调回显 corr（= ping seq）。
-                                         * 跨层 PONG 回显 "tp"（过境标记：
-                                         * 中间节点见 tp 沿父通道上行转发，
-                                         * 不吃进自身 ping_seq 配对槽）。 */
-#define QZ_IPC_CTL_PFAIL_FMT  "{\"qzjs\":1,\"pfail\":1,\"corr\":%d}"  /* 跨层
-                                         * ping 转发失败（无对应子槽位/通道
-                                         * 死）：中间节点回 corr=seq，宿主
-                                         * 快速 -1（不白等 timeout）。 */
-#define QZ_IPC_CTL_GC_MSG     "{\"qzjs\":1,\"gc\":1}"   /* 宿主显式驱动 GC
-                                         * （qz_gc()）：主RT 读回调转 msgq
-                                         * flags=QZ_MSG_FLAG_GC_RUN，由 wake
-                                         * 分割点就地 JS_RunGC。**不走控制面**
-                                         * ——它不受 control_plane 档位门控
-                                         * （OFF 档下仍生效），也无 correl/
-                                         * 回执。多进程模型下 GC 只存在于主RT
-                                         * 进程，宿主进程没有 JS，故必须跨进程
-                                         * 传递；若 worker 各自有 JSRuntime（树
-                                         * 形拓扑），命令按 target_path 逐跳
-                                         * 下发即可复用现有 CONTROL 路由。 */
+#define QZ_IPC_CTL_CLOSING      "{\"qzjs\":1,\"closing\":1}"   /* M-P4 §9.3:
+                                         * worker notifies the parent before
+                                         * closing itself (EOF no longer
+                                         * counts as a crash triggering onerror) */
+#define QZ_IPC_CTL_PING_MSG   "{\"qzjs\":1,\"ping\":1}"   /* liveness probe:
+                                         * host→peer; the peer's C read callback
+                                         * answers in place.
+                                         * Cross-level form adds "tp":[u16 chain]
+                                         * (§8.2 root-relative slot chain,
+                                         * host→any worker): intermediate nodes
+                                         * forward along the chain (read-callback
+                                         * forwarding, not consuming); the target
+                                         * read callback answers directly. */
+#define QZ_IPC_CTL_PONG_MSG   "{\"qzjs\":1,\"pong\":1}"   /* liveness reply:
+                                         * the peer read callback echoes corr
+                                         * (= ping seq).
+                                         * Cross-level PONG echoes "tp" (pass-through
+                                         * marker: an intermediate node sees tp and
+                                         * forwards it up the parent channel,
+                                         * without absorbing it into its own
+                                         * ping_seq pairing slot). */
+#define QZ_IPC_CTL_PFAIL_FMT  "{\"qzjs\":1,\"pfail\":1,\"corr\":%d}"  /* cross-level
+                                         * ping forward failure (no matching child
+                                         * slot/channel dead): intermediate node
+                                         * replies corr=seq so the host fails
+                                         * fast (-1, no pointless timeout wait). */
+#define QZ_IPC_CTL_GC_MSG     "{\"qzjs\":1,\"gc\":1}"   /* host explicitly drives GC
+                                         * (qz_gc()): the main RT read callback
+                                         * converts it into msgq flags=QZ_MSG_FLAG_GC_RUN,
+                                         * and JS_RunGC runs in place at the wake
+                                         * split point. It does **not** go through
+                                         * the control plane -- it is not gated by
+                                         * the control_plane setting (works even in
+                                         * OFF mode) and has no correl/
+                                         * receipt. Under the multi-process model GC
+                                         * exists only in the main RT process, and
+                                         * the host process has no JS, so it must
+                                         * cross processes; if workers each had a
+                                         * JSRuntime (tree topology), the command
+                                         * could be sent hop by hop by target_path
+                                         * and reuse the existing CONTROL
+                                         * routing. */
 typedef enum {
-    QZ_IPC_CTL_NONE = 0,   /* 非 M-P2 协议 CONTROL payload */
+    QZ_IPC_CTL_NONE = 0,   /* non-M-P2 protocol CONTROL payload */
     QZ_IPC_CTL_READY,
     QZ_IPC_CTL_IDLE,
     QZ_IPC_CTL_SHUTDOWN,
-    QZ_IPC_CTL_SYSTEM,     /* 带 "qzjs" 标记的其他系统消息（M-P4 closing 等）：
-                              * 通道级，不进控制面命令路由器（CTL-1） */
-    QZ_IPC_CTL_PING,       /* liveness 探测（payload {"qzjs":1,"ping":1}，
-                              * 跨层加 "tp"） */
-    QZ_IPC_CTL_PONG,       /* liveness 应答（payload {"qzjs":1,"pong":1}，
-                              * 跨层回显 "tp"） */
-    QZ_IPC_CTL_PFAIL,      /* 跨层 ping 转发失败（{"qzjs":1,"pfail":1,
-                              * "corr":seq}） */
-    QZ_IPC_CTL_GC,         /* 显式 GC 驱动（{"qzjs":1,"gc":1}，qz_gc()）：
-                              * 主RT 读回调转 msgq flags=GC_RUN 就地执行 */
+    QZ_IPC_CTL_SYSTEM,     /* other system messages tagged "qzjs" (M-P4 closing etc.):
+                              * channel-level; not routed into the control-plane command
+                              * router (CTL-1) */
+    QZ_IPC_CTL_PING,       /* liveness probe (payload {"qzjs":1,"ping":1},
+                              * cross-level adds "tp") */
+    QZ_IPC_CTL_PONG,       /* liveness reply (payload {"qzjs":1,"pong":1},
+                              * cross-level echoes "tp") */
+    QZ_IPC_CTL_PFAIL,      /* cross-level ping forward failure ({"qzjs":1,"pfail":1,
+                              * "corr":seq}) */
+    QZ_IPC_CTL_GC,         /* explicit GC drive ({"qzjs":1,"gc":1}, qz_gc()):
+                              * main RT read callback turns it into msgq flags=GC_RUN
+                              * and runs it in place */
 } qz_ipc_ctl_kind_t;
 
-/* 跨层 ping/pong payload 的 "tp" 数组提取（u16 槽位链，§8.2 root-relative）。
- * 返回元素数（0 = 无 tp = 单跳形态）。 */
+/* Extract the "tp" array from a cross-level ping/pong payload (u16 slot chain, §8.2
+ * root-relative). Returns the element count (0 = no tp = single-hop form). */
 int qz_ipc_ping_tp(const uint8_t *payload, uint32_t len,
                      int32_t *out, int cap);
 
-/* 判定 CONTROL payload 是否为 M-P2 协议消息；命中时 *out_val = 对应键的数值
- * （ready: 1=ok/0=fail；idle: 0=请求/1=ack；shutdown: 1）。非协议返回 NONE
- * （*out_val 不写）。 */
+/* Decide whether a CONTROL payload is an M-P2 protocol message; on a hit
+ * *out_val = the value of the corresponding key (ready: 1=ok/0=fail;
+ * idle: 0=request/1=ack; shutdown: 1). Returns NONE for non-protocol payloads
+ * (*out_val untouched). */
 qz_ipc_ctl_kind_t qz_ipc_ctl_classify(const uint8_t *payload,
                                           uint32_t len, int *out_val);
 
-/* 主RT 进程侧：发一条 M-P2 CONTROL 协议消息（source=1, target=0, kind=CONTROL）。 */
+/* Main RT process side: emit one M-P2 CONTROL protocol message (source=1, target=0,
+ * kind=CONTROL). */
 int qz_ipc_child_emit_ctl(const char *json);
 
-/* 宿主侧：经主RT 通道发一条 M-P2 CONTROL 协议消息（source=0, target=1）。 */
+/* Host side: send one M-P2 CONTROL protocol message over the main RT channel
+ * (source=0, target=1). */
 int qz_proc_post_ctl(qz_proc_t *proc, const char *json);
 /* Channel handle — see typedef above (qz_proc_t), defined at the top of
  * this header so declarations can reference it. */
 
-/* 读回调（qz_proc_start_read_cb）：cb(user, kind, source, corr, payload, len)。
- * payload == NULL 表示 peer-death/EOF（回调后不再调用，kind/source/corr 无意义）；
- * kind = IPC_ENV_KIND_*、source = 信封源标签、corr = STORAGE 中继关联 id（非
- * STORAGE 帧恒 0），接收方据此分流（如 M-P2 宿主侧区分 CONTROL 协议消息与
- * MESSAGE 数据；STORAGE owner 按 corr 原样回显回复）。
+/* Read callback (qz_proc_start_read_cb): cb(user, kind, source, corr, payload, len).
+ * payload == NULL means peer-death/EOF (not called again afterwards; kind/source/corr
+ * are meaningless then); kind = IPC_ENV_KIND_*, source = envelope source label,
+ * corr = STORAGE relay correlation id (always 0 for non-STORAGE frames). The receiver
+ * dispatches on these (e.g. the M-P2 host side separates CONTROL protocol messages from
+ * MESSAGE data; a STORAGE owner echoes the reply back with corr unchanged).
  *
- * 放在 QZ_USE_MOCK_LIBUV 分支之外：纯函数指针 typedef，不依赖 libuv，而
- * qz_proc_start_read_cb 的声明在分支之外且要用它——留在里面会让本头在
- * mock 测试构建下不 self-contained（谁从 mock TU 包含它谁编译失败）。 */
+ * Kept outside the QZ_USE_MOCK_LIBUV branch: it is a plain function-pointer typedef with
+ * no libuv dependency, and qz_proc_start_read_cb is declared outside the branch and
+ * needs it -- keeping it inside would make this header non-self-contained in mock test
+ * builds (anyone including it from a mock TU would fail to compile). */
 typedef void (*qz_proc_msg_cb_t)(void *user, int8_t kind, int32_t source,
                                    int32_t corr,
                                    const uint8_t *payload, uint32_t len);
@@ -186,18 +209,20 @@ typedef struct qz_tx_s {
     int         timer_active;
 } qz_tx_t;
 
-/* pre-ready 帧暂存硬上限：超过 = 协议异常，create 显式失败（§5.3）。 */
+/* Hard cap on pre-ready frame staging: exceeding it means a protocol anomaly, and
+ * create fails explicitly (§5.3). */
 #define QZ_PROC_PRE_FRAMES_MAX 256
 
 struct qz_proc_s {
     uv_pipe_t pipe;           /* duplex pipe to child (parent end) */
     pid_t     pid;            /* child PID */
-    int       id;             /* local slot id (source label / handshake 预期) */
+    int       id;             /* local slot id (source label / handshake expectation) */
     int       role;           /* QZ_IPC_ROLE_* */
     int       state;          /* qz_proc_state_t */
     void     *parent_rt;      /* parent qz_t* (for callbacks) */
-    /* CTL-1：>0 时本通道上到达的命令类 CONTROL 信封交 qz_control_route
-     * 树路由（值为本节点槽位 id）；0 = 不路由（宿主侧读回调交 msg_cb）。 */
+    /* CTL-1: when >0, command-class CONTROL envelopes arriving on this channel go
+     * through qz_control_route tree routing (the value is this node's slot id);
+     * 0 = no routing (the host-side read callback hands them to msg_cb). */
     int32_t   ctl_route_id;
     /* Read accumulator: frames = [4-byte LE len][envelope]; async reads via
      * qz_proc_start_read / qz_proc_start_read_cb. */
@@ -207,16 +232,18 @@ struct qz_proc_s {
     uint32_t  frame_len;      /* 0 = need 4-byte header */
     int       pipe_inited;    /* uv_pipe_init done (close via uv_close) */
     qz_tx_t tx;             /* outbound spill buffer + flush timer */
-    /* JS-managed delivery mode (spawn 分层化, Phase B): 非 NULL 时信封解码后
-     * 直接交给 msg_cb（bridge.c 的 pal.processOnMessage），不 push 父 msgq、
-     * 也不做 worker-slot reap。EOF/peer-death 时以 payload=NULL 回调一次并
-     * 标记 DEAD。 */
+    /* JS-managed delivery mode (spawn layering, Phase B): when non-NULL, decoded
+     * envelopes go straight to msg_cb (bridge.c's pal.processOnMessage) instead of
+     * being pushed to the parent msgq, with no worker-slot reap either. On
+     * EOF/peer-death, called once with payload=NULL and marked DEAD. */
     void              *msg_user;
     qz_proc_msg_cb_t msg_cb;
-    /* create 期 pre-ready 帧缓冲（M-P6）：主RT 形态初始脚本的顶层
-     * postMessage 可先于 CONTROL{ready} 落通道。qz_proc_wait_ready_raw 把
-     * ready 之前的非-ready 帧暂存到这里，qz_proc_start_read_cb 注册读回调后
-     * 按 FIFO 序重放给 msg_cb。payload 逐帧 malloc，重放后/proc 回收时释放。 */
+    /* pre-ready frame buffer during create (M-P6): the top-level postMessage of
+     * the main RT form's initial script can land on the channel before CONTROL{ready}.
+     * qz_proc_wait_ready_raw stages non-ready frames that arrive before ready here;
+     * after qz_proc_start_read_cb registers the read callback they are replayed to
+     * msg_cb in FIFO order. payload is malloc'd per frame, released after replay or
+     * when proc is reclaimed. */
     struct qz_proc_pre_frame {
         int8_t   kind;
         int32_t  source;
@@ -226,16 +253,18 @@ struct qz_proc_s {
     } *pre_frames;
     int   n_pre_frames;
     int   cap_pre_frames;
-    /* libuv-idiomatic multi-handle reclaim: proc 内嵌两个 handle（pipe +
-     * tx flush timer），qz_proc_free 对两者都 uv_close，proc 内存在
-     * 最后一个 close 回调里释放（close_pending 统计未完成的 close 数）。
-     * freed 保证 qz_proc_free 幂等（防重复 free / 二次 uv_close）。 */
+    /* libuv-idiomatic multi-handle reclaim: proc embeds two handles (pipe +
+     * tx flush timer), qz_proc_free uv_close's both, and proc memory is freed in
+     * the last close callback (close_pending counts outstanding closes).
+     * freed makes qz_proc_free idempotent (no double free / second uv_close). */
     int       close_pending;
     int       freed;
-    /* ── Liveness ping/pong（父 → sub worker，镜像 rt->ping_seq/pong_seq）──
-     * ping_seq = 发起方分配的单调序号（JS 线程写）；pong_seq = 最近收到的
-     * PONG 回显序号（读宿主侧线程或 qz_proc_ping 同步扫帧回填）。compare 判定
-     * 对端 loop 通畅。单飞行：JS 同步调用，同一 proc 同时至多一个 ping。 */
+    /* ── Liveness ping/pong (parent → sub worker, mirrors rt->ping_seq/pong_seq) ──
+     * ping_seq = monotonic sequence assigned by the initiator (written on the JS
+     * thread); pong_seq = echoed sequence of the last PONG received (filled in by the
+     * host-side thread or by qz_proc_ping scanning frames synchronously); compare to
+     * judge whether the peer loop is responsive. Single flight: JS calls
+     * synchronously, so at most one ping per proc at a time. */
     int32_t   ping_seq;       /* atomic */
     int32_t   pong_seq;       /* atomic */
 };
@@ -255,28 +284,33 @@ typedef enum {
     QZ_PROC_DEAD  = 2    /* peer EOF or killed */
 } qz_proc_state_t;
 /* ── Parent-side channel handle ── */
-/* Spawn a child process over a socketpair channel (spawn 分层化原语).
- * Creates socketpair, fork+exec; the child's channel end is dup2'd to
+/* Spawn a child process over a socketpair channel (the spawn-layering primitive).
+ * Creates the socketpair, fork+exec; the child's channel end is dup2'd to
  * QZ_IPC_CHANNEL_FD (3), so caller-built argv references --parent-fd 3.
  *
- * exe:  任意可执行文件路径；NULL/空串 → auto-detect qzjs-rt (QZ_RT_SERVER
+ * exe:  path to any executable; NULL/empty → auto-detect qzjs-rt (QZ_RT_SERVER
  *       env / /proc/self/exe dir + "qzjs-rt" / QZ_RT_PATH).
- * argv: 调用方拼好的 argv（argv[0] = 程序名），含 --parent-fd 3 等子进程
- *       参数；执行的是 exe 路径（argv[0] 只是显示名）。
- * role/id:  握手预期（child 发 {"v":V,"role":role,"id":id}）；role<0 →
- *           跳过握手。
- * require_handshake: 0 → spawn 后直接 QZ_PROC_RUN，不做握手（用于任意
- *           可执行文件，child 不 speak qzjs 信封协议）。
- * script_src/script_len: 可选的启动源码。非 NULL 时在握手**之前**用
- *   qz_ipc_write_frame 写入管道（4 字节长度前缀 + 裸字节），child 端以
- *   --script-stdin 形态从同一管道读取。这是脚本传输的正规路径：源码全程
- *   只在内存与 socketpair 里流动，**不落盘**。为 NULL 时 child 只能走
- *   --script PATH（argv 自身的长度限制与明文临时文件由此而来）。
- * bytecode_src/bytecode_len: 可选的启动字节码（二进制）。同机制，写在
- *   源码帧**之后**（独立叠加，child 按 --script-stdin/--bytecode-stdin
- *   两个 flag 各读一帧，顺序固定）。宿主 initial_bytecode 由此零落盘。
- *   时序（全双工 socketpair，无死锁）：父 write(源码[,字节码]) → 子
- *   read → 子 write(握手) → 父 read(握手) → 父 write(ack)。
+ * argv: caller-built argv (argv[0] = program name), including child args such as
+ *       --parent-fd 3; what is executed is the exe path (argv[0] is only the
+ *       display name).
+ * role/id:  expected handshake (child sends {"v":V,"role":role,"id":id}); role<0 →
+ *           skip the handshake.
+ * require_handshake: 0 → go straight to QZ_PROC_RUN after spawn, no handshake
+ *           (for arbitrary executables whose child does not speak the qzjs
+ *           envelope protocol).
+ * script_src/script_len: optional startup source. When non-NULL, written to the
+ *   pipe **before** the handshake with qz_ipc_write_frame (4-byte length prefix +
+ *   raw bytes); the child reads it from the same pipe in --script-stdin form. This
+ *   is the proper script transport: the source only ever moves through memory and
+ *   the socketpair, and **never touches disk**. When NULL the child can only use
+ *   --script PATH (hence argv length limits and plaintext temp files).
+ * bytecode_src/bytecode_len: optional startup bytecode (binary). Same mechanism,
+ *   written **after** the source frame (stacked independently; the child reads one
+ *   frame per flag in the fixed order --script-stdin/--bytecode-stdin). This keeps
+ *   host initial_bytecode off disk entirely.
+ *   Ordering (full-duplex socketpair, no deadlock): parent write(source[,bytecode])
+ *   → child read → child write(handshake) → parent read(handshake) → parent
+ *   write(ack).
  * Returns 0 on success, qz_err_t (<0) on failure. */
 int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
                    const char *exe,
@@ -296,21 +330,25 @@ int qz_proc_terminate(qz_proc_t *proc, int timeout_ms);
  * worker create after a successful handshake. EOF → state DEAD. */
 void qz_proc_start_read(qz_proc_t *proc);
 
-/* JS-managed delivery mode (spawn 分层化): 同 qz_proc_start_read，但信封
- * 解码后不 push 父 msgq，而是调用 cb(user, payload, len)；payload=NULL 表示
- * peer-death/EOF（回调后不再调用）。proc 须已 RUN。cb 运行在读回调所在线程
- * （父 loop 线程 = JS 线程，可直接 JS_Call）。cb 传 NULL 恢复 msgq 模式。 */
+/* JS-managed delivery mode (spawn layering): like qz_proc_start_read, but decoded
+ * envelopes are handed to cb(user, payload, len) instead of being pushed to the
+ * parent msgq; payload=NULL means peer-death/EOF (not called again afterwards).
+ * proc must already be RUN. cb runs on the thread owning the read callback
+ * (parent loop thread = JS thread, so it may call JS directly). Passing NULL for
+ * cb restores msgq mode. */
 void qz_proc_start_read_cb(qz_proc_t *proc, qz_proc_msg_cb_t cb,
                              void *user);
 
-/* 宿主 create 握手后半（ISOLATED）：spawn 的 M-P1 握手 ack 之后，主RT 先
- * eval 初始脚本再 emit CONTROL{ready}——顶层 postMessage 帧可先于 ready 落
- * 通道。在 uv_read_start 注册之前用阻塞 raw-fd 帧读逐帧吃到 ready（字节
- * 精确，不与读回调抢字节）；ready 前的非-ready 帧暂存 pre_frames，由
- * qz_proc_start_read_cb 注册读回调后同步 FIFO 重放给 msg_cb。
- * 返回 0 = ready 已到（*out_ok：1 成功 / 0 主RT 初始化失败）；
- * -1 = EOF/超时/解码失败/pre-ready 帧超 QZ_PROC_PRE_FRAMES_MAX/分配失败
- *      （显式失败语义，§5.3）。 */
+/* Host-side second half of create handshake (ISOLATED): after the M-P1 handshake
+ * ack, the main RT first evals the initial script and then emits CONTROL{ready} --
+ * top-level postMessage frames can land on the channel before ready. Before
+ * uv_read_start is registered, read frames with blocking raw-fd reads until ready
+ * (byte-exact, no racing the read callback for bytes); non-ready frames before ready
+ * are staged in pre_frames and replayed synchronously to msg_cb in FIFO order once
+ * qz_proc_start_read_cb registers the read callback.
+ * Returns 0 = ready arrived (*out_ok: 1 success / 0 main RT init failed);
+ * -1 = EOF/timeout/decode failure/pre-ready frames over QZ_PROC_PRE_FRAMES_MAX/
+ *      allocation failure (explicit-failure semantics, §5.3). */
 int qz_proc_wait_ready_raw(qz_proc_t *proc, int64_t deadline_ms, int *out_ok);
 
 /* Opaque handle lifecycle — worker.c (compiled in mock test builds too)
@@ -318,12 +356,15 @@ int qz_proc_wait_ready_raw(qz_proc_t *proc, int64_t deadline_ms, int *out_ok);
  * (mock_libuv.h has no uv_pipe_t). */
 qz_proc_t *qz_proc_new(void);
 void qz_proc_free(qz_proc_t *proc);   /* destroy + free struct */
-/* ── Liveness ping（worker 进程→sub worker，镜像 rt_host.c 的 qz_ping）──
- * 发 CONTROL{"qzjs":1,"ping":seq}（corr = seq）并阻塞等待 sub worker C 层
- * 读回调直回的 PONG（不经 JS/msgq）。等待期间 uv 读回调不跑（JS 同步调用），
- * 由本函数自 poll+recv 驱动帧解析：PONG 按 corr 配对唤醒；其它帧缓存进
- * rbuf 待读回调下次活动正常消费（无 JS 重入）。返回 0 = 通畅；1 = 超时
- * （对端 loop 阻塞）；-1 = 参数/状态错误或通道死（EOF/POLLHUP）。 */
+/* ── Liveness ping (worker process→sub worker, mirrors qz_ping in rt_host.c) ──
+ * Sends CONTROL{"qzjs":1,"ping":seq} (corr = seq) and blocks waiting for the PONG
+ * that the sub worker's C read callback sends back directly (bypassing JS/msgq).
+ * While waiting, uv read callbacks do not run (JS call is synchronous), so this
+ * function drives frame parsing itself with poll+recv: PONG wakes it by matching
+ * corr; other frames are buffered into rbuf for the read callback to consume
+ * normally on its next activity (no JS reentry). Returns 0 = responsive; 1 =
+ * timeout (peer loop blocked); -1 = bad argument/state or dead channel
+ * (EOF/POLLHUP). */
 int qz_proc_ping(qz_proc_t *proc, int32_t timeout_ms);
 
 /* ── Child-side emit channel ──
@@ -339,27 +380,34 @@ int qz_ipc_child_channel(void);
 int qz_ipc_child_emit(int32_t source, int32_t target, int8_t kind,
                         int32_t corr,
                         const uint8_t *payload, uint32_t payload_len);
-/* 阻塞整帧发送（M-P4 同步 storage RPC 用）：先排空 spill buffer 再 poll+send；
- * 父死亡 → -1。corr 语义同 qz_ipc_child_emit。 */
+/* Blocking whole-frame send (for M-P4 synchronous storage RPC): drain the spill
+ * buffer first, then poll+send; parent dead → -1. corr semantics as in
+ * qz_ipc_child_emit. */
 int qz_ipc_child_emit_sync(int32_t source, int32_t target, int8_t kind,
                              int32_t corr,
                              const uint8_t *payload, uint32_t payload_len);
-/* M-P4 同步 storage RPC 用：同步排空出站 spill buffer；查询是否仍有未发帧。 */
+/* For M-P4 synchronous storage RPC: synchronously drain the outbound spill buffer;
+ * query whether unsent frames remain. */
 void qz_ipc_child_tx_flush(void);
 int qz_ipc_child_tx_pending(void);
 
-/* ── M-P4 同步 storage RPC（§10.2 单所有者代理的传输半边）──
- * worker 进程的 localStorage 代理需要「发请求 → 阻塞等回复」的同步原语。
- * 实现（帧累加 + poll/recv 等待 + STORAGE 回复捕获）在 rt_main.c（它独占
- * 子进程管道读状态 g_rx / g_server_mode），libqzjs 侧经函数指针注册访问——
- * 与 qz_ipc_child_set_channel 同构：CLI/宿主进程不注册，pal.storageSync
- * 求值报错（worker 进程之外不可达）。
+/* ── M-P4 synchronous storage RPC (§10.2, the transport half of the single-owner
+ * proxy) ──
+ * The worker process's localStorage proxy needs a synchronous primitive:
+ * "send request → block for reply". The implementation (frame accumulation +
+ * poll/recv wait + STORAGE reply capture) lives in rt_main.c (which owns the child
+ * pipe read state g_rx / g_server_mode); the libqzjs side reaches it through a
+ * registered function pointer -- isomorphic to qz_ipc_child_set_channel: the CLI/host
+ * process never registers it, so evaluating pal.storageSync errors (unreachable
+ * outside a worker process).
  *
- * 语义：发一条 kind=STORAGE 信封上行（target=父），阻塞等待匹配回复
- * （单飞行：JS 同步调用期间无并发——本节点自身；子树中继请求经 corr 区分，
- * 见 ipc_envelope.h field id 4）。期间到达的其它帧照常进 msgq（wake 未消费，
- * 主循环 uv_run 时统一派发，不丢帧）；父进程死亡（fd EOF）→ 置 shutting_down
- * 走孤儿自杀路径并返回 -1。 */
+ * Semantics: send one kind=STORAGE envelope upstream (target=parent), then block
+ * waiting for the matching reply (single flight: no concurrency during a synchronous
+ * JS call -- this node itself; relayed requests from the subtree are distinguished by
+ * corr, see ipc_envelope.h field id 4). Other frames arriving meanwhile go into msgq
+ * as usual (the wake is not consumed; the main loop dispatches them on the next
+ * uv_run, nothing is dropped); if the parent process dies (fd EOF) → set
+ * shutting_down, take the orphan-suicide path and return -1. */
 typedef int (*qz_ipc_storage_sync_fn)(
     qz_t *rt, const uint8_t *payload, uint32_t payload_len,
     uint8_t **out_reply, uint32_t *out_reply_len);

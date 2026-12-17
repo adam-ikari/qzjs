@@ -6,8 +6,9 @@
  */
 
 export function setupEventTarget() {
-  /* listener 抛错上报的递归深度防护：reportError → dispatch error 事件 →
-   * 若 error 监听器再抛错会再次 reportError，须封顶防无限递归 */
+  /* Recursion-depth guard for listener error reporting: reportError -> dispatch
+   * error event -> if the error listener throws again it calls reportError
+   * again, so cap the depth to prevent infinite recursion */
   var _listenerErrorDepth = 0;
   /**
    * Event class
@@ -16,7 +17,7 @@ export function setupEventTarget() {
    */
   class Event {
     constructor(type, options) {
-      /* WebIDL: type 是 DOMString，非字符串需 String() 转换（new Event(123) → '123'） */
+      /* WebIDL: type is a DOMString, non-strings go through String() (new Event(123) -> '123') */
       type = String(type);
 
       this._type = type;
@@ -236,9 +237,10 @@ export function setupEventTarget() {
           if (event._immediatePropagationStopped) break;
 
           try {
-            /* 规范（WHATWG DOM "invoke" 算法 step 2.2）：once 监听器须在
-             * invoke 之前从监听列表移除——否则回调内同类型再 dispatch 时
-             * 该 once 仍在列表中，被重复调用（嵌套 dispatch 回归）。 */
+            /* Spec (WHATWG DOM "invoke" algorithm step 2.2): a once listener must be
+             * removed from the listener list before invoke -- otherwise a nested
+             * dispatch of the same type inside the callback still finds the once
+             * listener in the list and calls it twice (nested-dispatch regression). */
             if (entry.once) {
               const idx = listenerList.indexOf(entry);
               if (idx >= 0) listenerList.splice(idx, 1);
@@ -252,7 +254,7 @@ export function setupEventTarget() {
               callback.call(this, event);
             }
           } catch (err) {
-            /* 规范：listener 抛错应按未捕获错误上报（触发全局 onerror） */
+            /* Spec: a throwing listener must be reported as an uncaught error (fires global onerror) */
             if (_listenerErrorDepth < 5 && typeof globalThis.reportError === 'function') {
               _listenerErrorDepth++;
               try { globalThis.reportError(err); } finally { _listenerErrorDepth--; }

@@ -1,7 +1,8 @@
 #!/bin/bash
-# SW-1 e2e — fetch 拦截三场景：SW 合成响应（respondWith）/ SW 内 fetch
-# 透传（防重入 + 真实网络回退 serve()）/ 未 respondWith 回退网络。
-# 期望输出逐行匹配。用法: bash test/service_worker_sw1_e2e.sh <path-to-qzjs>
+# SW-1 e2e - three fetch interception scenarios: SW synthesized response
+# (respondWith) / fetch inside SW passes through (re-entrancy guard + real
+# network fallback serve()) / no respondWith falls back to network.
+# Expected output is matched line by line. Usage: bash test/service_worker_sw1_e2e.sh <path-to-qzjs>
 set -u
 AM="${1:-./build_grpc2/qzjs}"
 DIR="$(cd "$(dirname "$0")/sw-e2e" && pwd)"

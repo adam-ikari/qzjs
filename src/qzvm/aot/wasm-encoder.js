@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-/* wasm-encoder.js — 最小 wasm 二进制生成器（自研 TS→wasm 的基础层）。
- * 支持段: type / import / function / memory / export / code。
- * 支持指令最小集（数值 i32/i64/f64 + 控制流）——足够生成完整 TS 的动态类型 wasm
- * （tagged 值 i64 f64 NaN-box 或 i32 位模型，均经 qz.* import）。
+/* wasm-encoder.js — minimal wasm binary generator (the foundation layer of the in-house TS->wasm).
+ * Supported sections: type / import / function / memory / export / code.
+ * Minimal instruction set (numeric i32/i64/f64 + control flow) -- enough to generate dynamically typed wasm for full TS
+ * (tagged values i64 f64 NaN-box or the i32-bit model, all through qz.* imports).
  *
- * 用法: const { Module } = require('./wasm-encoder.js');
+ * Usage: const { Module } = require('./wasm-encoder.js');
  *       const m = new Module();
  *       m.funcType([...params], result);
  *       m.importFn("qz", "object_new", [...], result);
- *       m.startFunc(name, [...locals]);  // 开始写函数体
- *       m.i32Const(1); m.i32Add(); m.end();   // 指令
+ *       m.startFunc(name, [...locals]);  // start writing the function body
+ *       m.i32Const(1); m.i32Add(); m.end();   // instructions
  *       m.call(name); m.exportFn(name);
  *       fs.writeFileSync("out.wasm", m.build());
  */
@@ -35,7 +35,7 @@ function kernelEncoded(name, value) {
 function uleb(n) { const encoded = kernelEncoded("ulebPack", n); if (encoded) return encoded; const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; }
 function sleb(n) { const encoded = kernelEncoded("slebPack", n); if (encoded) return encoded; const out = []; let more = true; while (more) { let b = n & 0x7f; n >>= 7; if ((n === 0 && !(b & 0x40)) || (n === -1 && (b & 0x40))) more = false; else b |= 0x80; out.push(b); } return out; }
 function vec(items) { const out = uleb(items.length); for (const i of items) for (const b of i) out.push(b); return out; }
-// 64 位 LEB（i64 常量、大偏移）：BigInt 版，`>>`/`|` 均为 32 位不可用
+// 64-bit LEB (i64 constants, large offsets): BigInt version, since `>>`/`|` are 32-bit and unusable
 function uleb64(n) { n = BigInt(n) & 0xffffffffffffffffn; const out = []; do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; out.push(b); } while (n); return out; }
 function sleb64(n) {
     n = BigInt.asIntN(64, BigInt(n));
@@ -50,7 +50,7 @@ function sleb64(n) {
 }
 
 const VAL = { i32: 0x7f, i64: 0x7e, f32: 0x7d, f64: 0x7c, func: 0x60, void: 0x40 };
-// 指令集（值来自 wasm core spec；i32/f64 为解释器快路径，i64 用于 tagged NaN-box）
+// instruction set (values from the wasm core spec; i32/f64 are the interpreter fast path, i64 is for tagged NaN-box)
 const OP = {
     end: 0x0b, else: 0x05, block: 0x02, loop: 0x03, if: 0x04, br: 0x0c, br_if: 0x0d,
     br_table: 0x0e, return: 0x0f, call: 0x10, call_indirect: 0x11, drop: 0x1a, select: 0x1b,
@@ -81,21 +81,21 @@ const OP = {
 
 class Module {
     constructor(opts) { this.types = []; this.imports = []; this.funcs = []; this.memory = null; this.exports = []; this.codes = []; this.globals = null; this.data = []; this.startIdx = null; this.table = null; this.tableElems = []; this._typeIdx = {}; this._funcIdx = {}; this._importIdx = {}; this._cur = null;
-        this._blockTypes = [];                 // block/loop/if 结果类型栈（br 目标类型判定）
-        this.debug = !!(opts && opts.debug);   // 生成 name 段（函数名）→ wat/wasm 可读，DAP 友好
-        this._fnNames = [];                    // funcidx(全局) → 名（导入在前，本地函数在后）
-        this.debugLine = !!(opts && opts.debugLine); // 生成 DWARF 调试段（.debug_info/line/abbrev/str）
-        this._codeName = {};                   // codeIdx → 函数名（本地函数）
-        this._codeDecl = {};                   // codeIdx → 声明行号
-        this.srcFile = (opts && opts.srcFile) || ""; // 源文件路径（DWARF CU/行表用）
-        // collectImports：**采集模式**——只记录被引用到的 import 名（call/importFn），
-        // 不真正登记、不产字节。用于「先求出实际用到的契约面，再按需注册」：import
-        // 索引必须在 declareFunc 之前定妥（funcidx = codeIdx + imports.length），
-        // 故无法边发射边补登记；两趟发射（一趟采集、一趟真发）是唯一干净解。
+        this._blockTypes = [];                 // result-type stack for block/loop/if (br target type checking)
+        this.debug = !!(opts && opts.debug);   // generate the name section (function names) -> readable wat/wasm, DAP friendly
+        this._fnNames = [];                    // funcidx (global) -> name (imports first, local functions after)
+        this.debugLine = !!(opts && opts.debugLine); // generate DWARF debug sections (.debug_info/line/abbrev/str)
+        this._codeName = {};                   // codeIdx -> function name (local functions)
+        this._codeDecl = {};                   // codeIdx -> declaration line number
+        this.srcFile = (opts && opts.srcFile) || ""; // source file path (for the DWARF CU/line table)
+        // collectImports: **collect mode** -- only record the import names that get referenced (call/importFn),
+        // without really registering them or producing bytes. Used to "first compute the actually used contract surface, then register on demand": import
+        // indices must be settled before declareFunc (funcidx = codeIdx + imports.length),
+        // so they cannot be registered while emitting; two-pass emission (one collect, one real) is the only clean solution.
         this.collect = !!(opts && opts.collectImports);
         this.collected = new Set();
     }
-    // type: {name, params:[valtype], results:[valtype]}（results 空 = void）
+    // type: {name, params:[valtype], results:[valtype]}(empty results = void)
     funcType(params, results) {
         const key = JSON.stringify([params, results]);
         if (this._typeIdx[key] !== undefined) return this._typeIdx[key];
@@ -105,7 +105,7 @@ class Module {
         return idx;
     }
     _importFuncCount() { let n = 0; for (const imp of this.imports) if (imp.type !== undefined) n++; return n; }
-    importMemory(module, field, min, max) {     // memory import（WAMR AOT 要求内存来自宿主）
+    importMemory(module, field, min, max) {     // memory import (WAMR AOT requires memory from the host)
         const idx = this.imports.length;
         this.imports.push({ module, field, memory: { min, max } });
         this._importIdx[module + "." + field] = idx;
@@ -113,23 +113,23 @@ class Module {
     }
     importFn(module, field, params, results) {
         const key = module + "." + field;
-        if (this.collect) { this.collected.add(key); return 0; }   // 采集模式：只记名
+        if (this.collect) { this.collected.add(key); return 0; }   // collect mode: only record the name
         if (this._importIdx[key] !== undefined) return this._importIdx[key];
         const t = this.funcType(params, results);
         const idx = this._importFuncCount();
-        if (this.debug) this._fnNames[this._importFuncCount()] = field;   // funcidx = push 前已登记函数导入数
+        if (this.debug) this._fnNames[this._importFuncCount()] = field;   // funcidx = number of function imports registered before push
         this.imports.push({ module, field, type: t });
         this._importIdx[key] = idx;
         return idx;
     }
-    declareFunc(name, params, results) {          // 两阶段：先登记签名（支持前向引用）
-        // 幂等：同名重复登记只保留首份。否则第二次的 _codeIdx 覆盖第一次，第一个 codes 槽
-        // 永远是 null → build() 误报「函数体未闭合」（collectClasses 逐文件调用的边界）。
+    declareFunc(name, params, results) {          // two-phase: register the signature first (supports forward references)
+        // idempotent: a repeated registration under the same name keeps only the first. Otherwise the second _codeIdx overwrites the first, and the first codes slot
+        // stays null forever -> build() falsely reports "unclosed function body" (the boundary of collectClasses calling file by file).
         this._codeIdx = this._codeIdx || {};
         if (this._codeIdx[name] !== undefined) return this._funcIdx[name];
         const t = this.funcType(params, results);
-        const codeIdx = this.funcs.length;                    // codes 数组索引（本地函数序号）
-        const fidx = codeIdx + this._importFuncCount();        // call 指令用（函数区全局索引；memory import 不占 funcidx）
+        const codeIdx = this.funcs.length;                    // codes array index (local function ordinal)
+        const fidx = codeIdx + this._importFuncCount();        // for call instructions (function-section global index; memory imports do not take a funcidx)
         this.funcs.push(t);
         this._funcIdx[name] = fidx;
         if (this.debug) this._fnNames[fidx] = name;
@@ -139,27 +139,27 @@ class Module {
         (this._pending = this._pending || {})[codeIdx] = name;
         return fidx;
     }
-    // 已登记函数的返回元数（蹦床/包装器据实决定是否需要补 undefined 占位）。
+    // Result arity of a registered function (trampolines/wrappers decide from it whether to pad an undefined placeholder).
     funcResults(name) {
         const ci = (this._codeIdx || {})[name];
         if (ci === undefined) return null;
         return this.types[this.funcs[ci]].results;
     }
     startBody(name, locals, names, declLine) {
-        // 嵌套开体 = 上一个函数体漏了 endBody（发射期抛错/提前 return）→ loud，勿静默覆盖，
-        // 否则错误表现为 build() 时「codes[i] 为 null」，丢失原始位置。
-        if (this._cur) throw new Error(`[wasm-encoder] 嵌套 startBody: "${name}" 覆盖未闭合的 "${this._cur.name}"`);
+        // A nested body start = the previous function body missed endBody (emit-time throw/early return) -> loud, never silently overwrite,
+        // otherwise the error shows up as "codes[i] is null" at build(), losing the original location.
+        if (this._cur) throw new Error(`[wasm-encoder] nested startBody: "${name}" overwrites unclosed "${this._cur.name}"`);
         const idx = (this._codeIdx || {})[name];
-        if (idx === undefined) throw new Error(`[wasm-encoder] startBody 未知函数 "${name}"（未 declareFunc）`);
+        if (idx === undefined) throw new Error(`[wasm-encoder] startBody unknown function "${name}" (not declareFunc'd)`);
         this._cur = { idx, name, locals: locals || [], names: names || null, body: [], marks: [], declLine: declLine || 1 };
         this._blockTypes.length = 0;
     }
     endBody() { if (this._cur) { this._blockTypes.length = 0; this._cur.body.push(OP.end); this.codes[this._cur.idx] = { name: this._cur.name, locals: this._cur.locals, names: this._cur.names, body: this._cur.body, marks: this._cur.marks, declLine: this._cur.declLine }; this._cur = null; } }
-    // 语句级行标记：记录「当前函数体内指令字节偏移 → 源码行」。DWARF 行表用。
+    // Statement-level line marks: record "instruction byte offset in the current function body -> source line". Used by the DWARF line table.
     markLine(srcLine) { if (this.debugLine && this._cur) this._cur.marks.push([this._cur.body.length, srcLine]); }
     addFunc(name, params, results, locals) {
         const t = this.funcType(params, results);
-        const fidx = this.funcs.length + this._importFuncCount(); // funcs 索引 = 函数 import 数 + 本地函数序
+        const fidx = this.funcs.length + this._importFuncCount(); // funcs index = function import count + local function ordinal
         this.funcs.push(t);
         this._funcIdx[name] = fidx;
         this._codeIdx = this._codeIdx || {};
@@ -168,9 +168,9 @@ class Module {
         return fidx;
     }
     start(name) { this.addFunc(name, [], []); }
-    // --- 指令 ---
+    // --- instructions ---
     _emit(...bytes) { this._cur.body.push(...bytes); }
-    end() { this._emit(OP.end); if (this._blockTypes.length) this._blockTypes.pop(); }   // 结束 block/loop/if
+    end() { this._emit(OP.end); if (this._blockTypes.length) this._blockTypes.pop(); }   // end block/loop/if
     finish() { this._emit(OP.end); if (this._cur) { this.codes.push({ locals: this._cur.locals, body: this._cur.body }); this._cur = null; } }
     i32Const(v) { this._emit(OP.i32_const, ...sleb(v | 0)); }
     i64Const(v) { this._emit(OP.i64_const, ...sleb64(v)); }
@@ -179,21 +179,21 @@ class Module {
     call(name) {
         const idx = this._importIdx[name] !== undefined ? this._importIdx[name] : this._funcIdx[name];
         if (idx === undefined) {
-            /* 采集模式：遇到 qz.* 记为「契约面用到」，不产字节（本趟 module 丢弃）。
-             * 非 qz.*（本地函数/helper）未定义 = 真错误，照抛。 */
+            /* Collect mode: on qz.* record "contract surface used", produce no bytes (this pass's module is discarded).
+             * A non-qz.* (local function/helper) that is undefined = a real error, throw as usual. */
             if (this.collect && typeof name === "string" && name.indexOf("qz.") === 0) { this.collected.add(name); return; }
-            throw new Error("call 未定义: " + name);
+            throw new Error("call undefined: " + name);
         }
         this._emit(OP.call, ...uleb(idx));
     }
     addGlobal(type, init) { (this.globals = this.globals || []).push({ type, init: init || 0 }); return this.globals.length - 1; }
     globalGet(i) { this._emit(OP.global_get, ...uleb(i)); }
     globalSet(i) { this._emit(OP.global_set, ...uleb(i)); }
-    globalTee(i) { /* wasm 无 global.tee：用 get+set+get 等价序列 */ this.globalGet(i); this.globalSet(i); this.globalGet(i); }
+    globalTee(i) { /* wasm has no global.tee: use the equivalent get+set+get sequence */ this.globalGet(i); this.globalSet(i); this.globalGet(i); }
     localGet(i) { this._emit(OP.local_get, ...uleb(i)); }
     localSet(i) { this._emit(OP.local_set, ...uleb(i)); }
     localTee(i) { this._emit(OP.local_tee, ...uleb(i)); }
-    // 算术
+    // arithmetic
     i32Add() { this._emit(OP.i32_add); } i32Sub() { this._emit(OP.i32_sub); } i32Mul() { this._emit(OP.i32_mul); } i32DivS() { this._emit(OP.i32_div_s); } i32RemS() { this._emit(OP.i32_rem_s); }
     i32DivU() { this._emit(OP.i32_div_u); } i32RemU() { this._emit(OP.i32_rem_u); }
     truncI64F64S() { this._emit(0xb0); }   // i64.trunc_f64_s
@@ -225,7 +225,7 @@ class Module {
     i32TruncF64S() { this._emit(OP.i32_trunc_f64_s); }
     i32Shl() { this._emit(OP.i32_shl); } i32ShrU() { this._emit(OP.i32_shr_u); } i32ShrS() { this._emit(OP.i32_shr_s); } i32Or() { this._emit(OP.i32_or); } i32And() { this._emit(OP.i32_and); }
     i32And() { this._emit(OP.i32_and); } i32Or() { this._emit(OP.i32_or); } i32Xor() { this._emit(OP.i32_xor); }
-    // 控制流（label 用索引引用，wasm 相对深度）
+    // control flow (labels referenced by index, wasm relative depth)
     block(t) { this._emit(OP.block, t ? VAL[t] : VAL.void); this._blockTypes.push(t || "void"); }
     loop(t) { this._emit(OP.loop, t ? VAL[t] : VAL.void); this._blockTypes.push(t || "void"); }
     ifBlock(t) { this._emit(OP.if, t ? VAL[t] : VAL.void); this._blockTypes.push(t || "void"); }
@@ -236,33 +236,33 @@ class Module {
     drop() { this._emit(OP.drop); }
     select() { this._emit(OP.select); }
     unreachable() { this._emit(OP.unreachable); }
-    // 内存（字符串/数组共享内存用）
-    memorySize() { this._emit(OP.memory_size, 0x00); }   // 栈：当前页数(i32)
-    memoryGrow() { this._emit(OP.memory_grow, 0x00); }   // 栈：增量页数(i32) → 旧页数(i32)，失败 = -1
+    // memory (for the shared string/array memory)
+    memorySize() { this._emit(OP.memory_size, 0x00); }   // stack: current page count (i32)
+    memoryGrow() { this._emit(OP.memory_grow, 0x00); }   // stack: delta pages (i32) -> old page count (i32), failure = -1
     addMemory(pages, maxPages) { this.memory = pages; this.memoryMax = (maxPages === undefined ? null : maxPages); }
-    addData(offset, bytes) { this.data.push({ offset, bytes: bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes) }); }   // 数据段（字符串字面量 UTF-8）
-    /* funcref 表：跨模块共享（import 名 __indirect_function_table），供 C 侧原语
-     * 经 call_indirect 回调产物内的闭包体/类方法。函数指针在 C 里就是 i32 索引，
-     * 故原语只需拿到表槽号即可分派。
-     *   addTableImport(min)  → 表来自宿主（libqzvm 导出）
-     *   addTableLocal(min)   → 本模块自建表
-     *   addElem(slot, funcIdx) → 把函数装入表槽（elem 段） */
+    addData(offset, bytes) { this.data.push({ offset, bytes: bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes) }); }   // data section (string literals UTF-8)
+    /* funcref table: shared across modules (import name __indirect_function_table), so C-side primitives
+      * can call back into closure bodies/class methods in the artifact via call_indirect. A function pointer in C is just an i32 index,
+      * so a primitive only needs the table slot number to dispatch.
+      *   addTableImport(min)  -> table comes from the host (exported by libqzvm)
+      *   addTableLocal(min)   -> table built by this module
+     *   addElem(slot, funcIdx) -> put a function into a table slot (elem section) */
     addTableImport(min, name, module) { this.table = { imported: true, min, name: name || "__indirect_function_table", module: module || "qz" }; }
     addTableLocal(min) { this.table = { imported: false, min }; }
-    /* 被动 elem 段：不参与实例化时的表初始化（此时表还没扩容），由启动函数
-     * 在 table.grow 之后 table.init 装入。 */
+    /* Passive elem section: does not take part in table initialization at instantiation (the table is not grown yet); the startup function
+     * installs it with table.init after table.grow. */
     addElem(slot, funcIdx) { this.tableElems.push({ slot, funcIdx }); }
     addTableGrow(n) { this.tableGrow = n; }
-    /* 生成启动函数完成表扩容 + 被动段装入。ply：产物侧起始槽（=宿主表容量）。
-     *   table.grow(dst, ref.null func) → 抬高到 ply + n
-     *   table.init(elem idx, dst, src, len) 逐段装入
-     * 必须在所有 addElem 之后、build 之前调用。 */
+    /* Generate the startup function that grows the table + installs passive segments. ply: the artifact-side starting slot (= host table capacity).
+      *   table.grow(dst, ref.null func) -> raise to ply + n
+      *   table.init(elem idx, dst, src, len) install segment by segment
+     * Must be called after all addElem and before build. */
     emitTableInit(growBy, baseSlot) {
         if (!this.tableElems.length) return;
         const fnName = "__qz_table_init";
         this.declareFunc(fnName, [], []);
         this.startBody(fnName, []);
-        // table.grow：栈序 (ref, n) → 返回旧尺寸
+        // table.grow: stack order (ref, n) -> returns the old size
         this._emit(0xd0, 0x70);                 // ref.null func
         this._emit(0x41, ...sleb(growBy));      // i32.const growBy
         this._emit(0xfc, ...uleb(15), ...uleb(0));   // table.grow table=0（0xFC 15）
@@ -270,7 +270,7 @@ class Module {
         const sorted = [...this.tableElems].sort((a, b) => a.slot - b.slot);
         sorted.forEach((e, i) => {
             this._emit(0x41, ...sleb(e.slot));  // dst
-            this._emit(0x41, 0x00);             // src=0（每段只有 1 项）
+            this._emit(0x41, 0x00);             // src=0 (each segment has only 1 item)
             this._emit(0x41, 0x01);             // len=1
             this._emit(0xfc, ...uleb(12), ...uleb(i), ...uleb(0));   // table.init elem=i, table=0（0xFC 12）
         });
@@ -287,25 +287,25 @@ class Module {
     f64Load(align, offset) { this._emit(OP.f64_load, ...uleb(align), ...uleb(offset)); }
     f64Store(align, offset) { this._emit(OP.f64_store, ...uleb(align), ...uleb(offset)); }
     // export
-    setStart(fnName) { this.startIdx = this._funcIdx[fnName]; }   // start 段：实例化时自动执行（模块级初始化）
+    setStart(fnName) { this.startIdx = this._funcIdx[fnName]; }   // start section: runs automatically at instantiation (module-level initialization)
     exportFn(name, fnName) { this.exports.push({ name, idx: this._funcIdx[fnName], kind: 0x00 }); }
-    exportMemory(idx) { this.exports.push({ name: "memory", idx: idx !== undefined ? idx : this.memoryIdx(), kind: 0x02 }); }   // 导入 memory 时传 0
-    exportGlobal(name, gidx) { this.exports.push({ name, idx: gidx, kind: 0x03 }); }   // mutable global 导出
-    globalIdx() { return 0; }   // 本地 global 索引空间：当前单 global（bump）
-    memoryIdx() {   // memory 索引空间独立于 func：无 memory import 时本地 memory 索引 = 0
+    exportMemory(idx) { this.exports.push({ name: "memory", idx: idx !== undefined ? idx : this.memoryIdx(), kind: 0x02 }); }   // pass 0 when memory is imported
+    exportGlobal(name, gidx) { this.exports.push({ name, idx: gidx, kind: 0x03 }); }   // mutable global export
+    globalIdx() { return 0; }   // local global index space: currently a single global (bump)
+    memoryIdx() {   // the memory index space is separate from func: with no memory import, the local memory index = 0
         let n = 0;
         for (const imp of this.imports) if (imp.memory) n++;
         return n;
     }
 
-    // ---------- 段编码 ----------
+    // ---------- section encoding ----------
     build() {
         const traceBuild = !!(globalThis.__qzcTraceTiming || (globalThis.env && globalThis.env.QZC_TRACE_TIMING) || (typeof process !== "undefined" && process.env && process.env.QZC_TRACE_TIMING));
         const tBuild0 = Date.now();
         const out = [];
         // magic + version
         out.push(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
-        // type 段
+        // type section
         if (this.types.length) {
             const body = vec(this.types.map(t => [
                 0x60, ...uleb(t.params.length), ...t.params.map(p => [VAL[p]]),
@@ -313,58 +313,58 @@ class Module {
             ]));
             out.push(1, ...uleb(body.length), ...body);
         }
-        // import 段（含可能存在的 imported funcref 表）
+        // import section (including the imported funcref table if present)
         if (this.imports.length || (this.table && this.table.imported)) {
             const items = this.imports.map(imp => {
                 const head = [...uleb(imp.module.length), ...[...Buffer.from(imp.module)],
                               ...uleb(imp.field.length), ...[...Buffer.from(imp.field)]];
-                if (imp.memory) return [...head, 0x02, 0x00, ...uleb(imp.memory.min)];  // memory import: 非 shared、min-only（WAMR 拒 shared+max）
+                if (imp.memory) return [...head, 0x02, 0x00, ...uleb(imp.memory.min)];  // memory import: non-shared, min-only (WAMR rejects shared+max)
                 return [...head, 0x00, ...uleb(imp.type)];   // func import, type idx
             });
-            /* imported funcref 表必须排在 import 段内：0x01 = table，tabletype =
-             * reftype(0x70 funcref) + limits(flag=0x01 有 max, min, max)。与 libqzvm
-             * 导出的表同型（min=max=514），跨模块共享同一张表。 */
+            /* The imported funcref table must be inside the import section: 0x01 = table, tabletype =
+              * reftype(0x70 funcref) + limits(flag=0x01 with max, min, max). Same type as the table
+             * exported by libqzvm (min=max=514), sharing one table across modules. */
             if (this.table && this.table.imported) {
                 const mn = this.table.min;
                 const mod = Buffer.from(this.table.module || "qz");
                 const fld = Buffer.from(this.table.name || "__indirect_function_table");
-                /* limits flag=0x00（仅 min）：宿主表无 max（libqzvm --growable-table）。
-                 * min 必须 ≤ 宿主现有表长（否则链接失败），故用宿主容量；
-                 * 产物所需的额外槽在启动函数里 table.grow 扩容后 table.init 装入。 */
+                /* limits flag=0x00 (min only): the host table has no max (libqzvm --growable-table).
+                  * min must be <= the host's current table length (otherwise linking fails), so use the host capacity;
+                 * the artifact's extra slots are grown with table.grow in the startup function and then installed with table.init. */
                 items.push([...uleb(mod.length), ...mod, ...uleb(fld.length), ...fld,
                             0x01, 0x70, 0x00, ...uleb(mn)]);
             }
             const body = vec(items);
             out.push(2, ...uleb(body.length), ...body);
         }
-        // function 段
+        // function section
         if (this.funcs.length) {
             const body = vec(this.funcs.map(t => uleb(t)));
             out.push(3, ...uleb(body.length), ...body);
         }
-        // memory 段
+        // memory section
         if (this.memory !== null) {
-            // vec(memorytype)：count=1 + limits。有 max 时 flags=0x01(min,max)，否则 0x00(min)。
-            // 非 shared（shared 需 import，WAMR 不接受本地定义）。
+            // vec(memorytype): count=1 + limits. flags=0x01(min,max) when there is a max, otherwise 0x00(min).
+            // non-shared (shared requires import; WAMR does not accept a local definition).
             const lim = (this.memoryMax === null || this.memoryMax === undefined)
                 ? [0x00, ...uleb(this.memory)]
                 : [0x01, ...uleb(this.memory), ...uleb(this.memoryMax)];
             const body = [0x01, ...lim];
             out.push(5, ...uleb(body.length), ...body);
         }
-        // table 段（id 4）：仅本地表（import 表已在 import 段内）
+        // table section (id 4): local table only (an imported table is already in the import section)
         if (this.table && !this.table.imported) {
             const mn = this.table.min;
             const body = vec([[0x70, 0x00, ...uleb(mn)]]);   // funcref + limits(min only)
             out.push(4, ...uleb(body.length), ...body);
         }
-        // global 段：mutable（bump i32 / __err i64）；init 按类型选 const opcode（0x41=i32 0x42=i64）
+        // global section: mutable (bump i32 / __err i64); init picks the const opcode by type (0x41=i32 0x42=i64)
         if (this.globals && this.globals.length) {
             const body = vec(this.globals.map(g => [VAL[g.type], 0x01,
                 ...(g.type === "i64" ? [0x42, ...sleb64(g.init || 0)] : [0x41, ...sleb(g.init || 0)]), OP.end]));
             out.push(6, ...uleb(body.length), ...body);
         }
-        // export 段
+        // export section
         if (this.exports.length) {
             const body = vec(this.exports.map(e => [
                 ...uleb(e.name.length), ...[...Buffer.from(e.name)],
@@ -372,14 +372,14 @@ class Module {
             ]));
             out.push(7, ...uleb(body.length), ...body);
         }
-        // start 段（8）：模块级初始化函数，实例化时自动执行
+        // start section (8): module-level init function, runs automatically at instantiation
         if (this.startIdx !== null && this.startIdx !== undefined) {
             const b = uleb(this.startIdx);
             out.push(8, ...uleb(b.length), ...b);
         }
-        /* elem 段（id 9）：**被动**段（flags=1）。产物的表槽在宿主表容量之外，
-         * 实例化时表还没扩容 → 不能在实例化期装入；改为启动函数里 grow 之后
-         * table.init。段内按槽号升序排，启动函数用同一顺序 init。 */
+        /* elem section (id 9): **passive** section (flags=1). The artifact's table slots are beyond the host table capacity,
+          * and the table is not grown yet at instantiation -> it cannot be installed then; instead the startup function
+         * does table.init after grow. Entries are sorted by slot number, and the startup function inits in the same order. */
         if (this.tableElems.length) {
             const sorted = [...this.tableElems].sort((a, b) => a.slot - b.slot);
             const items = sorted.map(e => [
@@ -394,7 +394,7 @@ class Module {
         const tCode = Date.now();
         if (this.codes.length) {
             const hole = this.codes.findIndex(c => !c);
-            if (hole >= 0) throw new Error(`[wasm-encoder] 函数体未闭合（codes[${hole}] = ${(this._pending || {})[hole]}）：startBody 后漏了 endBody`);
+            if (hole >= 0) throw new Error(`[wasm-encoder] unclosed function body (codes[${hole}] = ${(this._pending || {})[hole]}): startBody without a matching endBody`);
             this._pending = null;
             const built = this.codes.map(c => {
                 const localGroups = [];
@@ -408,14 +408,14 @@ class Module {
                 return { c, header, code };
             });
             const body = vec(built.map(e => uleb(e.code.length).concat(e.code)));
-            // 不用 spread：内联后的单文件可达数千函数，body 元素数远超引擎实参上限（RangeError）。
+            // No spread: an inlined single file can reach thousands of functions, and body's element count far exceeds the engine's argument limit (RangeError).
             out.push(10);
             for (const b of uleb(body.length)) out.push(b);
             for (const b of body) out.push(b);
             if (this.debugLine) {
-                // payload 起点 = 本段长度 LEB 之后的 count 字节；低址约定 = code 段 payload 相对偏移
+                // payload start = the count bytes after this section's length LEB; low-address convention = offset relative to the code section payload
                 const countLeb = uleb(built.length).length;
-                let rel = countLeb;   // count 字节之后
+                let rel = countLeb;   // after the count bytes
                 const entries = [];
                 for (const e of built) {
                     rel += uleb(e.code.length).length;      // size LEB
@@ -426,7 +426,7 @@ class Module {
             }
         }
         if (traceBuild) console.error(`qzc timing: encoder code=${Date.now() - tCode}ms codes=${this.codes.length}`);
-        // data 段（字符串字面量 UTF-8；active，i32.const offset + 字节）—— wasm 段序要求排在 code(10) 之后
+        // data section (string literals UTF-8; active, i32.const offset + bytes) -- wasm section order requires it after code(10)
         if (this.data.length) {
             const parts = this.data.map(d => [[0x00, OP.i32_const, ...sleb(d.offset), OP.end, ...uleb(d.bytes.length)], d.bytes]);
             let bodyLen = uleb(this.data.length).length; // vec count
@@ -436,11 +436,11 @@ class Module {
             for (const b of uleb(this.data.length)) out.push(b);
             for (const part of parts) out.push(part);
         }
-        // name 段（custom section，id 0）：子段 1=函数名、子段 2=局部名。
-        // 可选（debug）：wat/wasm 反汇编显示 $名 / $局部名，DAP 友好。不影响执行。
+        // name section (custom section, id 0): subsection 1=function names, subsection 2=local names.
+        // Optional (debug): wat/wasm disassembly shows $name / $localname, DAP friendly. Does not affect execution.
         if (this.debug) {
             const subs = [];
-            // 子段 1：函数名。funcidx → 名（含导入）。
+            // Subsection 1: function names. funcidx -> name (including imports).
             const fnNames = [];
             for (let i = 0; i < this._fnNames.length; i++) {
                 const nm = this._fnNames[i];
@@ -448,13 +448,13 @@ class Module {
                 fnNames.push([...uleb(i), ...uleb(Buffer.byteLength(nm)), ...[...Buffer.from(nm)]]);
             }
             if (fnNames.length) subs.push({ id: 1, content: vec(fnNames) });
-            // 子段 2：局部名。name = indrectnamemap: vec(funcidx → namemap)。
-            // namemap: vec(localidx → name)。local 0..n-1 = 参数 + 局部（与 wasm local 序号一致）。
+            // Subsection 2: local names. name = indirectnamemap: vec(funcidx -> namemap).
+            // namemap: vec(localidx -> name). local 0..n-1 = params + locals (matching wasm local ordinals).
             const localMaps = [];
             for (let ci = 0; ci < this.codes.length; ci++) {
                 const c = this.codes[ci];
                 if (!c || !c.names) continue;
-                const fidx = ci + this._importFuncCount();   // codes 索引 → funcidx
+                const fidx = ci + this._importFuncCount();   // codes index -> funcidx
                 const entries = [];
                 for (let li = 0; li < c.names.length; li++) {
                     const nm = c.names[li];
@@ -471,8 +471,8 @@ class Module {
                 out.push(0, ...uleb(sec.length), ...sec);   // custom section (id 0)
             }
         }
-        // DWARF 调试段（custom，id 0）：.debug_abbrev/.debug_info/.debug_line/.debug_str。
-        // 地址约定 = code 段 payload 相对偏移（见 wasm-dwarf.js 注释）。
+        // DWARF debug sections (custom, id 0): .debug_abbrev/.debug_info/.debug_line/.debug_str.
+        // Address convention = offset relative to the code section payload (see the wasm-dwarf.js comment).
         if (this.debugLine && dwarfPayload) {
             const { buildDebugSections } = require("./wasm-dwarf.js");
             const funcs = [], marks = [];
