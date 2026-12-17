@@ -55,6 +55,16 @@ export function setupCacheStorage() {
       if (request instanceof Request && request.method !== 'GET') {
         return Promise.reject(new TypeError('Cache.put: request method must be GET'));
       }
+      /* WHATWG: a 206 response is partial content -- storing it would hand
+       * truncated data to every later match(). */
+      if (response.status === 206) {
+        return Promise.reject(new TypeError('Cache.put: response must not be 206 (Partial Content)'));
+      }
+      /* WHATWG: a response with Vary: * can never match again; refuse it. */
+      var vary = response.headers && response.headers.get ? response.headers.get('Vary') : null;
+      if (vary && vary.indexOf('*') !== -1) {
+        return Promise.reject(new TypeError('Cache.put: response Vary header must not contain "*"'));
+      }
       var key = urlKey(request);
       /* WHATWG: put stores a clone — the caller keeps its own body.
        * Buffer via clone; the caller's response stays consumable. */
