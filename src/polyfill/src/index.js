@@ -34,7 +34,7 @@
  *   （_pristine 快照）之前完成（§3.6），且对 JS 消费者与 eager 逐位等价
  *   （§2.5 消费者无感契约，test/test_polyfill_lazy_gtest.cpp 钉住）。
  *
- * 级联（§2.3）：F→S→B；W→M；SW→W→M；WS→CS；serve→G（serve() 首次执行读
+ * 级联（§2.3）：F→S→B；W→M+LS；SW→W→M；WS→CS；serve→G（serve() 首次执行读
  * qzjs.http2 触发）。eager 主线保证 lazy 全部前提就绪。
  */
 
@@ -160,11 +160,18 @@ lazyUnit(
   [],
   function () { ensureS(); ensureB(); setupFetch(pal); });
 
-/* W — worker（级联 M） */
+/* W — worker（级联 M；所有者侧再级联 LS）：PROCESS worker 的 Web Storage
+ * 是同步 RPC，所有者侧 __qz_storage_dispatch__ 只在 LS 单元物化时注册；
+ * 不先物化，worker 的首个 storage 调用会被静默丢弃并永久阻塞。worker 自身
+ * （pal.workerId 存在）是中继节点或代理，不需要所有者 dispatch。 */
 var ensureW = lazyUnit(
   ['Worker', '__qz_worker_post__'],
   [],
-  function () { ensureM(); setupWorker(pal); });
+  function () {
+    ensureM();
+    if (typeof pal.workerId !== 'function') ensureLS();
+    setupWorker(pal);
+  });
 
 /* SW — service-worker（子属性 getter，级联 W → M） */
 lazyUnit(
@@ -245,8 +252,10 @@ lazyUnit(
   [[globalThis.qzjs, 'storage']],
   function () { setupStorage(pal); });
 
-/* LS — local-storage / session-storage（同一 setup 物化两域） */
-lazyUnit(
+/* LS — local-storage / session-storage（同一 setup 物化两域）。
+ * ensureLS 被 W 级联引用（var 提升：注册顺序在后，调用发生在 Worker 首次
+ * 访问时，那时本赋值早已执行）。 */
+var ensureLS = lazyUnit(
   ['localStorage', 'sessionStorage'],
   [],
   function () { setupLocalStorage(pal); });

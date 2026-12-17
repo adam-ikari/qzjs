@@ -198,10 +198,17 @@ fetch 拦截 + Cache + update，2026-09 合入 master，见 D6）。
 
 ## 九、待确认的已知缺陷
 
-### K1 PROCESS worker 内首次访问 Web Storage 即挂死（待设计确认）
+### K1 PROCESS worker 内首次访问 Web Storage 即挂死（已修复 2026-12-17）
 
 - **现象**：PROCESS 后端 worker 内首次访问 `localStorage`/`sessionStorage`（如 `localStorage.length`、`setItem`）后，worker 不再继续执行，父线程收不到后续 `postMessage`；THREAD 后端 worker 不挂 storage（基线，符合设计）。
-- **最小复现**：worker 脚本 `onmessage = function(){ postMessage('a'); localStorage.length; postMessage('b'); }`，主线程 `new Worker(...)` 并保持 `setInterval` 存活；`QZ_WORKER_BACKEND=process ./build-modes/qzjs main.js` 只输出 `a` 后卡住。若主线程先访问过一次 `localStorage`，则 worker 内访问正常 → 指向 lazy 单元物化顺序。
-- **涉及**：`src/polyfill/src/index.js`（lazy 单元注册顺序：LS 单元与 W/M 单元）、`src/polyfill/src/local-storage.js`（worker 分支依赖 `pal.storageSync` 与 `__qz_storage_dispatch__`）。
-- **e2e 复现命令**：`bash test/test_worker_builtins_parity_e2e.sh <qzjs>`（真实 I/O 构建，如 `./build-modes/qzjs`）→ `FAIL: thread backend exit 124`。
-- **状态**：根因待设计确认；修复需修改上述两个带未提交改动的共享文件。
+- **根因**：worker 的 storage 调用是同步 RPC；所有者侧 `__qz_storage_dispatch__` 只在 lazy 的 LS 单元物化时注册。主 runtime 从未访问过 Web Storage 时该单元未物化，请求帧被静默丢弃，worker 永久阻塞。
+- **修复**：W（worker）lazy 单元的 setup 在所有者侧（`pal.workerId` 不存在）级联 `ensureLS()`，即创建 worker 前物化 storage 单元；worker 自身不级联（中继/代理无需所有者 dispatch）。`src/polyfill/src/index.js`。
+- **e2e 命令**：`bash test/test_worker_builtins_parity_e2e.sh <qzjs>`（真实 I/O 构建，如 `./build-modes/qzjs`）→ PASS。回退修复后该测试即红（`FAIL: process backend exit 124`），已双向验证。
+- **回归**：`test_polyfill_lazy_gtest` 15/15、`test_polyfill_gtest` 102/102、`test_worker_gtest` 30/30。
+
+### K2 THREAD worker 在 ISOLATED 构建里把 `workerBackend()` 报成 'process'（未修复）
+
+- **现象**：ISOLATED 构建 + `QZ_WORKER_BACKEND=thread` 时，线程 worker 内部的 `pal.workerBackend()` 返回 `'process'`，于是 `setupLocalStorage` 挂上同步代理；一旦访问 storage 就阻塞在线程里（同步 RPC 无传输）。正常构建不可达，仅 e2e 后端覆盖钩子触发。
+- **根因（推断）**：`qz_worker_create` 里 worker runtime 的 `config` 被 calloc 清零，只继承 random_seed/memory_limit/CA；`worker_backend` 未继承。ISOLATED 构建里 PROCESS=0，零值即 'process'（THREAD 构建里 THREAD=0 所以不显形）。
+- **复现**：`QZ_WORKER_BACKEND=thread ./build-modes/qzjs main.js`，worker 内打印 `typeof localStorage`（得到 object）后调用 `localStorage.length` → 挂起。
+- **候选修复**：线程 worker 的 runtime 显式置 `worker_backend = QZ_WORKER_BACKEND_THREAD`（`src/host/worker.c`，C 层此路径只创建线程 worker）。需设计确认后修。
