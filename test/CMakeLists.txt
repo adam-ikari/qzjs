@@ -148,6 +148,12 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
             "wasm-merge not found|wasm-merge is required")
         message(STATUS "wasm-merge (Binaryen) missing — qzc AOT tests will be skipped")
     endif()
+    # serve_errors 还要真实监听端口：QZ_BUILD_TESTS=ON 的 CLI 是 mock-libuv（网络
+    # 被 stub），脚本自检后打印 SKIP 并退出 0。这里把它标成 Skipped 而不是 Passed，
+    # 并且覆盖上面缺 wasm-merge 时的单条模式（两种跳过原因都要保留）。
+    set_tests_properties(test_qzc_guest_serve_errors PROPERTIES
+        SKIP_REGULAR_EXPRESSION
+        "mock-libuv build|wasm-merge not found|wasm-merge is required")
 endif()
 
 # IPC Envelope wire-format cross-verification (M-P0): the CLI helper is pure

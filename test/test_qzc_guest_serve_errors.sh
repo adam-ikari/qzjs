@@ -8,6 +8,14 @@ set -euo pipefail
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 build=$(CDPATH='' cd -- "${1:-"$root/build-qzc"}" && pwd)
 
+# This test needs a real listening socket. QZ_BUILD_TESTS=ON builds the CLI
+# against mock_libuv (networking stubbed), where serve() never binds: skip
+# loudly instead of failing. ctest marks it Skipped by the same message.
+if "$build/qzjs" --version 2>&1 | grep -q "mock-libuv build"; then
+    echo "SKIP: mock-libuv build has no networking; use a QZ_BUILD_TESTS=OFF CLI"
+    exit 0
+fi
+
 port=$(node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
 work=$(mktemp -d)
 srv=""
