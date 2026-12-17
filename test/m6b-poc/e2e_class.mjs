@@ -79,6 +79,8 @@ for (const im of WebAssembly.Module.imports(prod)) {
 }
 if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
+/* 模块级 const（CA/CB 等）由 start 段在实例化时自动跑；start 不可用时须显式 __module_init。 */
+if (P.__module_init) P.__module_init();
 chk('mk(3,4)', unbox(P.mk(box(3), box(4))), 7);
 chk('mk2(3,4) inheritance+super', unbox(P.mk2(box(3), box(4))), 14);
 chk('polyTotal() polymorphic virtual dispatch', unbox(P.polyTotal()), 4);      // Sq(2).area=4 + Shape(9).area=0
