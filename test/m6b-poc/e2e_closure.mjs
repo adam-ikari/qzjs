@@ -56,7 +56,7 @@ export function nest(n: number): number {
   return outer(10);
 }
 `);
-const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
+const info = compileTS(tsPath, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 
 const prod = new WebAssembly.Module(readFileSync(wasmPath));
 const qz = { memory: mem, __indirect_function_table: L.__indirect_function_table };

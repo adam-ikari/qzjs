@@ -76,7 +76,11 @@ eqv('eq(NaN,NaN) NaN!=NaN', asBool(vm.eq(box(NaN), box(NaN))), 0);
 const obj = vm.object_new();
 eqv('in_op missing key', asBool(vm.in_op(str('x'), obj)), 0);
 vm.object_set(obj, 0, box(1));          // (id is the offset; this only creates a property, the key name does not matter)
-eqv('in_op non-object receiver', asBool(vm.in_op(str('x'), box(1))), 0);
+// non-object RHS: V8 throws TypeError. The primitive returns the throw marker (0x7FF9 tag)
+// and parks the error for the artifact's _emitErrCheck -> qz.take_err (catchable).
+const inBad = vm.in_op(str('x'), box(1));
+eqv('in_op non-object receiver returns throw marker', BigInt.asUintN(64, inBad) >> 48n, 0x7ff9n);
+eqv('in_op non-object receiver leaves a pending error', BigInt.asUintN(64, vm.take_err()) === 0n, false);
 
 
 // -- string table (later strId-keyed primitives depend on it) --
@@ -223,7 +227,7 @@ eqv('length_of("hello")', unbox(vm.length_of(str('hello'))), 5);
   const o = vm.object_new();
   vm.prop_set(o, 0, box(1));                      // "a"
   vm.prop_set(o, 1, box(2));                      // "z"
-  const rest = vm.object_rest(o, 1, 0, -1, -1);   // exclude strId 0 = "a"
+  const rest = vm.object_rest(o, 0, -1, -1, -1, -1, -1, -1, -1);   // exclude strId 0 = "a" (8-slot ABI, -1 = empty)
   eqv('object_rest excludes a', isUndef(vm.object_get(rest, 0)), true);
   eqv('object_rest keeps z', unbox(vm.object_get(rest, 1)), 2);
 

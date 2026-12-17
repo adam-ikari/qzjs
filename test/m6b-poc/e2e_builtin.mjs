@@ -112,7 +112,7 @@ export function setBasic(): any { const s: any = new Set([1, 2, 2]); return Stri
 export function mapIter(): any { const m: any = new Map([["k", 7]]); let out = ""; for (const kv of m) out += String(kv[0]) + "=" + String(kv[1]); return out; }
 export function errCatch(): any { try { JSON.parse("{"); return "no-throw"; } catch (e: any) { return "caught:" + String(e instanceof SyntaxError); } }
 `);
-const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
+const info = compileTS(tsPath, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 setStrTab(info.strings || []);   // artifact strId -> name
 
 const prod = new WebAssembly.Module(readFileSync(wasmPath));

@@ -45,7 +45,7 @@ export function osTest(): number { const o = new OS(); o.set("k", 3); return (o.
 export class SM extends Map<string, number> { static n = 0; bump(): number { (SM as any).n++; return (SM as any).n; } }
 export function smTest(): number { const a = new SM(); a.bump(); a.bump(); return (SM as any).n + a.size * 10; }
 `);
-const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
+const info = compileTS(tsPath, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 
 // strtab injection
 {

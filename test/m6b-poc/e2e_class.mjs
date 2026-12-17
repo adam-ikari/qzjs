@@ -50,7 +50,7 @@ export function higherOrder(n: number): number {
   return g(f, n);
 }
 `);
-const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
+const info = compileTS(tsPath, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 
 // strtab injection (method names already added to strings)
 {

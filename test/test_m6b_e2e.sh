@@ -33,7 +33,6 @@ run "cls-load"         "$DIR/m6b-poc/e2e_clsload.mjs"     --libqzvm "$WASM"
 run "str-load"         "$DIR/m6b-poc/e2e_strload.mjs"     --libqzvm "$WASM"
 run "statics"           "$DIR/m6b-poc/e2e_statics.mjs"     --libqzvm "$WASM"
 run "pojo"              "$DIR/m6b-poc/e2e_pojo.mjs"        --libqzvm "$WASM"
-run "concat"            "$DIR/m6b-poc/e2e_concat.mjs"       --libqzvm "$WASM" \
-                        --product "$DIR/m6b-poc/concat_inmod.wasm"
+run "concat"            "$DIR/m6b-poc/e2e_concat.mjs"       --libqzvm "$WASM"
 
 echo "PASS: test_m6b_e2e (signature check + 12 e2e groups, incl. real workloads mix/cls/strwork + POJO materialization)"

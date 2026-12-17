@@ -322,8 +322,9 @@ class Module {
                 return [...head, 0x00, ...uleb(imp.type)];   // func import, type idx
             });
             /* The imported funcref table must be inside the import section: 0x01 = table, tabletype =
-              * reftype(0x70 funcref) + limits(flag=0x01 with max, min, max). Same type as the table
-             * exported by libqzvm (min=max=514), sharing one table across modules. */
+              * reftype(0x70 funcref) + limits. The table is exported by libqzvm and shared across
+              * modules; its actual size depends on the link, so `min` is the caller-provided host
+              * table length (inModuleTableCap). */
             if (this.table && this.table.imported) {
                 const mn = this.table.min;
                 const mod = Buffer.from(this.table.module || "qz");

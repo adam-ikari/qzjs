@@ -291,7 +291,7 @@ flowchart TB
 
 - emitter 产物 import `qz.__indirect_function_table`（libqzvm `--export-table
   --growable-table` 导出的同表），闭包体 / 类方法生成统一签名蹦床装进表槽
-  （`INMOD_TABLE_CAP + i`）。
+  （宿主表当前长度 + i；`INMOD_TABLE_CAP` 只是拿不到宿主时的兜底快照）。
 - C 侧把表槽号强转成函数指针 → clang 编成 `call_indirect` → 回调产物导出，无需
   重入执行引擎。这是 25 项「回调族」原语的解锁机制。
 - 产物用 `table.grow` + 被动 elem 段 + `table.init` 在启动函数里扩容装表

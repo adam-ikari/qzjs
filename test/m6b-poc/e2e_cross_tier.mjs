@@ -160,7 +160,7 @@ const memToJS = (b) => {
 async function runInModule(file) {
   const dir = mkdtempSync(join(tmpdir(), 'xz-'));
   const wp = join(dir, 'm.wasm');
-  const info = compileTS(ROOT + file, wp, { inModuleLink: true });
+  const info = compileTS(ROOT + file, wp, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
   {
     const names = info.strings, blob = names.map(n => Buffer.from(n, 'utf8'));
     const tbl = 4 + blob.length * 8;

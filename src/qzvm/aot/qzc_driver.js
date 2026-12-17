@@ -32,7 +32,9 @@ function base64(bytes, start = 0, end = bytes.length) {
 // now picks which loop body to split by AST-boundary operation density, no longer special-casing
 // by function name/JSON.
 function buildQzc(input, wasmName, moduleName, moduleVersion) {
-    const tableCap = Number(globalThis.__qzcTableCap) || 514;
+    // qzc.c reads the real table capacity from the embedded libqzvm and injects it;
+    // the fallback stays undefined so compileTS uses its own INMOD_TABLE_CAP constant.
+    const tableCap = Number(globalThis.__qzcTableCap) || undefined;
     /* tsc picks ScriptKind by extension: .js is parsed as JS and top-level functions are not
      * collected. For non-.ts input, use a virtual .ts name in the same directory to read the same
      * source so it is parsed as TS (JS is a subset of TS). */

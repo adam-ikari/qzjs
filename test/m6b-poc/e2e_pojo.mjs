@@ -64,12 +64,16 @@ export function instKeys(): string { const p = new Pt(3, 4); return Object.keys(
 export function instMeth(): number { return new Pt(3, 4).sum(); }
 export function frozenMeth(): number { const p = new Pt(3, 4); Object.freeze(p); return p.sum(); }   /* methods still callable after freeze (methods live on the prototype) */
 `);
-const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
+const info = compileTS(tsPath, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 setStrTab(info.strings || []);
 if (info.fields) serializeFields(L, mem, info.fields);
 if (info.classMeta) serializeClassMeta(L, mem, info.classMeta);
 
 const prod = new WebAssembly.Module(readFileSync(wasmPath));
+// Regression guard for the trampoline base: the artifact must not overwrite any host
+// table slot. Its slots start at inModuleTableCap (the host table length passed above).
+const hostTableLen = L.__indirect_function_table.length;
+const hostSlots = Array.from({ length: hostTableLen }, (_, i) => L.__indirect_function_table.get(i));
 const qz = { memory: mem, __indirect_function_table: L.__indirect_function_table };
 const missing = [];
 for (const im of WebAssembly.Module.imports(prod)) {
@@ -79,6 +83,11 @@ for (const im of WebAssembly.Module.imports(prod)) {
 }
 if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
+{
+  const clobbered = [];
+  for (let i = 0; i < hostTableLen; i++) if (L.__indirect_function_table.get(i) !== hostSlots[i]) clobbered.push(i);
+  if (clobbered.length) { console.error('FAIL: artifact overwrote host table slots ' + clobbered.join(',')); process.exit(1); }
+}
 
 // reset the bump heap between rounds to mimic successive host calls (a cache keyed by offset would show a wrong value here)
 const call = (fn) => { if (P.__bump_reset) P.__bump_reset(); return fn(); };

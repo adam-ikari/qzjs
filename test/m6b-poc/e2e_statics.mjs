@@ -68,7 +68,7 @@ export function inStaticInherited(): number { return "sf" in InSub ? 1 : 0; }
 export function inStaticAbsent(): number { return "zzz" in InBase ? 1 : 0; }
 export function inFnInherent(): number { return ("prototype" in InBase && "name" in InBase && "length" in InBase) ? 1 : 0; }
 `);
-const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
+const info = compileTS(tsPath, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 {
   const names = info.strings, blob = names.map(n => Buffer.from(n, 'utf8'));
   const tbl = 4 + blob.length * 8;

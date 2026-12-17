@@ -12,13 +12,6 @@ const get = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : nu
 const libPath = get('--libqzvm');
 if (!libPath) { console.error('usage: --libqzvm <libqzvm.wasm>'); process.exit(2); }
 
-const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
-// the artifact is a reproducible build output (brain: bytecode-build-artifact) -> write to temp dir, not the repo
-const srcPath = new URL('./throw_cases.ts', import.meta.url).pathname;
-const prodPath = join(tmpdir(), 'qz_e2e_throw_' +
-  createHash('sha1').update(readFileSync(srcPath)).digest('hex').slice(0, 8) + '.wasm');
-const info = compileTS(srcPath, prodPath, { inModuleLink: true });
-
 const wasi = new WASI({ version: 'preview1' });
 const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)),
   { wasi_snapshot_preview1: wasi.wasiImport, qz_host: { fs_read: () => 0, drain: () => 0 } });
@@ -27,6 +20,14 @@ const L = li.exports;
 const rt = L.qz_create(0, 0);
 if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const mem = L.memory;
+
+const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
+// the artifact is a reproducible build output (brain: bytecode-build-artifact) -> write to temp dir, not the repo
+const srcPath = new URL('./throw_cases.ts', import.meta.url).pathname;
+const prodPath = join(tmpdir(), 'qz_e2e_throw_' +
+  createHash('sha1').update(readFileSync(srcPath)).digest('hex').slice(0, 8) + '.wasm');
+const info = compileTS(srcPath, prodPath,
+  { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 
 // string table: the artifact reads by strId
 const names = info.strings, blob = names.map((n) => Buffer.from(n, 'utf8'));

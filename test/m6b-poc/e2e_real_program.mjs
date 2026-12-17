@@ -10,14 +10,6 @@ const get = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : nu
 const libPath = get('--libqzvm'), prodPath = get('--product');
 if (!libPath) { console.error('usage: --libqzvm <libqzvm.wasm> [--product <product.wasm>]'); process.exit(2); }
 
-// with no artifact given, it is compiled on the fly from real_program.ts in this directory (no manual generation step)
-let prodPath2 = prodPath;
-if (!prodPath2 || !existsSync(prodPath2)) {
-  const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
-  prodPath2 = new URL('./real_program_inmod.wasm', import.meta.url).pathname;
-  compileTS(new URL('./real_program.ts', import.meta.url).pathname, prodPath2, { inModuleLink: true });
-}
-
 const wasi = new WASI({ version: 'preview1' });
 const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)),
   { wasi_snapshot_preview1: wasi.wasiImport, qz_host: { fs_read: () => 0, drain: () => 0 } });
@@ -26,6 +18,16 @@ const L = li.exports;
 const rt = L.qz_create(0, 0);
 if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const mem = L.memory;
+
+// with no artifact given, it is compiled on the fly from real_program.ts in this directory (no manual generation step).
+// The artifact's trampolines start right after the host table's live entries, so pass the real capacity.
+let prodPath2 = prodPath;
+if (!prodPath2 || !existsSync(prodPath2)) {
+  const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
+  prodPath2 = new URL('./real_program_inmod.wasm', import.meta.url).pathname;
+  compileTS(new URL('./real_program.ts', import.meta.url).pathname, prodPath2,
+    { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
+}
 
 // artifact imports "qz": memory is shared directly from libqzvm, other functions forward to libqzvm exports
 const prod = new WebAssembly.Module(readFileSync(prodPath2));

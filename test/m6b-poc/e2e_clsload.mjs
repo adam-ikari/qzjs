@@ -22,7 +22,7 @@ if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
 const dir = mkdtempSync(join(tmpdir(), 'qzcls-'));
 const wasmPath = join(dir, 'cls.wasm');
-const info = compileTS(new URL('../../src/qzvm/aot/cls.ts', import.meta.url).pathname, wasmPath, { inModuleLink: true });
+const info = compileTS(new URL('../../src/qzvm/aot/cls.ts', import.meta.url).pathname, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 
 {
   const names = info.strings, blob = names.map(n => Buffer.from(n, 'utf8'));

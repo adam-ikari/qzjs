@@ -3890,11 +3890,11 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
 }
 
 /* funcref 表容量来源：wasm-ld 按「被取地址的函数数」定 __indirect_function_table
- * 大小（本模块 export-table 导出）。实测 libqzvm 表 initial=514（513 个被取地址
- * 函数 + 1 padding）。emitter 的 INMOD_TABLE_CAP=514 与之对齐；产物 import 同表后
- * 用 table.grow 扩容到 514+N，再 table.init 装入自己的蹦床到 [514, +N) 槽。
- * 此前曾用一段 void* 占位数组试图撑大表，但 void* 不进 elem 段、不贡献表项，
- * 已删除。*/
+ * 大小（本模块 export-table 导出）。这个数随链接内容变化（实测从 514 涨到 516/522），
+ * 不是稳定常量：emitter 的 INMOD_TABLE_CAP 只是兜底快照，持有宿主模块的调用方必须
+ * 把表的实际长度作为 inModuleTableCap 传进去。产物 import 同表后用 table.grow 扩容，
+ * 再 table.init 把蹦床装到「宿主表长 + i」的槽位；基址取错会覆盖宿主已有表项。
+ * 此前曾用一段 void* 占位数组试图撑大表，但 void* 不进 elem 段、不贡献表项，已删除。*/
 
 /* 闭包调用：闭包值 [off]=蹦床表槽 [off+4]=envIdx [off+8]=arity [off+12]=nameStrId。
  *

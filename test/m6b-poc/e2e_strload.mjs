@@ -16,7 +16,7 @@ wasi.initialize(li);
 const L = li.exports, mem = L.memory; L.qz_create(0, 0);
 const dir = mkdtempSync(join(tmpdir(), 'str-'));
 const wp = join(dir, 's.wasm');
-const info = compileTS(new URL('../../src/qzvm/aot/strwork.ts', import.meta.url).pathname, wp, { inModuleLink: true });
+const info = compileTS(new URL('../../src/qzvm/aot/strwork.ts', import.meta.url).pathname, wp, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 { const names = info.strings, blob = names.map(n => Buffer.from(n, 'utf8'));
   const tbl = 4 + blob.length * 8;
   const base = L.alloc(tbl + blob.reduce((a, b) => a + b.length, 0) + 16);

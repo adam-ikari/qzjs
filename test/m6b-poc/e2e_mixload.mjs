@@ -24,7 +24,7 @@ const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
 const dir = mkdtempSync(join(tmpdir(), 'qzmix-'));
 const wasmPath = join(dir, 'mix.wasm');
 // mix.ts functions are not exported -> compile the repo file directly (the emitter also emits exports for non-export functions, see funcMeta)
-const info = compileTS(new URL('../../src/qzvm/aot/mix.ts', import.meta.url).pathname, wasmPath, { inModuleLink: true });
+const info = compileTS(new URL('../../src/qzvm/aot/mix.ts', import.meta.url).pathname, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 
 // strtab
 {
