@@ -235,6 +235,9 @@ export function setupEventTarget() {
         const listeners = listenerList.slice();
         for (const entry of listeners) {
           if (event._immediatePropagationStopped) break;
+          /* Spec "invoke": the snapshot only fixes the order; a listener
+           * removed (or fired once) by an earlier callback must not run. */
+          if (listenerList.indexOf(entry) < 0) continue;
 
           try {
             /* Spec (WHATWG DOM "invoke" algorithm step 2.2): a once listener must be

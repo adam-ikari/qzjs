@@ -189,6 +189,22 @@ TEST_F(PolyfillTest, ErrorEventAndEvent) {
     EXPECT_NE(std::string::npos, v.find("false"));
 }
 
+TEST_F(PolyfillTest, DispatchHonorsListenerMutation) {
+    std::string v;
+    /* removeEventListener from a listener must stop the removed one later in
+     * the SAME dispatch (DOM: the listener list is copied, but removal still
+     * applies to the copy); Node prints a,c. */
+    ASSERT_TRUE(host_value(h,
+        "var t = new EventTarget(); var order = [];\n"
+        "t.addEventListener('x', function(){ order.push('a'); t.removeEventListener('x', b); });\n"
+        "function b(){ order.push('b'); }\n"
+        "t.addEventListener('x', b);\n"
+        "t.addEventListener('x', function(){ order.push('c'); });\n"
+        "t.dispatchEvent(new Event('x'));\n"
+        "order.join(',')", &v));
+    EXPECT_EQ(std::string("a,c"), v);
+}
+
 TEST_F(PolyfillTest, StructuredCloneTransferArrayBuffer) {
     std::string v;
     /* transfer an ArrayBuffer: the clone keeps the contents, the original buffer is detached */
