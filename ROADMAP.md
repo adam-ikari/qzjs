@@ -206,9 +206,10 @@ fetch 拦截 + Cache + update，2026-09 合入 master，见 D6）。
 - **e2e 命令**：`bash test/test_worker_builtins_parity_e2e.sh <qzjs>`（真实 I/O 构建，如 `./build-modes/qzjs`）→ PASS。回退修复后该测试即红（`FAIL: process backend exit 124`），已双向验证。
 - **回归**：`test_polyfill_lazy_gtest` 15/15、`test_polyfill_gtest` 102/102、`test_worker_gtest` 30/30。
 
-### K2 THREAD worker 在 ISOLATED 构建里把 `workerBackend()` 报成 'process'（未修复）
+### K2 THREAD worker 在 ISOLATED 构建里把 `workerBackend()` 报成 'process'（已修复 2026-12-17）
 
 - **现象**：ISOLATED 构建 + `QZ_WORKER_BACKEND=thread` 时，线程 worker 内部的 `pal.workerBackend()` 返回 `'process'`，于是 `setupLocalStorage` 挂上同步代理；一旦访问 storage 就阻塞在线程里（同步 RPC 无传输）。正常构建不可达，仅 e2e 后端覆盖钩子触发。
-- **根因（推断）**：`qz_worker_create` 里 worker runtime 的 `config` 被 calloc 清零，只继承 random_seed/memory_limit/CA；`worker_backend` 未继承。ISOLATED 构建里 PROCESS=0，零值即 'process'（THREAD 构建里 THREAD=0 所以不显形）。
-- **复现**：`QZ_WORKER_BACKEND=thread ./build-modes/qzjs main.js`，worker 内打印 `typeof localStorage`（得到 object）后调用 `localStorage.length` → 挂起。
-- **候选修复**：线程 worker 的 runtime 显式置 `worker_backend = QZ_WORKER_BACKEND_THREAD`（`src/host/worker.c`，C 层此路径只创建线程 worker）。需设计确认后修。
+- **根因**：`qz_worker_create` 里 worker runtime 的 `config` 被 calloc 清零，只继承 random_seed/memory_limit/CA；`worker_backend` 未设置。ISOLATED 构建里 PROCESS=0，零值即 'process'（THREAD 构建里 THREAD=0 所以不显形）。
+- **修复**：该函数只创建线程 worker（`uv_thread_create`），故显式置 `worker_backend = QZ_WORKER_BACKEND_THREAD`（`src/host/worker.c`）——按实际创建出的后端，而不是继承父配置。
+- **e2e 命令**：`bash test/test_worker_thread_storage_e2e.sh <qzjs>`（真实 I/O 构建）→ PASS；回退修复后该测试以 124 超时变红（已双向验证）。
+- **回归**：`test_worker_gtest` 30/30、`test_polyfill_lazy_gtest` 15/15。

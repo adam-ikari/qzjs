@@ -174,7 +174,8 @@ verify: gates
 	$(CMAKE) --build build_rt --parallel
 	@for s in test_mp1_process_e2e test_mp2_host_split_e2e test_mp3_port_e2e \
 	         test_mp4_storage_crash_e2e test_ctl_e2e test_mr2_composition_e2e \
-	         test_nested_e2e test_mp7_mailbox_e2e test_host_contract_e2e; do \
+	         test_nested_e2e test_mp7_mailbox_e2e test_host_contract_e2e \
+	         test_worker_thread_storage_e2e; do \
 	  printf '%-32s ' "$$s"; \
 	  bash test/$$s.sh ./build_rt/qzjs >/dev/null 2>&1 && echo PASS || { echo FAIL; exit 1; }; \
 	done

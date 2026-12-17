@@ -1224,6 +1224,9 @@ jobs:
           bash test/test_mp3_port_e2e.sh ./build/qzjs
           bash test/test_mp4_storage_crash_e2e.sh ./build/qzjs
           bash test/test_mr2_composition_e2e.sh ./build/qzjs
+          # THREAD worker must not mount the process Web Storage proxy (K2:
+          # calloc-zeroed worker config reported PROCESS under ISOLATED).
+          bash test/test_worker_thread_storage_e2e.sh ./build/qzjs
 
       # M-P7：邮箱宿主契约（库零回调；宿主经 qz_recv_message/qz_message_fd 消费）。
       - name: e2e — mailbox host contract (M-P7)

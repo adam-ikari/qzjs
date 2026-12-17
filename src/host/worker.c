@@ -334,6 +334,18 @@ qz_worker_t *qz_worker_create(qz_t *parent, const char *script, int *out_err)
      * 各自的上限，非全进程总量预算）。 */
     self->config.memory_limit = parent->config.memory_limit;
 
+    /* Worker backend: this function only ever creates THREAD workers (the
+     * uv_thread_create below), so the runtime it hands to JS must report
+     * THREAD. self's config is calloc-cleared, and in ISOLATED builds the zero
+     * value of worker_backend is PROCESS -- a THREAD worker then answered
+     * 'process' from pal.workerBackend(), local-storage.js mounted the
+     * synchronous Web Storage proxy, and its first access blocked forever in
+     * storageSync (a thread worker has no IPC transport to the owner). A
+     * nested new Worker() inside it would also take the process path. Set it
+     * explicitly instead of inheriting: the truth is what was created here,
+     * not what the parent was configured with. */
+    self->config.worker_backend = QZ_WORKER_BACKEND_THREAD;
+
     /* 继承父 runtime 的 CA 信任库。
      *
      * worker 是独立的 qz_t（上面 calloc 清零），不共享父 runtime 的任何状态，
