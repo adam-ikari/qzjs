@@ -1557,6 +1557,17 @@ double qz_guest_math_pow(double a, double b) { return pow(a, b); }
 __attribute__((export_name("math_rem")))
 double qz_guest_math_rem(double a, double b) { return fmod(a, b); }   /* JS % 是 fmod 语义 */
 
+/* to_i32(f64)→i32：JS ToInt32（ECMA-262 7.1.9）：先截断，再对 2^32 取模环绕，
+ * NaN/±Inf → 0。num 档位运算的两个操作数都要这一步；wasm 的 i32.trunc_f64_s 越界即 trap。*/
+__attribute__((export_name("to_i32")))
+int32_t qz_guest_to_i32(double x)
+{
+    if (!isfinite(x)) return 0;
+    double m = fmod(trunc(x), 4294967296.0);
+    if (m < 0) m += 4294967296.0;
+    return (int32_t)(uint32_t)m;
+}
+
 /* to_num(v)→i64：ToNumber。字符串→数值，其余按 JS 语义。NaN 结果即 NaN 位型。*/
 __attribute__((export_name("to_num")))
 int64_t qz_guest_to_num(int64_t a)

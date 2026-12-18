@@ -2805,7 +2805,7 @@ class Emitter {
             if (e.operator === ts.SyntaxKind.MinusToken) { this.m.f64Neg(); }
             else if (e.operator === ts.SyntaxKind.PlusToken) { /* noop: +number 恒等 */ }
             else if (e.operator === ts.SyntaxKind.ExclamationToken) { this.emitCond(); this.m.i32Eqz(); this.m.f64ConvertI32S(); }   // !x = !ToBoolean(x)：NaN/0/-0 为假（emitCond 已排除 NaN）
-            else if (e.operator === ts.SyntaxKind.TildeToken) { this.m.i32TruncF64S(); this.m.i32Const(-1); this.m.i32Xor(); this.m.f64ConvertI32S(); }   // ~x = ~ToInt32(x)，32 位语义
+            else if (e.operator === ts.SyntaxKind.TildeToken) { this.m.call("qz.to_i32"); this.m.i32Const(-1); this.m.i32Xor(); this.m.f64ConvertI32S(); }   // ~x = ~ToInt32(x)，32 位语义（ToInt32 走宿主，越界不 trap）
             else throw new Error("不支持的一元运算符: " + ts.SyntaxKind[e.operator]);
             return;
         }
@@ -3089,10 +3089,12 @@ class Emitter {
         }
     }
     // 栈: a b（f64 f64）→ i32 op → f64。unsigned: >>> 结果按无符号回 f64。
+    // JS 位运算先对两个操作数做 ToInt32/ToUint32（mod 2^32 环绕，NaN/Inf → 0）；
+    // wasm 的 i32.trunc_f64_s 在 i32 范围外会 trap，所以转换走宿主 qz.to_i32。
     emitBitI32(opFn, unsigned) {
-        // 栈: a b（f64 f64）→ 存 b、a（各自 trunc 到 i32 再存）→ 取 a、b → op → f64
-        this.m.i32TruncF64S(); this.m.f64ConvertI32S(); this.m.localSet(this.scratchB);
-        this.m.i32TruncF64S(); this.m.f64ConvertI32S(); this.m.localSet(this.scratchA);
+        // 栈: a b → b 转 ToInt32 存 f64 精确表示 → a 同理 → 取回各自 trunc（此时必在 i32 范围内）→ op → f64
+        this.m.call("qz.to_i32"); this.m.f64ConvertI32S(); this.m.localSet(this.scratchB);
+        this.m.call("qz.to_i32"); this.m.f64ConvertI32S(); this.m.localSet(this.scratchA);
         this.m.localGet(this.scratchA); this.m.i32TruncF64S();
         this.m.localGet(this.scratchB); this.m.i32TruncF64S();
         opFn();

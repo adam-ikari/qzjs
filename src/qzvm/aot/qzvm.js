@@ -1235,6 +1235,7 @@ function makeQzvm(strings, opts) {
     pow:  (a, b) => (isBigH(a) || isBigH(b)) ? ret(toJS(a) ** toJS(b)) : box(Math.pow(toJS(a), toJS(b))),   // 2n**10n = bigint（精确）；数字走 Math.pow
     math_pow: (a, b) => Math.pow(a, b),
     math_rem: (a, b) => a % b,
+    to_i32: (x) => x | 0,   // JS ToInt32: wrap modulo 2^32, NaN/Infinity -> 0
     // nullish = 0x7FF9|0（undefined）或 0x7FF9|1（null）——按 tag 判定，不经 toJS（无需字段表/物化）。
     is_nullish: (a) => { const u = BigInt.asUintN(64, a); if ((u >> 48n) !== TAG_HI) return 0; const idx = Number(u & MASK32); return (idx === 0 || idx === 1) ? 1 : 0; },
     // instanceof：obj 须为类实例句柄（专用 tag 0x7FFE|off，[off]=clsId）；沿「实例类 → 父链」查目标 clsId。

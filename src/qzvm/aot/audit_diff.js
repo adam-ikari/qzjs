@@ -57,7 +57,9 @@ function jsFn(src, fn) {
         const raw = (c.args || []).slice();
         const nPar = m ? m.params : raw.length;
         while (raw.length < nPar) raw.push(m && m.mode === "num" ? NaN : undefined);
-        const args = raw.slice(0, nPar).map(x => qz._fromJS(x));
+        // num functions take f64 parameters: passing the tagged i64 bits (a BigInt)
+        // throws "Cannot convert a BigInt value to a number" before the wasm runs.
+        const args = m && m.mode === "num" ? raw.slice(0, nPar) : raw.slice(0, nPar).map(x => qz._fromJS(x));
         const res = instance.exports[c.fn](...args);
         if (qz.take_err) qz.take_err();          // host exit for cross-function throw (glue convention)
         got = m && m.mode === "num" ? res : qz._toJS(res);

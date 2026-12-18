@@ -87,6 +87,9 @@ const QZ = {
   math_pow: { params: ["f64", "f64"], results: ["f64"] },
   // num % host fallback: the only full-precision route on division overflow/division by zero/NaN input (fmod semantics)
   math_rem: { params: ["f64", "f64"], results: ["f64"] },
+  // num-mode bit-op operand conversion: JS ToInt32 (wrap modulo 2^32, NaN/Inf -> 0).
+  // wasm i32.trunc_f64_s traps outside the i32 range, so the wrapping lives in the host.
+  to_i32: { params: ["f64"], results: ["i32"] },
   // unary ~ / + (tagged): ~a = ~(ToInt32(ToNumber(a))); +a = ToNumber(a). The host toJS dereferences.
   bnot: { params: ["i64"], results: ["i64"] },
   to_num:{ params: ["i64"], results: ["i64"] },
