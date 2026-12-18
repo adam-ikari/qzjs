@@ -12,6 +12,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const stream = require("stream");
 const http = require("http");
+const net = require("net");
 const { StringDecoder } = require("string_decoder");
 
 const syncOut = [];
@@ -212,6 +213,13 @@ t("buffer.numeric-errors", () => {
     return fns.map((fn) => { try { fn(); return "no throw"; } catch (e) { return e.code || e.name; } });
 });
 
+t("net.isIP", () => {
+    const cases = ["1.2.3.4", "01.2.3.4", "256.1.1.1", "1.2.3", "::1", "::", "2001:db8::1", "1::2::3",
+        "::ffff:1.2.3.4", "fe80::1%eth0", "gggg::1", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8:9"];
+    return cases.map((s) => s + ":" + net.isIP(s) + "/" + net.isIPv4(s) + "/" + net.isIPv6(s));
+});
+t("path.delimiter", () => path.delimiter);
+t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd", "memoryUsage"].map((k) => k + ":" + typeof process[k]));
 t("events.max-listeners", () => {
     const em = new events.EventEmitter();
     events.setMaxListeners(7, em);

@@ -785,6 +785,8 @@ if (!g.__qzBuffer) g.__qzBuffer = g.Buffer;
 // ── path ──────────────────────────────────────────────────────────────────
 const path = {
     sep: "/",
+    // POSIX path list separator, the counterpart of sep.
+    delimiter: ":",
     // Fixed parameters rather than rest: the wasm-side dynamic method call (method_call)
     // does not pack arguments from the 5th on for now, and a rest array would lose them
     // (emitter limitation). The 8-segment path cap is enough for the demo.
@@ -1912,6 +1914,31 @@ if (!g.process.emit) {
 }
 if (!g.process.getuid) g.process.getuid = function (): number { return 1000; };
 if (!g.process.getgid) g.process.getgid = function (): number { return 1000; };
+if (!g.process.emitWarning) {
+    // Node dispatches a "warning" event, or prints "(node:pid) [Type] message"
+    // to stderr when nobody listens (Next calls this for ignored options).
+    g.process.emitWarning = function (warning: any, type?: any): void {
+        const name = typeof type === "string" ? type : (type && type.type) || "Warning";
+        const msg = warning instanceof Error ? warning.message : String(warning);
+        const err: any = warning instanceof Error ? warning : new Error(msg);
+        if (g.process.listenerCount && g.process.listenerCount("warning") > 0) {
+            g.process.emit("warning", err);
+            return;
+        }
+        if (g.process.stderr && typeof g.process.stderr.write === "function") {
+            g.process.stderr.write("(node:" + (g.process.pid || 0) + ") [" + name + "] " + msg + "\n");
+        }
+    };
+}
+if (!g.process.umask) {
+    // No process-wide mask primitive on the host. Reading reports the
+    // conventional 0o022; setting cannot take effect, so say so instead of
+    // pretending it did.
+    g.process.umask = function (mask?: any): number {
+        if (mask !== undefined) throw new Error("process.umask(mask) is not supported (node-compat)");
+        return 18; // 0o022
+    };
+}
 if (!g.process.exitCode) g.process.exitCode = 0;
 
 // Node's setImmediate is a global; qzjs only has setTimeout.
@@ -2732,10 +2759,42 @@ if (!g.__nodeBuiltins.http) {
         sensitiveHeaders: Symbol.for("nodejs.http2.sensitiveHeaders"),
         constants: { NGHTTP2_REFUSED_STREAM: 7 },
     });
+    // Same strictness as Node (inet_pton): no leading zeros or octets > 255,
+    // at most one "::", 1-4 hex digits per group, an IPv4 tail counts as two
+    // groups, and a zone id is accepted for IPv6.
+    function isIPv4Fn(s: any): boolean {
+        const parts = String(s).split(".");
+        if (parts.length !== 4) return false;
+        for (let i = 0; i < 4; i++) {
+            if (!/^(0|[1-9]\d{0,2})$/.test(parts[i])) return false;
+            if (Number(parts[i]) > 255) return false;
+        }
+        return true;
+    }
+    function isIPv6Fn(s: any): boolean {
+        let str = String(s);
+        const zone = str.indexOf("%");
+        if (zone >= 0) str = str.slice(0, zone);
+        if (str.indexOf(":") < 0) return false;
+        const dbl = str.indexOf("::");
+        if (dbl >= 0 && str.indexOf("::", dbl + 1) >= 0) return false;
+        const okGroup = function (x: string, last: boolean): boolean {
+            return (last && isIPv4Fn(x)) || /^[0-9a-fA-F]{1,4}$/.test(x);
+        };
+        if (dbl >= 0) {
+            const head = str.slice(0, dbl), tail = str.slice(dbl + 2);
+            const groups = (head ? head.split(":") : []).concat(tail ? tail.split(":") : []);
+            if (groups.length >= 8) return false;
+            return groups.every(function (x: string, i: number): boolean { return okGroup(x, i === groups.length - 1); });
+        }
+        const groups = str.split(":");
+        if (groups.length !== 8) return false;
+        return groups.every(function (x: string, i: number): boolean { return okGroup(x, i === 7); });
+    }
     registerBuiltin("net", {
-        isIP: function (s: string): number {
-            return /^\d+\.\d+\.\d+\.\d+$/.test(s) ? 4 : (s.indexOf(":") >= 0 ? 6 : 0);
-        },
+        isIPv4: isIPv4Fn,
+        isIPv6: isIPv6Fn,
+        isIP: function (s: any): number { return isIPv4Fn(s) ? 4 : isIPv6Fn(s) ? 6 : 0; },
         Socket: function () {
             const s: any = new g.EventEmitter();
             s.destroy = function (): void {};
