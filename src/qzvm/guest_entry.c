@@ -3926,7 +3926,13 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
         if (!JS_IsException(res) && ((uint64_t)recv >> 48) == 0x7FFB)
             qz_arr_writeback((uint32_t)((uint64_t)recv & 0xFFFFFFFFu), r);
         if (!JS_IsException(res)) { out = qz_ret(ctx, res); JS_FreeValue(ctx, res); }
-        else JS_FreeValue(ctx, res);
+        else {
+            /* Propagate to the wasm caller's __err: swallowing it turned every
+             * try/catch around a host method into a no-op (repeat(-1), JSON.parse...). */
+            JSValue ex = JS_GetException(ctx);
+            if (!JS_IsException(ex)) qz_set_throw(ctx, ex);
+            else JS_FreeValue(ctx, ex);
+        }
     }
     JS_FreeValue(ctx, fn); JS_FreeValue(ctx, r);
     return out;

@@ -169,6 +169,7 @@ async function runTagged() {
     check("mix.arrApplyMulti()", call("arrApplyMulti", []), "3|3,7,1,2|4,9");   // arr_apply 变参方法
     check("mix.cbReduceRight()", call("cbReduceRight", []), "s:3:2:2:1:1:0|undefined:2");   // reduceRight + 显式 undefined 初值
     check("mix.cbThisArg()", call("cbThisArg", []), "8,10|1,2");   // map/filter 的 thisArg
+    check("mix.errFromHostMethod()", call("errFromHostMethod", []), "true:RangeError");   // 宿主方法的异常可被 catch
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径

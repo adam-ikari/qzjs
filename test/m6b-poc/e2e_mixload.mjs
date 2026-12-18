@@ -94,6 +94,7 @@ chk('matchAllIter()', call('matchAllIter', []), '1|2|true');
 chk('arrApplyMulti()', call('arrApplyMulti', []), '3|3,7,1,2|4,9');
 chk('cbReduceRight()', call('cbReduceRight', []), 's:3:2:2:1:1:0|undefined:2');
 chk('cbThisArg()', call('cbThisArg', []), '8,10|1,2');
+chk('errFromHostMethod()', call('errFromHostMethod', []), 'true:RangeError');
 
 L.qz_destroy(rt);
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }

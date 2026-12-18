@@ -308,3 +308,10 @@ function cbThisArg(): any {
   const f = function (this: any, v: any, i: any, arr: any) { return v + this.k + i + arr.length; };
   return o.a.map(f, ctx).join(",") + "|" + o.a.filter(f, ctx).join(",");   // V8: 8,10|1,2
 }
+
+// A host method that throws must reach the wasm catch: the in-module fallback
+// swallowed the QuickJS exception and returned 0, so try/catch never ran.
+function errFromHostMethod(): any {
+  const o: any = { s: "ab" };
+  try { o.s.repeat(-1); return "no-throw"; } catch (e: any) { return String(e instanceof RangeError) + ":" + e.name; }   // V8: true:RangeError
+}
