@@ -187,6 +187,9 @@ export function setupFetch(pal) {
 
   function Headers(init) {
     this._map = new Map();
+    // The spec keeps set-cookie entries separately: get() returns them joined,
+    // getSetCookie() and iteration return each one.
+    this._setCookie = [];
 
     if (init === null) {
       throw new TypeError('Headers init must not be null');
@@ -196,6 +199,7 @@ export function setupFetch(pal) {
         init._map.forEach(function(value, key) {
           this._map.set(key, value);
         }.bind(this));
+        this._setCookie = init._setCookie.slice();
       } else if (typeof init === 'object') {
         if (Symbol && Symbol.iterator && init[Symbol.iterator]) {
           // Iterable of [name, value] pairs
@@ -227,7 +231,10 @@ export function setupFetch(pal) {
   };
 
   Headers.prototype.set = function(name, value) {
-    this._map.set(normalizeName(name), normalizeValue(value));
+    var key = normalizeName(name);
+    var val = normalizeValue(value);
+    if (key === 'set-cookie') this._setCookie = [val];
+    this._map.set(key, val);
   };
 
   Headers.prototype.has = function(name) {
@@ -235,40 +242,61 @@ export function setupFetch(pal) {
   };
 
   Headers.prototype.delete = function(name) {
-    this._map.delete(normalizeName(name));
+    var key = normalizeName(name);
+    if (key === 'set-cookie') this._setCookie = [];
+    this._map.delete(key);
   };
 
   Headers.prototype.append = function(name, value) {
     var key = normalizeName(name);
+    var val = normalizeValue(value);
     var existing = this._map.get(key);
+    if (key === 'set-cookie') this._setCookie.push(val);
     if (existing) {
-      this._map.set(key, existing + ', ' + normalizeValue(value));
+      this._map.set(key, existing + ', ' + val);
     } else {
-      this._map.set(key, normalizeValue(value));
+      this._map.set(key, val);
     }
   };
 
-  Headers.prototype.forEach = function(callback, thisArg) {
+  Headers.prototype.getSetCookie = function() {
+    return this._setCookie.slice();
+  };
+
+  // Iteration yields one pair per set-cookie value (Node and the spec do),
+  // while _map keeps the combined value for get().
+  Headers.prototype._pairs = function() {
+    var pairs = [];
     this._map.forEach(function(value, key) {
-      callback.call(thisArg, value, key, this);
-    }.bind(this));
+      if (key === 'set-cookie' && this._setCookie.length) {
+        for (var i = 0; i < this._setCookie.length; i++) pairs.push([key, this._setCookie[i]]);
+      } else {
+        pairs.push([key, value]);
+      }
+    }, this);
+    return pairs;
+  };
+
+  Headers.prototype.forEach = function(callback, thisArg) {
+    var pairs = this._pairs();
+    for (var i = 0; i < pairs.length; i++) callback.call(thisArg, pairs[i][1], pairs[i][0], this);
   };
 
   Headers.prototype.entries = function() {
-    return this._map.entries();
+    return this._pairs()[Symbol.iterator]();
   };
 
   Headers.prototype.keys = function() {
-    return this._map.keys();
+    return this._pairs().map(function(p) { return p[0]; })[Symbol.iterator]();
   };
 
   Headers.prototype.values = function() {
-    return this._map.values();
+    return this._pairs().map(function(p) { return p[1]; })[Symbol.iterator]();
   };
 
   if (Symbol) {
     Headers.prototype[Symbol.iterator] = function() {
-      return this._map.entries();
+      return this.entries();
     };
   }
 

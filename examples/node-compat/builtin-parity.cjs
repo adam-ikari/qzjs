@@ -213,6 +213,17 @@ t("buffer.numeric-errors", () => {
     return fns.map((fn) => { try { fn(); return "no throw"; } catch (e) { return e.code || e.name; } });
 });
 
+t("headers.set-cookie", () => {
+    const h = new Headers();
+    h.append("set-cookie", "a=1; Path=/");
+    h.append("set-cookie", "b=2; Expires=Wed, 09 Jun 2021 10:18:14 GMT");
+    h.append("x", "1");
+    const first = [h.get("set-cookie"), h.getSetCookie(), [...h]];
+    h.set("set-cookie", "c=3");
+    const second = [h.getSetCookie(), [...h]];
+    h.delete("set-cookie");
+    return [first, second, h.getSetCookie(), h.has("set-cookie")];
+});
 t("net.isIP", () => {
     const cases = ["1.2.3.4", "01.2.3.4", "256.1.1.1", "1.2.3", "::1", "::", "2001:db8::1", "1::2::3",
         "::ffff:1.2.3.4", "fe80::1%eth0", "gggg::1", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8:9"];
