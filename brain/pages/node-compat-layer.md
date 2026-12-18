@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-19T03:14:38"
+updated: "2026-12-19T03:52:45"
 ---
 
 <!-- compiled_truth -->
@@ -185,5 +185,11 @@ updated: "2026-12-19T03:14:38"
 - time: 2026-12-19T03:14:38
   kind: evidence
   summary: "URL.origin 曾输出 http//host（_protocol 不含冒号），Next middleware redirect 相对化按 origin.length 切出 1/1/about 而 500；已在 polyfill 修正并加 parity（e28ddf4b）。middleware 覆盖扩到 /mw-redirect 与 set-cookie；rewrite 仍不可用：内部代理的客户端不会从 localhost 首个地址 ::1 回退到 IPv4（7c0e8444）。SMOKE_ORACLE=1 16 条路由一致。"
+  source: next-standalone smoke 2026-12-19
+  affects: [node-compat-layer]
+
+- time: 2026-12-19T03:52:45
+  kind: decision
+  summary: "HTTP 客户端地址选择：getaddrinfo 双栈时优先 IPv4（qzjs 服务端默认绑 IPv4，localhost 的 ::1 首址必然失败）；只有 AAAA 的名字仍用 IPv6。剩余地址不重试，是 Node autoSelectFamily 尚未补齐的部分。middleware rewrite 因此跑通（bd113a63）。"
   source: next-standalone smoke 2026-12-19
   affects: [node-compat-layer]
