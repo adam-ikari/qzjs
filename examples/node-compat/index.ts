@@ -483,13 +483,29 @@ const path = {
     },
     normalize: function (p: string): string {
         const abs = p.startsWith("/");
+        // Node keeps one trailing slash unless the result is the root.
+        const trailing = p.length > 1 && p.endsWith("/");
         const out: string[] = [];
         for (const seg of p.split("/")) {
             if (seg === "" || seg === ".") continue;
             if (seg === "..") { if (out.length && out[out.length - 1] !== "..") out.pop(); else if (!abs) out.push(".."); }
             else out.push(seg);
         }
-        return (abs ? "/" : "") + out.join("/") || (abs ? "/" : ".");
+        let r = (abs ? "/" : "") + out.join("/") || (abs ? "/" : ".");
+        if (trailing && r !== "/" && !r.endsWith("/")) r += "/";
+        return r;
+    },
+    parse: function (p: string): any {
+        // POSIX: root, then dir/base split at the last slash, then ext/name.
+        const root = p.charAt(0) === "/" ? "/" : "";
+        const rest = root ? p.slice(1) : p;
+        const i = rest.lastIndexOf("/");
+        const base = i < 0 ? rest : rest.slice(i + 1);
+        const dirPart = i < 0 ? "" : rest.slice(0, i);
+        const dir = root ? "/" + dirPart : dirPart;
+        const ext = path.extname(base);
+        const name = ext ? base.slice(0, base.length - ext.length) : base;
+        return { root: root, dir: dir, base: base, ext: ext, name: name };
     },
     resolve: function (p0?: string, p1?: string, p2?: string, p3?: string, p4?: string, p5?: string, p6?: string, p7?: string): string {
         const parts: (string | undefined)[] = [p0, p1, p2, p3, p4, p5, p6, p7];
@@ -649,6 +665,22 @@ function registerBuiltin(name: string, value: any): void {
 
 if (g.EventEmitter) {
     if (!g.EventEmitter.EventEmitter) g.EventEmitter.EventEmitter = g.EventEmitter;
+    // events.once(emitter, name): a promise of the event's arguments; an "error"
+    // event rejects it (Node semantics), except when waiting for "error" itself.
+    if (!g.EventEmitter.once) {
+        g.EventEmitter.once = function (emitter: any, name: string): any {
+            return new Promise(function (resolve: any, reject: any): void {
+                function onEvent(...args: any[]): void { cleanup(); resolve(args); }
+                function onError(err: any): void { cleanup(); reject(err); }
+                function cleanup(): void {
+                    emitter.off(name, onEvent);
+                    if (name !== "error") emitter.off("error", onError);
+                }
+                emitter.on(name, onEvent);
+                if (name !== "error") emitter.on("error", onError);
+            });
+        };
+    }
     registerBuiltin("events", g.EventEmitter);
 }
 
@@ -686,13 +718,65 @@ registerBuiltin("url", {
     resolve: function (from: string, to: string): string { return new g.URL(to, from).href; },
 });
 
-// util
+// util: inspect/format follow Node's output shape closely enough for logs and
+// error messages (quoted strings, [ Array ] / { key: value } layout, depth limit
+// and circular markers).
+function inspectValue(v: any, depth: number, seen: any[]): string {
+    const t = typeof v;
+    if (v === null) return "null";
+    if (t === "undefined") return "undefined";
+    if (t === "string") return "'" + v.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+    if (t === "number") return Object.is(v, -0) ? "-0" : String(v);
+    if (t === "bigint") return String(v) + "n";
+    if (t === "boolean") return String(v);
+    if (t === "symbol") return String(v);
+    if (t === "function") return v.name ? "[Function: " + v.name + "]" : "[Function (anonymous)]";
+    if (seen.indexOf(v) >= 0) return "[Circular *" + (seen.length - seen.indexOf(v)) + "]";
+    if (depth > 4) return Array.isArray(v) ? "[Array]" : "[Object]";
+    seen.push(v);
+    let out: string;
+    if (v instanceof Error) out = String(v.stack || (v.name + ": " + v.message)).split("\n").map((l: string) => l.trim()).join("\n");
+    else if (v instanceof Date) out = v.toISOString();
+    else if (Array.isArray(v)) out = v.length === 0 ? "[]" : "[ " + v.map((x: any) => inspectValue(x, depth + 1, seen)).join(", ") + " ]";
+    else if (v instanceof Map) out = "Map(" + v.size + ") {}";
+    else if (v instanceof Set) out = "Set(" + v.size + ") {}";
+    else {
+        const keys = Object.keys(v);
+        out = keys.length === 0 ? "{}" : "{ " + keys.map((k: string) =>
+            (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : "'" + k + "'") + ": " + inspectValue(v[k], depth + 1, seen)).join(", ") + " }";
+    }
+    seen.pop();
+    return out;
+}
+function utilFormat(f: any, args: any[]): string {
+    const inspect = function (v: any): string { return inspectValue(v, 0, []); };
+    if (typeof f !== "string") {
+        return [f].concat(args).map(function (a: any): string { return typeof a === "string" ? a : inspect(a); }).join(" ");
+    }
+    let out = "";
+    let i = 0;
+    for (let j = 0; j < f.length; j++) {
+        const c = f.charAt(j);
+        if (c !== "%" || i >= args.length) { out += c; continue; }
+        const k = f.charAt(j + 1);
+        if (k === "%") { out += "%"; j++; continue; }
+        if ("sdifjoOc".indexOf(k) < 0) { out += c; continue; }
+        j++;
+        const a = args[i++];
+        if (k === "s") out += typeof a === "string" ? a : typeof a === "number" || typeof a === "boolean" ? String(a) : inspect(a);
+        else if (k === "d") out += String(Number(a));
+        else if (k === "i") out += String(parseInt(a, 10));
+        else if (k === "f") out += String(parseFloat(a));
+        else if (k === "j") { try { out += JSON.stringify(a); } catch (e) { out += "[Circular]"; } }
+        else if (k === "o" || k === "O") out += inspect(a);
+        // %c: CSS marker, ignored by Node in the console
+    }
+    for (; i < args.length; i++) out += " " + (typeof args[i] === "string" ? args[i] : inspect(args[i]));
+    return out;
+}
 const utilMod: any = {
-    format: function (...args: any[]): string { return args.map(function (a: any): string { return typeof a === "string" ? a : utilMod.inspect(a); }).join(" "); },
-    inspect: function (v: any): string {
-        if (typeof v === "string") return "'" + v + "'";
-        try { return JSON.stringify(v); } catch (e) { return String(v); }
-    },
+    format: function (f: any, ...args: any[]): string { return utilFormat(f, args); },
+    inspect: function (v: any): string { return inspectValue(v, 0, []); },
     promisify: function (fn: any): any {
         return function (a?: any, b?: any): any {
             const self = this;
@@ -1637,9 +1721,12 @@ if (!g.__nodeBuiltins.http) {
             const parts: string[] = [];
             for (const k in obj) {
                 const v = obj[k];
-                if (v === undefined) continue;
+                // Node renders null/undefined as the empty string ("k="), it does not drop them.
                 const vals = Array.isArray(v) ? v : [v];
-                for (let i = 0; i < vals.length; i++) parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(String(vals[i])));
+                for (let i = 0; i < vals.length; i++) {
+                    const val = vals[i] === null || vals[i] === undefined ? "" : String(vals[i]);
+                    parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(val));
+                }
             }
             return parts.join("&");
         },

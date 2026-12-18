@@ -75,6 +75,15 @@ TEST_F(PolyfillTest, Url) {
     EXPECT_NE(std::string::npos, v.find("\"proto\":\"https:\""));
     EXPECT_NE(std::string::npos, v.find("\"host\":\"example.com\""));
     EXPECT_NE(std::string::npos, v.find("\"path\":\"/path\""));
+
+    /* file: is a special scheme: the authority serializes even when the host is
+     * empty, so file URLs are file:///path (Node's url.pathToFileURL relies on it). */
+    ASSERT_TRUE(host_value(h,
+        "JSON.stringify([new URL('file:///tmp/a%20b.txt').href,\n"
+        "                new URL('file:///tmp/x').pathname,\n"
+        "                String(new URL('file://host/x'))])", &v));
+    EXPECT_NE(std::string::npos, v.find("\"file:///tmp/a%20b.txt\"")) << "got: " << v;
+    EXPECT_NE(std::string::npos, v.find("\"file://host/x\"")) << "got: " << v;
 }
 
 /* WebIDL: the URL constructor converts its argument as USVString -- non-strings work too.

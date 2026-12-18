@@ -452,7 +452,9 @@ export function setupURL() {
     toString() {
       let result = this._protocol + ':';
 
-      if (this._host) {
+      /* Special schemes always serialize the authority, even with an empty host:
+       * file URLs are file:///path, and Node's url.pathToFileURL relies on it. */
+      if (this._host || this._protocol === 'file') {
         result += '//';
         if (this._username) {
           result += this._username;
