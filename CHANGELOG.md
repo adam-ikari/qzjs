@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): MD5 for createHash/createHmac**. Next's shipped server runtime calls `createHash("md5")`, but the layer only knew sha1/sha256, so that path threw. RFC 1321 MD5 (hardcoded constant table) now backs both `createHash` and `createHmac`; parity vectors cover empty, single-block, multi-block and HMAC-MD5.
 - **feat(node-compat): crypto.createHmac**. HMAC (RFC 2104) over the layer's synchronous sha1/sha256, with the same Hash-style `update`/`digest(encoding)` surface; WebCrypto's HMAC is async only, so cookie/JWT signing had no synchronous option. Parity cases cover sha256/sha1 and split updates.
 - **fix(node-compat): util.inspect options and helpers**. The depth limit was 4 (Node's default is 2) and options were ignored; `inspect(value, { depth, showHidden })` now works (hidden keys print as `[k]`). `getSystemErrorName` and `stripVTControlCharacters` were missing.
 - **feat(node-compat): the missing shape exports found by a module surface sweep**. `path.format` / `toNamespacedPath` / `_makeLong`, `querystring.encode` / `decode` aliases, `util.isDeepStrictEqual` / `formatWithOptions` / `callbackify`, `assert.doesNotThrow` / `AssertionError`, `events.listenerCount` (static) and `url.urlToHttpOptions` now exist with Node's behavior (`path.format` reproduces Node's separator quirk). Parity cases cover each.

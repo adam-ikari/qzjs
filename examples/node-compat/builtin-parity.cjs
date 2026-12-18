@@ -203,6 +203,12 @@ t("crypto.hmac", () => [
     crypto.createHmac("sha1", "key").update("data").digest("hex"),
     crypto.createHmac("sha256", "k").update("a").update("b").digest("base64"),
 ]);
+t("crypto.md5", () => [
+    crypto.createHash("md5").update("").digest("hex"),
+    crypto.createHash("md5").update("abc").digest("hex"),
+    crypto.createHash("md5").update("a".repeat(100)).digest("hex"),
+    crypto.createHmac("md5", "key").update("data").digest("hex"),
+]);
 
 t("fs.sync-roundtrip", () => {
     const dir = "/tmp/qz-parity-fixture";
