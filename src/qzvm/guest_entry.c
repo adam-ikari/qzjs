@@ -4070,7 +4070,9 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
         int64_t scal = undef;
         for (int32_t i = 0; i < n; i++) {
             int64_t el = qz_arr_at(recv, i);
-            int64_t rv = qz_guest_closure_call(cb, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef, undef);
+            /* 第 4 槽 = thisArg（map/filter/forEach/find/findIndex/some/every 的第 2 实参）；
+             * 作为 closure_call 的 recv 传给带合成 this 的 lambda。 */
+            int64_t rv = qz_guest_closure_call(cb, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef, seed);
             if (!strcmp(nm, "map")) { JS_SetPropertyUint32(ctx, out, (uint32_t)oi++, qz_tojs(ctx, rv)); }
             else if (!strcmp(nm, "filter")) { if (qz_tagged_truthy(rv)) JS_SetPropertyUint32(ctx, out, (uint32_t)oi++, qz_tojs(ctx, el)); }
             else if (!strcmp(nm, "forEach")) { /* 丢弃 */ }
@@ -4088,6 +4090,21 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
     done:
         JS_FreeValue(ctx, out);
         return scal;
+    }
+    if (!strcmp(nm, "reduceRight")) {
+        int64_t acc = seed;
+        int32_t start = n - 1;
+        int hasSeed = argc >= 0 ? argc > 1 : seed != undef;
+        if (!hasSeed) { acc = qz_arr_at(recv, n - 1); start = n - 2; }
+        if (n == 0 && !hasSeed) {
+            qz_set_throw(ctx, JS_NewTypeError(ctx, "Reduce of empty array with no initial value"));
+            return undef;
+        }
+        for (int32_t i = start; i >= 0; i--) {
+            int64_t el = qz_arr_at(recv, i);
+            acc = qz_guest_closure_call(cb, acc, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef);
+        }
+        return acc;
     }
     if (!strcmp(nm, "reduce")) {
         /* 初值判定不能用「值为 0」——`reduce(f, 0)` 的初值就是 0。

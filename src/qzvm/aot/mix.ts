@@ -293,3 +293,18 @@ function arrApplyMulti(): any {
   const d = o.a.splice(1, 2, 7);
   return n + "|" + o.a.join(",") + "|" + d.join(",");   // V8: 3|3,7,1,2|4,9
 }
+
+// Array callbacks on the in-module host: reduceRight was not implemented (fell
+// through to the JS fallback, which cannot call a wasm callback -> 0), and the
+// thisArg of map/filter/... was dropped.
+function cbReduceRight(): any {
+  const o: any = { a: [1, 2, 3] };
+  return o.a.reduceRight((acc: any, x: any, i: any) => acc + ":" + x + ":" + i, "s")
+       + "|" + [2].reduceRight(...[((x: any, y: any) => String(x) + ":" + String(y)) as any, undefined]);   // V8: s:3:2:2:1:1:0|undefined:2
+}
+function cbThisArg(): any {
+  const o: any = { a: [1, 2] };
+  const ctx: any = { k: 5 };
+  const f = function (this: any, v: any, i: any, arr: any) { return v + this.k + i + arr.length; };
+  return o.a.map(f, ctx).join(",") + "|" + o.a.filter(f, ctx).join(",");   // V8: 8,10|1,2
+}

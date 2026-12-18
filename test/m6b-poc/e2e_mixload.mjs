@@ -39,6 +39,7 @@ const info = compileTS(new URL('../../src/qzvm/aot/mix.ts', import.meta.url).pat
 }
 if (info.classMeta && info.classMeta.length) serializeClassMeta(L, mem, info.classMeta);
 if (info.fields) serializeFields(L, mem, info.fields);
+if (info.trampSlots && info.lamMeta) serializeLamSynth(L, mem, info.lamMeta, info.trampSlots);
 
 const prod = new WebAssembly.Module(readFileSync(wasmPath));
 const qz = { memory: mem, __indirect_function_table: L.__indirect_function_table };
@@ -91,6 +92,8 @@ chk('argPresenceArr()', call('argPresenceArr', []), '1,2,3|1,2,3|0|1,2,3|undefin
 chk('argPresenceVal()', call('argPresenceVal', []), '3|3|undefined|null|xundefinednull1');
 chk('matchAllIter()', call('matchAllIter', []), '1|2|true');
 chk('arrApplyMulti()', call('arrApplyMulti', []), '3|3,7,1,2|4,9');
+chk('cbReduceRight()', call('cbReduceRight', []), 's:3:2:2:1:1:0|undefined:2');
+chk('cbThisArg()', call('cbThisArg', []), '8,10|1,2');
 
 L.qz_destroy(rt);
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
