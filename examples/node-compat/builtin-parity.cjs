@@ -7,9 +7,13 @@ const qs = require("querystring");
 const util = require("util");
 const assert = require("assert");
 const events = require("events");
+const os = require("os");
+const fs = require("fs");
+const crypto = require("crypto");
 const { StringDecoder } = require("string_decoder");
 
-const out = [];
+const syncOut = [];
+const asyncCases = [];
 function t(name, fn) {
     let value;
     try {
@@ -17,8 +21,9 @@ function t(name, fn) {
     } catch (e) {
         value = "throws:" + (e.code || e.name);
     }
-    out.push(name + "=" + JSON.stringify(value));
+    syncOut.push(name + "=" + JSON.stringify(value));
 }
+function ta(name, fn) { asyncCases.push([name, fn]); }
 
 t("path.join", () => path.join("/a", "../b", "./c/"));
 t("path.normalize", () => path.normalize("/a//b/../c"));
@@ -32,8 +37,16 @@ t("path.resolve", () => path.resolve("/a", "../b"));
 
 t("url.fileURLToPath", () => url.fileURLToPath("file:///tmp/a%20b.txt"));
 t("url.pathToFileURL", () => String(url.pathToFileURL("/tmp/a b.txt")));
+t("url.relative", () => new URL("../d?x=1", "https://a/b/c").href);
+t("url.searchParams-sync", () => {
+    const u = new URL("https://x/p?a=1");
+    u.searchParams.set("b", "x y");
+    u.searchParams.delete("a");
+    return [u.href, u.searchParams.toString()];
+});
 
 t("qs.parse", () => qs.parse("a=1&b=x%20y&c&d=2&a=3"));
+t("qs.parse-plus", () => qs.parse("a+b=c+d"));
 t("qs.stringify", () => qs.stringify({ a: 1, b: "x y", c: undefined, d: [1, 2] }));
 
 t("sd.split-utf8", () => {
@@ -44,6 +57,7 @@ t("sd.invalid", () => new StringDecoder("utf8").write(Buffer.from([0x41, 0x80, 0
 
 t("util.format", () => util.format("%s:%d:%j", "x", 42, { a: 1 }));
 t("util.inspect", () => util.inspect({ a: [1, 2], b: "s" }));
+t("util.inspect-circular", () => { const o = { a: 1 }; o.self = o; return util.inspect(o); });
 t("util.types.isPromise", () => [util.types.isPromise(Promise.resolve()), util.types.isPromise({})]);
 
 t("assert.throws-type", () => {
@@ -53,7 +67,6 @@ t("assert.throws-value", () => {
     try { assert.throws(() => { throw new Error("boom"); }, /boom/); return "ok"; } catch (e) { return "fail"; }
 });
 
-t("events.once", () => typeof events.once);
 t("events.listenerCount", () => {
     const em = new events.EventEmitter();
     em.on("x", () => {});
@@ -61,7 +74,56 @@ t("events.listenerCount", () => {
     return em.listenerCount("x");
 });
 
+t("os.shape", () => [os.platform(), os.EOL]);
+
 t("buffer.concat", () => Buffer.concat([Buffer.from("ab"), Buffer.from("cd")]).toString("hex"));
 t("buffer.isBuffer", () => [Buffer.isBuffer(Buffer.from("x")), Buffer.isBuffer(new Uint8Array(1))]);
+t("buffer.compare", () => [Buffer.compare(Buffer.from("a"), Buffer.from("b")), Buffer.compare(Buffer.from("b"), Buffer.from("a"))]);
 
-console.log(out.join("\n"));
+t("crypto.sha256", () => crypto.createHash("sha256").update("abc").digest("hex"));
+
+t("fs.sync-roundtrip", () => {
+    const dir = "/tmp/qz-parity-fixture";
+    try { fs.unlinkSync(dir + "/a.txt"); } catch (e) {}
+    try { fs.unlinkSync(dir + "/sub/b.txt"); } catch (e) {}
+    try { fs.rmdirSync(dir + "/sub"); } catch (e) {}
+    try { fs.rmdirSync(dir); } catch (e) {}
+    fs.mkdirSync(dir + "/sub", { recursive: true });
+    fs.writeFileSync(dir + "/a.txt", "hello");
+    fs.writeFileSync(dir + "/sub/b.txt", "x");
+    const names = fs.readdirSync(dir).sort();
+    const stFile = fs.statSync(dir + "/a.txt");
+    const stDir = fs.statSync(dir);
+    const text = fs.readFileSync(dir + "/a.txt", "utf8");
+    fs.unlinkSync(dir + "/a.txt");
+    fs.unlinkSync(dir + "/sub/b.txt");
+    fs.rmdirSync(dir + "/sub");
+    fs.rmdirSync(dir);
+    return [names, stFile.isFile(), stDir.isDirectory(), text];
+});
+
+// Async cases: same order on both runtimes, printed after the sync ones.
+ta("events.once-args", async () => {
+    const em = new events.EventEmitter();
+    setTimeout(() => em.emit("x", 1, "two"), 0);
+    return await events.once(em, "x");
+});
+ta("events.once-reject", async () => {
+    const em = new events.EventEmitter();
+    setTimeout(() => em.emit("error", new Error("boom")), 0);
+    try { await events.once(em, "x"); return "resolved"; } catch (e) { return "rejected:" + e.message; }
+});
+
+(async () => {
+    const asyncOut = [];
+    for (const [name, fn] of asyncCases) {
+        let value;
+        try {
+            value = await fn();
+        } catch (e) {
+            value = "throws:" + (e.code || e.name);
+        }
+        asyncOut.push(name + "=" + JSON.stringify(value));
+    }
+    console.log(syncOut.concat(asyncOut).join("\n"));
+})();

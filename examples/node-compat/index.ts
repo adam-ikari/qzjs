@@ -414,6 +414,15 @@ if (!g.Buffer) {
         // statics, and Buffer.isBuffer / byteLength disappear at the call site.
         static allocUnsafeSlow(n: number): Buffer { return new Buffer(n); }
         static isBuffer(v: any): boolean { return v instanceof Buffer; }
+        // Node's Buffer.compare: lexicographic byte order, -1 / 0 / 1.
+        static compare(a: any, b: any): number {
+            const ab: Uint8Array = a instanceof Uint8Array ? a : new Uint8Array(a);
+            const bb: Uint8Array = b instanceof Uint8Array ? b : new Uint8Array(b);
+            const n = Math.min(ab.length, bb.length);
+            for (let i = 0; i < n; i++) if (ab[i] !== bb[i]) return ab[i] < bb[i] ? -1 : 1;
+            return ab.length === bb.length ? 0 : (ab.length < bb.length ? -1 : 1);
+        }
+        compare(other: any): number { return Buffer.compare(this, other); }
         static byteLength(value: any, encoding?: any): number { return bytesFor(value, encoding).length; }
         static concat(list: any[], total?: number): Buffer {
             let n = 0;

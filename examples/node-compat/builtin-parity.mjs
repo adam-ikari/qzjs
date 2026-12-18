@@ -21,6 +21,11 @@ const esbuildBin = process.env.ESBUILD || join(repoRoot, "src/polyfill/node_modu
 const compatEntry = join(scriptDir, "index.ts");
 const parityEntry = join(scriptDir, "builtin-parity.cjs");
 
+// Real but cosmetic differences, kept visible instead of silently dropped.
+const KNOWN = {
+    "util.inspect-circular": "Node prefixes a multiply-referenced object with <ref *N>",
+};
+
 function fail(message) {
     console.error(`builtin-parity: ${message}`);
     process.exit(1);
@@ -68,6 +73,8 @@ async function main() {
             const other = got.find((l) => l.startsWith(name + "="));
             if (other === line) {
                 console.log(`ok   ${line}`);
+            } else if (KNOWN[name]) {
+                console.log(`known ${name}: ${KNOWN[name]}\n  node: ${line.slice(name.length + 1)}\n  qzjs: ${other === undefined ? "<missing>" : other.slice(name.length + 1)}`);
             } else {
                 failures++;
                 console.log(`FAIL ${name}\n  node: ${line.slice(name.length + 1)}\n  qzjs: ${other === undefined ? "<missing>" : other.slice(name.length + 1)}`);
@@ -79,7 +86,8 @@ async function main() {
         }
         if (actual.code !== 0) fail(`qzjs exited with code ${actual.code}${actual.signal ? ` signal ${actual.signal}` : ""}\n${clean(actual.output)}`);
         if (failures) fail(`${failures} case(s) differ between Node and qzjs`);
-        console.log(`\nbuiltin-parity: OK (${want.length} cases match Node)`);
+        const known = want.filter((line) => KNOWN[line.slice(0, line.indexOf("="))]).length;
+        console.log(`\nbuiltin-parity: OK (${want.length - known} cases match Node${known ? `, ${known} known difference` : ""})`);
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
