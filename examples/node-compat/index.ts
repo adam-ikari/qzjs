@@ -218,18 +218,39 @@ seedRequireExtensions();
 // time it requires buffer / events / string_decoder / process / stream, which must be registered already.
 let rs: any;
 
+// process.nextTick: Node drains this queue completely before promise reactions,
+// and callbacks queued while draining run in the same drain. One microtask drives
+// the queue instead of one per callback. Known limit: a tick queued *inside* a
+// promise reaction still runs after reactions that were already queued (the host
+// gives no hook between microtasks). Extra arguments are forwarded -- readable-stream's
+// Writable finish path calls nextTick(fn, stream, state).
+const tickQueue: Array<[any, any[]]> = [];
+let tickScheduled = false;
+function drainTicks(): void {
+    tickScheduled = false;
+    try {
+        while (tickQueue.length) {
+            const entry = tickQueue.shift() as [any, any[]];
+            entry[0].apply(undefined, entry[1]);
+        }
+    } finally {
+        if (tickQueue.length && !tickScheduled) { tickScheduled = true; queueMicrotask(drainTicks); }
+    }
+}
+function nextTick(fn: any, ...args: any[]): void {
+    tickQueue.push([fn, args]);
+    if (!tickScheduled) { tickScheduled = true; queueMicrotask(drainTicks); }
+}
+
 if (!g.process) {
     g.process = {
         env: g.env || {}, platform: "linux", version: "v22.0.0", versions: { node: "22.0.0" },
         argv: ["qzjs", "/"], cwd: function () { return "/"; },
-        // Node passes extra arguments through to the callback; readable-stream's
-        // Writable finish path relies on it (process.nextTick(fn, stream, state)).
-        nextTick: function (fn: any, ...args: any[]): void {
-            queueMicrotask(function (): void { fn.apply(undefined, args); });
-        },
+        nextTick: nextTick,
         exit: function (code: number) { throw new Error("process.exit(" + (code || 0) + ")"); },
     };
 }
+if (!g.process.nextTick) g.process.nextTick = nextTick;
 // Node's require("process") returns the same process object (readable-stream uses it).
 registerBuiltin("process", g.process);
 

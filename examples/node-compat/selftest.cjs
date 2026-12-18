@@ -32,6 +32,20 @@ async function run() {
         eq("nextTick args", got, [1, 2]);
     });
 
+    // Node drains the nextTick queue before promise reactions, including ticks
+    // queued while draining: one microtask per callback would interleave p1.
+    checkAsync("nextTick drains before promise reactions", async () => {
+        const order = [];
+        await new Promise((resolve) => {
+            process.nextTick(() => {
+                order.push("t1");
+                process.nextTick(() => { order.push("t2"); resolve(); });
+            });
+            Promise.resolve().then(() => order.push("p1"));
+        });
+        eq("nextTick order (first two)", order.slice(0, 2), ["t1", "t2"]);
+    });
+
     // A Writable must emit finish and call end()'s callback; before the nextTick
     // fix neither happened because needFinish received undefined.
     checkAsync("Writable end reaches finish", async () => {
