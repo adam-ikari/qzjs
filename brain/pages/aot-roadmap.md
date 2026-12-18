@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-12-11T13:43:34"
+updated: "2026-12-18T16:50:11"
 ---
 
 <!-- compiled_truth -->
@@ -848,4 +848,10 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
   kind: evidence
   summary: "多文件内联重命名冲突（真实 Next 风格工程暴露）：两个同名文件（app/x/route.ts、app/y/route.ts）的同名导出经 __m_<stem>_<name> 重命名后撞成同一个 wasm 导出名，wasm-merge 报 duplicate export name。修复：重命名时对新名去重（冲突追加 _）。回归：test_qzc_ts_e2e 增加两个 route.ts 各导出 GET 的用例。"
   source: "2026-12-11 examples/next-style-site qzc 编译"
+  affects: [aot-roadmap]
+
+- time: 2026-12-18T16:50:11
+  kind: reversal
+  summary: "num 档位运算越界 trap 已修（2026-12-18）：brain 2026-11-25 记录的『emitBitI32 对 >>> 0 用 i32.trunc_f64_s 直接 trap』确诊并修复。排查中发现更大的测试盲区：audit_diff.js 对所有参数一律 _fromJS 成 tagged i64 位型（BigInt），num 模式导出收到 BigInt 在调用边界就抛 'Cannot convert a BigInt value to a number'，因此带参数的 num 函数从未真正被差分审计过。修法：audit_diff 对 num 函数直接传 JS number；emitBitI32 与一元 ~ 改为先调宿主 qz.to_i32（JS host x|0；C guest fmod(trunc(x),2^32)）再做 i32 运算，与 JS ToInt32/ToUint32 一致（mod 2^32、NaN/Inf→0）。新增 10 个 corpus47 边界用例（2^31、-2^31-1、2^32、NaN、Inf、-1e300、小数、移位、~）。验证：test_aot ALL PASS；corpus47 audit_diff 179/179、glue 179/179；test_m6b_e2e 全组 PASS。"
+  source: "commit fix(aot): num-mode bitwise ops wrap like ToInt32/ToUint32"
   affects: [aot-roadmap]
