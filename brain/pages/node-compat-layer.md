@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-15T22:44:53"
+updated: "2026-12-18T12:52:49"
 ---
 
 <!-- compiled_truth -->
@@ -126,4 +126,10 @@ updated: "2026-12-15T22:44:53"
   kind: evidence
   summary: "app-page / 请求现状：路径解析拿到 appFile 后进入 render（IR init done），响应由 sendRenderResult 以 500 结束。500 的来源是 Next 错误页写 response 时命中 Writable 基类 _write（Node 对缺 write 选项的 Writable 的标准 ERR_METHOD_NOT_IMPLEMENTED），兼容层的 ServerResponse 自带 _write，不是兼容层缺陷。早前 _transform() not implemented 的实例在 harness 里 own _transform 消失，疑为 harness 的 Proxy 成员审计包装干扰（own 数据属性遮蔽原型，proxy get 直接返回，hasOwnProperty 走 trap 报 false），非 qzjs 行为。结论：剩余阻塞点是 Next render 管线本身的行为差异，不是 stream 转换或适配缺失。"
   source: next-app experiment 2026-12-15
+  affects: [node-compat-layer]
+
+- time: 2026-12-18T12:52:49
+  kind: evidence
+  summary: "Next app pages serve on qzjs (2026-12-18). Root causes were in the compat layer, not Next: (1) process.nextTick dropped arguments after the callback, but readable-stream's Writable finish path calls nextTick(fn, stream, state) -> needFinish(undefined) threw inside the microtask, finish was never emitted, and the serve callback (resolves only when res.end() completes) stayed pending: every response hung; (2) EventEmitter.emit called listeners as plain functions; Transform's prefinish listener reads this._final -> PassThrough errored instead of end/finish; (3) require treated an existing directory ('../router/utils') as a file (EISDIR) instead of package main/index; (4) sendResponse appended a second Content-Length when the handler set one in another casing, which undici rejects. Acceptance is now route-based: next-standalone-smoke fetches /, /about and /api/hello and requires 200 from each; a layer-only selftest (examples/node-compat/selftest.mjs) runs without Next. Verified: smoke all 200, httpserver e2e 40/40, ctest -L offline 42/42."
+  source: "commits 0cec32b9, e75cd85a; examples/node-compat"
   affects: [node-compat-layer]
