@@ -315,3 +315,12 @@ function errFromHostMethod(): any {
   const o: any = { s: "ab" };
   try { o.s.repeat(-1); return "no-throw"; } catch (e: any) { return String(e instanceof RangeError) + ":" + e.name; }   // V8: true:RangeError
 }
+
+// o["key"] must read the same POJO slot as o.key. The in-module host materialized
+// a JS copy that cannot carry closure values, so a method stored in a field read
+// undefined through the index form.
+function elemKeyRead(): any {
+  const o: any = { f: (x: any) => x === null ? "null" : String(x), n: 7 };
+  const h = o["f"];
+  return typeof h + "|" + String(o["f"](null)) + "|" + String(o["n"]) + "|" + String(o["missing"]);   // V8: function|null|7|undefined
+}

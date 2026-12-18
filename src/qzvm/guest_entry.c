@@ -571,6 +571,7 @@ static int64_t qz_ret(JSContext *ctx, JSValue r);
 static JSValue qz_tojs(JSContext *ctx, int64_t b);
 static const char *qz_str_by_id(int32_t id, size_t *out_len);
 static int32_t qz_str_id_of(const char *s, size_t len);
+int64_t qz_guest_prop_get(int64_t recv, int32_t keyId);
 
 __attribute__((export_name("add")))
 int64_t qz_guest_add(int64_t a, int64_t b)
@@ -2092,6 +2093,35 @@ int64_t qz_guest_get_index(int64_t obj, int64_t key)
     if (!g_current_rt) return 0;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return 0;
+    /* 字符串键：内存块（POJO/实例）先按字段名直接读槽，再按字符串表 id 复用
+     * prop_get 的全部分支（访问器、类值等）。经 qz_tojs 物化的副本拿不到闭包值：
+     * o["f"] 曾对持有闭包的字段返回 undefined，而 o.f 正常。字段名可能不在字符串表里
+     * （属性名走字段表），所以不能只靠 qz_str_id_of。 */
+    { JSValue kk = qz_tojs(ctx, key);
+      if (JS_IsString(kk)) {
+          size_t klen = 0;
+          const char *ks = JS_ToCStringLen(ctx, &klen, kk);
+          int32_t kid = ks ? qz_str_id_of(ks, klen) : -1;
+          if (kid >= 0) { JS_FreeCString(ctx, ks); JS_FreeValue(ctx, kk); return qz_guest_prop_get(obj, kid); }
+          uint32_t moff = 0;
+          if (ks && ((uint16_t)((uint64_t)obj >> 48) == 0x7FF9 || (uint16_t)((uint64_t)obj >> 48) == 0x7FFE)
+              && qz_mem_block_of(obj, &moff)) {
+              int32_t fi = qz_field_index_named(ks, klen);
+              if (fi >= 0) {
+                  int32_t sz = 0;
+                  memcpy(&sz, (const void *)(uintptr_t)(moff + 4), 4);
+                  uint32_t foff = (uint32_t)(fi + 1) * 8u;
+                  if (foff + 8u <= (uint32_t)sz) {
+                      int64_t fv = 0;
+                      memcpy(&fv, (const void *)(uintptr_t)(moff + foff), 8);
+                      JS_FreeCString(ctx, ks); JS_FreeValue(ctx, kk);
+                      return fv;
+                  }
+              }
+          }
+          JS_FreeCString(ctx, ks);
+      }
+      JS_FreeValue(ctx, kk); }
     if (qz_clsvalue_of(obj) >= 0) {          // 类值：下标键是运行期值，解析不出 strId → 无法查静态表
         qz_clsval_loud(ctx, "按索引读属性（下标键不是静态名）");
         return 0;
@@ -2632,6 +2662,24 @@ int64_t qz_guest_prop_get(int64_t recv, int32_t keyId)
             return (int64_t)((uint64_t)0x7FF9 << 48);   /* 既非字段也非方法 → undefined */
         }
     }
+    /* POJO 内存块（0x7FF9|off，off ≥ POJO 基址）：字段读内存槽，与 emitter 的
+     * 直读快路径同源。此前掉到下方 JS 物化副本：闭包字段（对象方法）读成
+     * undefined，o["f"] 与 o.f 结果不一致。 */
+    { uint32_t moff = 0;
+      if ((uint16_t)((uint64_t)recv >> 48) == 0x7FF9 && qz_mem_block_of(recv, &moff)) {
+          int32_t fi = qz_field_index(keyId);
+          if (fi >= 0) {
+              int32_t sz = 0;
+              memcpy(&sz, (const void *)(uintptr_t)(moff + 4), 4);
+              uint32_t foff = (uint32_t)(fi + 1) * 8u;
+              if (foff + 8u <= (uint32_t)sz) {
+                  int64_t v = 0;
+                  memcpy(&v, (const void *)(uintptr_t)(moff + foff), 8);
+                  JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
+                  return v;
+              }
+          }
+      } }
     if ((uint16_t)((uint64_t)recv >> 48) == 0x7FFD) {   // 宿主承载实例：.constructor 应按 __qzClsId 回本类值（proto 链指向内建原型，原生取到 Map/Array…）
         size_t cnlen = 0;
         const char *cnn = qz_str_by_id(keyId, &cnlen);
