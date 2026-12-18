@@ -159,14 +159,16 @@ function runServer({ command, args, port, label }) {
             "/meta": ["<title>meta probe</title>"],
             "/counter": ["count: 3"],
             "/api/stream": ["chunk-1", "chunk-3"],
+            "/mw-redirect": ["About"], // followed to /about
         };
         // Per-route request headers (request-scoped Next APIs read them back).
         const REQ_HEADERS = { "/inspect": { cookie: "smoke=1", "x-smoke": "yes" } };
-        // Response headers the runtime must produce (middleware sets x-mw).
-        const EXPECT_HEADERS = { "/mw": { "x-mw": "yes:/mw" } };
+        // Response headers the runtime must produce (middleware sets both).
+        // Values are substrings: set-cookie carries attributes we do not pin.
+        const EXPECT_HEADERS = { "/mw": { "x-mw": "yes:/mw", "set-cookie": "mw=1" } };
         const EXPECT_STATUS = { "/nope": 404, "/notfound": 404, "/boom": 500 };
         async function checkRoutes() {
-            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom,/search?q=hi,/redirect,/meta,/counter,/notfound,/api/stream,/mw").split(",").map((r) => r.trim()).filter(Boolean);
+            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom,/search?q=hi,/redirect,/meta,/counter,/notfound,/api/stream,/mw,/mw-redirect").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
             const bodies = {};
             let html = "";
@@ -184,8 +186,8 @@ function runServer({ command, args, port, label }) {
                 if (res.status !== want) return finish({ ok: false, reason: `route ${route} answered ${res.status}, want ${want}` });
                 for (const name of Object.keys(EXPECT_HEADERS[route] || {})) {
                     const got = res.headers.get(name);
-                    if (got !== EXPECT_HEADERS[route][name])
-                        return finish({ ok: false, reason: `route ${route} header ${name}=${JSON.stringify(got)}, want ${JSON.stringify(EXPECT_HEADERS[route][name])}` });
+                    if (!got || got.indexOf(EXPECT_HEADERS[route][name]) < 0)
+                        return finish({ ok: false, reason: `route ${route} header ${name}=${JSON.stringify(got)}, want it to contain ${JSON.stringify(EXPECT_HEADERS[route][name])}` });
                 }
                 const text = Buffer.from(body).toString("utf8");
                 for (const needle of EXPECT[route] || []) {

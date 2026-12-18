@@ -2602,13 +2602,27 @@ if (!g.__nodeBuiltins.http) {
         req.setHeader = function (): any { return req; };
         req.getHeader = function (): any { return undefined; };
         req.removeHeader = function (): void {};
-        req.abort = req.destroy = function (): void { req.emit("abort"); };
+        req.abort = req.destroy = function (): void {
+            if (timeoutId !== null) { g.clearTimeout(timeoutId); timeoutId = null; }
+            req.emit("abort");
+        };
+        // Node's ClientRequest.setTimeout: arm a timer, emit "timeout" (the
+        // proxy's callback destroys the request), and drop it once the response
+        // or an error arrives.
+        let timeoutId: any = null;
+        req.setTimeout = function (ms: number, cb?: any): any {
+            if (cb) req.once("timeout", cb);
+            if (timeoutId !== null) g.clearTimeout(timeoutId);
+            timeoutId = g.setTimeout(function (): void { req.emit("timeout"); }, ms);
+            return req;
+        };
         req.end = function (body?: any): void {
             if (body !== undefined && body !== null) req.write(body);
             const payload = concatBytes(chunks);
             const o: any = { method: (opts && opts.method) || "GET", headers: (opts && opts.headers) || {} };
             if (payload.length) o.body = payload;
             globalThis.fetch(String(url), o).then(function (r: any): void {
+                if (timeoutId !== null) { g.clearTimeout(timeoutId); timeoutId = null; }
                 const res: any = new g.EventEmitter();
                 res.statusCode = r.status;
                 res.statusMessage = r.statusText;
@@ -2620,11 +2634,17 @@ if (!g.__nodeBuiltins.http) {
                     return dest;
                 };
                 if (cb) cb(res);
+                // Node's ClientRequest is also an emitter: the response arrives
+                // as a "response" event (httpxy's proxy subscribes to it).
+                req.emit("response", res);
                 r.arrayBuffer().then(function (ab: any): void {
                     if (ab.byteLength) res.emit("data", g.__qzBuffer.from(new Uint8Array(ab)));
                     res.emit("end");
                 }, function (e: any): void { res.emit("error", e); });
-            }, function (e: any): void { req.emit("error", e); });
+            }, function (e: any): void {
+                if (timeoutId !== null) { g.clearTimeout(timeoutId); timeoutId = null; }
+                req.emit("error", e);
+            });
         };
         return req;
     }
@@ -2655,6 +2675,20 @@ if (!g.__nodeBuiltins.http) {
         request: request, get: get,
     };
     registerBuiltin("https", httpsMod);
+    // http2: the shape Next's proxy loader (httpxy) reads at load time. Real
+    // h2 serving/client work is qzjs.http2's job; the entry points fail loudly
+    // instead of silently pretending.
+    registerBuiltin("http2", {
+        createServer: function (): any { throw new Error("http2.createServer is not supported (node-compat)"); },
+        createSecureServer: function (): any { throw new Error("http2.createSecureServer is not supported (node-compat)"); },
+        connect: function (): any { throw new Error("http2.connect is not supported (node-compat)"); },
+        Http2ServerRequest: function () {},
+        Http2ServerResponse: function () {},
+        Http2Session: function () {},
+        Http2Stream: function () {},
+        sensitiveHeaders: Symbol.for("nodejs.http2.sensitiveHeaders"),
+        constants: { NGHTTP2_REFUSED_STREAM: 7 },
+    });
     registerBuiltin("net", {
         isIP: function (s: string): number {
             return /^\d+\.\d+\.\d+\.\d+$/.test(s) ? 4 : (s.indexOf(":") >= 0 ? 6 : 0);
