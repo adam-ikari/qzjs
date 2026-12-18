@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-18T21:19:20"
+updated: "2026-12-18T22:10:47"
 ---
 
 <!-- compiled_truth -->
@@ -162,4 +162,10 @@ updated: "2026-12-18T21:19:20"
   kind: decision
   summary: "跨引擎不可逐字节比较的字段只归一化该字段：Next 错误页的 digest 是 stringHash(message + stack)，stack 是引擎输出（QuickJS vs V8），/boom 整页不再跳过，14 条路由与 Node 一致。setImmediate 仍是 timer 轮次（宿主无 check 阶段），已作为已知语义差异写在 polyfill 注释。"
   source: "next-standalone smoke 2026-12-18 (c345fd73, 9478c8c4)"
+  affects: [node-compat-layer]
+
+- time: 2026-12-18T22:10:47
+  kind: evidence
+  summary: "uv_check 不能实现 setImmediate 的 check 阶段：JS 回调在 qz_tick（uv_run 之后）执行，check 的注册晚于本轮 check 阶段；且只有 check handle 时 libuv 的 poll timeout 是 -1，会在 epoll 上无限阻塞（实测 Next /greet/qz 挂起，0% CPU）。setImmediate 保持零延迟 timeout，顺序差异登记为 parity 的 KNOWN。"
+  source: "uv_check 实验 2026-12-18（已回滚，未提交宿主改动）"
   affects: [node-compat-layer]
