@@ -322,6 +322,28 @@ ta("events.once-args", async () => {    const em = new events.EventEmitter();
     setTimeout(() => em.emit("x", 1, "two"), 0);
     return await events.once(em, "x");
 });
+ta("fetch.formData-urlencoded", async () => {
+    const r = new Response("a=1&b=x+y", { headers: { "content-type": "application/x-www-form-urlencoded" } });
+    const fd = await r.formData();
+    return [fd.get("a"), fd.get("b"), fd.has("c")];
+});
+ta("fetch.formData-multipart", async () => {
+    const body = "--B\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n" +
+        "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.txt\"\r\nContent-Type: text/plain\r\n\r\nhi\r\n--B--\r\n";
+    const r = new Response(body, { headers: { "content-type": "multipart/form-data; boundary=B" } });
+    const fd = await r.formData();
+    const f = fd.get("f");
+    return [fd.get("a"), f && f.size, await f.text()];
+});
+ta("fetch.formData-request", async () => {
+    const req = new Request("http://x/", { method: "POST", body: "k=v",
+        headers: { "content-type": "application/x-www-form-urlencoded" } });
+    return (await req.formData()).get("k");
+});
+ta("fetch.formData-invalid", async () => {
+    try { await new Response("x", { headers: { "content-type": "text/plain" } }).formData(); return "no throw"; }
+    catch (e) { return e.name; }
+});
 ta("events.once-reject", async () => {
     const em = new events.EventEmitter();
     setTimeout(() => em.emit("error", new Error("boom")), 0);

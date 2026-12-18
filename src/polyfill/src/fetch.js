@@ -434,7 +434,8 @@ export function setupFetch(pal) {
     return out;
   }
   function parseFormData(bytes, contentType) {
-    var ct = String(contentType || '').toLowerCase();
+    var raw = String(contentType || '');
+    var ct = raw.toLowerCase();
     if (!globalThis.FormData) throw new TypeError('FormData is not available');
     var fd = new globalThis.FormData();
     if (ct.indexOf('application/x-www-form-urlencoded') >= 0) {
@@ -443,7 +444,9 @@ export function setupFetch(pal) {
       });
       return fd;
     }
-    var boundaryMatch = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(ct);
+    // The boundary value is case-sensitive: read it from the raw header, not the
+    // lowercased copy (a body delimited by --B does not match boundary=b).
+    var boundaryMatch = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(raw);
     if (ct.indexOf('multipart/form-data') < 0 || !boundaryMatch) {
       throw new TypeError('Could not parse content as FormData');
     }
