@@ -79,6 +79,23 @@ t("os.shape", () => [os.platform(), os.EOL]);
 t("buffer.concat", () => Buffer.concat([Buffer.from("ab"), Buffer.from("cd")]).toString("hex"));
 t("buffer.isBuffer", () => [Buffer.isBuffer(Buffer.from("x")), Buffer.isBuffer(new Uint8Array(1))]);
 t("buffer.compare", () => [Buffer.compare(Buffer.from("a"), Buffer.from("b")), Buffer.compare(Buffer.from("b"), Buffer.from("a"))]);
+t("buffer.indexOf", () => {
+    const b = Buffer.from("abcabc");
+    return [
+        b.indexOf("bc"), b.indexOf("bc", 2), b.indexOf("bc", -2), b.indexOf(98),
+        b.indexOf(""), b.indexOf("", 5), b.indexOf("", -1), b.indexOf("", 99),
+        b.indexOf("x"), b.indexOf("abcdefg"), b.indexOf(new Uint8Array([98, 99])),
+        Buffer.from("deadbeef", "hex").indexOf("beef", 0, "hex"),
+    ];
+});
+t("buffer.lastIndexOf", () => {
+    const b = Buffer.from("abcabc");
+    return [b.lastIndexOf("bc"), b.lastIndexOf("bc", 3), b.lastIndexOf("bc", -1), b.lastIndexOf(97), b.lastIndexOf(""), b.lastIndexOf("", 3), b.lastIndexOf("x")];
+});
+t("buffer.includes", () => {
+    const b = Buffer.from("abcabc");
+    return [b.includes("bc"), b.includes("bc", 3), b.includes("x")];
+});
 
 t("crypto.sha256", () => crypto.createHash("sha256").update("abc").digest("hex"));
 

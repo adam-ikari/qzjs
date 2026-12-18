@@ -6,7 +6,7 @@ where the qzc wasm guest has nothing):
 - `process` - `env` (from `globalThis.env`), `platform`, `version`, `cwd`,
   `argv`, `nextTick`, `exit`
 - `TextEncoder` / `TextDecoder` - pure-JS UTF-8 when the host lacks them
-- `Buffer` - `from` / `alloc` / `concat` / `toString` on `Uint8Array`
+- `Buffer` - `from` / `alloc` / `concat` / `toString` / `indexOf` / `lastIndexOf` / `includes` on `Uint8Array`
 - `path` - `join` / `normalize` / `basename` / `extname` / `dirname` / `sep`
 - `EventEmitter` - `on` / `once` / `off` / `emit`
 - `os` - `platform` / `tmpdir` / `EOL`, `crypto.randomUUID`

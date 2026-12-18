@@ -114,7 +114,7 @@ build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): ok / max depth
 - 兼容层与 Next 的加载顺序已固定：`require` 在兼容层最前面安装，readable-stream 推迟到 stream 段加载（它在加载期 require buffer/events/string_decoder/process/stream）。
 - standalone server 已在 qzjs 上启动：`/`、`/about`（预渲染页面）与 `/api/hello`（动态 route handler）都返回 200。剩余缺口按同一产物继续回归。
 - 兼容层已覆盖：Buffer（hex/base64/latin1）、path、url、util、assert、string_decoder、os、timers、module、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/dns/querystring/async_hooks 形状、流式 zlib、OpenTelemetry no-op，以及最小 require。
-- 与 Node 的已知差异（2026-12-18）：动态（流式）app 页面里 head 的 `noModule` script 会在 `<!DOCTYPE html>` 之前发出，Node 则把它留在 `<head>` 末尾（`/greet/qz`、`/stream` 相差 14 字节）。预渲染页面与 route handler 与 Node 逐字节一致。疑为调度顺序（兼容层 `setImmediate` 是 `setTimeout(0)`，宿主没有 check 阶段回调），尚未修复。
+- 全部 smoke 路由与 Node 基准逐字节一致（2026-12-18）。最后一处差异是动态（流式）页面里 head 的 `noModule` script 出现在 `<!DOCTYPE html>` 之前。根因不是调度顺序：兼容层的 `Buffer` 没有 `indexOf`，Next 的 `indexOfUint8Array` 因此找不到 `</head>`，head 插入 transform 就把内容放在了最前面。现在 `Buffer#indexOf`、`#lastIndexOf`、`#includes` 按 Node 的参数形态实现（字符串带 encoding、字节序列、单字节、负偏移），由 `builtin-parity` 覆盖。
 
 ## 相关
 

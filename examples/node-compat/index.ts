@@ -449,6 +449,54 @@ if (!g.Buffer) {
             this.set(bytes.subarray(0, n), at);
             return n;
         }
+        // Uint8Array#indexOf compares one element, so without these the layer
+        // silently answers -1 for every subsequence search. Consumers such as
+        // Next's indexOfUint8Array then fail to find `</head>` and prepend the
+        // head insertion before the doctype. Node's argument shapes: a number is
+        // one byte, a string is encoded (utf8 by default), a Buffer/Uint8Array is
+        // a byte sequence; a negative offset counts from the end.
+        indexOf(value: any, byteOffset?: any, encoding?: any): number {
+            if (typeof byteOffset === "string") { encoding = byteOffset; byteOffset = undefined; }
+            let at = byteOffset === undefined || isNaN(byteOffset) ? 0 : Math.trunc(byteOffset);
+            if (at < 0) at = Math.max(this.length + at, 0);
+            if (at > this.length) at = this.length;
+            if (typeof value === "number") {
+                const byte = value & 0xff;
+                for (let i = at; i < this.length; i++) if (this[i] === byte) return i;
+                return -1;
+            }
+            const needle = bytesFor(value, encoding);
+            if (needle.length === 0) return at;
+            for (let i = at; i + needle.length <= this.length; i++) {
+                let j = 0;
+                while (j < needle.length && this[i + j] === needle[j]) j++;
+                if (j === needle.length) return i;
+            }
+            return -1;
+        }
+        lastIndexOf(value: any, byteOffset?: any, encoding?: any): number {
+            if (typeof byteOffset === "string") { encoding = byteOffset; byteOffset = undefined; }
+            let at = byteOffset === undefined || isNaN(byteOffset) ? this.length : Math.trunc(byteOffset);
+            if (at < 0) at = this.length + at;
+            if (at < 0) at = 0;
+            if (at > this.length) at = this.length;
+            if (typeof value === "number") {
+                const byte = value & 0xff;
+                for (let i = Math.min(at, this.length - 1); i >= 0; i--) if (this[i] === byte) return i;
+                return -1;
+            }
+            const needle = bytesFor(value, encoding);
+            if (needle.length === 0) return at;
+            for (let i = Math.min(at, this.length - needle.length); i >= 0; i--) {
+                let j = 0;
+                while (j < needle.length && this[i + j] === needle[j]) j++;
+                if (j === needle.length) return i;
+            }
+            return -1;
+        }
+        includes(value: any, byteOffset?: any, encoding?: any): boolean {
+            return this.indexOf(value, byteOffset, encoding) !== -1;
+        }
         equals(other: any): boolean {
             if (!other || this.length !== other.length) return false;
             for (let i = 0; i < this.length; i++) if (this[i] !== other[i]) return false;
