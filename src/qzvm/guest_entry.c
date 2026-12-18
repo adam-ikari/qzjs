@@ -3814,7 +3814,7 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
                 uint32_t rk = 0;
                 for (int32_t i = nFix; i < flen; i++) {
                     uint64_t uv = (uint64_t)flat[i];
-                    if (uv == ((uint64_t)0x7FF9 << 48) || uv == (((uint64_t)0x7FF9 << 48) | 1)) continue;   /* undefined/null 占位 */
+                    if (uv == ((uint64_t)0x7FF9 << 48)) continue;   /* undefined = empty slot; null is a real argument */
                     JS_SetPropertyUint32(ctx, ra, rk++, qz_tojs(ctx, flat[i]));
                 }
                 int64_t rh = qz_new_arr_from_js(ctx, ra);
@@ -4446,6 +4446,10 @@ int64_t qz_guest_method_spread(int64_t recv, int32_t mid, int64_t arr)
         JSValue res = JS_Call(ctx, fn, r, argc, argv);
         for (int i = 0; i < argc; i++) JS_FreeValue(ctx, argv[i]);
         JS_FreeValue(ctx, a);
+        /* Mutating methods (push/splice/...) changed the JS mirror only: write it
+         * back or the wasm array keeps the old contents. Same rule as method_call. */
+        if (!JS_IsException(res) && ((uint64_t)recv >> 48) == 0x7FFB)
+            qz_arr_writeback((uint32_t)((uint64_t)recv & 0xFFFFFFFFu), r);
         if (!JS_IsException(res)) { out = qz_ret(ctx, res); JS_FreeValue(ctx, res); }
         else JS_FreeValue(ctx, res);
     }

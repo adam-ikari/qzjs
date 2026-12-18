@@ -644,10 +644,12 @@ function makeQzvm(strings, opts) {
   // 数组方法（recv=0x7FFB 原生数组）。回调（map/filter/reduce/…）为闭包句柄，
   // 经 closure_call(handle, v, i, arr) 调用 wasm 侧箭头函数。
   // 4 参槽中未传的实参由 emitter 填 undefined 句柄（0x7FF9|0）；变参方法（concat）据此过滤。
+  // An absent slot is filled with the undefined handle (0x7FF9|0) by the emitter.
+  // null (0x7FF9|1) is a real argument and must never be filtered out.
   const givenSlot = (x) => {
     if (x === undefined) return false;
     const u = BigInt.asUintN(64, x);
-    return !(u >> 48n === TAG_HI && (u & 0xffff_ffffn) <= 1n);
+    return !(u >> 48n === TAG_HI && (u & 0xffff_ffffn) === 0n);
   };
   // ToIntegerOrInfinity for index conversion: undefined/NaN become 0, everything
   // else is truncated. A bare Math.trunc leaves NaN in place, making every

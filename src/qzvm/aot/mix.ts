@@ -239,3 +239,12 @@ function atIndexConv(): any {
   return String(a.at()) + "|" + String(a.at(NaN)) + "|" + String(a.at(-1)) + "|"
        + String(s.at()) + "|" + String(s.at(NaN)) + "|" + String(s.at(1.9));   // V8: 1|1|3|a|a|b
 }
+
+// null is a real argument, not an absent slot: the slot filter must drop only
+// undefined placeholders. It dropped null too, so push(...[null]) and
+// concat(null) silently lost the argument.
+function nullArgPresence(): any {
+  const o: any = { a: [1], s: "x" };
+  const n = o.a.push(...[null]);
+  return n + "|" + o.a.concat(null).join(",") + "|" + o.a.length + "|" + o.s.concat(null, 1);
+}

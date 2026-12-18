@@ -86,6 +86,7 @@ chk('bigAcc(3000)', call('bigAcc', [3000]), 3000000000000);
 chk('arrWork(3)', call('arrWork', [3]), 6);
 chk('arrGrowWrite()', call('arrGrowWrite', []), 102);
 chk('strConcatEq()', call('strConcatEq', []), 11);
+chk('nullArgPresence()', call('nullArgPresence', []), '2|1,,|2|xnull1');
 
 L.qz_destroy(rt);
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
