@@ -113,6 +113,7 @@ Cost: the budget is only the engine's check limit and **does not reserve memory*
 - Compat layer and Next load order are now fixed: `require` is installed first in the layer, and readable-stream is loaded lazily at the stream section (it requires buffer/events/string_decoder/process/stream at load time).
 - The standalone server starts on qzjs: `/`, `/about` (prerendered pages) and `/api/hello` (dynamic route handler) all return 200. Remaining gaps are addressed by continuing to regress the same artifact.
 - The layer covers: Buffer (hex/base64/latin1), path, url, util, assert, string_decoder, os, timers, module, process events and stream fields, the sync and async fs surfaces, stream, http/https, net/tls/vm/v8/inspector/tty/dns/querystring/async_hooks shapes, streaming zlib, OpenTelemetry no-op, and a minimal require.
+- Known difference from Node (2026-12-18): on dynamic (streamed) app pages the head's `noModule` script is emitted before `<!DOCTYPE html>`, while Node keeps it at the end of `<head>` (+14 bytes on `/greet/qz` and `/stream`). Prerendered pages and route handlers are byte-identical to Node. Suspected cause: scheduling order (the layer's `setImmediate` is `setTimeout(0)`; the host has no check-phase callback), not yet fixed.
 
 ## Related
 

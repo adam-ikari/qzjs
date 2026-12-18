@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-18T13:55:09"
+updated: "2026-12-18T14:14:49"
 ---
 
 <!-- compiled_truth -->
@@ -138,4 +138,10 @@ updated: "2026-12-18T13:55:09"
   kind: evidence
   summary: "Compression path closed (2026-12-18): streaming zlib is now real (Transform over CompressionStream/DecompressionStream; sync entries throw instead of returning input unchanged), and flushHeaders goes through writeHead. The latter is the subtle one: Node's flushHeaders emits the header block, so on-headers hooks (Next's compression) decide while headersSent is still false. Setting headersSent directly made the hook drop Content-Encoding, and the client received gzip bytes labeled as plain text. Acceptance: the smoke negotiates compression and every route still returns the expected status/body; five concurrent dynamic renders agree in size."
   source: "commit 3ceb60d1, 7ea23653"
+  affects: [node-compat-layer]
+
+- time: 2026-12-18T14:14:49
+  kind: evidence
+  summary: "Node-vs-qzjs byte parity of the standalone responses (2026-12-18): /, /about and /api/hello are byte-identical; dynamic streamed pages differ by 14 bytes -- the head's noModule script is emitted before <!DOCTYPE html> on qzjs while Node keeps it at the end of <head> (/greet/qz 5487 vs 5473 B, /stream 6108 vs 6094 B). Tried setImmediate as a microtask (much worse: 6615 B) and a priority nextTick queue (no change), both reverted. Suspected cause is scheduling order: the layer's setImmediate is setTimeout(0) and the host exposes no check-phase callback."
+  source: "manual byte comparison, ports 3230 vs 3232"
   affects: [node-compat-layer]
