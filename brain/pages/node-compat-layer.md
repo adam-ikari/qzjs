@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-18T14:14:49"
+updated: "2026-12-18T18:14:02"
 ---
 
 <!-- compiled_truth -->
@@ -144,4 +144,16 @@ updated: "2026-12-18T14:14:49"
   kind: evidence
   summary: "Node-vs-qzjs byte parity of the standalone responses (2026-12-18): /, /about and /api/hello are byte-identical; dynamic streamed pages differ by 14 bytes -- the head's noModule script is emitted before <!DOCTYPE html> on qzjs while Node keeps it at the end of <head> (/greet/qz 5487 vs 5473 B, /stream 6108 vs 6094 B). Tried setImmediate as a microtask (much worse: 6615 B) and a priority nextTick queue (no change), both reverted. Suspected cause is scheduling order: the layer's setImmediate is setTimeout(0) and the host exposes no check-phase callback."
   source: "manual byte comparison, ports 3230 vs 3232"
+  affects: [node-compat-layer]
+
+- time: 2026-12-18T18:05:20
+  kind: reversal
+  summary: "Next 流式页面 noModule script 前置的根因不是 setImmediate 调度（在 Node 上把 setImmediate 换成 setTimeout(0) 输出不变），而是兼容层 Buffer 缺少 indexOf：TypedArray.indexOf 按单元素比较，indexOfUint8Array 找不到 </head>。补齐 Buffer#indexOf/#lastIndexOf/#includes 后所有 smoke 页面与 Node 逐字节一致（5c564813）。"
+  source: "node-compat 差分实测 2026-12-18"
+  affects: [node-compat-layer]
+
+- time: 2026-12-18T18:14:02
+  kind: note
+  summary: "更正上一条：八个 smoke 路由里七个与 Node 逐字节一致；/boom 错误页仍少一个 70 字节 async script chunk（Node 4812B vs qzjs 4742B），文档已按此修正（5f5ed54e）。"
+  source: "Node oracle 对比 2026-12-18"
   affects: [node-compat-layer]
