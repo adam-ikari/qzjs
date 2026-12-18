@@ -807,6 +807,17 @@ const path = {
         if (trailing && r !== "/" && !r.endsWith("/")) r += "/";
         return r;
     },
+    format: function (p: any): string {
+        const o = p || {};
+        const dir = o.dir || o.root;
+        const base = o.base || (o.name || "") + (o.ext || "");
+        if (!dir) return base;
+        // Node concatenates directly only when the dir is the object's root;
+        // a dir that already ends with a separator still gets another one.
+        return dir === o.root ? dir + base : dir + "/" + base;
+    },
+    toNamespacedPath: function (p: any): any { return p; },
+    _makeLong: function (p: any): any { return p; },
     parse: function (p: string): any {
         // POSIX: root, then dir/base split at the last slash, then ext/name.
         const root = p.charAt(0) === "/" ? "/" : "";
@@ -1002,6 +1013,11 @@ if (g.EventEmitter) {
             return [];
         };
     }
+    if (!g.EventEmitter.listenerCount) {
+        g.EventEmitter.listenerCount = function (emitter: any, name: string): number {
+            return emitter && typeof emitter.listenerCount === "function" ? emitter.listenerCount(name) : 0;
+        };
+    }
     registerBuiltin("events", g.EventEmitter);
 }
 
@@ -1066,6 +1082,16 @@ registerBuiltin("url", {
         return protocol + (slashes ? "//" : "") + auth + host + path + hash;
     },
     resolve: function (from: string, to: string): string { return new g.URL(to, from).href; },
+    // Node's shape for turning a WHATWG URL into http.request options.
+    urlToHttpOptions: function (u: any): any {
+        const o: any = { protocol: u.protocol, hostname: u.hostname, hash: u.hash,
+            search: u.search, pathname: u.pathname, path: u.pathname + u.search, href: u.href };
+        if (u.port) o.port = Number(u.port);
+        if (u.username || u.password) {
+            o.auth = decodeURIComponent(u.username) + ":" + decodeURIComponent(u.password);
+        }
+        return o;
+    },
 });
 
 // util: inspect/format follow Node's output shape closely enough for logs and
@@ -1148,6 +1174,23 @@ const utilMod: any = {
         ctor.super_ = sup;
     },
     deprecate: function (fn: any): any { return fn; },
+    // isDeepStrictEqual is the public form of assert.deepStrictEqual's comparator.
+    isDeepStrictEqual: function (a: any, b: any): boolean { return deepCmp(a, b, true, [], []); },
+    formatWithOptions: function (opts: any, f: any, ...args: any[]): string { return utilFormat(f, args); },
+    callbackify: function (fn: any): any {
+        return function (this: any, ...args: any[]): void {
+            const cb: any = args.pop();
+            fn.apply(this, args).then(function (v: any): void {
+                if (typeof cb === "function") cb(null, v);
+            }, function (e: any): void {
+                if (typeof cb !== "function") return;
+                if (e instanceof Error) { cb(e); return; }
+                const err: any = new Error("Promise was rejected with a non-error: " + String(e));
+                err.code = "ERR_FALSY_VALUE_REJECTION";
+                cb(err);
+            });
+        };
+    },
     TextEncoder: g.TextEncoder,
     TextDecoder: g.TextDecoder,
     types: {
@@ -1301,6 +1344,11 @@ assertMod.doesNotMatch = function (s: any, re: any, msg?: any): void {
     if (!(re instanceof RegExp)) throw new TypeError('The "regexp" argument must be an instance of RegExp');
     if (re.test(String(s))) throw assertionError(msg || "The input was expected to not match the regular expression", s, re, "doesNotMatch");
 };
+assertMod.doesNotThrow = function (fn: any, msg?: any): any {
+    try { return fn(); } catch (e: any) {
+        throw assertionError(msg || "Got unwanted exception: " + (e && e.message ? e.message : e), e, undefined, "doesNotThrow");
+    }
+};
 assertMod.ifError = function (v: any): void {
     if (!v) return;
     const msg = v && typeof v.message === "string" && v.message ? v.message : String(v);
@@ -1309,6 +1357,14 @@ assertMod.ifError = function (v: any): void {
     throw e;
 };
 assertMod.fail = function (msg?: any): void { throw assertionError(String(msg || "Failed"), undefined, undefined, "fail"); };
+// Node exposes the error type too; a factory keeps `new assert.AssertionError(...)` and plain calls working.
+assertMod.AssertionError = function (opts: any): any {
+    const o = opts || {};
+    const e: any = assertionError(o.message || "Assertion failed", o.actual, o.expected, o.operator);
+    if (o.code) e.code = o.code;
+    if (o.cause) e.cause = o.cause;
+    return e;
+};
 // assert/strict: equal is strictEqual, deepEqual is deepStrictEqual, as in Node.
 const strictAssert: any = function (v: any, msg?: any): void { assertMod(v, msg); };
 strictAssert.ok = strictAssert;
@@ -2272,8 +2328,7 @@ if (!g.__nodeBuiltins.http) {
         setImmediate: function (v?: any): any { return new Promise(function (res: any): void { setTimeout(function (): void { res(v); }, 0); }); },
         setTimeout: function (ms: number, v?: any): any { return new Promise(function (res: any): void { setTimeout(function (): void { res(v); }, ms); }); },
     });
-    registerBuiltin("querystring", {        parse: function (s: any): any {
-            const out: any = {};
+    registerBuiltin("querystring", {        parse: function (s: any): any {            const out: any = {};
             const str = String(s || "").replace(/^\?/, "");
             if (!str) return out;
             const parts = str.split("&");
@@ -2304,6 +2359,11 @@ if (!g.__nodeBuiltins.http) {
         escape: function (s: any): string { return encodeURIComponent(String(s)); },
         unescape: function (s: any): string { return decodeURIComponent(String(s)); },
     });
+    if (g.__nodeBuiltins.querystring) {
+        // Node's aliases: encode is stringify, decode is parse (the same functions).
+        g.__nodeBuiltins.querystring.encode = g.__nodeBuiltins.querystring.stringify;
+        g.__nodeBuiltins.querystring.decode = g.__nodeBuiltins.querystring.parse;
+    }
     registerBuiltin("dns", {
         lookup: function (host: any, opts: any, cb: any): void {
             if (typeof opts === "function") { cb = opts; }

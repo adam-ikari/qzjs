@@ -219,6 +219,37 @@ t("fs.sync-roundtrip", () => {
     return [names, stFile.isFile(), stDir.isDirectory(), text];
 });
 
+// Additional shape cases from the module surface sweep.
+t("path.format", () => [
+    path.format({ dir: "/x", name: "a", ext: ".md" }), path.format({ root: "/", name: "a", ext: ".md" }),
+    path.format({ base: "a.txt" }), path.format({ dir: "/x/", base: "a" }),
+]);
+t("qs.encode-decode", () => [qs.encode({ a: 1 }), qs.decode("a=1"), qs.encode === qs.stringify, qs.decode === qs.parse]);
+t("util.isDeepStrictEqual", () => [
+    util.isDeepStrictEqual({ a: [1] }, { a: [1] }),
+    util.isDeepStrictEqual({ a: 1 }, { a: "1" }),
+    util.isDeepStrictEqual(NaN, NaN),
+]);
+t("util.formatWithOptions", () => util.formatWithOptions({ colors: false }, "%s=%d", "x", 2));
+t("assert.doesNotThrow", () => {
+    const a = (() => { try { assert.doesNotThrow(() => 1); return "ok"; } catch (e) { return "fail"; } })();
+    const b = (() => { try { assert.doesNotThrow(() => { throw new Error("x"); }); return "no"; } catch (e) { return e.code || e.name; } })();
+    return [a, b];
+});
+t("assert.AssertionError", () => {
+    const e = new assert.AssertionError({ message: "m", actual: 1, expected: 2, operator: "==" });
+    return [e.name, e.code, e.message, e.actual, e.expected, e.operator];
+});
+t("events.listenerCount-static", () => {
+    const em = new events.EventEmitter();
+    em.on("x", () => {});
+    return events.listenerCount(em, "x");
+});
+t("url.urlToHttpOptions", () => {
+    const o = url.urlToHttpOptions(new URL("https://u:p@h:8/x?y=1"));
+    return Object.keys(o).sort().map((k) => k + "=" + JSON.stringify(o[k]));
+});
+
 // Async cases: same order on both runtimes, printed after the sync ones.
 ta("util.promisify-args", async () => {
     const fn = (a, b, c, cb) => cb(null, [a, b, c]);
@@ -247,6 +278,13 @@ ta("assert.rejects-wrong", async () => {
 ta("assert.doesNotReject", async () => {
     const v = await assert.doesNotReject(async () => 1);
     try { await assert.doesNotReject(async () => { throw new Error("x"); }); return "resolved:" + String(v); } catch (e) { return "rejected:" + (e.code || e.name); }
+});
+
+ta("util.callbackify", async () => {
+    return await new Promise((res) => util.callbackify(async (a, b) => a + b)(1, 2, (e, v) => res(e ? "err" : v)));
+});
+ta("util.callbackify-reject", async () => {
+    return await new Promise((res) => util.callbackify(async () => { throw new Error("boom"); })((e, v) => res(e ? e.message : v)));
 });
 
 ta("events.once-args", async () => {    const em = new events.EventEmitter();
