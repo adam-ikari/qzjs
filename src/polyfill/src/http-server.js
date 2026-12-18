@@ -730,6 +730,20 @@ export function setupHttpServer(pal) {
               hdrs[k] = String(val.headers[k]);
           }
         }
+        /* Header names are case-insensitive: replace any casing variant instead of
+         * appending a second header. A handler that sets 'content-length' itself
+         * otherwise produced two Content-Length headers, which strict clients
+         * (undici/fetch) reject as a body-length mismatch. */
+        var setHeader = function(name, value) {
+          var lower = name.toLowerCase();
+          for (var h in hdrs) if (h.toLowerCase() === lower) delete hdrs[h];
+          hdrs[name] = value;
+        };
+        var hasHeader = function(name) {
+          var lower = name.toLowerCase();
+          for (var h in hdrs) if (h.toLowerCase() === lower) return true;
+          return false;
+        };
         /* Body: _body (string/ArrayBuffer/Uint8Array) or text() sync fallback.
          * ArrayBuffer and Uint8Array go straight to buildHTTPResponse as raw bytes
          * (binary-safe). Strings go through TextEncoder for the rest. */
@@ -749,8 +763,8 @@ export function setupHttpServer(pal) {
           try { var t = val.text(); if (typeof t === 'string') b2 = enc.encode(t); } catch (e) {}
         }
         if (!b2) b2 = enc.encode('');
-        hdrs['Content-Length'] = '' + b2.length;
-        if (!hdrs['Connection']) hdrs['Connection'] = currentKeepAlive ? 'keep-alive' : 'close';
+        setHeader('Content-Length', '' + b2.length);
+        if (!hasHeader('Connection')) hdrs['Connection'] = currentKeepAlive ? 'keep-alive' : 'close';
         pal.tcpWrite(conn, buildHTTPResponse(st, stText, hdrs, b2));
         if (currentKeepAlive) currentResetIdle();
         return;

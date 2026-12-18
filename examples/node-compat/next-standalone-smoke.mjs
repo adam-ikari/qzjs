@@ -131,7 +131,8 @@ function runOnQzjs(port) {
         });
         let output = "";
         let settled = false;
-        const timer = setTimeout(() => finish({ ok: false, reason: `timed out (${timeoutMs}ms) without seeing Next Ready` }), timeoutMs);
+        let routesStarted = false;
+        const timer = setTimeout(() => finish({ ok: false, reason: `timed out (${timeoutMs}ms) without serving every route` }), timeoutMs);
 
         function finish(result) {
             if (settled) return;
@@ -142,9 +143,29 @@ function runOnQzjs(port) {
             resolveRun({ ...result, output });
         }
 
+        // "Ready" only proves the server started listening. Fetch every route too:
+        // a request that never answers (a dropped promise in the compat layer) used
+        // to pass this smoke while the client waited forever.
+        async function checkRoutes() {
+            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello").split(",").map((r) => r.trim()).filter(Boolean);
+            const served = [];
+            for (const route of routes) {
+                let res;
+                try {
+                    res = await fetch(`http://127.0.0.1:${port}${route}`, { signal: AbortSignal.timeout(30000) });
+                } catch (e) {
+                    return finish({ ok: false, reason: `route ${route} did not answer: ${e.message}` });
+                }
+                const body = await res.arrayBuffer();
+                served.push(`${route} ${res.status} ${body.byteLength}B`);
+                if (res.status !== 200) return finish({ ok: false, reason: `route ${route} answered ${res.status}` });
+            }
+            finish({ ok: true, routes: served });
+        }
+
         const onData = (d) => {
             output += d;
-            if (/Ready in/.test(output)) finish({ ok: true });
+            if (!routesStarted && /Ready in/.test(output)) { routesStarted = true; checkRoutes(); }
             else if (/SMOKE_FAIL:/.test(output)) finish({ ok: false, reason: "compat layer/Next threw during load" });
         };
         child.stdout.on("data", onData);
@@ -185,7 +206,7 @@ async function main() {
             process.exitCode = 1;
             return;
         }
-        console.log(`\nnext-standalone-smoke: OK (Next standalone started on qzjs, port ${port})`);
+        console.log(`\nnext-standalone-smoke: OK (Next standalone served on qzjs, port ${port}: ${result.routes.join(", ")})`);
     } catch (e) {
         console.error(`next-standalone-smoke: ${e.stack || e}`);
         process.exitCode = 1;

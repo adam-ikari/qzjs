@@ -33,13 +33,50 @@ if (!g.require) {
     const moduleCache: Record<string, any> = g.__qzModuleCache;
     // Normalize to an absolute path: drop "." / ".." segments (the host fs path guard
     // rejects ".." even when it does not escape the directory).
+    // Node-style completion over qzjs's synchronous fs. An existing directory must load
+    // its package.json "main" or its index file ('../router/utils'); reading the directory
+    // itself as a file is an EISDIR. statSync is optional: without it only plain files
+    // resolve, instead of guessing that a directory is a file.
+    function isDir(p: string): boolean {
+        if (!g.qzjs.fs.existsSync(p)) return false;
+        if (typeof g.qzjs.fs.statSync !== "function") return false;
+        try { return g.qzjs.fs.statSync(p).type === "directory"; } catch (e) { return false; }
+    }
+    function tryIndex(p: string): string | undefined {
+        for (const ext of [".js", ".json", ".mjs", ".cjs"]) {
+            if (g.qzjs.fs.existsSync(p + "/index" + ext)) return p + "/index" + ext;
+        }
+        return undefined;
+    }
+    function tryDir(p: string): string | undefined {
+        if (!isDir(p)) return undefined;
+        const pkgPath = p + "/package.json";
+        if (g.qzjs.fs.existsSync(pkgPath)) {
+            try {
+                const main = JSON.parse(g.qzjs.fs.readFileSync(pkgPath)).main;
+                // "." would recurse into the same directory forever.
+                if (main && main !== "." && main !== "./") {
+                    const target = resolvePath(p + "/" + main);
+                    const resolved = tryFile(target) || tryDir(target);
+                    if (resolved) return resolved;
+                }
+            } catch (e) { /* an unreadable manifest falls through to index */ }
+        }
+        return tryIndex(p);
+    }
+    function tryFile(p: string): string | undefined {
+        if (g.qzjs.fs.existsSync(p) && !isDir(p)) return p;
+        for (const ext of [".js", ".json", ".mjs", ".cjs"]) {
+            if (g.qzjs.fs.existsSync(p + ext)) return p + ext;
+        }
+        return undefined;
+    }
+    function resolveFsPath(p: string): string | undefined { return tryFile(p) || tryDir(p); }
     function resolveNodeModules(from: string, spec: string): string {
         let dir = from;
         while (dir.length > 1) {
-            const cand = dir + "/node_modules/" + spec;
-            if (g.qzjs.fs.existsSync(cand)) return cand;
-            if (g.qzjs.fs.existsSync(cand + ".js")) return cand + ".js";
-            if (g.qzjs.fs.existsSync(cand + "/index.js")) return cand + "/index.js";
+            const resolved = resolveFsPath(dir + "/node_modules/" + spec);
+            if (resolved) return resolved;
             dir = dir.slice(0, dir.lastIndexOf("/")) || "/";
         }
         return spec;
@@ -102,17 +139,14 @@ if (!g.require) {
         // referrer's directory (like Node).
         var file = name;
         if (file.charAt(0) !== "/" && requireDir) file = resolvePath(requireDir + "/" + file);
-        // Extensionless relative require ('./work-async-storage-instance') is completed the Node way.
-        if (file.charAt(0) === "/" && !g.qzjs.fs.existsSync(file)) {
-            for (const ext of [".js", ".json", "/index.js", ".mjs", ".cjs", "/index.mjs", "/index.cjs"]) {
-                if (g.qzjs.fs.existsSync(file + ext)) { file = file + ext; break; }
-            }
-        }
+        // Extensionless and directory relative requires ('./work-async-storage-instance',
+        // '../router/utils') are completed the Node way (file, then directory main/index).
+        if (file.charAt(0) === "/") file = resolveFsPath(file) || file;
         if (file.charAt(0) === "/" && g.qzjs.fs.existsSync(file)) {
             if (/\.json$/.test(file)) return JSON.parse(g.qzjs.fs.readFileSync(file));
             // Each file loads once (Node's require cache): re-running a chunk such as the
             // turbopack runtime would be a SyntaxError from top-level let/const redeclaration.
-            if (/\.js$/.test(file) && typeof g.qzjs.evalScript === "function") return loadFile(file);
+            if (/\.(js|mjs|cjs)$/.test(file) && typeof g.qzjs.evalScript === "function") return loadFile(file);
         }
         const e: any = new Error("Cannot find module '" + spec + "'");
         e.code = "MODULE_NOT_FOUND";
@@ -188,7 +222,11 @@ if (!g.process) {
     g.process = {
         env: g.env || {}, platform: "linux", version: "v22.0.0", versions: { node: "22.0.0" },
         argv: ["qzjs", "/"], cwd: function () { return "/"; },
-        nextTick: function (fn: any) { queueMicrotask(fn); },
+        // Node passes extra arguments through to the callback; readable-stream's
+        // Writable finish path relies on it (process.nextTick(fn, stream, state)).
+        nextTick: function (fn: any, ...args: any[]): void {
+            queueMicrotask(function (): void { fn.apply(undefined, args); });
+        },
         exit: function (code: number) { throw new Error("process.exit(" + (code || 0) + ")"); },
     };
 }
@@ -1389,8 +1427,18 @@ if (!g.__nodeBuiltins.http) {
                         const req = incomingMessage(requestObj);
                         const res = serverResponse(resolve);
                         try {
-                            if (listener) listener(req, res);
-                            else server.emit("request", req, res);
+                            // Next's request handler is async: a rejected promise must not be dropped,
+                            // or the serve callback never resolves and the client waits forever.
+                            const ret = listener ? listener(req, res) : server.emit("request", req, res);
+                            if (ret && typeof ret.then === "function") {
+                                ret.then(undefined, function (e: any): void {
+                                    console.log("HTTP-REJECT " + String((e && e.stack) || e));
+                                    if (!res.writableEnded) {
+                                        if (!res.headersSent) res.statusCode = 500;
+                                        res.end(String((e && e.message) || e));
+                                    }
+                                });
+                            }
                         } catch (e) {
                             if (!res.headersSent) res.statusCode = 500;
                             res.end(String((e && e.message) || e));
