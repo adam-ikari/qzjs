@@ -200,3 +200,33 @@ function arrToSplicedExtra(): string {
   const r = (a as number[] & { toSpliced(...xs: number[]): number[] }).toSpliced(1, 2, 8, 9, 10);
   return r.join(",") + "|" + a.join(",");
 }
+
+// with 的越界索引：doArrMethod 对负索引用 slice 拼接（越界静默成 no-op）且从不校验范围
+// （JS：索引 ≥ length 或 < -length → RangeError）；缺索引时 toJS(undefined) 直接落 0。
+function copyRangeOob(): any {
+  const a: any = [1, 2, 3];
+  let w = "";
+  try { a.with(5, 9); } catch (e: any) { w = w + (e instanceof RangeError ? 1 : 0); }
+  try { a.with(-5, 9); } catch (e: any) { w = w + (e instanceof RangeError ? 1 : 0); }
+  try { a.with(3, 9); } catch (e: any) { w = w + (e instanceof RangeError ? 1 : 0); }
+  return w + "|" + a.with(2, 9).join(",");   // V8: 111|1,2,9
+}
+
+// toSpliced 的 start 不抛错而是夹取（与 splice 同）；deleteCount 负数/小数按 ToIntegerOrInfinity 夹取。
+function toSplicedRange(): any {
+  const a: any = [1, 2, 3];
+  return a.toSpliced(5, 1, 9).join(",") + "|" + a.toSpliced(-5, 1, 9).join(",") + "|"
+       + a.toSpliced(1, -2, 8).join(",") + "|" + a.toSpliced(1.7, 1.9, 8).join(",");   // V8: 1,2,3,9|9,2,3|1,8,2,3|1,8,3
+}
+
+// 缺索引：a.with() 的 index 是 undefined → ToIntegerOrInfinity = 0 → 等价 with(0, undefined)。
+function withNoIndex(): any {
+  const a: any = [1, 2, 3];
+  return a.with().join(",") + "|" + a.join(",");   // V8: ,2,3|1,2,3
+}
+
+// 负索引 with 与 toSpliced 的合法负值（-1/-length）仍必须正确（守修复不过界）
+function copyRangeNegOk(): any {
+  const a: any = [1, 2, 3, 4];
+  return a.with(-3, 9).join(",") + "|" + a.toSpliced(-4, 1, 8).join(",") + "|" + a.with(-1, 7).join(",");
+}
