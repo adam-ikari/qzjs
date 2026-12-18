@@ -416,6 +416,60 @@ export function setupFetch(pal) {
     if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
     return chunk;
   }
+
+  // ── Body.formData() ────────────────────────────────────────────────────
+  // urlencoded is a URLSearchParams round-trip; multipart is parsed on the
+  // latin1 view of the bytes (one char per byte), so binary parts survive,
+  // and each field is decoded as UTF-8 afterwards.
+  function latin1FromBytes(bytes) {
+    var s = '';
+    for (var i = 0; i < bytes.length; i += 8192) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return s;
+  }
+  function bytesFromLatin1(s) {
+    var out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
+    return out;
+  }
+  function parseFormData(bytes, contentType) {
+    var ct = String(contentType || '').toLowerCase();
+    if (!globalThis.FormData) throw new TypeError('FormData is not available');
+    var fd = new globalThis.FormData();
+    if (ct.indexOf('application/x-www-form-urlencoded') >= 0) {
+      new URLSearchParams(new TextDecoder().decode(bytes)).forEach(function (value, key) {
+        fd.append(key, value);
+      });
+      return fd;
+    }
+    var boundaryMatch = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(ct);
+    if (ct.indexOf('multipart/form-data') < 0 || !boundaryMatch) {
+      throw new TypeError('Could not parse content as FormData');
+    }
+    var boundary = '--' + (boundaryMatch[1] || boundaryMatch[2]).trim();
+    var parts = latin1FromBytes(bytes).split(boundary);
+    for (var i = 1; i < parts.length; i++) {
+      var part = parts[i];
+      if (part.slice(0, 2) === '--') break; // closing boundary
+      if (part.slice(0, 2) === '\r\n') part = part.slice(2);
+      var sep = part.indexOf('\r\n\r\n');
+      if (sep < 0) continue;
+      var head = part.slice(0, sep);
+      var body = part.slice(sep + 4);
+      if (body.slice(-2) === '\r\n') body = body.slice(0, -2);
+      var nameMatch = /name="([^"]*)"/i.exec(head);
+      if (!nameMatch) continue;
+      var data = bytesFromLatin1(body);
+      var fileMatch = /filename="([^"]*)"/i.exec(head);
+      if (fileMatch) {
+        fd.append(nameMatch[1], new Blob([data]), fileMatch[1]);
+      } else {
+        fd.append(nameMatch[1], new TextDecoder().decode(data));
+      }
+    }
+    return fd;
+  }
   function concatChunks(chunks) {
     var total = 0;
     for (var i = 0; i < chunks.length; i++) total += chunks[i].length;
@@ -463,6 +517,13 @@ export function setupFetch(pal) {
   Request.prototype.blob = function() {
     return this.arrayBuffer().then(function(buf) {
       return new Blob([buf]);
+    });
+  };
+
+  Request.prototype.formData = function() {
+    var self = this;
+    return this._consumeBytes().then(function(bytes) {
+      return parseFormData(bytes, self.headers && self.headers.get ? self.headers.get('content-type') : '');
     });
   };
 
@@ -681,6 +742,13 @@ export function setupFetch(pal) {
   Response.prototype.blob = function() {
     return this.arrayBuffer().then(function(buf) {
       return new Blob([buf]);
+    });
+  };
+
+  Response.prototype.formData = function() {
+    var self = this;
+    return this.arrayBuffer().then(function(buf) {
+      return parseFormData(new Uint8Array(buf), self.headers && self.headers.get ? self.headers.get('content-type') : '');
     });
   };
 

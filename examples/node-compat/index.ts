@@ -2323,18 +2323,31 @@ if (!g.__nodeBuiltins.stream) {
     }
 
     function toWebAdapter(nodeStream: any): any {
-        const controller: { current: { enqueue: (chunk: unknown) => void; close: () => void } | null } = { current: null };
+        const controller: { current: { enqueue: (chunk: unknown) => void; close: () => void; error: (e: unknown) => void } | null } = { current: null };
+        // The web controller rejects a second close()/enqueue after it settled, and pull
+        // can run again after the readable side closed: settle exactly once.
+        let settled = false;
         function pump(): void {
+            if (settled) return;
             const chunk = nodeStream.read();
             if (chunk !== null) { controller.current?.enqueue(chunk); return; }
             // readableEnded is true only after the end event; after push(null) _readableState.ended is already true.
-            if (nodeStream.readableEnded || nodeStream._readableState?.ended) { controller.current?.close(); return; }
+            if (nodeStream.readableEnded || nodeStream._readableState?.ended) {
+                settled = true;
+                controller.current?.close();
+                return;
+            }
             nodeStream.once("readable", pump);
         }
+        nodeStream.once("error", function (e: any): void {
+            if (settled) return;
+            settled = true;
+            controller.current?.error(e);
+        });
         return new g.ReadableStream({
-            start: function (c: { enqueue: (chunk: unknown) => void; close: () => void }): void { controller.current = c; },
+            start: function (c: { enqueue: (chunk: unknown) => void; close: () => void; error: (e: unknown) => void }): void { controller.current = c; },
             pull: pump,
-            cancel: function (): void { nodeStream.destroy(); },
+            cancel: function (): void { settled = true; nodeStream.destroy(); },
         });
     }
 
@@ -2728,6 +2741,22 @@ if (!g.__nodeBuiltins.http) {
                 Object.defineProperty(ctx, name, { value: g[name], writable: true, enumerable: false, configurable: true });
             }
             Object.defineProperty(ctx, "__qz_vm_context__", { value: true, enumerable: false, configurable: true });
+            // A real vm context has its own Error constructor, so patching it (Next's
+            // stack formatter) cannot affect host errors. The proxy keeps that
+            // separation: prepareStackTrace is stored aside instead of on the host Error.
+            if (g.Error) {
+                const formatter: any = { fn: undefined };
+                ctx.Error = new Proxy(g.Error, {
+                    get: function (target: any, prop: any, receiver: any): any {
+                        if (prop === "prepareStackTrace") return formatter.fn;
+                        return Reflect.get(target, prop, receiver);
+                    },
+                    set: function (target: any, prop: any, value: any): boolean {
+                        if (prop === "prepareStackTrace") { formatter.fn = value; return true; }
+                        target[prop] = value; return true;
+                    },
+                });
+            }
             return ctx;
         },
         isContext: function (ctx: any): boolean { return !!(ctx && ctx.__qz_vm_context__); },

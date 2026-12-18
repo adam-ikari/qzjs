@@ -220,6 +220,29 @@ function runServer({ command, args, port, label }) {
             if (post.status !== 200 || !echoed || !echoed.echo || echoed.echo.n !== 7 || echoed.echo.s !== "qz")
                 return finish({ ok: false, reason: `POST /api/echo answered ${post.status}: ${JSON.stringify(echoed)}` });
             served.push("POST /api/echo 200");
+            // Server action: the no-JS form submission. The rendered form carries
+            // the action id as a hidden field; posting it back runs the action and
+            // its redirect. The final URL proves the action really ran.
+            let actionPage;
+            try {
+                actionPage = await (await fetch(`http://127.0.0.1:${port}/action`, { signal: AbortSignal.timeout(30000) })).text();
+            } catch (e) {
+                return finish({ ok: false, reason: `GET /action did not answer: ${e.message}` });
+            }
+            const actionId = (actionPage.match(/name="(\$ACTION_ID_[^"]+)"/) || [])[1];
+            if (!actionId) return finish({ ok: false, reason: "GET /action rendered no server-action id" });
+            const form = new FormData();
+            form.append(actionId, "");
+            form.append("n", "41");
+            let act;
+            try {
+                act = await fetch(`http://127.0.0.1:${port}/action`, { method: "POST", body: form, signal: AbortSignal.timeout(30000) });
+            } catch (e) {
+                return finish({ ok: false, reason: `POST /action did not answer: ${e.message}` });
+            }
+            if (!act.ok || !/\/about\?n=42$/.test(act.url))
+                return finish({ ok: false, reason: `POST /action ended at ${act.status} ${act.url}, want 200 /about?n=42` });
+            served.push("POST /action 200 -> /about?n=42");
             // Large binary body: backpressure and raw TCP writes.
             let big;
             try {
