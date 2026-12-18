@@ -160,6 +160,7 @@ function runServer({ command, args, port, label }) {
             "/counter": ["count: 3"],
             "/api/stream": ["chunk-1", "chunk-3"],
             "/mw-redirect": ["About"], // followed to /about
+            "/mw-rewrite": ["About"], // rewritten to /about
         };
         // Per-route request headers (request-scoped Next APIs read them back).
         const REQ_HEADERS = { "/inspect": { cookie: "smoke=1", "x-smoke": "yes" } };
@@ -168,7 +169,7 @@ function runServer({ command, args, port, label }) {
         const EXPECT_HEADERS = { "/mw": { "x-mw": "yes:/mw", "set-cookie": "mw=1" } };
         const EXPECT_STATUS = { "/nope": 404, "/notfound": 404, "/boom": 500 };
         async function checkRoutes() {
-            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom,/search?q=hi,/redirect,/meta,/counter,/notfound,/api/stream,/mw,/mw-redirect").split(",").map((r) => r.trim()).filter(Boolean);
+            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom,/search?q=hi,/redirect,/meta,/counter,/notfound,/api/stream,/mw,/mw-redirect,/mw-rewrite").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
             const bodies = {};
             let html = "";

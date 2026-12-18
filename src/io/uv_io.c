@@ -3819,6 +3819,18 @@ static void tls_stream_read_cb(uv_stream_t *stream, ssize_t nread,
  * Initiates the TCP connection and starts the connect timer.
  * ================================================================ */
 
+/* Address choice for TCP connect: getaddrinfo may return ::1 before
+ * 127.0.0.1 (localhost) while qzjs servers bind IPv4 by default, so always
+ * taking the first address makes a dual-stack name fail on every attempt.
+ * Prefer the first IPv4 result; IPv6-only names (no A record) still use IPv6. */
+static struct addrinfo *uv_io_pick_addr(struct addrinfo *res)
+{
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        if (ai->ai_family == AF_INET) return ai;
+    }
+    return res;
+}
+
 static void uv_io_http_getaddrinfo_cb(uv_getaddrinfo_t *req,
                                         int status, struct addrinfo *res)
 {
@@ -3845,9 +3857,9 @@ static void uv_io_http_getaddrinfo_cb(uv_getaddrinfo_t *req,
     op->tcp_init = 1;
     op->tcp.data = op;
 
-    /* Connect using the first resolved address */
+    /* Connect using the preferred resolved address */
     op->connect_req.data = op;
-    rc = uv_tcp_connect(&op->connect_req, &op->tcp, res->ai_addr,
+    rc = uv_tcp_connect(&op->connect_req, &op->tcp, uv_io_pick_addr(res)->ai_addr,
                         uv_io_http_connect_cb);
     uv_freeaddrinfo(res);
 
@@ -4077,9 +4089,9 @@ static void uv_io_http_stream_getaddrinfo_cb(uv_getaddrinfo_t *req,
     op->tcp_init = 1;
     op->tcp.data = op;
 
-    /* Connect using the first resolved address */
+    /* Connect using the preferred resolved address */
     op->connect_req.data = op;
-    rc = uv_tcp_connect(&op->connect_req, &op->tcp, res->ai_addr,
+    rc = uv_tcp_connect(&op->connect_req, &op->tcp, uv_io_pick_addr(res)->ai_addr,
                         uv_io_http_connect_cb);
     uv_freeaddrinfo(res);
 

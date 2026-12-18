@@ -2596,6 +2596,19 @@ if (!g.__nodeBuiltins.http) {
     }
     function request(url: any, opts: any, cb?: any): any {
         if (typeof opts === "function") { cb = opts; opts = {}; }
+        // Node accepts either request(url[, options]) or request(options).
+        if (url && typeof url === "object") { opts = url; url = undefined; }
+        let target: string;
+        if (typeof url === "string") {
+            target = url;
+        } else {
+            const o = opts || {};
+            const protocol = o.protocol || "http:";
+            const host = o.hostname || o.host || "localhost";
+            const pathPart = String(o.path || "/");
+            target = String(protocol) + "//" + host + (o.port ? ":" + o.port : "")
+                + (pathPart.charAt(0) === "/" ? pathPart : "/" + pathPart);
+        }
         const req: any = new g.EventEmitter();
         const chunks: any[] = [];
         req.write = function (c: any): boolean { chunks.push(toBytes(c)); return true; };
@@ -2621,7 +2634,7 @@ if (!g.__nodeBuiltins.http) {
             const payload = concatBytes(chunks);
             const o: any = { method: (opts && opts.method) || "GET", headers: (opts && opts.headers) || {} };
             if (payload.length) o.body = payload;
-            globalThis.fetch(String(url), o).then(function (r: any): void {
+            globalThis.fetch(target, o).then(function (r: any): void {
                 if (timeoutId !== null) { g.clearTimeout(timeoutId); timeoutId = null; }
                 const res: any = new g.EventEmitter();
                 res.statusCode = r.status;
@@ -2646,6 +2659,20 @@ if (!g.__nodeBuiltins.http) {
                 req.emit("error", e);
             });
         };
+        // Node assigns a socket and emits "socket" before the request goes out;
+        // proxies wait for it before piping the request body (httpxy does).
+        // There is no real socket object here, only the event and a stand-in
+        // with the fields consumers read.
+        g.process.nextTick(function (): void {
+            const socket: any = {
+                pending: false, writable: true, destroyed: false,
+                remoteAddress: "127.0.0.1", remoteFamily: "IPv4",
+                on: function (): any { return socket; }, once: function (): any { return socket; },
+                setTimeout: function (): any { return socket; },
+                destroy: function (): void { socket.destroyed = true; },
+            };
+            req.emit("socket", socket);
+        });
         return req;
     }
     function get(url: any, opts: any, cb?: any): any { const r = request(url, opts, cb); r.end(); return r; }
