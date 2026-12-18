@@ -51,4 +51,32 @@ export function setupErrorEvents() {
 
   globalThis.ErrorEvent = ErrorEvent;
   globalThis.PromiseRejectionEvent = PromiseRejectionEvent;
+
+  // QuickJS captures Error.stack as frames only ("    at fn (file:1:2)").
+  // Node's stack starts with "Name: message", and every consumer of a stack
+  // (console, loggers, HTTP error paths) expects that shape, so normalize in
+  // the getter. A stack the user assigned by hand is left untouched unless it
+  // looks like engine frames.
+  (function () {
+    const desc = Object.getOwnPropertyDescriptor(Error.prototype, 'stack');
+    if (!desc || typeof desc.get !== 'function' || !desc.configurable) return;
+    const getStack = desc.get;
+    const setStack = desc.set;
+    Object.defineProperty(Error.prototype, 'stack', {
+      configurable: true,
+      enumerable: desc.enumerable,
+      get: function () {
+        const s = getStack.call(this);
+        if (typeof s !== 'string' || !/^\s+at\s/.test(s)) return s;
+        let head;
+        try {
+          head = String(this.name || 'Error') + (this.message ? ': ' + String(this.message) : '');
+        } catch (e) {
+          return s;
+        }
+        return s.indexOf(head) >= 0 ? s : head + '\n' + s;
+      },
+      set: setStack,
+    });
+  })();
 }

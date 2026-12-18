@@ -111,6 +111,43 @@ TEST(CliTest, MissingFile) {
     EXPECT_NE(std::string::npos, r.err.find("cannot open"));
 }
 
+TEST(CliTest, ConsoleFormatSpecifiers) {
+    auto r = run_cli({"-e", "console.log('%s=%d %i %f %c!', 'x', 42, '12px', '1.5px', 'color:red')"});
+    EXPECT_EQ(0, r.exit_code);
+    EXPECT_EQ(std::string("x=42 12 1.5 !\n"), r.out);
+}
+
+TEST(CliTest, ConsoleObjectFormatting) {
+    auto r = run_cli({"-e", "console.log({a: 1, b: 'x', c: [1, 2]}, new Map([['k', 1]]))"});
+    EXPECT_EQ(0, r.exit_code);
+    EXPECT_EQ(std::string("{a: 1, b: 'x', c: [1, 2]} Map(1) {'k' => 1}\n"), r.out);
+}
+
+TEST(CliTest, ConsoleGroupsIndent) {
+    auto r = run_cli({"-e", "console.group('g'); console.log('x'); console.groupEnd(); console.log('y')"});
+    EXPECT_EQ(0, r.exit_code);
+    EXPECT_EQ(std::string("g\n  x\ny\n"), r.out);
+}
+
+TEST(CliTest, ConsoleWarnGoesToStderr) {
+    auto r = run_cli({"-e", "console.warn('careful')"});
+    EXPECT_EQ(0, r.exit_code);
+    EXPECT_NE(std::string::npos, r.err.find("careful"));
+    EXPECT_EQ(std::string::npos, r.out.find("careful"));
+}
+
+TEST(CliTest, ErrorStackHasMessageHead) {
+    auto r = run_cli({"-e", "console.log(new Error('boom').stack.split('\\n')[0])"});
+    EXPECT_EQ(0, r.exit_code);
+    EXPECT_NE(std::string::npos, r.out.find("Error: boom"));
+}
+
+TEST(CliTest, ErrorStackCustomValuePreserved) {
+    auto r = run_cli({"-e", "var e = new Error('x'); e.stack = 'custom stack'; console.log(e.stack)"});
+    EXPECT_EQ(0, r.exit_code);
+    EXPECT_NE(std::string::npos, r.out.find("custom stack"));
+}
+
 TEST(CliTest, HelpExitZero) {
     auto r = run_cli({"--help"});
     EXPECT_EQ(0, r.exit_code);

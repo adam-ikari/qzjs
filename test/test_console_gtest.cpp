@@ -28,7 +28,7 @@ TEST_F(ConsoleTest, FormatsErrorsFunctionsAndSymbols) {
     EXPECT_NE(std::string::npos, printed.find("boom")) << printed;
     EXPECT_NE(std::string::npos, printed.find("Symbol(sym)")) << printed;
     EXPECT_NE(std::string::npos, printed.find("namedFn")) << printed;
-    EXPECT_NE(std::string::npos, printed.find("{\"a\":1}")) << printed;
+    EXPECT_NE(std::string::npos, printed.find("{a: 1}")) << printed;
 }
 
 TEST_F(ConsoleTest, WarnAndErrorGoToStderr) {
