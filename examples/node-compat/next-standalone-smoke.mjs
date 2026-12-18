@@ -146,8 +146,10 @@ function runOnQzjs(port) {
         // "Ready" only proves the server started listening. Fetch every route too:
         // a request that never answers (a dropped promise in the compat layer) used
         // to pass this smoke while the client waited forever.
+        // A 200 is not enough: the rendered text proves the page actually ran.
+        const EXPECT = { "/greet/qz": "Hello qz", "/stream": "slow done" };
         async function checkRoutes() {
-            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello").split(",").map((r) => r.trim()).filter(Boolean);
+            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
             let html = "";
             for (const route of routes) {
@@ -160,7 +162,10 @@ function runOnQzjs(port) {
                 const body = new Uint8Array(await res.arrayBuffer());
                 served.push(`${route} ${res.status} ${body.byteLength}B`);
                 if (res.status !== 200) return finish({ ok: false, reason: `route ${route} answered ${res.status}` });
-                if (route === "/") html = Buffer.from(body).toString("utf8");
+                const text = Buffer.from(body).toString("utf8");
+                if (EXPECT[route] && !text.includes(EXPECT[route]))
+                    return finish({ ok: false, reason: `route ${route} body is missing ${JSON.stringify(EXPECT[route])}` });
+                if (route === "/") html = text;
             }
             // Static chunks are part of the app's answer: a page whose scripts 500 is not served.
             const asset = html.match(/\/_next\/static\/[^"']+?\.js/);
@@ -212,7 +217,7 @@ async function main() {
     // also covers the static chunk path a page depends on.
     const staticSrc = join(repoRoot, "examples/next-app/.next/static");
     const staticDst = join(standaloneDir, ".next/static");
-    if (existsSync(staticSrc) && !existsSync(staticDst)) cpSync(staticSrc, staticDst, { recursive: true });
+    if (existsSync(staticSrc)) cpSync(staticSrc, staticDst, { recursive: true, force: true });
     const port = Number(process.env.SMOKE_PORT || await freePort());
     const tmp = mkdtempSync(join(tmpdir(), "next-standalone-smoke-"));
     try {

@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **test(node-compat): the smoke covers dynamic params and streaming**. `examples/next-app` gains `/greet/[name]` (awaits the params promise) and `/stream` (`force-dynamic` + Suspense around a delayed component), and the smoke requires 200 plus the rendered text from both, so per-request rendering and streamed SSR are part of the acceptance artifact.
 - **fix(node-compat): `Buffer.allocUnsafeSlow` exists**. Next bundles `safer-buffer`, which only trusts the host Buffer when `from`, `alloc`, `allocUnsafe` and `allocUnsafeSlow` are all present; otherwise it wraps it in a shim that forwards just those four statics, so `Buffer.isBuffer` / `Buffer.byteLength` disappeared at the call site and static chunk responses died with `TypeError: not a function` in Next's compression path.
 - **test(node-compat): the smoke checks a static chunk**. `.next/static` is copied next to `server.js` (as a deployment does) and the first `/_next/static` script referenced by `/` must answer 200, so a page whose scripts fail is not counted as served.
 - **fix(node-compat): listeners are called with the emitter as `this`**. `EventEmitter.emit` (and the `once` wrappers) invoked listeners as plain functions, so Transform's `prefinish` listener read `this._final` on `undefined`: a `PassThrough` errored instead of emitting `end`/`finish`. Listeners now get the emitter as their receiver, matching Node.
