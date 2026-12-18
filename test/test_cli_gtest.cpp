@@ -216,12 +216,19 @@ static long run_cli_peak_rss_kb(const std::vector<std::string>& args,
  * on, the same load stays at ~25MB. Budget 256MB: 10x headroom after the fix, over 4x
  * exceeded without it, and allocator jitter cannot eat it. */
 TEST(CliTest, CyclicGarbageDoesNotAccumulate) {
+#ifdef QZ_SANITIZE_BUILD
+    /* Peak RSS is not a valid criterion under ASan/UBSan: shadow memory,
+     * redzones and the quarantine dominate (the same workload measured
+     * ~455 MiB under ASan vs ~25 MiB normally), independent of the GC. */
+    GTEST_SKIP() << "peak RSS is not a valid criterion in sanitizer builds";
+#else
     std::string out;
     long rss_kb = run_cli_peak_rss_kb({script("gc_cycles.js")}, &out);
     ASSERT_GT(rss_kb, 0);
     EXPECT_LE(rss_kb, 256 * 1024)
         << "peak RSS for the 200k-round cyclic load " << rss_kb << " KiB (budget 256 MiB)"
            "-- the CLI's threshold GC safety net is not working, reference cycles are accumulating without bound.";
+#endif
 }
 #else
 TEST(CliTest, CyclicGarbageDoesNotAccumulate) {
