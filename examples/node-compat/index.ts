@@ -1167,24 +1167,139 @@ utilMod.promisify.custom = promisifyCustom;
 registerBuiltin("util", utilMod);
 
 // assert
-function assertionError(msg: string): any {
+function assertionError(msg: string, actual?: any, expected?: any, operator?: string): any {
     const e: any = new Error(msg);
-    e.name = "AssertionError"; e.code = "ERR_ASSERTION";
+    e.name = "AssertionError";
+    e.code = "ERR_ASSERTION";
+    e.actual = actual;
+    e.expected = expected;
+    e.operator = operator;
+    e.generatedMessage = msg === undefined;
     return e;
 }
+function isPrimitiveValue(v: any): boolean {
+    return v === null || (typeof v !== "object" && typeof v !== "function");
+}
+// Structural equality shared by deepEqual (loose primitives) and
+// deepStrictEqual (same types, Object.is). Cycles are tracked as object pairs.
+function deepCmp(a: any, b: any, strict: boolean, seenA: any[], seenB: any[]): boolean {
+    if (strict ? Object.is(a, b) : a == b) return true;
+    if (isPrimitiveValue(a) || isPrimitiveValue(b)) return false;
+    const known = seenA.indexOf(a);
+    if (known !== -1) return seenB[known] === b;
+    seenA.push(a); seenB.push(b);
+    const tagA = Object.prototype.toString.call(a);
+    const tagB = Object.prototype.toString.call(b);
+    if (tagA !== tagB) return false;
+    if (tagA === "[object Date]") return Object.is(a.getTime(), b.getTime());
+    if (tagA === "[object RegExp]") return a.source === b.source && a.flags === b.flags;
+    if (tagA === "[object Error]") return a.name === b.name && a.message === b.message;
+    if (tagA === "[object Map]") {
+        if (a.size !== b.size) return false;
+        const entries = Array.from(a.entries());
+        for (let i = 0; i < entries.length; i++) {
+            const k = entries[i][0], v = entries[i][1];
+            if (b.has(k)) {
+                if (!deepCmp(v, b.get(k), strict, seenA, seenB)) return false;
+                continue;
+            }
+            let found = false;
+            const other = Array.from(b.entries());
+            for (let j = 0; j < other.length && !found; j++) {
+                if (deepCmp(k, other[j][0], strict, seenA, seenB) && deepCmp(v, other[j][1], strict, seenA, seenB)) found = true;
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+    if (tagA === "[object Set]") {
+        if (a.size !== b.size) return false;
+        const values = Array.from(a.values());
+        for (let i = 0; i < values.length; i++) {
+            if (b.has(values[i])) continue;
+            let found = false;
+            const other = Array.from(b.values());
+            for (let j = 0; j < other.length && !found; j++) if (deepCmp(values[i], other[j], strict, seenA, seenB)) found = true;
+            if (!found) return false;
+        }
+        return true;
+    }
+    if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+    }
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    for (let i = 0; i < keys.length; i++) {
+        if (!Object.prototype.hasOwnProperty.call(b, keys[i])) return false;
+        if (!deepCmp(a[keys[i]], b[keys[i]], strict, seenA, seenB)) return false;
+    }
+    return true;
+}
 const assertMod: any = function (v: any, msg?: any): void {
-    if (!v) throw assertionError("The expression evaluated to a falsy value" + (msg ? ": " + msg : ""));
+    if (!v) throw assertionError("The expression evaluated to a falsy value" + (msg ? ": " + msg : ""), v, true, "==");
 };
 assertMod.ok = assertMod;
-assertMod.equal = function (a: any, b: any): void { if (a != b) throw assertionError("Expected values to be equal: " + a + " != " + b); };
-assertMod.notEqual = function (a: any, b: any): void { if (a == b) throw assertionError("Expected values to differ"); };
-assertMod.strictEqual = function (a: any, b: any): void { if (a !== b) throw assertionError("Expected values to be strictly equal"); };
-assertMod.deepEqual = function (a: any, b: any): void {
-    if (JSON.stringify(a) !== JSON.stringify(b)) throw assertionError("Expected values to be deeply equal");
+assertMod.equal = function (a: any, b: any, msg?: any): void {
+    if (a != b) throw assertionError(msg || "Expected values to be equal", a, b, "==");
+};
+assertMod.notEqual = function (a: any, b: any, msg?: any): void {
+    if (a == b) throw assertionError(msg || "Expected values to differ", a, b, "!=");
+};
+assertMod.strictEqual = function (a: any, b: any, msg?: any): void {
+    if (!Object.is(a, b)) throw assertionError(msg || "Expected values to be strictly equal", a, b, "strictEqual");
+};
+assertMod.notStrictEqual = function (a: any, b: any, msg?: any): void {
+    if (Object.is(a, b)) throw assertionError(msg || "Expected values to not be strictly equal", a, b, "notStrictEqual");
+};
+assertMod.deepEqual = function (a: any, b: any, msg?: any): void {
+    if (!deepCmp(a, b, false, [], [])) throw assertionError(msg || "Expected values to be loosely deep-equal", a, b, "deepEqual");
+};
+assertMod.notDeepEqual = function (a: any, b: any, msg?: any): void {
+    if (deepCmp(a, b, false, [], [])) throw assertionError(msg || "Expected values not to be loosely deep-equal", a, b, "notDeepEqual");
+};
+assertMod.deepStrictEqual = function (a: any, b: any, msg?: any): void {
+    if (!deepCmp(a, b, true, [], [])) throw assertionError(msg || "Expected values to be strictly deep-equal", a, b, "deepStrictEqual");
+};
+assertMod.notDeepStrictEqual = function (a: any, b: any, msg?: any): void {
+    if (deepCmp(a, b, true, [], [])) throw assertionError(msg || "Expected values not to be strictly deep-equal", a, b, "notDeepStrictEqual");
 };
 assertMod.throws = function (fn: any): any {
     try { fn(); } catch (e) { return e; }
     throw assertionError("Missing expected exception");
+};
+assertMod.rejects = function (fn: any, err?: any, msg?: any): any {
+    if (typeof err === "string") { msg = err; err = undefined; }
+    const p: any = typeof fn === "function" ? fn() : fn;
+    if (!p || typeof p.then !== "function") throw new TypeError("The argument passed to rejects() must be a promise or an async function");
+    return p.then(function (v: any): any {
+        throw assertionError(msg || "Missing expected rejection", v, err, "rejects");
+    }, function (e: any): any {
+        if (err === undefined) return undefined;
+        let ok = false;
+        if (err instanceof RegExp) ok = err.test(String(e && e.message));
+        else if (typeof err === "function") ok = e instanceof err;
+        else if (typeof err === "object" && err !== null) ok = deepCmp(e, err, true, [], []);
+        else ok = e === err;
+        if (!ok) throw assertionError(msg || "The promise rejected with the wrong error", e, err, "rejects");
+        return undefined;
+    });
+};
+assertMod.doesNotReject = function (fn: any, err?: any, msg?: any): any {
+    const p: any = typeof fn === "function" ? fn() : fn;
+    if (!p || typeof p.then !== "function") throw new TypeError("The argument passed to doesNotReject() must be a promise or an async function");
+    return p.then(function (): any { return undefined; }, function (e: any): any {
+        throw assertionError(msg || "Got unwanted rejection", e, err, "doesNotReject");
+    });
+};
+assertMod.match = function (s: any, re: any, msg?: any): void {
+    if (!(re instanceof RegExp)) throw new TypeError('The "regexp" argument must be an instance of RegExp');
+    if (!re.test(String(s))) throw assertionError(msg || "The input did not match the regular expression", s, re, "match");
+};
+assertMod.doesNotMatch = function (s: any, re: any, msg?: any): void {
+    if (!(re instanceof RegExp)) throw new TypeError('The "regexp" argument must be an instance of RegExp');
+    if (re.test(String(s))) throw assertionError(msg || "The input was expected to not match the regular expression", s, re, "doesNotMatch");
 };
 assertMod.ifError = function (v: any): void {
     if (!v) return;
@@ -1193,9 +1308,29 @@ assertMod.ifError = function (v: any): void {
     e.actual = v;
     throw e;
 };
-assertMod.fail = function (msg?: any): void { throw assertionError(String(msg || "Failed")); };
+assertMod.fail = function (msg?: any): void { throw assertionError(String(msg || "Failed"), undefined, undefined, "fail"); };
+// assert/strict: equal is strictEqual, deepEqual is deepStrictEqual, as in Node.
+const strictAssert: any = function (v: any, msg?: any): void { assertMod(v, msg); };
+strictAssert.ok = strictAssert;
+strictAssert.equal = assertMod.strictEqual;
+strictAssert.notEqual = assertMod.notStrictEqual;
+strictAssert.deepEqual = assertMod.deepStrictEqual;
+strictAssert.notDeepEqual = assertMod.notDeepStrictEqual;
+strictAssert.strictEqual = assertMod.strictEqual;
+strictAssert.notStrictEqual = assertMod.notStrictEqual;
+strictAssert.deepStrictEqual = assertMod.deepStrictEqual;
+strictAssert.notDeepStrictEqual = assertMod.notDeepStrictEqual;
+strictAssert.throws = assertMod.throws;
+strictAssert.rejects = assertMod.rejects;
+strictAssert.doesNotReject = assertMod.doesNotReject;
+strictAssert.match = assertMod.match;
+strictAssert.doesNotMatch = assertMod.doesNotMatch;
+strictAssert.ifError = assertMod.ifError;
+strictAssert.fail = assertMod.fail;
+strictAssert.strict = strictAssert;
+assertMod.strict = strictAssert;
 registerBuiltin("assert", assertMod);
-registerBuiltin("assert/strict", assertMod);
+registerBuiltin("assert/strict", strictAssert);
 
 // string_decoder: an incremental wrapper around TextDecoder.
 function StringDecoder(enc: string) {

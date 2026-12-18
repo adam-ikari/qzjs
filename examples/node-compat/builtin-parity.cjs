@@ -78,6 +78,31 @@ t("assert.throws-type", () => {
 t("assert.throws-value", () => {
     try { assert.throws(() => { throw new Error("boom"); }, /boom/); return "ok"; } catch (e) { return "fail"; }
 });
+t("assert.deepEqual-loose", () => {
+    try { assert.deepEqual({ a: 1 }, { a: "1" }); return "ok"; } catch (e) { return "fail"; }
+});
+t("assert.deepStrictEqual-cases", () => {
+    const cases = [
+        () => assert.deepStrictEqual({ a: 1 }, { a: 1 }),
+        () => assert.deepStrictEqual(NaN, NaN),
+        () => assert.deepStrictEqual([0], [-0]),
+        () => assert.deepStrictEqual(new Date(5), new Date(5)),
+        () => assert.deepStrictEqual(new Map([[1, { a: 2 }]]), new Map([[1, { a: 2 }]])),
+        () => assert.deepStrictEqual(new Set([1, 2]), new Set([2, 1])),
+        () => { const o = {}; o.self = o; const p = {}; p.self = p; assert.deepStrictEqual(o, p); },
+    ];
+    return cases.map((fn) => { try { fn(); return "ok"; } catch (e) { return e.code || e.name; } });
+});
+t("assert.match", () => {
+    try { assert.match("abc", /b/); assert.doesNotMatch("abc", /z/); return "ok"; } catch (e) { return "fail"; }
+});
+t("assert.match-bad", () => {
+    try { assert.match("abc", /z/); return "no"; } catch (e) { return e.code || e.name; }
+});
+t("assert.strict-alias", () => [assert.strict.equal === assert.strictEqual, assert.strict.deepEqual === assert.deepStrictEqual, assert.strict.strict === assert.strict]);
+t("assert.notStrictEqual", () => {
+    try { assert.notStrictEqual(1, "1"); assert.notDeepStrictEqual({ a: 1 }, { a: 2 }); return "ok"; } catch (e) { return "fail"; }
+});
 
 t("events.listenerCount", () => {
     const em = new events.EventEmitter();
@@ -193,6 +218,18 @@ ta("util.promisify-custom", async () => {
 ta("util.promisify-this", async () => {
     const obj = { v: 7, m(cb) { cb(null, this.v); } };
     return await util.promisify(obj.m.bind(obj))();
+});
+
+ta("assert.rejects", async () => {
+    const v = await assert.rejects(async () => { throw new Error("boom"); }, /boom/);
+    return String(v);
+});
+ta("assert.rejects-wrong", async () => {
+    try { await assert.rejects(async () => { throw new Error("x"); }, /y/); return "resolved"; } catch (e) { return e.code || e.name; }
+});
+ta("assert.doesNotReject", async () => {
+    const v = await assert.doesNotReject(async () => 1);
+    try { await assert.doesNotReject(async () => { throw new Error("x"); }); return "resolved:" + String(v); } catch (e) { return "rejected:" + (e.code || e.name); }
 });
 
 ta("events.once-args", async () => {    const em = new events.EventEmitter();
