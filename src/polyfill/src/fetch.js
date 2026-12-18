@@ -379,12 +379,73 @@ export function setupFetch(pal) {
     return new Request(this);
   };
 
-  Request.prototype.text = function() {
+  // Read any stream-like body to bytes: a ReadableStream (getReader) or a
+  // generic async iterable (a Node Readable passed through the compat layer).
+  function readBodyStream(body) {
+    if (typeof body.getReader === 'function') {
+      var reader = body.getReader();
+      return pumpReader(reader);
+    }
+    var it = body[Symbol.asyncIterator]();
+    return pumpIterator(it);
+  }
+  function pumpReader(reader) {
+    var chunks = [];
+    function pump() {
+      return reader.read().then(function(result) {
+        if (result.done) return concatChunks(chunks);
+        chunks.push(toBodyBytes(result.value));
+        return pump();
+      });
+    }
+    return pump();
+  }
+  function pumpIterator(it) {
+    var chunks = [];
+    function pump() {
+      return it.next().then(function(result) {
+        if (result.done) return concatChunks(chunks);
+        chunks.push(toBodyBytes(result.value));
+        return pump();
+      });
+    }
+    return pump();
+  }
+  function toBodyBytes(chunk) {
+    if (typeof chunk === 'string') return new TextEncoder().encode(chunk);
+    if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
+    return chunk;
+  }
+  function concatChunks(chunks) {
+    var total = 0;
+    for (var i = 0; i < chunks.length; i++) total += chunks[i].length;
+    var out = new Uint8Array(total);
+    var off = 0;
+    for (var i = 0; i < chunks.length; i++) { out.set(chunks[i], off); off += chunks[i].length; }
+    return out;
+  }
+
+  Request.prototype._consumeBytes = function() {
     if (this._bodyUsed) {
-      throw new TypeError('Body has already been used');
+      return Promise.reject(new TypeError('Body has already been used'));
     }
     this._bodyUsed = true;
-    return Promise.resolve(consumeBody(this._body));
+    var body = this._body;
+    if (body && typeof body.getReader === 'function') return readBodyStream(body);
+    if (body && typeof body[Symbol.asyncIterator] === 'function') return readBodyStream(body);
+    if (typeof body === 'string' || body === null || body === undefined) {
+      return Promise.resolve(new TextEncoder().encode(body || ''));
+    }
+    if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
+      return Promise.resolve(toBodyBytes(body));
+    }
+    return Promise.resolve(new TextEncoder().encode(String(body)));
+  };
+
+  Request.prototype.text = function() {
+    return this._consumeBytes().then(function(bytes) {
+      return new TextDecoder().decode(bytes);
+    });
   };
 
   Request.prototype.json = function() {
@@ -394,9 +455,8 @@ export function setupFetch(pal) {
   };
 
   Request.prototype.arrayBuffer = function() {
-    return this.text().then(function(text) {
-      var u8 = stringToUint8Array(text);
-      return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    return this._consumeBytes().then(function(bytes) {
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     });
   };
 

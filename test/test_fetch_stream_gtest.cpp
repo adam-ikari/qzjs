@@ -240,3 +240,57 @@ TEST_F(FetchStreamTest, PostStreamErrorRejects) {
     std::string v;
     ASSERT_TRUE(host_poll_until_value(h, "_post", "rejected", &v, 30000));
 }
+
+// Incoming request bodies are streams: consuming them must read the stream,
+// not stringify it ("[object Object]"). A Node Readable passed by a compat
+// layer has no getReader, only Symbol.asyncIterator.
+TEST_F(FetchStreamTest, RequestTextConsumesStreamBody) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _req_text = null;\n"
+        "var _rs = new ReadableStream({\n"
+        "  start: function(c){ c.enqueue(new TextEncoder().encode('hel'));\n"
+        "                       c.enqueue(new TextEncoder().encode('lo')); c.close(); }\n"
+        "});\n"
+        "new Request('http://x/', {method:'POST', body:_rs}).text()\n"
+        "  .then(function(t){ _req_text = t; })\n"
+        "  .catch(function(e){ _req_text = 'error:' + e.message; });\n"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_req_text", "hello", &v, 30000));
+}
+
+TEST_F(FetchStreamTest, RequestJsonConsumesAsyncIterableBody) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _req_json = null;\n"
+        "function makeIt(){\n"
+        "  var parts = [new TextEncoder().encode('{\"a\":'), '1}'];\n"
+        "  var i = 0;\n"
+        "  var it = {};\n"
+        "  it[Symbol.asyncIterator] = function(){ return this; };\n"
+        "  it.next = function(){ return i < parts.length\n"
+        "    ? Promise.resolve({done:false, value:parts[i++]}) : Promise.resolve({done:true}); };\n"
+        "  return it;\n"
+        "}\n"
+        "new Request('http://x/', {method:'POST', body:makeIt()}).json()\n"
+        "  .then(function(j){ _req_json = 'a:' + j.a; })\n"
+        "  .catch(function(e){ _req_json = 'error:' + e.message; });\n"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_req_json", "a:1", &v, 30000));
+}
+
+// arrayBuffer used to go through text(), i.e. UTF-8 decode + encode, which
+// corrupts binary bodies.
+TEST_F(FetchStreamTest, RequestArrayBufferKeepsBytes) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _req_ab = null;\n"
+        "new Request('http://x/', {method:'POST', body:new Uint8Array([255, 0, 128])}).arrayBuffer()\n"
+        "  .then(function(b){ _req_ab = Array.from(new Uint8Array(b)).join(','); })\n"
+        "  .catch(function(e){ _req_ab = 'error:' + e.message; });\n"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_req_ab", "255,0,128", &v, 30000));
+}

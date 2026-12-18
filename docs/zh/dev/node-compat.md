@@ -108,7 +108,7 @@ build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): ok / max depth
 ## 当前进度（2026-12-18）
 
 - `examples/next-app` 用 Next 16.5.1 构建出 `.next/standalone`。
-- 可重复回归入口：`node examples/node-compat/next-standalone-smoke.mjs`（esbuild 打包 + 在 qzjs 上启动，`/`、`/about`、`/api/hello`、动态路由 `/greet/qz`（params 为 promise）与流式页 `/stream`（Suspense）全部返回 200 且正文含预期文本，`/nope` 返回 404，五个并发的 `/greet/qz` 渲染大小一致，`/` 引用的第一个 `/_next/static` chunk 也返回 200 才通过；失败打印第一处错误与诊断）。`SMOKE_ROUTES` 可覆盖要检查的路由；脚本按部署方式同步 `.next/static` 到 `server.js` 旁。
+- 可重复回归入口：`node examples/node-compat/next-standalone-smoke.mjs`（esbuild 打包 + 在 qzjs 上启动，`/`、`/about`、`/api/hello`、动态路由 `/greet/qz`（params 为 promise）与流式页 `/stream`（Suspense）全部返回 200 且正文含预期文本，`/nope` 返回 404，五个并发的 `/greet/qz` 渲染大小一致，POST `/api/echo` 返回收到的 JSON body，`/` 引用的第一个 `/_next/static` chunk 也返回 200 才通过；失败打印第一处错误与诊断）。`SMOKE_ROUTES` 可覆盖要检查的路由；脚本按部署方式同步 `.next/static` 到 `server.js` 旁。
 - 只测兼容层的回归：`node examples/node-compat/selftest.mjs` 把 `selftest.cjs` 与兼容层一起打包后在 qzjs 上运行（nextTick 实参透传、Writable finish、PassThrough 管道、目录 require、Buffer 编码、fs 回调）。不需要 Next 构建，mock-libuv 的 qzjs 也能跑。
 - 兼容层与 Next 的加载顺序已固定：`require` 在兼容层最前面安装，readable-stream 推迟到 stream 段加载（它在加载期 require buffer/events/string_decoder/process/stream）。
 - standalone server 已在 qzjs 上启动：`/`、`/about`（预渲染页面）与 `/api/hello`（动态 route handler）都返回 200。剩余缺口按同一产物继续回归。

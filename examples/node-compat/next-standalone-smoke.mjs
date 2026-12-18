@@ -181,6 +181,20 @@ function runOnQzjs(port) {
             if (!burst.every((r) => r.body.byteLength === burst[0].body.byteLength))
                 return finish({ ok: false, reason: `concurrent /greet/qz differs in size: ${burst.map((r) => r.body.byteLength).join(",")}` });
             served.push(`concurrent /greet/qz x5 ${burst[0].body.byteLength}B`);
+            // POST body: the compat IncomingMessage is a Readable fed from the serve body stream.
+            let post;
+            try {
+                post = await fetch(`http://127.0.0.1:${port}/api/echo`, {
+                    method: "POST", headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ n: 7, s: "qz" }), signal: AbortSignal.timeout(30000),
+                });
+            } catch (e) {
+                return finish({ ok: false, reason: `POST /api/echo did not answer: ${e.message}` });
+            }
+            const echoed = await post.json().catch(() => null);
+            if (post.status !== 200 || !echoed || !echoed.echo || echoed.echo.n !== 7 || echoed.echo.s !== "qz")
+                return finish({ ok: false, reason: `POST /api/echo answered ${post.status}: ${JSON.stringify(echoed)}` });
+            served.push("POST /api/echo 200");
             // Static chunks are part of the app's answer: a page whose scripts 500 is not served.
             const asset = html.match(/\/_next\/static\/[^"']+?\.js/);
             if (asset) {
