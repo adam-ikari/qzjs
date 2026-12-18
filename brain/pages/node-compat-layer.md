@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-18T18:14:02"
+updated: "2026-12-18T21:19:20"
 ---
 
 <!-- compiled_truth -->
@@ -156,4 +156,10 @@ updated: "2026-12-18T18:14:02"
   kind: note
   summary: "更正上一条：八个 smoke 路由里七个与 Node 逐字节一致；/boom 错误页仍少一个 70 字节 async script chunk（Node 4812B vs qzjs 4742B），文档已按此修正（5f5ed54e）。"
   source: "Node oracle 对比 2026-12-18"
+  affects: [node-compat-layer]
+
+- time: 2026-12-18T21:19:20
+  kind: decision
+  summary: "跨引擎不可逐字节比较的字段只归一化该字段：Next 错误页的 digest 是 stringHash(message + stack)，stack 是引擎输出（QuickJS vs V8），/boom 整页不再跳过，14 条路由与 Node 一致。setImmediate 仍是 timer 轮次（宿主无 check 阶段），已作为已知语义差异写在 polyfill 注释。"
+  source: "next-standalone smoke 2026-12-18 (c345fd73, 9478c8c4)"
   affects: [node-compat-layer]
