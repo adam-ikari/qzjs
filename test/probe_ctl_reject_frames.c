@@ -203,9 +203,10 @@ static void expect_frame(const char *path, const char *label, const char *cmd,
         struct pollfd pfd = { .fd = fd, .events = POLLIN };
         if (poll(&pfd, 1, 200) > 0 && (pfd.revents & POLLIN)) {
             char junk[512];
-            ssize_t n = read(fd, junk, sizeof junk);
+            ssize_t n = read(fd, junk, sizeof junk - 1);
             if (n > 0) {
-                char why[320];
+                junk[n] = '\0';
+                char why[512];
                 snprintf(why, sizeof why,
                          "there are still %zd bytes on the connection after the expected frame (multiple frames for one command, or an empty frame caused by a trailing \\n): %.180s", n, junk);
                 fail(label, why);
