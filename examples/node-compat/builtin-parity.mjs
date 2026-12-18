@@ -23,7 +23,6 @@ const parityEntry = join(scriptDir, "builtin-parity.cjs");
 
 // Real but cosmetic differences, kept visible instead of silently dropped.
 const KNOWN = {
-    "util.inspect-circular": "Node prefixes a multiply-referenced object with <ref *N>",
 };
 
 function fail(message) {

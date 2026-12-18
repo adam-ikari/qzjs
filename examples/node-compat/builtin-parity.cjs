@@ -82,6 +82,14 @@ t("sd.utf16le-split", () => {
 t("util.format", () => util.format("%s:%d:%j", "x", 42, { a: 1 }));
 t("util.inspect", () => util.inspect({ a: [1, 2], b: "s" }));
 t("util.inspect-circular", () => { const o = { a: 1 }; o.self = o; return util.inspect(o); });
+t("util.inspect-circular-array", () => { const a = []; a.push(a); return util.inspect(a); });
+t("util.inspect-circular-pair", () => {
+    const p = {}; const q = {};
+    p.q = q; q.p = p;
+    // Normalize Node's line breaking: this case is about the <ref *N> numbering.
+    return util.inspect({ p, q }).replace(/\n\s*/g, " ");
+});
+t("util.inspect-circular-depth0", () => { const o = {}; o.self = o; return util.inspect(o, { depth: 0 }); });
 t("util.types.isPromise", () => [util.types.isPromise(Promise.resolve()), util.types.isPromise({})]);
 t("util.types-shape", () => ["isDate", "isRegExp", "isMap", "isSet", "isAnyArrayBuffer", "isArrayBufferView", "isTypedArray", "isUint8Array", "isNativeError"].map((k) => k + ":" + typeof util.types[k]));
 t("util.inherits-super", () => { function A() {} function B() {} util.inherits(B, A); return [B.super_ === A, B.prototype instanceof A]; });

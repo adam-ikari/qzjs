@@ -1097,8 +1097,9 @@ registerBuiltin("url", {
 // util: inspect/format follow Node's output shape closely enough for logs and
 // error messages (quoted strings, [ Array ] / { key: value } layout, depth limit
 // and circular markers).
-function inspectValue(v: any, depth: number, seen: any[], maxDepth?: number, showHidden?: boolean): string {
+function inspectValue(v: any, depth: number, seen: any[], maxDepth?: number, showHidden?: boolean, refs?: Map<any, number>): string {
     const limit = maxDepth === undefined ? 2 : maxDepth;
+    const refMap: Map<any, number> = refs || new Map();
     const t = typeof v;
     if (v === null) return "null";
     if (t === "undefined") return "undefined";
@@ -1108,13 +1109,20 @@ function inspectValue(v: any, depth: number, seen: any[], maxDepth?: number, sho
     if (t === "boolean") return String(v);
     if (t === "symbol") return String(v);
     if (t === "function") return v.name ? "[Function: " + v.name + "]" : "[Function (anonymous)]";
-    if (seen.indexOf(v) >= 0) return "[Circular *" + (seen.length - seen.indexOf(v)) + "]";
+    // Node numbers circular references on demand and prefixes every full print
+    // of a numbered object with <ref *N>; the number can be assigned while
+    // formatting the object itself, so the prefix is added afterwards.
+    if (seen.indexOf(v) >= 0) {
+        let index = refMap.get(v);
+        if (index === undefined) { index = refMap.size + 1; refMap.set(v, index); }
+        return "[Circular *" + index + "]";
+    }
     if (depth > limit) return Array.isArray(v) ? "[Array]" : "[Object]";
     seen.push(v);
     let out: string;
     if (v instanceof Error) out = String(v.stack || (v.name + ": " + v.message)).split("\n").map((l: string) => l.trim()).join("\n");
     else if (v instanceof Date) out = v.toISOString();
-    else if (Array.isArray(v)) out = v.length === 0 ? "[]" : "[ " + v.map((x: any) => inspectValue(x, depth + 1, seen, limit, showHidden)).join(", ") + " ]";
+    else if (Array.isArray(v)) out = v.length === 0 ? "[]" : "[ " + v.map((x: any) => inspectValue(x, depth + 1, seen, limit, showHidden, refMap)).join(", ") + " ]";
     else if (v instanceof Map) out = "Map(" + v.size + ") {}";
     else if (v instanceof Set) out = "Set(" + v.size + ") {}";
     else {
@@ -1123,9 +1131,11 @@ function inspectValue(v: any, depth: number, seen: any[], maxDepth?: number, sho
             const label = showHidden && !Object.prototype.propertyIsEnumerable.call(v, k)
                 ? "[" + k + "]"
                 : (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : "'" + k + "'");
-            return label + ": " + inspectValue(v[k], depth + 1, seen, limit, showHidden);
+            return label + ": " + inspectValue(v[k], depth + 1, seen, limit, showHidden, refMap);
         }).join(", ") + " }";
     }
+    const ref = refMap.get(v);
+    if (ref !== undefined) out = "<ref *" + ref + "> " + out;
     seen.pop();
     return out;
 }
