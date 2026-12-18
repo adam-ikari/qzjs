@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): crypto.createHmac**. HMAC (RFC 2104) over the layer's synchronous sha1/sha256, with the same Hash-style `update`/`digest(encoding)` surface; WebCrypto's HMAC is async only, so cookie/JWT signing had no synchronous option. Parity cases cover sha256/sha1 and split updates.
 - **fix(node-compat): util.inspect options and helpers**. The depth limit was 4 (Node's default is 2) and options were ignored; `inspect(value, { depth, showHidden })` now works (hidden keys print as `[k]`). `getSystemErrorName` and `stripVTControlCharacters` were missing.
 - **feat(node-compat): the missing shape exports found by a module surface sweep**. `path.format` / `toNamespacedPath` / `_makeLong`, `querystring.encode` / `decode` aliases, `util.isDeepStrictEqual` / `formatWithOptions` / `callbackify`, `assert.doesNotThrow` / `AssertionError`, `events.listenerCount` (static) and `url.urlToHttpOptions` now exist with Node's behavior (`path.format` reproduces Node's separator quirk). Parity cases cover each.
 - **fix(node-compat): StringDecoder for the non-text encodings**. It wrapped TextDecoder for every encoding, so `hex`, `base64`, `base64url`, `latin1` and `ascii` silently decoded as UTF-8 (`base64` returned `"hello"` instead of `"aGVsbG8="`). Each now follows Node: hex/base64 encode incrementally (base64 buffers incomplete triples), latin1/ascii map bytes, utf16le buffers an odd byte. Parity cases cover split writes.

@@ -1606,12 +1606,51 @@ Hash.prototype.digest = function (enc?: any): any {
     return g.__qzBuffer.from(out);
 };
 
+function concatU8(a: Uint8Array, b: Uint8Array): Uint8Array {
+    const out = new Uint8Array(a.length + b.length);
+    out.set(a);
+    out.set(b, a.length);
+    return out;
+}
+// HMAC (RFC 2104) over the synchronous hashes above; block size is 64 for both.
+function Hmac(algo: string, key: any) {
+    this._algo = String(algo).toLowerCase().replace(/-/g, "");
+    this._key = bytesFor(key);
+    this._chunks = [] as Uint8Array[];
+}
+Hmac.prototype.update = function (data: any, enc?: any): any {
+    this._chunks.push(bytesFor(data, enc));
+    return this;
+};
+Hmac.prototype.digest = function (enc?: any): any {
+    let total = 0;
+    for (let i = 0; i < this._chunks.length; i++) total += this._chunks[i].length;
+    const all = new Uint8Array(total);
+    let at = 0;
+    for (let i = 0; i < this._chunks.length; i++) { all.set(this._chunks[i], at); at += this._chunks[i].length; }
+    const hash = this._algo === "sha1" ? sha1 : this._algo === "sha256" ? sha256 : null;
+    if (!hash) throw new Error("createHmac: unsupported algorithm " + this._algo);
+    const block = 64;
+    const k = this._key.length > block ? hash(this._key) : this._key;
+    const pad = new Uint8Array(block);
+    pad.set(k);
+    const ipad = new Uint8Array(block);
+    const opad = new Uint8Array(block);
+    for (let i = 0; i < block; i++) { ipad[i] = pad[i] ^ 0x36; opad[i] = pad[i] ^ 0x5c; }
+    const out = hash(concatU8(opad, hash(concatU8(ipad, all))));
+    if (enc === "hex") return hexEncode(out);
+    if (enc === "base64") return base64Encode(out);
+    return g.__qzBuffer.from(out);
+};
+
 const cryptoMod: any = {
     webcrypto: g.crypto,
     subtle: g.crypto.subtle,
     getRandomValues: function (arr: any): any { return g.crypto.getRandomValues(arr); },
     randomUUID: function (): string { return g.crypto.randomUUID(); },
     createHash: function (algo: string): any { return new Hash(algo); },
+    // HMAC over the same synchronous hashes (WebCrypto's HMAC is async only).
+    createHmac: function (algo: string, key: any): any { return new Hmac(algo, key); },
     randomBytes: function (n: number): any {
         const b = new Uint8Array(n);
         if (typeof g.crypto.getRandomValues === "function") g.crypto.getRandomValues(b);

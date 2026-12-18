@@ -198,6 +198,11 @@ t("buffer.numeric-errors", () => {
 });
 
 t("crypto.sha256", () => crypto.createHash("sha256").update("abc").digest("hex"));
+t("crypto.hmac", () => [
+    crypto.createHmac("sha256", "key").update("data").digest("hex"),
+    crypto.createHmac("sha1", "key").update("data").digest("hex"),
+    crypto.createHmac("sha256", "k").update("a").update("b").digest("base64"),
+]);
 
 t("fs.sync-roundtrip", () => {
     const dir = "/tmp/qz-parity-fixture";
