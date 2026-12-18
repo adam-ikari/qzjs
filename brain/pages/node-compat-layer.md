@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-18T12:52:49"
+updated: "2026-12-18T13:55:09"
 ---
 
 <!-- compiled_truth -->
@@ -132,4 +132,10 @@ updated: "2026-12-18T12:52:49"
   kind: evidence
   summary: "Next app pages serve on qzjs (2026-12-18). Root causes were in the compat layer, not Next: (1) process.nextTick dropped arguments after the callback, but readable-stream's Writable finish path calls nextTick(fn, stream, state) -> needFinish(undefined) threw inside the microtask, finish was never emitted, and the serve callback (resolves only when res.end() completes) stayed pending: every response hung; (2) EventEmitter.emit called listeners as plain functions; Transform's prefinish listener reads this._final -> PassThrough errored instead of end/finish; (3) require treated an existing directory ('../router/utils') as a file (EISDIR) instead of package main/index; (4) sendResponse appended a second Content-Length when the handler set one in another casing, which undici rejects. Acceptance is now route-based: next-standalone-smoke fetches /, /about and /api/hello and requires 200 from each; a layer-only selftest (examples/node-compat/selftest.mjs) runs without Next. Verified: smoke all 200, httpserver e2e 40/40, ctest -L offline 42/42."
   source: "commits 0cec32b9, e75cd85a; examples/node-compat"
+  affects: [node-compat-layer]
+
+- time: 2026-12-18T13:55:09
+  kind: evidence
+  summary: "Compression path closed (2026-12-18): streaming zlib is now real (Transform over CompressionStream/DecompressionStream; sync entries throw instead of returning input unchanged), and flushHeaders goes through writeHead. The latter is the subtle one: Node's flushHeaders emits the header block, so on-headers hooks (Next's compression) decide while headersSent is still false. Setting headersSent directly made the hook drop Content-Encoding, and the client received gzip bytes labeled as plain text. Acceptance: the smoke negotiates compression and every route still returns the expected status/body; five concurrent dynamic renders agree in size."
+  source: "commit 3ceb60d1, 7ea23653"
   affects: [node-compat-layer]
