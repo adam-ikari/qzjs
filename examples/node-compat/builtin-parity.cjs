@@ -10,6 +10,8 @@ const events = require("events");
 const os = require("os");
 const fs = require("fs");
 const crypto = require("crypto");
+const stream = require("stream");
+const http = require("http");
 const { StringDecoder } = require("string_decoder");
 
 const syncOut = [];
@@ -219,7 +221,9 @@ t("crypto.md5", () => [
 ]);
 
 t("fs.sync-roundtrip", () => {
-    const dir = "/tmp/qz-parity-fixture";
+    // Unique per run: a fixed path makes two concurrent parity runs (ctest and
+    // a manual one) delete each other's files.
+    const dir = "/tmp/qz-parity-" + process.pid + "-" + Math.random().toString(36).slice(2);
     try { fs.unlinkSync(dir + "/a.txt"); } catch (e) {}
     try { fs.unlinkSync(dir + "/sub/b.txt"); } catch (e) {}
     try { fs.rmdirSync(dir + "/sub"); } catch (e) {}
@@ -324,14 +328,119 @@ ta("events.once-reject", async () => {
     try { await events.once(em, "x"); return "resolved"; } catch (e) { return "rejected:" + e.message; }
 });
 
+ta("als.across-immediate", async () => {
+    const { AsyncLocalStorage } = require("async_hooks");
+    const als = new AsyncLocalStorage();
+    return await new Promise((res) => als.run({ v: 7 }, () => setImmediate(() => res(als.getStore() && als.getStore().v))));
+});
+ta("als.across-timeout", async () => {
+    const { AsyncLocalStorage } = require("async_hooks");
+    const als = new AsyncLocalStorage();
+    return await new Promise((res) => als.run({ v: 8 }, () => setTimeout(() => res(als.getStore() && als.getStore().v), 0)));
+});
+
+// Streams carry every Next response, so the event order and callback contract
+// are checked differentially, not just "it did not throw".
+ta("stream.pipeline-transform", async () => {
+    const out = [];
+    await new Promise((res, rej) => stream.pipeline(
+        stream.Readable.from(["a", "b", "c"]),
+        new stream.Transform({ transform(chunk, enc, cb) { cb(null, String(chunk).toUpperCase()); } }),
+        new stream.Writable({ write(chunk, enc, cb) { out.push(String(chunk)); cb(); } }),
+        (e) => (e ? rej(e) : res())
+    ));
+    return out;
+});
+ta("stream.finished", async () => {
+    const p = new stream.PassThrough();
+    p.resume(); // consume the readable side: finished() waits for both halves of a duplex
+    const done = new Promise((res) => stream.finished(p, (e) => res(e ? "err" : "done")));
+    p.end("x");
+    return await done;
+});
+ta("stream.async-iterate", async () => {
+    const out = [];
+    for await (const c of stream.Readable.from([1, 2, 3], { objectMode: true })) out.push(c);
+    return out;
+});
+ta("stream.readable-events", async () => {
+    const seq = [];
+    const r = new stream.Readable({ read() { this.push("x"); this.push(null); } });
+    r.on("data", (d) => seq.push("data:" + d));
+    r.on("end", () => seq.push("end"));
+    r.on("close", () => seq.push("close"));
+    await new Promise((res) => r.on("close", res));
+    return seq;
+});
+ta("stream.write-callback-order", async () => {
+    const seq = [];
+    const w = new stream.Writable({
+        write(c, e, cb) { seq.push("write:" + c); cb(); },
+        final(cb) { seq.push("final"); cb(); },
+    });
+    w.write("a", () => seq.push("cb-a"));
+    w.end("b", () => seq.push("cb-end"));
+    await new Promise((res) => w.on("finish", res));
+    return seq;
+});
+ta("stream.backpressure-drain", async () => {
+    const seen = [];
+    const w = new stream.Writable({ highWaterMark: 1, write(c, e, cb) { seen.push(String(c)); setTimeout(cb, 1); } });
+    const more = w.write("a");
+    const rejected = w.write("b");
+    w.end("c");
+    await new Promise((res) => w.on("finish", res));
+    return [more, rejected, seen];
+});
+ta("stream.pipe-chain", async () => {
+    const a = new stream.PassThrough();
+    const b = new stream.PassThrough();
+    const out = [];
+    a.pipe(b).on("data", (d) => out.push(String(d)));
+    a.end("hello");
+    await new Promise((res) => b.on("end", res));
+    return out;
+});
+
+ta("fs.async-roundtrip", async () => {
+    const dir = "/tmp/qz-parity-async-" + process.pid + "-" + Math.random().toString(36).slice(2);
+    try { fs.unlinkSync(dir + "/a.txt"); } catch (e) {}
+    try { fs.rmdirSync(dir); } catch (e) {}
+    fs.mkdirSync(dir, { recursive: true });
+    const call = (fn, ...args) => new Promise((res, rej) => fn(...args, (e, v) => (e ? rej(e) : res(v))));
+    await call(fs.writeFile, dir + "/a.txt", "hello");
+    const text = await call(fs.readFile, dir + "/a.txt", "utf8");
+    const names = await call(fs.readdir, dir);
+    const st = await call(fs.stat, dir + "/a.txt");
+    await call(fs.unlink, dir + "/a.txt");
+    await call(fs.rmdir, dir);
+    return [text, names, st.isFile(), st.size];
+});
+
+t("http.shape", () => [
+    http.STATUS_CODES[404], http.STATUS_CODES[500],
+    ["createServer", "request", "get", "Agent"].map((k) => k + ":" + typeof http[k]),
+    typeof http.IncomingMessage, typeof http.ServerResponse,
+]);
+t("http.agent-sockets", () => {
+    const a = new http.Agent({ keepAlive: true, maxSockets: 3 });
+    return [a.maxSockets, a.keepAlive, a.totalSocketCount, Object.keys(a.freeSockets).length];
+});
+
 (async () => {
     const asyncOut = [];
     for (const [name, fn] of asyncCases) {
         let value;
+        // A case that never settles must be a visible "timeout", not a silent
+        // exit: with no handles left Node exits 0 and the whole output vanishes.
+        let timer;
         try {
-            value = await fn();
+            const timeout = new Promise((res) => { timer = setTimeout(() => res("timeout"), 5000); });
+            value = await Promise.race([fn(), timeout]);
         } catch (e) {
             value = "throws:" + (e.code || e.name);
+        } finally {
+            clearTimeout(timer);
         }
         asyncOut.push(name + "=" + JSON.stringify(value));
     }

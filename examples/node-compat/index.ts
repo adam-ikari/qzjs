@@ -2169,118 +2169,151 @@ if (!g.__nodeBuiltins.http) {
         for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], at); at += chunks[i].length; }
         return out;
     }
-    function incomingMessage(requestObj: any): any {
+    // Node exposes the request/response constructors on the module, and
+    // libraries use them for `instanceof` checks and prototype patching. The
+    // factories below build real instances of these constructors.
+    let IncomingMessageCtor: any;
+    let ServerResponseCtor: any;
+    function getIncomingMessageCtor(): any {
+        if (IncomingMessageCtor) return IncomingMessageCtor;
         const S: any = g.__nodeBuiltins.stream;
-        // Node's IncomingMessage is a Readable; use readable-stream rather than a plain emitter.
-        const req: any = new S.Readable({ read: function (): void {} });
-        req.method = requestObj.method;
-        req.url = requestObj.url;
-        req.httpVersion = "1.1";
-        req.httpVersionMajor = 1;
-        req.httpVersionMinor = 1;
-        // Node's headers is a plain object with Object.prototype; qzjs's parser
-        // deliberately returns null-prototype objects for safety, so convert here.
-        req.headers = {};
-        req.rawHeaders = [];
-        if (requestObj.headers) {
-            for (const k in requestObj.headers) {
-                req.headers[k] = requestObj.headers[k];
-                req.rawHeaders.push(k, requestObj.headers[k]);
+        function IncomingMessage(this: any, requestObj: any): void {
+            const req: any = this;
+            // Node's IncomingMessage is a Readable; use readable-stream rather than a plain emitter.
+            S.Readable.call(req, { read: function (): void {} });
+            req.method = requestObj.method;
+            req.url = requestObj.url;
+            req.httpVersion = "1.1";
+            req.httpVersionMajor = 1;
+            req.httpVersionMinor = 1;
+            // Node's headers is a plain object with Object.prototype; qzjs's parser
+            // deliberately returns null-prototype objects for safety, so convert here.
+            req.headers = {};
+            req.rawHeaders = [];
+            if (requestObj.headers) {
+                for (const k in requestObj.headers) {
+                    req.headers[k] = requestObj.headers[k];
+                    req.rawHeaders.push(k, requestObj.headers[k]);
+                }
             }
-        }
 
-        req.complete = false;
-        req.socket = { remoteAddress: "127.0.0.1", remoteFamily: "IPv4",
-            destroy: function (): void {}, setTimeout: function (): any { return this; }, on: function (): any { return this; } };
-        req.connection = req.socket;
-        req.setEncoding = function (): any { return req; };
-        g.process.nextTick(function (): void {
-            const body = requestObj.body;
-            if (!body) { req.complete = true; req.push(null); return; }
-            const reader = body.getReader();
-            function pump(): void {
-                reader.read().then(function (r: any): void {
-                    if (r.done) { req.complete = true; req.push(null); return; }
-                    req.push(g.__qzBuffer.from(r.value));
-                    pump();
-                }, function (e: any): void { req.destroy(e); });
-            }
-            pump();
-        });
-        return req;
+            req.complete = false;
+            req.socket = { remoteAddress: "127.0.0.1", remoteFamily: "IPv4",
+                destroy: function (): void {}, setTimeout: function (): any { return this; }, on: function (): any { return this; } };
+            req.connection = req.socket;
+            req.setEncoding = function (): any { return req; };
+            g.process.nextTick(function (): void {
+                const body = requestObj.body;
+                if (!body) { req.complete = true; req.push(null); return; }
+                const reader = body.getReader();
+                function pump(): void {
+                    reader.read().then(function (r: any): void {
+                        if (r.done) { req.complete = true; req.push(null); return; }
+                        req.push(g.__qzBuffer.from(r.value));
+                        pump();
+                    }, function (e: any): void { req.destroy(e); });
+                }
+                pump();
+            });
+        }
+        Object.setPrototypeOf(IncomingMessage.prototype, S.Readable.prototype);
+        Object.defineProperty(IncomingMessage.prototype, "constructor", { value: IncomingMessage, writable: true, configurable: true });
+        IncomingMessageCtor = IncomingMessage;
+        return IncomingMessageCtor;
+    }
+
+    function incomingMessage(requestObj: any): any {
+        return new (getIncomingMessageCtor())(requestObj);
+    }
+
+    function getServerResponseCtor(): any {
+        if (ServerResponseCtor) return ServerResponseCtor;
+        const S: any = g.__nodeBuiltins.stream;
+        // Node's ServerResponse is a Writable; finish/close/backpressure all go to readable-stream.
+        function ServerResponse(this: any, done: any): void {
+            const res: any = this;
+            S.Writable.call(res, {
+                write: function (chunk: any, enc: any, cb: any): void {
+                    res._chunks.push(toBytes(chunk, enc));
+                    cb();
+                },
+            });
+            res.statusCode = 200;
+            res.statusMessage = "";
+            res.headersSent = false;
+            res._headers = {};
+            res._chunks = [];
+            let sent = false;
+            res.setHeader = function (k: string, v: any): any {
+                res._headers[String(k).toLowerCase()] = v; return res;
+            };
+            res.appendHeader = function (k: string, v: any): any {
+                const name = String(k).toLowerCase();
+                const cur = res._headers[name];
+                if (cur === undefined) res._headers[name] = v;
+                else if (Array.isArray(cur)) cur.push(v);
+                else res._headers[name] = [cur, v];
+                return res;
+            };
+            res.getHeader = function (k: string): any { return res._headers[String(k).toLowerCase()]; };
+            res.getHeaders = function (): any { return res._headers; };
+            res.getHeaderNames = function (): any { return Object.keys(res._headers); };
+            res.hasHeader = function (k: string): boolean { return Object.prototype.hasOwnProperty.call(res._headers, String(k).toLowerCase()); };
+            res.removeHeader = function (k: string): void { delete res._headers[String(k).toLowerCase()]; };
+            res.writeHead = function (status: number, msg?: any, headers?: any): any {
+                res.statusCode = status;
+                if (typeof msg === "string") res.statusMessage = msg;
+                else if (msg) headers = msg;
+                if (headers) for (const k in headers) res.setHeader(k, headers[k]);
+                res.headersSent = true;
+                return res;
+            };
+            // Node flushes through writeHead (_implicitHeader): hooks installed on writeHead
+            // (on-headers, e.g. Next's compression) must run before headersSent flips, or they
+            // see headersSent=true and drop their header.
+            res.flushHeaders = function (): void { res._implicitHeader(); };
+            res.flush = function (): void {};
+            res._implicitHeader = function (): void { res.writeHead(res.statusCode, res.statusMessage); };
+            res.writeContinue = function (): void {};
+            Object.defineProperty(res, "finished", {
+                get: function (): boolean { return res.writableEnded; },
+                configurable: true,
+            });
+            const origEnd = res.end;
+            res.end = function (chunk?: any, enc?: any, cb?: any): any {
+                return origEnd.call(res, chunk, enc, function (): void {
+                    if (!sent) {
+                        sent = true;
+                        done({ status: res.statusCode, statusText: res.statusMessage,
+                            headers: res._headers, _body: concatBytes(res._chunks) });
+                    }
+                    if (typeof cb === "function") cb();
+                });
+            };
+        }
+        Object.setPrototypeOf(ServerResponse.prototype, S.Writable.prototype);
+        Object.defineProperty(ServerResponse.prototype, "constructor", { value: ServerResponse, writable: true, configurable: true });
+        ServerResponseCtor = ServerResponse;
+        return ServerResponseCtor;
     }
 
     function serverResponse(done: any): any {
-        const S: any = g.__nodeBuiltins.stream;
-        // Node's ServerResponse is a Writable; finish/close/backpressure all go to readable-stream.
-        const res: any = new S.Writable({
-            write: function (chunk: any, enc: any, cb: any): void {
-                res._chunks.push(toBytes(chunk, enc));
-                cb();
-            },
-        });
-        res.statusCode = 200;
-        res.statusMessage = "";
-        res.headersSent = false;
-        res._headers = {};
-        res._chunks = [];
-        let sent = false;
-        res.setHeader = function (k: string, v: any): any {
-            res._headers[String(k).toLowerCase()] = v; return res;
-        };
-        res.appendHeader = function (k: string, v: any): any {
-            const name = String(k).toLowerCase();
-            const cur = res._headers[name];
-            if (cur === undefined) res._headers[name] = v;
-            else if (Array.isArray(cur)) cur.push(v);
-            else res._headers[name] = [cur, v];
-            return res;
-        };
-        res.getHeader = function (k: string): any { return res._headers[String(k).toLowerCase()]; };
-        res.getHeaders = function (): any { return res._headers; };
-        res.getHeaderNames = function (): any { return Object.keys(res._headers); };
-        res.hasHeader = function (k: string): boolean { return Object.prototype.hasOwnProperty.call(res._headers, String(k).toLowerCase()); };
-        res.removeHeader = function (k: string): void { delete res._headers[String(k).toLowerCase()]; };
-        res.writeHead = function (status: number, msg?: any, headers?: any): any {
-            res.statusCode = status;
-            if (typeof msg === "string") res.statusMessage = msg;
-            else if (msg) headers = msg;
-            if (headers) for (const k in headers) res.setHeader(k, headers[k]);
-            res.headersSent = true;
-            return res;
-        };
-        // Node flushes through writeHead (_implicitHeader): hooks installed on writeHead
-        // (on-headers, e.g. Next's compression) must run before headersSent flips, or they
-        // see headersSent=true and drop their header.
-        res.flushHeaders = function (): void { res._implicitHeader(); };
-        res.flush = function (): void {};
-        res._implicitHeader = function (): void { res.writeHead(res.statusCode, res.statusMessage); };
-        res.writeContinue = function (): void {};
-        Object.defineProperty(res, "finished", {
-            get: function (): boolean { return res.writableEnded; },
-            configurable: true,
-        });
-        const origEnd = res.end;
-        res.end = function (chunk?: any, enc?: any, cb?: any): any {
-            return origEnd.call(res, chunk, enc, function (): void {
-                if (!sent) {
-                    sent = true;
-                    done({ status: res.statusCode, statusText: res.statusMessage,
-                        headers: res._headers, _body: concatBytes(res._chunks) });
-                }
-                if (typeof cb === "function") cb();
-            });
-        };
-        return res;
+        return new (getServerResponseCtor())(done);
     }
-
 
     function Agent(opts?: any) {
         this.options = opts || {};
         this.keepAlive = !!(opts && opts.keepAlive);
         this.maxSockets = (opts && opts.maxSockets) || Infinity;
+        // Node's Agent keeps these containers from construction; consumers read
+        // them directly (Object.keys(agent.freeSockets), agent.totalSocketCount).
+        this.sockets = {};
+        this.freeSockets = {};
+        this.requests = {};
+        this.totalSocketCount = 0;
     }
     Agent.prototype.destroy = function (): void {};
+
     function createServer(opts: any, listener?: any): any {
         if (typeof opts === "function") { listener = opts; opts = {}; }
         const server: any = new g.EventEmitter();
@@ -2379,6 +2412,8 @@ if (!g.__nodeBuiltins.http) {
     function get(url: any, opts: any, cb?: any): any { const r = request(url, opts, cb); r.end(); return r; }
     const httpMod: any = {
         createServer: createServer, Agent: Agent, globalAgent: new Agent({ keepAlive: true }),
+        IncomingMessage: getIncomingMessageCtor(),
+        ServerResponse: getServerResponseCtor(),
         request: request, get: get, maxHeaderSize: 16384,
         STATUS_CODES: { 200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently",
             302: "Found", 304: "Not Modified", 307: "Temporary Redirect", 308: "Permanent Redirect",
@@ -2396,6 +2431,8 @@ if (!g.__nodeBuiltins.http) {
             return s;
         },
         Agent: Agent, globalAgent: new Agent({ keepAlive: true }),
+        IncomingMessage: getIncomingMessageCtor(),
+        ServerResponse: getServerResponseCtor(),
         request: request, get: get,
     };
     registerBuiltin("https", httpsMod);
