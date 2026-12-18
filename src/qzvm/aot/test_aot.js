@@ -166,6 +166,7 @@ async function runTagged() {
     check("mix.argPresenceArr()", call("argPresenceArr", []), "1,2,3|1,2,3|0|1,2,3|undefined:2|0");   // 缺省槽 ≠ 显式 undefined
     check("mix.argPresenceVal()", call("argPresenceVal", []), "3|3|undefined|null|xundefinednull1");   // push/concat 保留 undefined/null
     check("mix.matchAllIter()", call("matchAllIter", []), "1|2|true");   // matchAll 返回迭代器而非数组
+    check("mix.arrApplyMulti()", call("arrApplyMulti", []), "3|3,7,1,2|4,9");   // arr_apply 变参方法
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径

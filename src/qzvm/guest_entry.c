@@ -4565,12 +4565,14 @@ int64_t qz_guest_builtin_spread(int32_t id, int64_t arr)
     return out;
 }
 
-/* arr_apply(nameId, arr) → i64：以数组实参调命名函数。*/
+/* arr_apply(recv, mid, argsArr) → i64：变参数组方法（push/unshift/splice/concat）。
+ * 契约与 method_spread 同形：接收者 + 方法名 id + 全量实参数组。此前 C 侧实现成
+ * (id, arr, ovf) 调命名函数——签名与契约不符，任何用到它的产物在 in-module 档
+ * 直接 LinkError；语义也不是「对接收者应用方法」。摊平后复用 method_spread/method_call。*/
 __attribute__((export_name("arr_apply")))
-int64_t qz_guest_arr_apply(int32_t id, int64_t arr, int64_t ovf)
+int64_t qz_guest_arr_apply(int64_t recv, int32_t mid, int64_t arr)
 {
-    (void)ovf;   /* 契约保留位 */
-    return qz_guest_call_named(id, arr, 0);
+    return qz_guest_method_spread(recv, mid, arr);
 }
 
 /* ── M6b: 类元数据族（class_value / new_dynamic / super_method / super_ctor /

@@ -281,3 +281,15 @@ function matchAllIter(): any {
   const second = it.next();
   return first.value[0] + "|" + second.value[0] + "|" + it.next().done;   // V8: 1|2|true
 }
+
+// arr_apply: multi-argument array method on a dynamic receiver (no spread).
+// The in-module host exported it with a different signature than the qz.*
+// contract (instantiation LinkError) and called a named function instead of
+// applying the method to the receiver.
+function arrApplyMulti(): any {
+  const o: any = { a: [9] };
+  const n = o.a.push(1, 2);
+  o.a.unshift(3, 4);
+  const d = o.a.splice(1, 2, 7);
+  return n + "|" + o.a.join(",") + "|" + d.join(",");   // V8: 3|3,7,1,2|4,9
+}
