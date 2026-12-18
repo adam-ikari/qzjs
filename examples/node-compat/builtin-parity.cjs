@@ -133,8 +133,24 @@ t("fs.sync-roundtrip", () => {
 });
 
 // Async cases: same order on both runtimes, printed after the sync ones.
-ta("events.once-args", async () => {
-    const em = new events.EventEmitter();
+ta("util.promisify-args", async () => {
+    const fn = (a, b, c, cb) => cb(null, [a, b, c]);
+    return await util.promisify(fn)(1, 2, 3);
+});
+ta("util.promisify-reject", async () => {
+    try { await util.promisify((cb) => cb(new Error("boom")))(); return "resolved"; } catch (e) { return "rejected:" + e.message; }
+});
+ta("util.promisify-custom", async () => {
+    const f = () => {};
+    f[util.promisify.custom] = () => Promise.resolve("custom");
+    return await util.promisify(f)();
+});
+ta("util.promisify-this", async () => {
+    const obj = { v: 7, m(cb) { cb(null, this.v); } };
+    return await util.promisify(obj.m.bind(obj))();
+});
+
+ta("events.once-args", async () => {    const em = new events.EventEmitter();
     setTimeout(() => em.emit("x", 1, "two"), 0);
     return await events.once(em, "x");
 });

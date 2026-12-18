@@ -859,16 +859,23 @@ function utilFormat(f: any, args: any[]): string {
     for (; i < args.length; i++) out += " " + (typeof args[i] === "string" ? args[i] : inspect(args[i]));
     return out;
 }
+const promisifyCustom: any = typeof Symbol === "function" ? Symbol.for("nodejs.util.promisify.custom") : "__promisifyCustom";
 const utilMod: any = {
     format: function (f: any, ...args: any[]): string { return utilFormat(f, args); },
     inspect: function (v: any): string { return inspectValue(v, 0, []); },
+    // Node passes every argument through and appends the callback; a function
+    // may also provide its own promisified form under util.promisify.custom
+    // (Next reads setImmediate[util.promisify.custom]).
     promisify: function (fn: any): any {
-        return function (a?: any, b?: any): any {
+        if (fn && fn[promisifyCustom]) return fn[promisifyCustom];
+        const p: any = function (this: any, ...args: any[]): any {
             const self = this;
             return new Promise(function (res: any, rej: any): void {
-                fn.call(self, a, b, function (e: any, v: any): void { if (e) rej(e); else res(v); });
+                fn.apply(self, args.concat([function (e: any, v: any): void { if (e) rej(e); else res(v); }]));
             });
         };
+        p[promisifyCustom] = fn && fn[promisifyCustom];
+        return p;
     },
     inherits: function (ctor: any, sup: any): void {
         ctor.prototype = Object.create(sup.prototype);
@@ -879,6 +886,7 @@ const utilMod: any = {
     TextDecoder: g.TextDecoder,
     types: { isPromise: function (v: any): boolean { return !!v && typeof v.then === "function"; } },
 };
+utilMod.promisify.custom = promisifyCustom;
 registerBuiltin("util", utilMod);
 
 // assert
