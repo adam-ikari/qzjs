@@ -148,11 +148,13 @@ function runOnQzjs(port) {
         // to pass this smoke while the client waited forever.
         // A 200 is not enough: the rendered text proves the page actually ran.
         const EXPECT = { "/greet/qz": "Hello qz", "/stream": "slow done" };
+        const EXPECT_STATUS = { "/nope": 404 };
         async function checkRoutes() {
-            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream").split(",").map((r) => r.trim()).filter(Boolean);
+            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/nope").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
             let html = "";
             for (const route of routes) {
+                const want = EXPECT_STATUS[route] || 200;
                 let res;
                 try {
                     res = await fetch(`http://127.0.0.1:${port}${route}`, { signal: AbortSignal.timeout(30000) });
@@ -161,12 +163,24 @@ function runOnQzjs(port) {
                 }
                 const body = new Uint8Array(await res.arrayBuffer());
                 served.push(`${route} ${res.status} ${body.byteLength}B`);
-                if (res.status !== 200) return finish({ ok: false, reason: `route ${route} answered ${res.status}` });
+                if (res.status !== want) return finish({ ok: false, reason: `route ${route} answered ${res.status}, want ${want}` });
                 const text = Buffer.from(body).toString("utf8");
                 if (EXPECT[route] && !text.includes(EXPECT[route]))
                     return finish({ ok: false, reason: `route ${route} body is missing ${JSON.stringify(EXPECT[route])}` });
                 if (route === "/") html = text;
             }
+            // Concurrent requests share the runtime's async context; interleaved renders
+            // must not leak one request's store into another.
+            const burst = await Promise.all([1, 2, 3, 4, 5].map(async () => {
+                try {
+                    const res = await fetch(`http://127.0.0.1:${port}/greet/qz`, { signal: AbortSignal.timeout(30000) });
+                    return { status: res.status, body: new Uint8Array(await res.arrayBuffer()) };
+                } catch (e) { return { status: 0, error: e.message }; }
+            }));
+            for (const r of burst) if (r.status !== 200) return finish({ ok: false, reason: `concurrent /greet/qz answered ${r.status || r.error}` });
+            if (!burst.every((r) => r.body.byteLength === burst[0].body.byteLength))
+                return finish({ ok: false, reason: `concurrent /greet/qz differs in size: ${burst.map((r) => r.body.byteLength).join(",")}` });
+            served.push(`concurrent /greet/qz x5 ${burst[0].body.byteLength}B`);
             // Static chunks are part of the app's answer: a page whose scripts 500 is not served.
             const asset = html.match(/\/_next\/static\/[^"']+?\.js/);
             if (asset) {
