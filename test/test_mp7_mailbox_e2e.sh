@@ -33,11 +33,11 @@ OUT="$(timeout 120 "$H" basic 2>&1)"; RC=$?
 [ $RC -eq 0 ] || fail "basic mode (ping/flood/mailbox empty)" "$OUT"
 # Markers must be grepped up to the colon: the harness has both `ok (1)` and `ok (1)b`, so "ok (1)" would be
 # satisfied by (1)b, and deleting the printf for (1) would leave this gate green.
-echo "$OUT" | grep -q "ok ①:" || fail "basic is missing the (1) ping-needs-no-drive assertion" "$OUT"
-echo "$OUT" | grep -q "ok ②" || fail "basic is missing the (2) flood assertion" "$OUT"
-echo "$OUT" | grep -q "ok ③" || fail "basic is missing the (3) mailbox-empty assertion" "$OUT"
-echo "$OUT" | grep -q "ok ①b" || fail "basic is missing the (1)b mailbox-empty-after-ping assertion" "$OUT"
-echo "$OUT" | grep -q "ok ④" || fail "basic is missing the (4) teardown drain assertion" "$OUT"
+echo "$OUT" | grep -q "ok 1:" || fail "basic is missing the (1) ping-needs-no-drive assertion" "$OUT"
+echo "$OUT" | grep -q "ok 2:" || fail "basic is missing the (2) flood assertion" "$OUT"
+echo "$OUT" | grep -q "ok 3:" || fail "basic is missing the (3) mailbox-empty assertion" "$OUT"
+echo "$OUT" | grep -q "ok 1b:" || fail "basic is missing the (1)b mailbox-empty-after-ping assertion" "$OUT"
+echo "$OUT" | grep -q "ok 4:" || fail "basic is missing the (4) teardown drain assertion" "$OUT"
 
 # -- crash: kill -9 the main RT -> the first recv after wait_idle returns the error frame --
 OUT="$(timeout 120 "$H" crash 2>&1)"; RC=$?
@@ -56,22 +56,22 @@ fi
 # -- replay: pre-ready frames obtained by the first drain + send-back inside create is safe (H1) --
 OUT="$(timeout 120 "$H" replay 2>&1)"; RC=$?
 [ $RC -eq 0 ] || fail "replay mode (pre-ready enqueue + send-back)" "$OUT"
-echo "$OUT" | grep -q "ok ⑥" || fail "replay is missing the (6) combined assertion" "$OUT"
+echo "$OUT" | grep -q "ok 6:" || fail "replay is missing the (6) combined assertion" "$OUT"
 
 # -- fd: readability hint + three-step protocol termination + lost-wakeup immunity under stress --
 OUT="$(timeout 120 "$H" fd 2>&1)"; RC=$?
 [ $RC -eq 0 ] || fail "fd mode (message_fd + consumption protocol)" "$OUT"
-echo "$OUT" | grep -q "ok ⑦a" || fail "fd is missing the (7)a readability-hint assertion" "$OUT"
-echo "$OUT" | grep -q "ok ⑦b" || fail "fd is missing the (7)b+(7)c protocol stress assertion" "$OUT"
+echo "$OUT" | grep -q "ok 7a:" || fail "fd is missing the (7)a readability-hint assertion" "$OUT"
+echo "$OUT" | grep -q "ok 7b+7c:" || fail "fd is missing the (7)b+(7)c protocol stress assertion" "$OUT"
 
 # -- dual: two instances' mailboxes/fds are independent --
 OUT="$(timeout 120 "$H" dual 2>&1)"; RC=$?
 [ $RC -eq 0 ] || fail "dual mode (two instances' mailboxes independent)" "$OUT"
-echo "$OUT" | grep -q "ok ⑧a" || fail "dual is missing the (8)a fd-independence assertion" "$OUT"
-echo "$OUT" | grep -q "ok ⑧b" || fail "dual is missing the (8)b interleaved-FIFO assertion" "$OUT"
+echo "$OUT" | grep -q "ok 8a:" || fail "dual is missing the (8)a fd-independence assertion" "$OUT"
+echo "$OUT" | grep -q "ok 8b:" || fail "dual is missing the (8)b interleaved-FIFO assertion" "$OUT"
 # Likewise: the harness has both `ok (8)c` (all pings return 0) and `ok (8)c'` (mailbox empty after ping),
 # and "ok (8)c" is a substring of "ok (8)c'", so only a grep up to the colon pins (8)c itself.
-echo "$OUT" | grep -q "ok ⑧c:" || fail "dual is missing the (8)c all-pings-return-0 assertion" "$OUT"
-echo "$OUT" | grep -q "ok ⑧c':" || fail "dual is missing the (8)c' mailbox-empty-after-ping assertion" "$OUT"
+echo "$OUT" | grep -q "ok 8c:" || fail "dual is missing the (8)c all-pings-return-0 assertion" "$OUT"
+echo "$OUT" | grep -q "ok 8c':" || fail "dual is missing the (8)c' mailbox-empty-after-ping assertion" "$OUT"
 
 echo "PASS: M-P7 mailbox e2e -- ping needs no drive / 2000-frame FIFO+spill / mailbox empty after wait_idle / kill-9 error frame obtained by first recv after wait_idle / within the frozen destroy budget (three-stage termination on the library thread) / pre-ready frames by first drain + send-back without crash / fd readability hint + three-step protocol lost-wakeup immunity / two instances' mailbox and fd independent / no leftover main RT (within this process subtree)"
