@@ -263,3 +263,20 @@ set_tests_properties(test262_quickjs PROPERTIES LABELS "test262")
 else()
 message(STATUS "test262 suite not found, skipping test262_quickjs")
 endif()
+
+# Node compatibility layer differential tests: each script runs the same cases on
+# Node (the oracle) and on qzjs through the layer, then diffs them. They need Node
+# and esbuild; without esbuild the script exits 77, which ctest reports as skipped.
+find_program(QZ_NODE_EXECUTABLE node)
+# add_subdirectory(test) runs before the CLI target is defined, so guard on the
+# option; $<TARGET_FILE:qz_cli> is resolved at generate time, when it exists.
+if(QZ_NODE_EXECUTABLE AND QZ_BUILD_CLI)
+    foreach(node_compat_script builtin-parity selftest)
+        add_test(NAME node_compat_${node_compat_script}
+          COMMAND ${QZ_NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/examples/node-compat/${node_compat_script}.mjs)
+        set_tests_properties(node_compat_${node_compat_script} PROPERTIES
+            LABELS "offline;node-compat"
+            SKIP_RETURN_CODE 77
+            ENVIRONMENT "QZJS=$<TARGET_FILE:qz_cli>")
+    endforeach()
+endif()

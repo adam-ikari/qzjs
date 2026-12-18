@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **test(node-compat): the layer differential runs under ctest**. `builtin-parity.mjs` and `selftest.mjs` are registered as `node_compat_builtin-parity` / `node_compat_selftest` (label `offline`) against the built `qzjs` whenever Node is found, so `ctest -L offline` covers the compat layer. Without esbuild the scripts exit 77, which ctest reports as skipped rather than failed (a fresh clone stays green).
 - **fix(node-compat): util.inspect circular references number like Node**. `<ref *N>`/`[Circular *N]` used the ancestor-stack distance; Node assigns numbers on demand to a per-inspection map and prefixes every full print of a numbered object, including a number that is only assigned while formatting that same object. Parity now matches Node with no known differences (the pair case normalizes Node's line breaking).
 - **feat(node-compat): MD5 for createHash/createHmac**. Next's shipped server runtime calls `createHash("md5")`, but the layer only knew sha1/sha256, so that path threw. RFC 1321 MD5 (hardcoded constant table) now backs both `createHash` and `createHmac`; parity vectors cover empty, single-block, multi-block and HMAC-MD5.
 - **feat(node-compat): crypto.createHmac**. HMAC (RFC 2104) over the layer's synchronous sha1/sha256, with the same Hash-style `update`/`digest(encoding)` surface; WebCrypto's HMAC is async only, so cookie/JWT signing had no synchronous option. Parity cases cover sha256/sha1 and split updates.

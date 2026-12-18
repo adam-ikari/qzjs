@@ -49,7 +49,12 @@ function clean(output) {
 
 async function main() {
     if (!existsSync(qzjsBin)) fail(`qzjs executable not found: ${qzjsBin} (run make build first, or set QZJS=...)`);
-    if (!existsSync(esbuildBin)) fail(`esbuild not found: ${esbuildBin} (run npm ci --prefix src/polyfill first, or set ESBUILD=...)`);
+    // Exit 77 (ctest SKIP_RETURN_CODE) when the only missing piece is esbuild:
+    // a fresh clone without src/polyfill/node_modules should skip, not fail.
+    if (!existsSync(esbuildBin)) {
+        console.error(`builtin-parity: esbuild not found: ${esbuildBin} (run npm ci --prefix src/polyfill first, or set ESBUILD=...) - skipping`);
+        process.exit(77);
+    }
 
     const oracle = await run(process.execPath, [parityEntry]);
     if (oracle.code !== 0) fail(`Node oracle failed (exit ${oracle.code}):\n${oracle.output}`);

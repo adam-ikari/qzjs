@@ -39,7 +39,10 @@ function run(cmd, args, options = {}) {
 
 async function main() {
     if (!existsSync(qzjsBin)) fail(`qzjs executable not found: ${qzjsBin} (run make build first, or set QZJS=...)`);
-    if (!existsSync(esbuildBin)) fail(`esbuild not found: ${esbuildBin} (run npm ci --prefix src/polyfill first, or set ESBUILD=...)`);
+    if (!existsSync(esbuildBin)) {
+        console.error(`node-compat-selftest: esbuild not found: ${esbuildBin} (run npm ci --prefix src/polyfill first, or set ESBUILD=...) - skipping`);
+        process.exit(77);
+    }
     const dir = mkdtempSync(join(tmpdir(), "qz-compat-selftest-"));
     const bundlePath = join(dir, "selftest.bundle.js");
     try {
