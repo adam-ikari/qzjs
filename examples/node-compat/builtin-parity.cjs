@@ -96,6 +96,19 @@ t("buffer.includes", () => {
     const b = Buffer.from("abcabc");
     return [b.includes("bc"), b.includes("bc", 3), b.includes("x")];
 });
+t("buffer.fill", () => [
+    Buffer.alloc(4, "ab").toString("hex"), Buffer.alloc(4).fill(7, 1, 3).toString("hex"),
+    Buffer.alloc(5).fill(Buffer.from([1, 2])).toString("hex"), Buffer.alloc(3).fill("").toString("hex"),
+]);
+t("buffer.write", () => {
+    const b = Buffer.alloc(5);
+    const n = b.write("héllo");
+    const c = Buffer.alloc(4);
+    return [n, b.toString("hex"), c.write("deadbeef", 1, 2, "hex"), c.toString("hex")];
+});
+t("buffer.write-oob", () => { try { Buffer.alloc(2).write("a", 3); return "no throw"; } catch (e) { return e.code || e.name; } });
+t("buffer.toJSON", () => Buffer.from([1, 2]).toJSON());
+t("buffer.isEncoding", () => ["utf8", "hex", "base64url", "nope"].map((e) => Buffer.isEncoding(e)));
 
 t("crypto.sha256", () => crypto.createHash("sha256").update("abc").digest("hex"));
 

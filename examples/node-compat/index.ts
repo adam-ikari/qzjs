@@ -390,6 +390,11 @@ if (!g.TextDecoder) {
 }
 
 if (!g.Buffer) {
+    function bufferRangeError(what: string, value: any): RangeError {
+        const e: any = new RangeError(`The value of "${what}" is out of range. Received ${value}`);
+        e.code = "ERR_OUT_OF_RANGE";
+        return e;
+    }
     class Buffer extends Uint8Array {
         static from(value: any, encoding?: any, length?: number): Buffer {
             if (value instanceof ArrayBuffer && typeof encoding === "number") {
@@ -405,7 +410,7 @@ if (!g.Buffer) {
         }
         static alloc(n: number, fill?: any): Buffer {
             const b = new Buffer(n);
-            if (fill !== undefined) b.fill(typeof fill === "number" ? fill : 0);
+            if (fill !== undefined) b.fill(fill);
             return b;
         }
         static allocUnsafe(n: number): Buffer { return new Buffer(n); }
@@ -424,6 +429,9 @@ if (!g.Buffer) {
         }
         compare(other: any): number { return Buffer.compare(this, other); }
         static byteLength(value: any, encoding?: any): number { return bytesFor(value, encoding).length; }
+        static isEncoding(encoding: any): boolean {
+            return /^(utf-?8|hex|base64|base64url|latin1|binary|ascii)$/i.test(String(encoding));
+        }
         static concat(list: any[], total?: number): Buffer {
             let n = 0;
             for (let i = 0; i < list.length; i++) n += list[i].length;
@@ -442,13 +450,33 @@ if (!g.Buffer) {
             if (enc === "ascii") return asciiDecode(view);
             return utf8Decode(view);
         }
-        write(s: string, offset?: number, length?: number, encoding?: any): number {
+        write(s: string, offset?: any, length?: any, encoding?: any): number {
+            if (typeof offset === "string") { encoding = offset; offset = 0; length = undefined; }
+            else if (typeof length === "string") { encoding = length; length = undefined; }
+            const at = offset === undefined ? 0 : Math.trunc(offset);
+            if (at < 0 || at > this.length) throw bufferRangeError("offset", offset);
             const bytes = bytesFor(s, encoding);
-            const at = offset || 0;
-            const n = length === undefined ? bytes.length : Math.min(length, bytes.length);
+            const avail = this.length - at;
+            let n = length === undefined ? bytes.length : Math.min(Math.trunc(length), bytes.length);
+            if (n > avail) n = avail;
             this.set(bytes.subarray(0, n), at);
             return n;
         }
+        // Uint8Array#fill coerces a string to NaN (a zero byte), and Buffer users
+        // write patterns: strings with an encoding, byte sequences, or one byte.
+        fill(value: any, offset?: any, end?: any, encoding?: any): any {
+            if (typeof offset === "string") { encoding = offset; offset = 0; end = this.length; }
+            else if (typeof end === "string") { encoding = end; end = this.length; }
+            const start = offset === undefined ? 0 : Math.trunc(offset);
+            const stop = end === undefined ? this.length : Math.trunc(end);
+            if (start < 0 || stop < 0) throw bufferRangeError(start < 0 ? "offset" : "end", start < 0 ? offset : end);
+            const pattern = typeof value === "number" ? [value & 0xff] : bytesFor(value, encoding);
+            const from = Math.min(start, this.length);
+            const to = Math.min(stop, this.length);
+            for (let i = from; i < to; i++) this[i] = pattern.length ? pattern[(i - from) % pattern.length] : 0;
+            return this;
+        }
+        toJSON(): any { return { type: "Buffer", data: Array.from(this) }; }
         // Uint8Array#indexOf compares one element, so without these the layer
         // silently answers -1 for every subsequence search. Consumers such as
         // Next's indexOfUint8Array then fail to find `</head>` and prepend the
