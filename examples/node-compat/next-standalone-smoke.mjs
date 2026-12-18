@@ -14,7 +14,8 @@
 //   QZJS=build_dbg/qzjs SMOKE_TIMEOUT_MS=120000 node ...
 //   SMOKE_PORT=4000 node ...          # by default a free port is picked automatically
 //
-// Environment variables: QZJS (the qzjs executable), ESBUILD, SMOKE_PORT, SMOKE_TIMEOUT_MS, SMOKE_KEEP_BUNDLE=1.
+// Environment variables: QZJS (the qzjs executable), ESBUILD, SMOKE_PORT, SMOKE_TIMEOUT_MS, SMOKE_KEEP_BUNDLE=1, SMOKE_ORACLE=1
+// (also run the standalone entry on Node and require byte-identical GET bodies).
 //
 // Idempotent: overwrites .qz-smoke.js in the standalone directory on each run
 // (.next itself is a build artifact and not tracked by git), deletes it on exit;
@@ -122,9 +123,11 @@ function bundle(entry) {
     });
 }
 
-function runOnQzjs(port) {
+// Start one runtime, wait for Next's "Ready in", then exercise every route.
+// `label` only names the runtime in messages; the checks are the same on both.
+function runServer({ command, args, port, label }) {
     return new Promise((resolveRun) => {
-        const child = spawn(qzjsBin, [bundlePath], {
+        const child = spawn(command, args, {
             cwd: standaloneDir,
             env: { ...process.env, PORT: String(port), HOSTNAME: "127.0.0.1", NODE_ENV: "production" },
             stdio: ["ignore", "pipe", "pipe"],
@@ -158,6 +161,7 @@ function runOnQzjs(port) {
         async function checkRoutes() {
             const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
+            const bodies = {};
             let html = "";
             for (const route of routes) {
                 const want = EXPECT_STATUS[route] || 200;
@@ -168,6 +172,7 @@ function runOnQzjs(port) {
                     return finish({ ok: false, reason: `route ${route} did not answer: ${e.message}` });
                 }
                 const body = new Uint8Array(await res.arrayBuffer());
+                bodies[route] = Buffer.from(body);
                 served.push(`${route} ${res.status} ${body.byteLength}B`);
                 if (res.status !== want) return finish({ ok: false, reason: `route ${route} answered ${res.status}, want ${want}` });
                 const text = Buffer.from(body).toString("utf8");
@@ -227,7 +232,7 @@ function runOnQzjs(port) {
                 served.push(`${asset[0]} ${res.status} ${body.byteLength}B`);
                 if (res.status !== 200) return finish({ ok: false, reason: `static asset ${asset[0]} answered ${res.status}` });
             }
-            finish({ ok: true, routes: served });
+            finish({ ok: true, routes: served, bodies });
         }
 
         const onData = (d) => {
@@ -237,9 +242,9 @@ function runOnQzjs(port) {
         };
         child.stdout.on("data", onData);
         child.stderr.on("data", onData);
-        child.on("error", (e) => finish({ ok: false, reason: `could not start qzjs: ${e.message}` }));
+        child.on("error", (e) => finish({ ok: false, reason: `could not start ${label}: ${e.message}` }));
         child.on("close", (code, signal) => {
-            if (!settled) finish({ ok: false, reason: `qzjs exited early (code=${code} signal=${signal})` });
+            if (!settled) finish({ ok: false, reason: `${label} exited early (code=${code} signal=${signal})` });
         });
     });
 }
@@ -270,7 +275,7 @@ async function main() {
     try {
         const entry = writeHarness(tmp);
         await bundle(entry);
-        const result = await runOnQzjs(port);
+        const result = await runServer({ command: qzjsBin, args: [bundlePath], port, label: "qzjs" });
         const output = result.output.trimEnd();
         if (output) console.log(output);
         if (!result.ok) {
@@ -280,6 +285,29 @@ async function main() {
             return;
         }
         console.log(`\nnext-standalone-smoke: OK (Next standalone served on qzjs, port ${port}: ${result.routes.join(", ")})`);
+        // SMOKE_ORACLE=1 also runs the untouched standalone entry on Node and
+        // compares every GET body byte for byte, so "same output as Node" is a
+        // repeatable check instead of a manual diff.
+        if (process.env.SMOKE_ORACLE === "1") {
+            const nodePort = await freePort();
+            const oracle = await runServer({ command: process.execPath, args: [serverEntry], port: nodePort, label: "node" });
+            if (!oracle.ok) fail(`Node oracle failed (${oracle.reason})`);
+            // The error page is the one known difference: it misses an async
+            // script chunk that the qzjs render does not emit.
+            const KNOWN = { "/boom": "error page misses one async script chunk" };
+            const diffs = [];
+            let compared = 0;
+            for (const route of Object.keys(result.bodies)) {
+                if (KNOWN[route]) continue;
+                const want = oracle.bodies[route];
+                const got = result.bodies[route];
+                if (!want || !got.equals(want)) {
+                    diffs.push(`${route} (qzjs ${got ? got.length : "missing"}B vs node ${want ? want.length : "missing"}B)`);
+                } else compared++;
+            }
+            if (diffs.length) fail(`bodies differ from Node: ${diffs.join(", ")}`);
+            console.log(`oracle: ${compared} route bodies byte-identical to Node (${Object.keys(KNOWN).length} known difference)`);
+        }
     } catch (e) {
         console.error(`next-standalone-smoke: ${e.stack || e}`);
         process.exitCode = 1;
