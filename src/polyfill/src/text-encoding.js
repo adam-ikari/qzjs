@@ -190,7 +190,7 @@ export function setupTextEncoding(pal) {
     if (byte < 0xC0) return -1;    /* continuation byte at wrong position */
     if (byte < 0xE0) return 2;     /* 2-byte sequence */
     if (byte < 0xF0) return 3;     /* 3-byte sequence */
-    if (byte < 0xF8) return 4;     /* 4-byte sequence */
+    if (byte < 0xF5) return 4;     /* 4-byte sequence (0xF5..0xF7 exceed U+10FFFF, RFC 3629) */
     return -1;
   }
 

@@ -1071,6 +1071,14 @@ TEST_F(PolyfillTest, TextDecoderEdgeCases) {
         "               new TextDecoder().decode(new Uint8Array(buf, 0, 2)),\n"
         "               new TextDecoder().decode(buf)])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"B\",\"AB\",\"ABC\"]")) << "got: " << v;
+
+    /* 7. 0xF5..0xF7 are not valid 4-byte leads (they exceed U+10FFFF, RFC 3629):
+       each decodes to U+FFFD instead of throwing a RangeError from fromCodePoint */
+    ASSERT_TRUE(host_value(h,
+        "var t = new TextDecoder();\n"
+        "JSON.stringify([0xF5,0xF6,0xF7].map(function(b){\n"
+        "  return t.decode(new Uint8Array([b,0x80,0x80,0x80])).charCodeAt(0); }))", &v));
+    EXPECT_NE(std::string::npos, v.find("[65533,65533,65533]")) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, TextDecoderWindows1252) {

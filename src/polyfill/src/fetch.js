@@ -526,9 +526,18 @@ export function setupFetch(pal) {
     get: function() {
       if (this._bodyStream) return this._bodyStream;
       if (this._body == null) return null;
-      // Create a ReadableStream from the body string for non-streaming responses
-      var bodyStr = consumeBody(this._body);
-      var arr = stringToUint8Array(bodyStr);
+      // Create a ReadableStream for non-streaming responses. Byte bodies are
+      // enqueued as-is: consumeBody + stringToUint8Array would UTF-8 decode
+      // and re-encode them, turning invalid sequences into U+FFFD and growing
+      // a binary payload.
+      var arr;
+      if (this._body instanceof Uint8Array) {
+        arr = this._body;
+      } else if (this._body instanceof ArrayBuffer) {
+        arr = new Uint8Array(this._body);
+      } else {
+        arr = stringToUint8Array(consumeBody(this._body));
+      }
       return makeReadableStream({
         start: function(controller) {
           controller.enqueue(arr);
@@ -661,7 +670,12 @@ export function setupFetch(pal) {
       });
     }
 
-    return Promise.resolve(stringToUint8Array(consumeBody(self._body)));
+    var body = self._body;
+    if (body instanceof Uint8Array) {
+      return Promise.resolve(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength));
+    }
+    if (body instanceof ArrayBuffer) return Promise.resolve(body);
+    return Promise.resolve(stringToUint8Array(consumeBody(body)));
   };
 
   Response.prototype.blob = function() {

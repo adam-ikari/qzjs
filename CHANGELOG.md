@@ -3,6 +3,9 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(fetch): byte Response bodies stay bytes**. `Response.body` and `arrayBuffer()` pushed `_body` through `consumeBody` + `stringToUint8Array`, i.e. a UTF-8 decode/encode round-trip: invalid sequences became U+FFFD and a 1 MiB binary payload grew to 1.85 MiB. Byte bodies are now enqueued/returned as-is.
+- **fix(text-encoding): 0xF5..0xF7 are invalid UTF-8 leads**. `utf8LeadLen` accepted every byte below 0xF8 as a 4-byte lead, so a codepoint above U+10FFFF reached `String.fromCodePoint` and threw `RangeError: invalid code point`. They now decode as U+FFFD (RFC 3629 / WHATWG Encoding).
+- **test(node-compat): a 1 MiB binary response in the smoke**. `GET /api/big` returns an incompressible 1 MiB `Uint8Array`; the smoke requires exactly 1048576 bytes back, covering backpressure and raw TCP writes.
 - **test(node-compat): error-page rendering in the smoke**. `examples/next-app` gains a throwing `/boom` page (`force-dynamic`) and the smoke requires a 500 with the rendered error page, alongside the 404 not-found page.
 - **fix(fetch): Request bodies that are streams are read, not stringified**. `Request.text()` / `json()` / `arrayBuffer()` passed `_body` to `consumeBody`, which only knew strings and bytes; a `ReadableStream` (incoming Next request bodies) or a Node `Readable` (async iterable, through the compat layer) became `"[object Object]"`, so every route handler reading a POST body got a JSON syntax error. Stream-like bodies are now read (getReader or `Symbol.asyncIterator`), and `arrayBuffer()` returns the raw bytes instead of a UTF-8 decode/encode round-trip that corrupted binary bodies.
 - **test(node-compat): POST body through a Next route handler**. `examples/next-app` gains `POST /api/echo` and the smoke requires the echoed JSON back.

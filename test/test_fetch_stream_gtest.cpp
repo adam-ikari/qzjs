@@ -294,3 +294,27 @@ TEST_F(FetchStreamTest, RequestArrayBufferKeepsBytes) {
     std::string v;
     ASSERT_TRUE(host_poll_until_value(h, "_req_ab", "255,0,128", &v, 30000));
 }
+
+// A byte Response body stays bytes: body/arrayBuffer used to go through
+// consumeBody + stringToUint8Array (UTF-8 decode/encode), which replaced
+// invalid sequences with U+FFFD and grew the payload.
+TEST_F(FetchStreamTest, ResponseBodyKeepsBinaryBytes) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _resp_bin = null;\n"
+        "var _resp = new Response(new Uint8Array([255, 0, 128]));\n"
+        "_resp.arrayBuffer().then(function(b){\n"
+        "  _resp_bin = Array.from(new Uint8Array(b)).join(',');\n"
+        "}).catch(function(e){ _resp_bin = 'error:' + e.message; });\n"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_resp_bin", "255,0,128", &v, 30000));
+
+    ASSERT_TRUE(host_eval(h,
+        "var _resp_body = null;\n"
+        "new Response(new Uint8Array([255, 0, 128])).body.getReader().read().then(function(r){\n"
+        "  _resp_body = Array.from(r.value).join(',');\n"
+        "}).catch(function(e){ _resp_body = 'error:' + e.message; });\n"
+        "0", &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_resp_body", "255,0,128", &v, 30000));
+}

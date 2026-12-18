@@ -195,6 +195,17 @@ function runOnQzjs(port) {
             if (post.status !== 200 || !echoed || !echoed.echo || echoed.echo.n !== 7 || echoed.echo.s !== "qz")
                 return finish({ ok: false, reason: `POST /api/echo answered ${post.status}: ${JSON.stringify(echoed)}` });
             served.push("POST /api/echo 200");
+            // Large binary body: backpressure and raw TCP writes.
+            let big;
+            try {
+                big = await fetch(`http://127.0.0.1:${port}/api/big`, { signal: AbortSignal.timeout(30000) });
+            } catch (e) {
+                return finish({ ok: false, reason: `GET /api/big did not answer: ${e.message}` });
+            }
+            const bigBody = new Uint8Array(await big.arrayBuffer());
+            if (big.status !== 200 || bigBody.byteLength !== 1 << 20)
+                return finish({ ok: false, reason: `GET /api/big answered ${big.status} with ${bigBody.byteLength} bytes` });
+            served.push(`GET /api/big 200 ${bigBody.byteLength}B`);
             // Static chunks are part of the app's answer: a page whose scripts 500 is not served.
             const asset = html.match(/\/_next\/static\/[^"']+?\.js/);
             if (asset) {
