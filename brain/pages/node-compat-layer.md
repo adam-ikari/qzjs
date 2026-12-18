@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-19T01:41:19"
+updated: "2026-12-19T03:14:38"
 ---
 
 <!-- compiled_truth -->
@@ -179,5 +179,11 @@ updated: "2026-12-19T01:41:19"
 - time: 2026-12-19T01:41:19
   kind: evidence
   summary: "Server Actions 在 qzjs 上跑通：/action 的 form post 最终 redirect 到 /about?n=42。缺口：fetch polyfill 缺 Body.formData（补 multipart/urlencoded 解析）、Readable.toWeb 适配器重复 close controller（只结算一次）、vm context 的 Error 需与宿主隔离（9da90fbb）。SMOKE_ORACLE=1 15 条路由与 Node 一致。"
+  source: next-standalone smoke 2026-12-19
+  affects: [node-compat-layer]
+
+- time: 2026-12-19T03:14:38
+  kind: evidence
+  summary: "URL.origin 曾输出 http//host（_protocol 不含冒号），Next middleware redirect 相对化按 origin.length 切出 1/1/about 而 500；已在 polyfill 修正并加 parity（e28ddf4b）。middleware 覆盖扩到 /mw-redirect 与 set-cookie；rewrite 仍不可用：内部代理的客户端不会从 localhost 首个地址 ::1 回退到 IPv4（7c0e8444）。SMOKE_ORACLE=1 16 条路由一致。"
   source: next-standalone smoke 2026-12-19
   affects: [node-compat-layer]
