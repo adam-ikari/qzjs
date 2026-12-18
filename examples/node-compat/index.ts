@@ -253,6 +253,11 @@ if (!g.process) {
 if (!g.process.nextTick) g.process.nextTick = nextTick;
 // Node's require("process") returns the same process object (readable-stream uses it).
 registerBuiltin("process", g.process);
+// Node's require("console") is the console object (undici's mock layer requires it).
+if (g.console) {
+    if (!g.console.Console) g.console.Console = function Console(): any { return g.console; };
+    registerBuiltin("console", g.console);
+}
 
 // ── UTF-8 codec (pure functions) ──────────────────────────────────────────
 function utf8Encode(input: string): Uint8Array {
@@ -882,7 +887,73 @@ registerBuiltin("path/win32", g.path.win32);
     const Module: any = function Module(): void {};
     Module.prototype.require = g.require;
     Module._resolveFilename = function (request: string): string { return g.require.resolve(request); };
+    // createRequire(filename): Next's edge-runtime sandbox builds a require bound
+    // to the middleware bundle's own file. Builtins ignore the location; package
+    // ids resolve from that file's directory through the compat resolver.
+    function createRequire(filename: any): any {
+        let from = String(filename && filename.href ? filename.href : filename);
+        if (from.startsWith("file://")) from = decodeURIComponent(from.slice(7));
+        const dir = from.slice(0, from.lastIndexOf("/")) || "/";
+        const req: any = function (spec: any): any {
+            const prev = g.require.rootDir;
+            g.require.rootDir = dir;
+            try { return g.require(spec); } finally { g.require.rootDir = prev; }
+        };
+        req.resolve = function (spec: any): string {
+            const prev = g.require.rootDir;
+            g.require.rootDir = dir;
+            try { return g.require.resolve(spec); } finally { g.require.rootDir = prev; }
+        };
+        req.cache = g.require.cache;
+        req.extensions = g.require.extensions;
+        return req;
+    }
+    Module.createRequire = createRequire;
+    Module.createRequireFromPath = createRequire;
+    Module.isBuiltin = function (name: string): boolean { return !!g.__nodeBuiltins[String(name).replace(/^node:/, "")]; };
+    Module.builtinModules = Object.keys(g.__nodeBuiltins);
     registerBuiltin("module", Module);
+})();
+
+// diagnostics_channel: undici (fetch inside the edge runtime) publishes its
+// request lifecycle on named channels. The channel objects and subscriber list
+// are all consumers need; AsyncLocalStorage integration is a no-op here.
+(function (): void {
+    const channels: Record<string, any> = {};
+    function Channel(this: any, name: string): void {
+        this.name = name;
+        this._subscribers = [];
+    }
+    Object.defineProperty(Channel.prototype, "hasSubscribers", {
+        get: function (this: any): boolean { return this._subscribers.length > 0; },
+        configurable: true,
+    });
+    Channel.prototype.subscribe = function (this: any, fn: any): void {
+        if (this._subscribers.indexOf(fn) < 0) this._subscribers.push(fn);
+    };
+    Channel.prototype.unsubscribe = function (this: any, fn: any): void {
+        const i = this._subscribers.indexOf(fn);
+        if (i >= 0) this._subscribers.splice(i, 1);
+    };
+    Channel.prototype.publish = function (this: any, message: any): void {
+        const subs = this._subscribers.slice();
+        for (let i = 0; i < subs.length; i++) {
+            // Node isolates a throwing subscriber: it must not break the publisher.
+            try { subs[i](message); } catch (e) { if (g.reportError) g.reportError(e); }
+        }
+    };
+    Channel.prototype.bindStore = function (store: any, fn: any): any { return fn; };
+    Channel.prototype.runStores = function (store: any, fn: any, thisArg: any, ...args: any[]): any {
+        return fn.apply(thisArg, args);
+    };
+    function channel(name: string): any { return channels[name] || (channels[name] = new Channel(name)); }
+    registerBuiltin("diagnostics_channel", {
+        Channel: Channel,
+        channel: channel,
+        subscribe: function (name: string, fn: any): void { channel(name).subscribe(fn); },
+        unsubscribe: function (name: string, fn: any): void { channel(name).unsubscribe(fn); },
+        hasSubscribers: function (name: string): boolean { return channel(name).hasSubscribers; },
+    });
 })();
 
 // cwd is virtual state inside the compat layer: qzjs has no process-level cwd.
@@ -1023,6 +1094,9 @@ if (g.EventEmitter) {
 
 registerBuiltin("buffer", {
     Buffer: g.__qzBuffer,
+    // Node's buffer module re-exports the web Blob/File classes (undici reads File from it).
+    Blob: g.Blob,
+    File: g.File,
     isUtf8: isUtf8Bytes,
     isAscii: isAsciiBytes,
     atob: g.atob,
@@ -1192,6 +1266,24 @@ const utilMod: any = {
         ctor.super_ = sup;
     },
     deprecate: function (fn: any): any { return fn; },
+    // util.debuglog: a no-op logger unless NODE_DEBUG names the section. The
+    // returned function's .enabled is computed at creation (undici reads it).
+    debuglog: function (section: string, callback?: any): any {
+        const patterns = String((g.process && g.process.env && g.process.env.NODE_DEBUG) || "").split(/[\s,]+/).filter(Boolean);
+        let enabled = false;
+        for (let i = 0; i < patterns.length; i++) {
+            try { if (new RegExp("^" + patterns[i].replace(/\*/g, ".*?") + "$", "i").test(section)) { enabled = true; break; } } catch (e) { /* an invalid pattern matches nothing */ }
+        }
+        const fn: any = function (...args: any[]): void {
+            if (!enabled) return;
+            if (callback) { callback(fn, ...args); return; }
+            const msg = section.toUpperCase() + ": " + utilFormat(args[0], args.slice(1));
+            if (g.process && g.process.stderr && typeof g.process.stderr.write === "function") g.process.stderr.write(msg + "\n");
+            else if (g.console) g.console.error(msg);
+        };
+        fn.enabled = enabled;
+        return fn;
+    },
     // isDeepStrictEqual is the public form of assert.deepStrictEqual's comparator.
     isDeepStrictEqual: function (a: any, b: any): boolean { return deepCmp(a, b, true, [], []); },
     formatWithOptions: function (opts: any, f: any, ...args: any[]): string { return utilFormat(f, args); },
@@ -1233,6 +1325,9 @@ const utilMod: any = {
         return String(s).replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\u001b\][^\u0007]*(\u0007|\u001b\\)/g, "");
     },
     types: {
+        // JS cannot detect a Proxy; it is reported as its target. undici only
+        // uses this to skip a fast path, so a false negative stays correct.
+        isProxy: function (v: any): boolean { return false; },
         isPromise: function (v: any): boolean { return !!v && typeof v.then === "function"; },
         isDate: function (v: any): boolean { return v instanceof Date; },
         isRegExp: function (v: any): boolean { return v instanceof RegExp; },
@@ -1247,6 +1342,7 @@ const utilMod: any = {
 };
 utilMod.promisify.custom = promisifyCustom;
 registerBuiltin("util", utilMod);
+registerBuiltin("util/types", utilMod.types);
 
 // assert
 function assertionError(msg: string, actual?: any, expected?: any, operator?: string): any {
@@ -1820,11 +1916,104 @@ if (!g.setImmediate) {
 }
 if (!g.clearImmediate) g.clearImmediate = function (id: any): void { clearTimeout(id); };
 
-// Node's timers module is just these globals (Next uses require("node:timers")).
+// Node's timers return Timeout/Immediate objects, not the numeric id a browser
+// returns: code reads .unref()/.refresh()/.hasRef() and coerces the object with
+// Symbol.toPrimitive (Next's resource managers do both). Keep qzjs's numeric
+// handles underneath and put the Node shape in front.
+(function (): void {
+    const rawSetTimeout = g.setTimeout, rawClearTimeout = g.clearTimeout;
+    const rawSetInterval = g.setInterval, rawClearInterval = g.clearInterval;
+    const rawSetImmediate = g.setImmediate, rawClearImmediate = g.clearImmediate;
+
+    function unwrap(handle: any): any {
+        return handle && typeof handle === "object" && handle._id !== undefined ? handle._id : handle;
+    }
+
+    function wrap(handle: any, reschedule?: (id: any) => any, cancel?: (id: any) => void): any {
+        const t: any = {
+            _id: handle,
+            _destroyed: false,
+            ref: function (): any { return t; },
+            unref: function (): any { return t; },
+            hasRef: function (): boolean { return !t._destroyed; },
+            refresh: function (): any {
+                if (!t._destroyed && reschedule && cancel) {
+                    cancel(t._id);
+                    t._id = reschedule(t._id);
+                }
+                return t;
+            },
+            close: function (): void {
+                if (!t._destroyed && cancel) {
+                    t._destroyed = true;
+                    cancel(t._id);
+                }
+            },
+        };
+        // Node's Timeout coerces to the numeric id; Immediate has no primitive.
+        if (cancel) {
+            Object.defineProperty(t, Symbol.toPrimitive, {
+                value: function (): number { return t._id; }, configurable: true,
+            });
+        }
+        return t;
+    }
+
+    g.setTimeout = function (cb: any, ms?: any, ...args: any[]): any {
+        let id = rawSetTimeout(cb, ms, ...args);
+        return wrap(id, (old: any) => { id = rawSetTimeout(cb, ms, ...args); return id; }, (h: any) => rawClearTimeout(h));
+    };
+    g.setInterval = function (cb: any, ms?: any, ...args: any[]): any {
+        let id = rawSetInterval(cb, ms, ...args);
+        return wrap(id, (old: any) => { id = rawSetInterval(cb, ms, ...args); return id; }, (h: any) => rawClearInterval(h));
+    };
+    g.setImmediate = function (cb: any, ...args: any[]): any {
+        const id = rawSetImmediate(cb, ...args);
+        const t: any = wrap(id, undefined, (h: any) => rawClearImmediate(h));
+        delete t[Symbol.toPrimitive];
+        t._destroyed = false;
+        // The underlying immediate is one-shot: the wrapper must not cancel
+        // after the callback ran, but the id stays valid for a no-op clear.
+        return t;
+    };
+    g.clearTimeout = function (handle: any): void { rawClearTimeout(unwrap(handle)); };
+    g.clearInterval = function (handle: any): void { rawClearInterval(unwrap(handle)); };
+    g.clearImmediate = function (handle: any): void { rawClearImmediate(unwrap(handle)); };
+})();
+
+// Node's timers module is just these globals (Next uses require("node:timers").
 registerBuiltin("timers", {
     setTimeout: g.setTimeout, clearTimeout: g.clearTimeout,
     setInterval: g.setInterval, clearInterval: g.clearInterval,
     setImmediate: g.setImmediate, clearImmediate: g.clearImmediate,
+});
+
+// perf_hooks: undici's fetch reads performance from here. The observer API is
+// shape only (no user timing entries are produced by the layer).
+registerBuiltin("perf_hooks", {
+    performance: g.performance,
+    performanceTimeOrigin: 0,
+    PerformanceObserver: function PerformanceObserver(this: any, cb: any): void {
+        this.observe = function (): void {};
+        this.disconnect = function (): void {};
+        this.takeRecords = function (): any[] { return []; };
+    },
+    PerformanceObserverEntryList: function PerformanceObserverEntryList(this: any): void {
+        this.getEntries = function (): any[] { return []; };
+        this.getEntriesByType = function (): any[] { return []; };
+        this.getEntriesByName = function (): any[] { return []; };
+    },
+    PerformanceEntry: function PerformanceEntry(): void {},
+    PerformanceMark: function PerformanceMark(): void {},
+    PerformanceMeasure: function PerformanceMeasure(): void {},
+    constants: {
+        NODE_PERFORMANCE_GC_MAJOR: 4, NODE_PERFORMANCE_GC_MINOR: 1,
+        NODE_PERFORMANCE_GC_INCREMENTAL: 8, NODE_PERFORMANCE_GC_WEAKCB: 16,
+        NODE_PERFORMANCE_GC_FLAGS_NO: 0, NODE_PERFORMANCE_GC_FLAGS_CONSTRUCT_RETAINED: 2,
+        NODE_PERFORMANCE_GC_FLAGS_FORCED: 4, NODE_PERFORMANCE_GC_FLAGS_SYNCHRONOUS_PHANTOM_PROCESSING: 8,
+        NODE_PERFORMANCE_GC_FLAGS_ALL_AVAILABLE_GARBAGE: 16, NODE_PERFORMANCE_GC_FLAGS_ALL_EXTERNAL_MEMORY: 32,
+        NODE_PERFORMANCE_GC_FLAGS_SCHEDULE_IDLE: 64,
+    },
 });
 
 // Node's worker_threads: in a single-threaded host it is always the main thread
@@ -2096,8 +2285,22 @@ if (!g.__nodeBuiltins.stream) {
     };
     g.__nodeBuiltins.stream = streamMod;
     registerBuiltin("stream/promises", streamMod.promises);
-    registerBuiltin("stream/web", { ReadableStream: g.ReadableStream, WritableStream: g.WritableStream,
-        TransformStream: g.TransformStream, TextEncoderStream: g.TextEncoderStream, TextDecoderStream: g.TextDecoderStream });
+    registerBuiltin("stream/web", {
+        ReadableStream: g.ReadableStream,
+        ReadableStreamBYOBReader: g.ReadableStreamBYOBReader,
+        ReadableStreamBYOBRequest: g.ReadableStreamBYOBRequest,
+        ReadableByteStreamController: g.ReadableByteStreamController,
+        ReadableStreamDefaultReader: g.ReadableStreamDefaultReader,
+        ReadableStreamDefaultController: g.ReadableStreamDefaultController,
+        WritableStream: g.WritableStream,
+        WritableStreamDefaultWriter: g.WritableStreamDefaultWriter,
+        WritableStreamDefaultController: g.WritableStreamDefaultController,
+        TransformStream: g.TransformStream,
+        ByteLengthQueuingStrategy: g.ByteLengthQueuingStrategy,
+        CountQueuingStrategy: g.CountQueuingStrategy,
+        TextEncoderStream: g.TextEncoderStream,
+        TextDecoderStream: g.TextDecoderStream,
+    });
 
     // readable-stream's fromWeb/toWeb rely on the optional web-streams-adapter; without it
     // the call throws TypeError (Readable.fromWeb is unavoidable in Next's render pipeline).
@@ -2342,7 +2545,10 @@ if (!g.__nodeBuiltins.http) {
                             const ret = listener ? listener(req, res) : server.emit("request", req, res);
                             if (ret && typeof ret.then === "function") {
                                 ret.then(undefined, function (e: any): void {
-                                    console.log("HTTP-REJECT " + String((e && e.stack) || e));
+                                    // QuickJS stacks are frames-only: keep the message head.
+                                    const st = e && e.stack ? String(e.stack) : "";
+                                    const head = e && e.name ? String(e.name) + (e.message ? ": " + String(e.message) : "") : String(e);
+                                    console.log("HTTP-REJECT " + (st.indexOf(head) >= 0 ? st : head + (st ? "\n" + st : "")));
                                     if (!res.writableEnded) {
                                         if (!res.headersSent) res.statusCode = 500;
                                         res.end(String((e && e.message) || e));
@@ -2481,21 +2687,66 @@ if (!g.__nodeBuiltins.http) {
         ReadStream: function () {},
         WriteStream: function () {},
     });
-    // vm: only the minimal shape over the host eval; V8-specific behavior is unsupported by contract.
-    registerBuiltin("vm", {
+    // vm: contexts are sandbox objects used as the scope of a direct eval (with).
+    // This is not V8's realm isolation -- var declarations do not land on the
+    // sandbox and there is no separate global object -- but it makes
+    // `globalThis` inside the evaluated code resolve to the sandbox, which is
+    // what Next's edge sandbox relies on (it patches constructors per context).
+    const vmMod: any = {
+        // A function body, so `with` is legal even though this file is an ES module.
+        // After the eval, top-level function/var declarations are copied onto the
+        // sandbox: a real vm context makes them globals, while a direct eval leaves
+        // them in this function's variable environment.
+        __runWithContext: new Function("ctx", "code", `
+            var names = [];
+            var re = /(?:^|\\n)\\s*(?:async\\s+)?function\\s+([A-Za-z_$][A-Za-z0-9_$]*)|(?:^|\\n)\\s*var\\s+([A-Za-z_$][A-Za-z0-9_$]*)/g;
+            var m;
+            while ((m = re.exec(code))) names.push(m[1] || m[2]);
+            var result;
+            with (ctx) { result = eval(code); }
+            for (var i = 0; i < names.length; i++) {
+                try { var v = eval(names[i]); if (v !== undefined) ctx[names[i]] = v; } catch (e) {}
+            }
+            return result;
+        `),
+        createContext: function (sandbox?: any, options?: any): any {
+            const ctx = sandbox && typeof sandbox === "object" ? sandbox : {};
+            // A real vm context has its own realm globals; the with-scope only
+            // covers identifier lookup, not property reads like context.Error
+            // (Next patches context.Error.prepareStackTrace). Copy the standard
+            // constructors so property access finds them too.
+            const names = ["Object", "Function", "Array", "Number", "Boolean", "String", "Symbol", "Date", "RegExp",
+                "Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError",
+                "JSON", "Math", "Promise", "Map", "Set", "WeakMap", "WeakSet", "Proxy", "Reflect",
+                "ArrayBuffer", "DataView", "Uint8Array", "Int8Array", "Uint8ClampedArray", "Int16Array",
+                "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array",
+                "BigInt64Array", "BigUint64Array", "BigInt", "parseInt", "parseFloat", "isNaN", "isFinite",
+                "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI"];
+            for (let i = 0; i < names.length; i++) {
+                const name = names[i];
+                if (name in ctx || g[name] === undefined) continue;
+                Object.defineProperty(ctx, name, { value: g[name], writable: true, enumerable: false, configurable: true });
+            }
+            Object.defineProperty(ctx, "__qz_vm_context__", { value: true, enumerable: false, configurable: true });
+            return ctx;
+        },
+        isContext: function (ctx: any): boolean { return !!(ctx && ctx.__qz_vm_context__); },
+        runInContext: function (code: any, ctx: any, options?: any): any {
+            if (!ctx || typeof ctx !== "object") return (0, eval)(String(code));
+            return vmMod.__runWithContext(ctx, String(code));
+        },
         runInThisContext: function (code: any): any { return (0, eval)(String(code)); },
-        runInNewContext: function (code: any): any { return (0, eval)(String(code)); },
-        runInContext: function (code: any): any { return (0, eval)(String(code)); },
-        createContext: function (sandbox?: any): any { return sandbox || {}; },
-        isContext: function (): boolean { return false; },
+        runInNewContext: function (code: any, sandbox?: any): any { return vmMod.runInContext(code, vmMod.createContext(sandbox || {})); },
         compileFunction: function (code: any, params: any, options: any): any {
             return new Function((params || []).join(","), String(code));
         },
-        Script: function (code: any) {
+        Script: function (this: any, code: any) {
             this.runInThisContext = function (): any { return (0, eval)(String(code)); };
-            this.runInNewContext = function (): any { return (0, eval)(String(code)); };
+            this.runInNewContext = function (sandbox: any): any { return vmMod.runInContext(code, vmMod.createContext(sandbox || {})); };
+            this.runInContext = function (ctx: any): any { return vmMod.runInContext(code, ctx); };
         },
-    });
+    };
+    registerBuiltin("vm", vmMod);
     registerBuiltin("timers/promises", {
         setImmediate: function (v?: any): any { return new Promise(function (res: any): void { setTimeout(function (): void { res(v); }, 0); }); },
         setTimeout: function (ms: number, v?: any): any { return new Promise(function (res: any): void { setTimeout(function (): void { res(v); }, ms); }); },
