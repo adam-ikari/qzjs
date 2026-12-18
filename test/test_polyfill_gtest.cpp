@@ -35,6 +35,19 @@ TEST_F(PolyfillTest, Timer) {
     ASSERT_TRUE(host_poll_until_value(h, "_timerFired", "true", &v));
 }
 
+TEST_F(PolyfillTest, ImmediateAndAnimationFrame) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _immediateFired = false; var _rafTs = -1;\n"
+        "setImmediate(function(){ _immediateFired = true; });\n"
+        "requestAnimationFrame(function(ts){ _rafTs = ts; });\n"
+        "0", &out));
+
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_immediateFired", "true", &v));
+    ASSERT_TRUE(host_poll_until_value(h, "_rafTs >= 0", "true", &v));
+}
+
 TEST_F(PolyfillTest, Encoding) {
     std::string v;
 #if QZ_WITH_TEXTCODEC
