@@ -339,6 +339,28 @@ ta("als.across-timeout", async () => {
     return await new Promise((res) => als.run({ v: 8 }, () => setTimeout(() => res(als.getStore() && als.getStore().v), 0)));
 });
 
+// setImmediate is the check phase: after poll, before the next timers phase.
+ta("timers.phase-order", async () => new Promise((res) => setTimeout(() => {
+    const seq = [];
+    setTimeout(() => { seq.push("timeout"); res(seq); }, 0);
+    setImmediate(() => seq.push("immediate"));
+}, 0)));
+// Node drains the nextTick queue before every promise reaction; the layer's
+// tick is a microtask, so a tick queued after a .then runs after it (KNOWN).
+ta("process.nexttick-before-promise", async () => new Promise((res) => setTimeout(() => {
+    const seq = [];
+    const done = () => { if (seq.length === 2) res(seq); };
+    Promise.resolve().then(() => { seq.push("promise"); done(); });
+    process.nextTick(() => { seq.push("tick"); done(); });
+}, 0)));
+ta("timers.clear-immediate", async () => {
+    const seq = [];
+    const h = setImmediate(() => seq.push("ran"));
+    clearImmediate(h);
+    await new Promise((r) => setTimeout(r, 1));
+    return seq;
+});
+
 // Streams carry every Next response, so the event order and callback contract
 // are checked differentially, not just "it did not throw".
 ta("stream.pipeline-transform", async () => {

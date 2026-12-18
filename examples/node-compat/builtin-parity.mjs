@@ -21,8 +21,11 @@ const esbuildBin = process.env.ESBUILD || join(repoRoot, "src/polyfill/node_modu
 const compatEntry = join(scriptDir, "index.ts");
 const parityEntry = join(scriptDir, "builtin-parity.cjs");
 
-// Real but cosmetic differences, kept visible instead of silently dropped.
+// Real differences that are architectural limits of the host, kept visible
+// instead of silently dropped.
 const KNOWN = {
+    "timers.phase-order": "setImmediate is a zero-delay timeout: the host loop has no check phase, so a timeout queued with it can run first",
+    "process.nexttick-before-promise": "a tick queued after a promise reaction runs after it: the host has no hook between microtasks",
 };
 
 function fail(message) {
