@@ -1089,6 +1089,20 @@ if (g.EventEmitter) {
             return emitter && typeof emitter.listenerCount === "function" ? emitter.listenerCount(name) : 0;
         };
     }
+    // undici destructures these from require("events") and uses them on its
+    // abort/websocket paths; Node exposes them as statics on the module.
+    if (g.EventEmitter.defaultMaxListeners === undefined) g.EventEmitter.defaultMaxListeners = 10;
+    if (!g.EventEmitter.getMaxListeners) {
+        g.EventEmitter.getMaxListeners = function (emitter: any): number {
+            return emitter && emitter._maxListeners !== undefined ? emitter._maxListeners : g.EventEmitter.defaultMaxListeners;
+        };
+    }
+    if (!g.EventEmitter.setMaxListeners) {
+        g.EventEmitter.setMaxListeners = function (n: number, ...targets: any[]): void {
+            if (!targets.length) { g.EventEmitter.defaultMaxListeners = n; return; }
+            for (const t of targets) if (t && typeof t === "object") t._maxListeners = n;
+        };
+    }
     registerBuiltin("events", g.EventEmitter);
 }
 
@@ -1841,6 +1855,8 @@ const cryptoMod: any = {
         for (let i = 0; i < a.length; i++) d = d | (a[i] ^ b[i]);
         return d === 0;
     },
+    // The algorithms Hash/Hmac actually implement; undici filters this list.
+    getHashes: function (): string[] { return ["md5", "sha1", "sha256"]; },
 };
 registerBuiltin("crypto", cryptoMod);
 

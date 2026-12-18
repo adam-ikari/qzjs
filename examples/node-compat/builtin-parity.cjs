@@ -212,6 +212,14 @@ t("buffer.numeric-errors", () => {
     return fns.map((fn) => { try { fn(); return "no throw"; } catch (e) { return e.code || e.name; } });
 });
 
+t("events.max-listeners", () => {
+    const em = new events.EventEmitter();
+    events.setMaxListeners(7, em);
+    const v = events.getMaxListeners(em);
+    events.setMaxListeners(10, em); // restore
+    return [v, typeof events.defaultMaxListeners];
+});
+t("crypto.getHashes", () => ["sha256", "sha1", "md5"].map((h) => crypto.getHashes().includes(h)));
 t("crypto.sha256", () => crypto.createHash("sha256").update("abc").digest("hex"));
 t("crypto.hmac", () => [
     crypto.createHmac("sha256", "key").update("data").digest("hex"),
