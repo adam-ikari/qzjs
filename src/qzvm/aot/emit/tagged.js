@@ -2864,7 +2864,10 @@ Emitter.prototype._emitDynMethod = function (rx, method, args) {
     // 动态：压 recv + mid + 4 参 + ovf 入值栈。同名类方法有用 arguments 者 → 调用点写 __args 全量实参数组
     // （method_call 宿主派发不知实参个数，无法自建；调用点已知 e.arguments）。
     const dynArgsProv = this._methArgsNames().has(method) && !args.some(a => ts.isSpreadElement(a));
-    const midDyn = this._strId(((method === "reduce" || method === "reduceRight") && args.length >= 2) ? method + "$i" : method);
+    // 实参个数（≤4）编码进 mid 高 8 位：宿主据此区分「未传」和「显式 undefined/null」。
+    // 0 = 旧约定（宿主按槽位是否 undefined 猜）。槽位本身不变，wasm 被调侧读到的仍是 undefined。
+    const midDyn = this._strId(((method === "reduce" || method === "reduceRight") && args.length >= 2) ? method + "$i" : method)
+      | ((Math.min(args.length, 4) + 1) << 24);   // +1：0 留给旧约定，1..5 = 实参 0..4
     if (dynArgsProv) {
         const tp = this._expEnter();
         const litA = ts.factory.createArrayLiteralExpression(args);

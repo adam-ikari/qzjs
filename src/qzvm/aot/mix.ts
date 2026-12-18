@@ -248,3 +248,36 @@ function nullArgPresence(): any {
   const n = o.a.push(...[null]);
   return n + "|" + o.a.concat(null).join(",") + "|" + o.a.length + "|" + o.s.concat(null, 1);
 }
+
+// Argument presence: an absent slot and an explicit undefined argument are
+// different. The host used to infer presence from the slot value being
+// undefined, so toSpliced(1, undefined) deleted to the end, toSpliced() deleted
+// everything, splice(...[1, undefined]) removed items and a reduce initial value
+// of undefined was ignored.
+function argPresenceArr(): any {
+  const o: any = { a: [1, 2, 3] };
+  const a1 = o.a.toSpliced(1, undefined).join(",");
+  const a2 = o.a.toSpliced().join(",");
+  const d = o.a.splice(...[1, undefined]);
+  const r = [2].reduce(...[((x: any, y: any) => String(x) + ":" + String(y)) as any, undefined]);
+  const li = o.a.lastIndexOf(1, undefined);
+  return a1 + "|" + a2 + "|" + d.length + "|" + o.a.join(",") + "|" + r + "|" + li;   // V8: 1,2,3|1,2,3|0|1,2,3|undefined:2|0
+}
+
+// Same presence rule for values: push and concat must keep undefined and null.
+function argPresenceVal(): any {
+  const o: any = { a: [] as any[] };
+  const n = o.a.push(...[undefined, null, 1]);
+  const s: any = "x";
+  return n + "|" + o.a.length + "|" + String(o.a[0]) + "|" + String(o.a[1]) + "|" + s.concat(undefined, null, 1);   // V8: 3|3|undefined|null|xundefinednull1
+}
+
+// matchAll returns an iterator (next/done/value), not an eagerly collected array.
+// The string-method host used to wrap it in Array.from, so `.next()` did not exist.
+function matchAllIter(): any {
+  const s: any = "a1b2";
+  const it: any = s.matchAll(/\d/g);
+  const first = it.next();
+  const second = it.next();
+  return first.value[0] + "|" + second.value[0] + "|" + it.next().done;   // V8: 1|2|true
+}

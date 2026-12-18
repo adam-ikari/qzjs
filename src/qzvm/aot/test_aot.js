@@ -163,6 +163,9 @@ async function runTagged() {
     check("mix.copyRangeNegOk()", call("copyRangeNegOk", []), "1,9,3,4|8,2,3,4|1,2,3,7");   // 合法负索引仍正确
     check("mix.atIndexConv()", call("atIndexConv", []), "1|1|3|a|a|b");   // at 的 undefined/NaN 索引归 0
     check("mix.nullArgPresence()", call("nullArgPresence", []), "2|1,,|2|xnull1");   // null 是实参不是缺省槽
+    check("mix.argPresenceArr()", call("argPresenceArr", []), "1,2,3|1,2,3|0|1,2,3|undefined:2|0");   // 缺省槽 ≠ 显式 undefined
+    check("mix.argPresenceVal()", call("argPresenceVal", []), "3|3|undefined|null|xundefinednull1");   // push/concat 保留 undefined/null
+    check("mix.matchAllIter()", call("matchAllIter", []), "1|2|true");   // matchAll 返回迭代器而非数组
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径

@@ -87,6 +87,9 @@ chk('arrWork(3)', call('arrWork', [3]), 6);
 chk('arrGrowWrite()', call('arrGrowWrite', []), 102);
 chk('strConcatEq()', call('strConcatEq', []), 11);
 chk('nullArgPresence()', call('nullArgPresence', []), '2|1,,|2|xnull1');
+chk('argPresenceArr()', call('argPresenceArr', []), '1,2,3|1,2,3|0|1,2,3|undefined:2|0');
+chk('argPresenceVal()', call('argPresenceVal', []), '3|3|undefined|null|xundefinednull1');
+chk('matchAllIter()', call('matchAllIter', []), '1|2|true');
 
 L.qz_destroy(rt);
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
