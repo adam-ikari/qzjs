@@ -148,9 +148,9 @@ function runOnQzjs(port) {
         // to pass this smoke while the client waited forever.
         // A 200 is not enough: the rendered text proves the page actually ran.
         const EXPECT = { "/greet/qz": "Hello qz", "/stream": "slow done" };
-        const EXPECT_STATUS = { "/nope": 404 };
+        const EXPECT_STATUS = { "/nope": 404, "/boom": 500 };
         async function checkRoutes() {
-            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/nope").split(",").map((r) => r.trim()).filter(Boolean);
+            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/nope,/boom").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
             let html = "";
             for (const route of routes) {

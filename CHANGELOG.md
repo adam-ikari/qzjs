@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **test(node-compat): error-page rendering in the smoke**. `examples/next-app` gains a throwing `/boom` page (`force-dynamic`) and the smoke requires a 500 with the rendered error page, alongside the 404 not-found page.
 - **fix(fetch): Request bodies that are streams are read, not stringified**. `Request.text()` / `json()` / `arrayBuffer()` passed `_body` to `consumeBody`, which only knew strings and bytes; a `ReadableStream` (incoming Next request bodies) or a Node `Readable` (async iterable, through the compat layer) became `"[object Object]"`, so every route handler reading a POST body got a JSON syntax error. Stream-like bodies are now read (getReader or `Symbol.asyncIterator`), and `arrayBuffer()` returns the raw bytes instead of a UTF-8 decode/encode round-trip that corrupted binary bodies.
 - **test(node-compat): POST body through a Next route handler**. `examples/next-app` gains `POST /api/echo` and the smoke requires the echoed JSON back.
 - **test(node-compat): the smoke covers 404 rendering and concurrent renders**. `/nope` must answer 404 (the not-found page renders on qzjs), and five parallel `/greet/qz` requests must each answer 200 with the same body size, so an async context store leaking between interleaved renders fails the smoke.
