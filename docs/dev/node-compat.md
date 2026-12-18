@@ -104,10 +104,11 @@ build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): ok / max depth
 
 Cost: the budget is only the engine's check limit and **does not reserve memory**. The thread stack was already reserved per `RLIMIT_STACK` before the budget was raised, so an idle thread's RSS is unchanged; only threads that actually recurse deeper commit more stack pages (at worst about 3MB more RSS for 4MB vs 1MB). The premise is that the budget must stay clearly below the thread stack (native frames share the same stack): do not raise it when `RLIMIT_STACK` is small (or musl's 2MB fallback), or first specify the thread stack explicitly with `uv_thread_create_ex(UV_THREAD_HAS_STACK_SIZE)`. Sanitizer builds already pin 4MB in `qz_runtime_init`.
 
-## Current status (2026-12-15)
+## Current status (2026-12-18)
 
 - `examples/next-app` builds `.next/standalone` with Next 16.5.1.
-- Repeatable regression entry point: `node examples/node-compat/next-standalone-smoke.mjs` (esbuild bundle + start on qzjs; it passes once Next prints `Ready`, and on failure it prints the first error and diagnostics).
+- Repeatable regression entry point: `node examples/node-compat/next-standalone-smoke.mjs` (esbuild bundle + start on qzjs; it passes once `/`, `/about` and `/api/hello` all answer 200, and on failure it prints the first error and diagnostics). `SMOKE_ROUTES` overrides the checked routes.
+- Layer-only regression: `node examples/node-compat/selftest.mjs` bundles `selftest.cjs` with the layer and runs it on qzjs (nextTick argument forwarding, Writable finish, PassThrough pipe, directory require, Buffer encodings, fs callbacks). It needs no Next build and also works on a mock-libuv qzjs.
 - Compat layer and Next load order are now fixed: `require` is installed first in the layer, and readable-stream is loaded lazily at the stream section (it requires buffer/events/string_decoder/process/stream at load time).
 - The standalone server starts on qzjs: `/`, `/about` (prerendered pages) and `/api/hello` (dynamic route handler) all return 200. Remaining gaps are addressed by continuing to regress the same artifact.
 - The layer covers: Buffer (hex/base64/latin1), path, url, util, assert, string_decoder, os, timers, module, process events and stream fields, the sync and async fs surfaces, stream, http/https, net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks shapes, OpenTelemetry no-op, and a minimal require.

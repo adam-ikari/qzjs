@@ -281,6 +281,10 @@ const srv = serve({%(opts)s}, async (req) => {
     return new Promise((r, j) => setTimeout(() => j(new Error('boom')), 20));
   if (u.pathname === '/badtype') return 42;
   if (u.pathname === '/big') return 'x'.repeat(5000);
+  /* A handler-supplied Content-Length in another casing must replace, not duplicate,
+     the one sendResponse generates (strict clients reject two). */
+  if (u.pathname === '/dupcl')
+    return {status: 200, headers: {'content-length': '3'}, _body: 'dup'};
   if (u.pathname === '/gzip')
     return gzipBytes(new TextEncoder().encode('x'.repeat(5000))).then(function(gz) {
       return new Response(gz, {headers: {'Content-Encoding': 'gzip'}});
@@ -442,6 +446,26 @@ def raw_http_headers(hdrs, name):
         if k.lower() == name.lower():
             return v
     return None
+
+@test
+def test_response_header_case_no_duplicate(qz_bin):
+    """A handler-set content-length (other casing) replaces the generated one.
+
+    Two Content-Length headers make strict clients reject the response
+    (undici: "Response body length does not match content-length header"),
+    which broke every Next app-page response.
+    """
+    p = free_port()
+    srv = AmoibServer(gen_server_script(p), qz_bin)
+    try:
+        srv.wait_port(p)
+        st, hdrs, body = raw_request(p, "GET", "/dupcl")
+        assert st == 200, st
+        assert body == b"dup", body
+        lengths = [v for k, v in hdrs if k.lower() == "content-length"]
+        assert lengths == ["3"], hdrs
+    finally:
+        srv.stop()
 
 @test
 def test_methods_roundtrip(qz_bin):

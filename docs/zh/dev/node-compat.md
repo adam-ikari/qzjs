@@ -104,10 +104,11 @@ build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): ok / max depth
 
 代价：预算只是引擎的检查上限，**不预留内存**。线程栈在提高预算之前就按 `RLIMIT_STACK` 预留好了，空闲线程的 RSS 不变；只有真正递归更深的线程才会多提交栈页（4MB 对 1MB 最坏多约 3MB RSS）。前提是预算必须明显小于线程栈（原生帧也占同一段栈）：`RLIMIT_STACK` 较小（或 musl 的 2MB 回退）时不要提高，或先用 `uv_thread_create_ex(UV_THREAD_HAS_STACK_SIZE)` 显式指定线程栈。sanitizer 构建已在 `qz_runtime_init` 里固定 4MB。
 
-## 当前进度（2026-12-15）
+## 当前进度（2026-12-18）
 
 - `examples/next-app` 用 Next 16.5.1 构建出 `.next/standalone`。
-- 可重复回归入口：`node examples/node-compat/next-standalone-smoke.mjs`（esbuild 打包 + 在 qzjs 上启动，看到 Next `Ready` 即通过；失败打印第一处错误与诊断）。
+- 可重复回归入口：`node examples/node-compat/next-standalone-smoke.mjs`（esbuild 打包 + 在 qzjs 上启动，`/`、`/about`、`/api/hello` 全部返回 200 才通过；失败打印第一处错误与诊断）。`SMOKE_ROUTES` 可覆盖要检查的路由。
+- 只测兼容层的回归：`node examples/node-compat/selftest.mjs` 把 `selftest.cjs` 与兼容层一起打包后在 qzjs 上运行（nextTick 实参透传、Writable finish、PassThrough 管道、目录 require、Buffer 编码、fs 回调）。不需要 Next 构建，mock-libuv 的 qzjs 也能跑。
 - 兼容层与 Next 的加载顺序已固定：`require` 在兼容层最前面安装，readable-stream 推迟到 stream 段加载（它在加载期 require buffer/events/string_decoder/process/stream）。
 - standalone server 已在 qzjs 上启动：`/`、`/about`（预渲染页面）与 `/api/hello`（动态 route handler）都返回 200。剩余缺口按同一产物继续回归。
 - 兼容层已覆盖：Buffer（hex/base64/latin1）、path、url、util、assert、string_decoder、os、timers、module、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。

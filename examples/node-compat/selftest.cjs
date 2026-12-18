@@ -1,0 +1,102 @@
+// Node-compat self-test: exercises the layer's own semantics (no Next needed).
+// Bundled together with the layer by selftest.mjs and run on qzjs; it must stay
+// usable on a mock-libuv build, so it does not open sockets.
+require("./index.ts");
+
+const fs = require("fs");
+const { Writable, Readable, PassThrough } = require("stream");
+
+let failures = 0;
+function check(name, fn) {
+    try {
+        fn();
+        console.log("ok   " + name);
+    } catch (e) {
+        failures++;
+        console.log("FAIL " + name + ": " + ((e && e.stack) || e));
+    }
+}
+function eq(name, got, want) {
+    const a = JSON.stringify(got), b = JSON.stringify(want);
+    if (a !== b) throw new Error(name + " = " + a + ", want " + b);
+}
+
+const pending = [];
+function checkAsync(name, fn) { pending.push({ name, fn }); }
+
+async function run() {
+    // process.nextTick forwards the arguments after the callback (Node contract;
+    // readable-stream's Writable finish path depends on it).
+    checkAsync("process.nextTick forwards arguments", async () => {
+        const got = await new Promise((resolve) => process.nextTick((a, b) => resolve([a, b]), 1, 2));
+        eq("nextTick args", got, [1, 2]);
+    });
+
+    // A Writable must emit finish and call end()'s callback; before the nextTick
+    // fix neither happened because needFinish received undefined.
+    checkAsync("Writable end reaches finish", async () => {
+        const chunks = [];
+        const w = new Writable({ write(chunk, enc, cb) { chunks.push(String(chunk)); cb(); } });
+        const finished = new Promise((resolve, reject) => { w.on("finish", resolve); w.on("error", reject); });
+        const callback = new Promise((resolve) => w.end("hello", resolve));
+        await Promise.all([finished, callback]);
+        eq("written chunks", chunks, ["hello"]);
+    });
+
+    // pipe() end-to-end through readable-stream.
+    checkAsync("PassThrough pipe", async () => {
+        const pt = new PassThrough();
+        let out = "";
+        pt.on("data", (c) => { out += String(c); });
+        const ended = new Promise((resolve) => pt.on("end", resolve));
+        pt.write("ab");
+        pt.end("cd");
+        await ended;
+        eq("piped text", out, "abcd");
+    });
+
+    // Directory require: file, package main, index (Node's LOAD_AS_DIRECTORY).
+    check("require completes directory targets", () => {
+        const dir = "/tmp/qz-compat-selftest-" + String(process.pid);
+        fs.mkdirSync(dir + "/pkg-main", { recursive: true });
+        fs.writeFileSync(dir + "/pkg-main/package.json", JSON.stringify({ main: "lib/entry.js" }));
+        fs.mkdirSync(dir + "/pkg-main/lib", { recursive: true });
+        fs.writeFileSync(dir + "/pkg-main/lib/entry.js", "module.exports = { via: 'main' };");
+        fs.mkdirSync(dir + "/pkg-index", { recursive: true });
+        fs.writeFileSync(dir + "/pkg-index/index.js", "module.exports = { via: 'index' };");
+        fs.writeFileSync(dir + "/plain.js", "module.exports = { value: 7 };");
+        eq("package main", require(dir + "/pkg-main").via, "main");
+        eq("index file", require(dir + "/pkg-index").via, "index");
+        eq("extensionless file", require(dir + "/plain").value, 7);
+    });
+
+    // Buffer encodings round-trip.
+    check("Buffer encodings", () => {
+        eq("hex", Buffer.from("6869", "hex").toString("utf8"), "hi");
+        eq("base64", Buffer.from("hi").toString("base64"), "aGk=");
+        eq("latin1", Buffer.from([0xe9]).toString("latin1"), "\u00e9");
+        eq("byteLength", Buffer.byteLength("h\u00e9"), 3);
+    });
+
+    // Async fs callback surface resolves through nextTick.
+    checkAsync("fs callback API", async () => {
+        const text = await new Promise((resolve, reject) => {
+            fs.readFile("/tmp/qz-compat-selftest-" + String(process.pid) + "/pkg-index/index.js", "utf8",
+                (err, data) => err ? reject(err) : resolve(data));
+        });
+        if (text.indexOf("via: 'index'") < 0) throw new Error("unexpected content: " + text);
+    });
+
+    for (const t of pending) {
+        try {
+            await t.fn();
+            console.log("ok   " + t.name);
+        } catch (e) {
+            failures++;
+            console.log("FAIL " + t.name + ": " + ((e && e.stack) || e));
+        }
+    }
+    console.log(failures === 0 ? "\nALL PASS" : "\n" + failures + " FAILED");
+}
+
+run();

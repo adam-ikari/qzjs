@@ -557,12 +557,12 @@ if (!g.EventEmitter) {
     };
     EventEmitter.prototype.once = function (this: EmitterLike, name: string, fn: Listener): EmitterLike {
         const self: EmitterLike = this;
-        const wrap = function (...args: unknown[]): void { self.off(name, wrap); fn(...args); };
+        const wrap = function (...args: unknown[]): void { self.off(name, wrap); fn.apply(self, args); };
         return this.on(name, wrap);
     };
     EventEmitter.prototype.prependOnceListener = function (this: EmitterLike, name: string, fn: Listener): EmitterLike {
         const self: EmitterLike = this;
-        const wrap = function (...args: unknown[]): void { self.off(name, wrap); fn(...args); };
+        const wrap = function (...args: unknown[]): void { self.off(name, wrap); fn.apply(self, args); };
         return this.prependListener(name, wrap);
     };
     EventEmitter.prototype.off = function (this: EmitterLike, name: string, fn: Listener): EmitterLike {
@@ -594,7 +594,9 @@ if (!g.EventEmitter) {
         return this._maxListeners === undefined ? 10 : this._maxListeners;
     };
     EventEmitter.prototype.emit = function (this: EmitterLike, name: string, ...args: unknown[]): boolean {
-        for (const fn of (this._events[name] || []).slice()) fn(...args);
+        // Node calls every listener with the emitter as `this`; stream internals
+        // rely on it (Transform's 'prefinish' listener reads this._final).
+        for (const fn of (this._events[name] || []).slice()) fn.apply(this, args);
         return true;
     };
     g.EventEmitter = EventEmitter;
