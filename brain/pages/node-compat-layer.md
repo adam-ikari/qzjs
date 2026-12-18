@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-18T22:10:47"
+updated: "2026-12-19T00:42:03"
 ---
 
 <!-- compiled_truth -->
@@ -168,4 +168,10 @@ updated: "2026-12-18T22:10:47"
   kind: evidence
   summary: "uv_check 不能实现 setImmediate 的 check 阶段：JS 回调在 qz_tick（uv_run 之后）执行，check 的注册晚于本轮 check 阶段；且只有 check handle 时 libuv 的 poll timeout 是 -1，会在 epoll 上无限阻塞（实测 Next /greet/qz 挂起，0% CPU）。setImmediate 保持零延迟 timeout，顺序差异登记为 parity 的 KNOWN。"
   source: "uv_check 实验 2026-12-18（已回滚，未提交宿主改动）"
+  affects: [node-compat-layer]
+
+- time: 2026-12-19T00:42:03
+  kind: evidence
+  summary: "Next middleware 在 qzjs 上跑通：vm context 用 with(sandbox) 求值并把顶层声明拷回（sandbox 即 global，非 realm 隔离）；补齐 module.createRequire、diagnostics_channel、perf_hooks、util/types、util.debuglog、buffer.File、stream/web 全套、Timeout 对象。SMOKE_ORACLE=1 15 条路由与 Node 一致（84e44c59）。console 按 WHATWG Console Standard 重写，Error.stack 补消息头（6596e112）。"
+  source: next-standalone smoke 2026-12-19
   affects: [node-compat-layer]
