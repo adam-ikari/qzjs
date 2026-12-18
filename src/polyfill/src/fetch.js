@@ -451,16 +451,19 @@ export function setupFetch(pal) {
       throw new TypeError('Could not parse content as FormData');
     }
     var boundary = '--' + (boundaryMatch[1] || boundaryMatch[2]).trim();
-    var parts = latin1FromBytes(bytes).split(boundary);
+    // Split on delimiter lines ("CRLF--boundary"), not the bare boundary: a
+    // part body may contain the boundary text as long as it is not a
+    // delimiter. The leading CRLF makes the first delimiter well formed.
+    var parts = ('\r\n' + latin1FromBytes(bytes)).split('\r\n' + boundary);
     for (var i = 1; i < parts.length; i++) {
       var part = parts[i];
       if (part.slice(0, 2) === '--') break; // closing boundary
-      if (part.slice(0, 2) === '\r\n') part = part.slice(2);
+      if (part.slice(0, 2) !== '\r\n') continue; // transport padding is not expected
+      part = part.slice(2);
       var sep = part.indexOf('\r\n\r\n');
       if (sep < 0) continue;
       var head = part.slice(0, sep);
-      var body = part.slice(sep + 4);
-      if (body.slice(-2) === '\r\n') body = body.slice(0, -2);
+      var body = part.slice(sep + 4); // the CRLF before the next delimiter was the delimiter's
       var nameMatch = /name="([^"]*)"/i.exec(head);
       if (!nameMatch) continue;
       var data = bytesFromLatin1(body);

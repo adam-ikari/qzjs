@@ -340,6 +340,18 @@ ta("fetch.formData-multipart", async () => {
     const f = fd.get("f");
     return [fd.get("a"), f && f.size, await f.text()];
 });
+ta("fetch.formData-multipart-edge", async () => {
+    const body = "--b1\r\nContent-Disposition: form-data; name=\"dup\"\r\n\r\n1\r\n" +
+        "--b1\r\nContent-Disposition: form-data; name=\"dup\"\r\n\r\n2\r\n" +
+        "--b1\r\nContent-Disposition: form-data; name=\"u\"\r\n\r\nh\u00e9llo \u4e16\u754c\r\n" +
+        "--b1\r\nContent-Disposition: form-data; name=\"empty\"\r\n\r\n\r\n" +
+        "--b1\r\nContent-Disposition: form-data; name=\"bin\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n\u0000\u0001\r\n--\r\n" +
+        "--b1--\r\n";
+    const fd = await new Response(body, { headers: { "content-type": "multipart/form-data; charset=utf-8; boundary=b1" } }).formData();
+    const bin = fd.get("bin");
+    return [fd.getAll("dup"), fd.get("u"), fd.get("empty"),
+        Array.from(new Uint8Array(await bin.arrayBuffer()))];
+});
 ta("fetch.formData-request", async () => {
     const req = new Request("http://x/", { method: "POST", body: "k=v",
         headers: { "content-type": "application/x-www-form-urlencoded" } });
