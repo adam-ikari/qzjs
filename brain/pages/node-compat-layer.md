@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-19T00:42:03"
+updated: "2026-12-19T01:41:19"
 ---
 
 <!-- compiled_truth -->
@@ -173,5 +173,11 @@ updated: "2026-12-19T00:42:03"
 - time: 2026-12-19T00:42:03
   kind: evidence
   summary: "Next middleware 在 qzjs 上跑通：vm context 用 with(sandbox) 求值并把顶层声明拷回（sandbox 即 global，非 realm 隔离）；补齐 module.createRequire、diagnostics_channel、perf_hooks、util/types、util.debuglog、buffer.File、stream/web 全套、Timeout 对象。SMOKE_ORACLE=1 15 条路由与 Node 一致（84e44c59）。console 按 WHATWG Console Standard 重写，Error.stack 补消息头（6596e112）。"
+  source: next-standalone smoke 2026-12-19
+  affects: [node-compat-layer]
+
+- time: 2026-12-19T01:41:19
+  kind: evidence
+  summary: "Server Actions 在 qzjs 上跑通：/action 的 form post 最终 redirect 到 /about?n=42。缺口：fetch polyfill 缺 Body.formData（补 multipart/urlencoded 解析）、Readable.toWeb 适配器重复 close controller（只结算一次）、vm context 的 Error 需与宿主隔离（9da90fbb）。SMOKE_ORACLE=1 15 条路由与 Node 一致。"
   source: next-standalone smoke 2026-12-19
   affects: [node-compat-layer]
