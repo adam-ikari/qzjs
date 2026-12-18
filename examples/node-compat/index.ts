@@ -1332,16 +1332,75 @@ assertMod.strict = strictAssert;
 registerBuiltin("assert", assertMod);
 registerBuiltin("assert/strict", strictAssert);
 
-// string_decoder: an incremental wrapper around TextDecoder.
-function StringDecoder(enc: string) {
-    this.encoding = enc || "utf8";
-    this._dec = new g.TextDecoder(this.encoding);
+// string_decoder: an incremental wrapper around TextDecoder for the text
+// encodings; Node also accepts base64/base64url/hex/latin1/ascii, which
+// TextDecoder does not know, so those are decoded here. A multi-byte unit split
+// across chunks is buffered until the next write.
+function StringDecoder(enc: any) {
+    this.encoding = String(enc || "utf8").toLowerCase();
+    this._dec = null;
+    this._pending = new Uint8Array(0);
+    if (this.encoding === "utf8" || this.encoding === "utf-8") {
+        this._dec = new g.TextDecoder("utf-8");
+    } else if (this.encoding === "utf16le" || this.encoding === "utf-16le" || this.encoding === "ucs2" || this.encoding === "ucs-2") {
+        // decoded by hand: one UTF-16 unit may be split across chunks
+    } else if (this.encoding !== "base64" && this.encoding !== "base64url" && this.encoding !== "hex" &&
+               this.encoding !== "latin1" && this.encoding !== "binary" && this.encoding !== "ascii") {
+        this._dec = new g.TextDecoder(this.encoding);
+    }
 }
 StringDecoder.prototype.write = function (chunk: any): string {
-    try { return this._dec.decode(chunk, { stream: true }); }
-    catch (e) { return this._dec.decode(chunk); }
+    const bytes: Uint8Array = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+    if (this._dec) {
+        try { return this._dec.decode(bytes, { stream: true }); }
+        catch (e) { return this._dec.decode(bytes); }
+    }
+    const enc: string = this.encoding;
+    if (enc === "hex") {
+        let s = "";
+        for (let i = 0; i < bytes.length; i++) s += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+        return s;
+    }
+    if (enc === "latin1" || enc === "binary") {
+        let s = "";
+        for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+        return s;
+    }
+    if (enc === "ascii") {
+        let s = "";
+        for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i] & 0x7f);
+        return s;
+    }
+    const all = new Uint8Array(this._pending.length + bytes.length);
+    all.set(this._pending);
+    all.set(bytes, this._pending.length);
+    if (enc === "base64" || enc === "base64url") {
+        const usable = all.length - (all.length % 3);
+        this._pending = all.subarray(usable);
+        if (!usable) return "";
+        const s = base64Encode(all.subarray(0, usable));
+        return enc === "base64url" ? s.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : s;
+    }
+    const usable = all.length - (all.length % 2);
+    this._pending = all.subarray(usable);
+    let s = "";
+    for (let i = 0; i < usable; i += 2) s += String.fromCharCode(all[i] | (all[i + 1] << 8));
+    return s;
 };
-StringDecoder.prototype.end = function (chunk: any): string { return this._dec.decode(chunk || undefined); };
+StringDecoder.prototype.end = function (chunk: any): string {
+    let tail = "";
+    if (chunk !== undefined && chunk !== null) tail = this.write(chunk);
+    if (this._dec) return tail + this._dec.decode();
+    const rest = this._pending;
+    this._pending = new Uint8Array(0);
+    const enc: string = this.encoding;
+    if ((enc === "base64" || enc === "base64url") && rest.length) {
+        const s = base64Encode(rest);
+        return tail + (enc === "base64url" ? s.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : s);
+    }
+    // A trailing odd byte of utf16le is dropped, like Node.
+    return tail;
+};
 registerBuiltin("string_decoder", { StringDecoder: StringDecoder });
 
 // os additions

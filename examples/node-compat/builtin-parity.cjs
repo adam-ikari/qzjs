@@ -61,6 +61,23 @@ t("sd.split-utf8", () => {
     return d.write(Buffer.from([0xe2])) + d.write(Buffer.from([0x82, 0xac])) + d.end();
 });
 t("sd.invalid", () => new StringDecoder("utf8").write(Buffer.from([0x41, 0x80, 0x42])));
+t("sd.base64", () => {
+    const d = new StringDecoder("base64");
+    return [d.write(Buffer.from([1])), d.write(Buffer.from([2, 3])), d.write(Buffer.from([4])), d.end()];
+});
+t("sd.hex", () => {
+    const d = new StringDecoder("hex");
+    return [d.write(Buffer.from([1])), d.write(Buffer.from([2, 255])), d.end()];
+});
+t("sd.latin1-ascii", () => {
+    const l = new StringDecoder("latin1");
+    const a = new StringDecoder("ascii");
+    return [l.write(Buffer.from([0xe9, 0x41])), l.end(), a.write(Buffer.from([0xe9, 0x41])), a.end()];
+});
+t("sd.utf16le-split", () => {
+    const d = new StringDecoder("utf16le");
+    return [d.write(Buffer.from([0x41])), d.write(Buffer.from([0x00, 0x42, 0x00])), d.end()];
+});
 
 t("util.format", () => util.format("%s:%d:%j", "x", 42, { a: 1 }));
 t("util.inspect", () => util.inspect({ a: [1, 2], b: "s" }));
