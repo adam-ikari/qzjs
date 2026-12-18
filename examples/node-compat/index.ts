@@ -766,6 +766,15 @@ if (g.EventEmitter) {
             });
         };
     }
+    if (!g.EventEmitter.errorMonitor) {
+        g.EventEmitter.errorMonitor = typeof Symbol === "function" ? Symbol.for("nodejs.errorMonitor") : "__errorMonitor";
+    }
+    if (!g.EventEmitter.getEventListeners) {
+        g.EventEmitter.getEventListeners = function (emitter: any, name: string): any[] {
+            if (emitter && typeof emitter.rawListeners === "function") return emitter.rawListeners(name);
+            return [];
+        };
+    }
     registerBuiltin("events", g.EventEmitter);
 }
 
@@ -793,13 +802,42 @@ function pathToFileURL(p: any): any {
 registerBuiltin("url", {
     URL: g.URL, URLSearchParams: g.URLSearchParams,
     fileURLToPath: fileURLToPath, pathToFileURL: pathToFileURL,
-    parse: function (s: string): any {
+    // Legacy url.parse/format: Next and its dependencies still call them, so the
+    // object must carry Node's fields (auth, path, parsed query) instead of a
+    // silent subset.
+    parse: function (s: string, parseQueryString?: boolean): any {
         const u = new g.URL(s, "http://localhost");
-        return { href: u.href, protocol: u.protocol, host: u.host, hostname: u.hostname,
-            port: u.port, pathname: u.pathname, search: u.search,
-            query: u.search.slice(1), hash: u.hash };
+        const auth: any = u.username || u.password
+            ? decodeURIComponent(u.username) + (u.password ? ":" + decodeURIComponent(u.password) : "")
+            : null;
+        let query: any = u.search.slice(1);
+        if (parseQueryString) {
+            query = {};
+            new g.URLSearchParams(u.search).forEach(function (v: string, k: string): void { query[k] = v; });
+        }
+        return { href: u.href, protocol: u.protocol, slashes: true, auth: auth,
+            host: u.host, port: u.port, hostname: u.hostname, hash: u.hash,
+            search: u.search, query: query, pathname: u.pathname,
+            path: u.pathname + u.search };
     },
-    format: function (u: any): string { return String(u && u.href ? u.href : u); },
+    format: function (u: any): string {
+        if (!u || typeof u !== "object") return String(u);
+        if (typeof u.href === "string" && !u.protocol && !u.host && !u.hostname && u.pathname === undefined) return u.href;
+        const protocol: string = u.protocol || "";
+        const auth: string = u.auth ? u.auth + "@" : "";
+        let host: string = u.host || "";
+        if (!host && u.hostname) host = u.hostname + (u.port ? ":" + u.port : "");
+        const pathname: string = u.pathname || "";
+        let search: string = u.search;
+        if (search === undefined) {
+            search = u.query === undefined || u.query === null ? ""
+                : "?" + (typeof u.query === "string" ? u.query : new g.URLSearchParams(u.query).toString());
+        }
+        const path: string = u.path !== undefined ? u.path : pathname + search;
+        const hash: string = u.hash || "";
+        const slashes: boolean = host !== "" || auth !== "" || !!u.slashes;
+        return protocol + (slashes ? "//" : "") + auth + host + path + hash;
+    },
     resolve: function (from: string, to: string): string { return new g.URL(to, from).href; },
 });
 
@@ -880,11 +918,23 @@ const utilMod: any = {
     inherits: function (ctor: any, sup: any): void {
         ctor.prototype = Object.create(sup.prototype);
         ctor.prototype.constructor = ctor;
+        ctor.super_ = sup;
     },
     deprecate: function (fn: any): any { return fn; },
     TextEncoder: g.TextEncoder,
     TextDecoder: g.TextDecoder,
-    types: { isPromise: function (v: any): boolean { return !!v && typeof v.then === "function"; } },
+    types: {
+        isPromise: function (v: any): boolean { return !!v && typeof v.then === "function"; },
+        isDate: function (v: any): boolean { return v instanceof Date; },
+        isRegExp: function (v: any): boolean { return v instanceof RegExp; },
+        isNativeError: function (v: any): boolean { return v instanceof Error; },
+        isMap: function (v: any): boolean { return v instanceof Map; },
+        isSet: function (v: any): boolean { return v instanceof Set; },
+        isAnyArrayBuffer: function (v: any): boolean { return v instanceof ArrayBuffer; },
+        isArrayBufferView: function (v: any): boolean { return typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(v); },
+        isTypedArray: function (v: any): boolean { return typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(v) && !(v instanceof DataView); },
+        isUint8Array: function (v: any): boolean { return v instanceof Uint8Array; },
+    },
 };
 utilMod.promisify.custom = promisifyCustom;
 registerBuiltin("util", utilMod);
@@ -908,6 +958,13 @@ assertMod.deepEqual = function (a: any, b: any): void {
 assertMod.throws = function (fn: any): any {
     try { fn(); } catch (e) { return e; }
     throw assertionError("Missing expected exception");
+};
+assertMod.ifError = function (v: any): void {
+    if (!v) return;
+    const msg = v && typeof v.message === "string" && v.message ? v.message : String(v);
+    const e: any = assertionError("ifError got unwanted exception: " + msg);
+    e.actual = v;
+    throw e;
 };
 assertMod.fail = function (msg?: any): void { throw assertionError(String(msg || "Failed")); };
 registerBuiltin("assert", assertMod);

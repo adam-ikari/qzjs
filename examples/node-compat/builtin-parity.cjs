@@ -37,6 +37,13 @@ t("path.resolve", () => path.resolve("/a", "../b"));
 
 t("url.fileURLToPath", () => url.fileURLToPath("file:///tmp/a%20b.txt"));
 t("url.pathToFileURL", () => String(url.pathToFileURL("/tmp/a b.txt")));
+t("url.parse-fields", () => {
+    const u = url.parse("http://user:pass@host:8080/p/a?q=1#f");
+    return [u.protocol, u.auth, u.host, u.hostname, u.port, u.pathname, u.search, u.path, u.query, u.hash];
+});
+t("url.parse-query-bool", () => url.parse("http://h/p?a=1&b=2", true).query);
+t("url.format-object", () => url.format({ protocol: "https:", host: "x", pathname: "/a", search: "?b=1", hash: "#c" }));
+t("url.format-roundtrip", () => url.format(url.parse("http://u:p@h:9/a/b?c=d#e")));
 t("url.relative", () => new URL("../d?x=1", "https://a/b/c").href);
 t("url.searchParams-sync", () => {
     const u = new URL("https://x/p?a=1");
@@ -59,6 +66,11 @@ t("util.format", () => util.format("%s:%d:%j", "x", 42, { a: 1 }));
 t("util.inspect", () => util.inspect({ a: [1, 2], b: "s" }));
 t("util.inspect-circular", () => { const o = { a: 1 }; o.self = o; return util.inspect(o); });
 t("util.types.isPromise", () => [util.types.isPromise(Promise.resolve()), util.types.isPromise({})]);
+t("util.types-shape", () => ["isDate", "isRegExp", "isMap", "isSet", "isAnyArrayBuffer", "isArrayBufferView", "isTypedArray", "isUint8Array", "isNativeError"].map((k) => k + ":" + typeof util.types[k]));
+t("util.inherits-super", () => { function A() {} function B() {} util.inherits(B, A); return [B.super_ === A, B.prototype instanceof A]; });
+t("assert.ifError", () => { try { assert.ifError(new Error("x")); return "no"; } catch (e) { return e.message; } });
+t("events.getEventListeners", () => { const em = new events.EventEmitter(); em.on("x", () => {}); return events.getEventListeners(em, "x").length; });
+t("events.errorMonitor", () => typeof events.errorMonitor);
 
 t("assert.throws-type", () => {
     try { assert.throws(() => { throw new TypeError("x"); }, TypeError); return "ok"; } catch (e) { return "fail"; }

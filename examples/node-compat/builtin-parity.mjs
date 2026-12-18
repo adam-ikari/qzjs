@@ -44,7 +44,8 @@ function run(cmd, args, options = {}) {
 
 // Runtime noise that is not part of the parity comparison.
 function clean(output) {
-    return output.split("\n").filter((line) => !/^qzjs: NOTE:/.test(line)).join("\n").trim();
+    return output.split("\n").filter((line) => !/^qzjs: NOTE:/.test(line) &&
+        !/^\(node:\d+\)/.test(line) && !/^\(Use `node --trace-deprecation/.test(line)).join("\n").trim();
 }
 
 async function main() {
