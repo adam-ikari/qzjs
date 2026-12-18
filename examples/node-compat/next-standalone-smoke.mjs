@@ -21,7 +21,7 @@
 // it only reads the Next artifacts and never modifies examples/next-app sources.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -149,6 +149,7 @@ function runOnQzjs(port) {
         async function checkRoutes() {
             const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
+            let html = "";
             for (const route of routes) {
                 let res;
                 try {
@@ -156,9 +157,23 @@ function runOnQzjs(port) {
                 } catch (e) {
                     return finish({ ok: false, reason: `route ${route} did not answer: ${e.message}` });
                 }
-                const body = await res.arrayBuffer();
+                const body = new Uint8Array(await res.arrayBuffer());
                 served.push(`${route} ${res.status} ${body.byteLength}B`);
                 if (res.status !== 200) return finish({ ok: false, reason: `route ${route} answered ${res.status}` });
+                if (route === "/") html = Buffer.from(body).toString("utf8");
+            }
+            // Static chunks are part of the app's answer: a page whose scripts 500 is not served.
+            const asset = html.match(/\/_next\/static\/[^"']+?\.js/);
+            if (asset) {
+                let res;
+                try {
+                    res = await fetch(`http://127.0.0.1:${port}${asset[0]}`, { signal: AbortSignal.timeout(30000) });
+                } catch (e) {
+                    return finish({ ok: false, reason: `static asset ${asset[0]} did not answer: ${e.message}` });
+                }
+                const body = await res.arrayBuffer();
+                served.push(`${asset[0]} ${res.status} ${body.byteLength}B`);
+                if (res.status !== 200) return finish({ ok: false, reason: `static asset ${asset[0]} answered ${res.status}` });
             }
             finish({ ok: true, routes: served });
         }
@@ -192,6 +207,12 @@ function diagnose(output) {
 
 async function main() {
     assertInputs();
+    // The standalone artifact does not contain .next/static; a deployment
+    // copies it next to server.js. Do the same (idempotently) so the smoke
+    // also covers the static chunk path a page depends on.
+    const staticSrc = join(repoRoot, "examples/next-app/.next/static");
+    const staticDst = join(standaloneDir, ".next/static");
+    if (existsSync(staticSrc) && !existsSync(staticDst)) cpSync(staticSrc, staticDst, { recursive: true });
     const port = Number(process.env.SMOKE_PORT || await freePort());
     const tmp = mkdtempSync(join(tmpdir(), "next-standalone-smoke-"));
     try {

@@ -76,6 +76,8 @@ async function run() {
         eq("base64", Buffer.from("hi").toString("base64"), "aGk=");
         eq("latin1", Buffer.from([0xe9]).toString("latin1"), "\u00e9");
         eq("byteLength", Buffer.byteLength("h\u00e9"), 3);
+        // safer-buffer (bundled by Next) only trusts Buffer when this exists.
+        eq("allocUnsafeSlow", Buffer.isBuffer(Buffer.allocUnsafeSlow(2)), true);
     });
 
     // Async fs callback surface resolves through nextTick.

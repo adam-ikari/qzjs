@@ -3,6 +3,8 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(node-compat): `Buffer.allocUnsafeSlow` exists**. Next bundles `safer-buffer`, which only trusts the host Buffer when `from`, `alloc`, `allocUnsafe` and `allocUnsafeSlow` are all present; otherwise it wraps it in a shim that forwards just those four statics, so `Buffer.isBuffer` / `Buffer.byteLength` disappeared at the call site and static chunk responses died with `TypeError: not a function` in Next's compression path.
+- **test(node-compat): the smoke checks a static chunk**. `.next/static` is copied next to `server.js` (as a deployment does) and the first `/_next/static` script referenced by `/` must answer 200, so a page whose scripts fail is not counted as served.
 - **fix(node-compat): listeners are called with the emitter as `this`**. `EventEmitter.emit` (and the `once` wrappers) invoked listeners as plain functions, so Transform's `prefinish` listener read `this._final` on `undefined`: a `PassThrough` errored instead of emitting `end`/`finish`. Listeners now get the emitter as their receiver, matching Node.
 - **test(node-compat): layer self-test**. `selftest.mjs` bundles `selftest.cjs` with the layer and runs it on qzjs: nextTick argument forwarding, `Writable` finish and its `end()` callback, `PassThrough` pipe, directory `require` (package `main` / `index.js` / extensionless), Buffer encodings and the fs callback API. It needs no Next build, so it runs on a mock-libuv qzjs too.
 - **test(httpserver): a handler-set Content-Length is not duplicated**. The e2e returns a response whose headers carry `content-length` in another casing and asserts the raw response has exactly one.

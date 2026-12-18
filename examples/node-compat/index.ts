@@ -388,6 +388,10 @@ if (!g.Buffer) {
             return b;
         }
         static allocUnsafe(n: number): Buffer { return new Buffer(n); }
+        // Deprecated in Node but still probed by safer-buffer, which Next bundles:
+        // without it safer-buffer wraps Buffer in a shim that only forwards four
+        // statics, and Buffer.isBuffer / byteLength disappear at the call site.
+        static allocUnsafeSlow(n: number): Buffer { return new Buffer(n); }
         static isBuffer(v: any): boolean { return v instanceof Buffer; }
         static byteLength(value: any, encoding?: any): number { return bytesFor(value, encoding).length; }
         static concat(list: any[], total?: number): Buffer {
