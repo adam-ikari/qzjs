@@ -154,12 +154,17 @@ function runServer({ command, args, port, label }) {
             "/greet/qz": ["Hello qz"],
             "/stream": ["slow done"],
             "/inspect": ["cookie: 1", "ua: yes"],
+            "/search?q=hi": ["q: hi"],
+            "/redirect": ["About"], // followed to /about
+            "/meta": ["<title>meta probe</title>"],
+            "/counter": ["count: 3"],
+            "/api/stream": ["chunk-1", "chunk-3"],
         };
         // Per-route request headers (request-scoped Next APIs read them back).
         const REQ_HEADERS = { "/inspect": { cookie: "smoke=1", "x-smoke": "yes" } };
-        const EXPECT_STATUS = { "/nope": 404, "/boom": 500 };
+        const EXPECT_STATUS = { "/nope": 404, "/notfound": 404, "/boom": 500 };
         async function checkRoutes() {
-            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom").split(",").map((r) => r.trim()).filter(Boolean);
+            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom,/search?q=hi,/redirect,/meta,/counter,/notfound,/api/stream").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
             const bodies = {};
             let html = "";
@@ -292,21 +297,29 @@ async function main() {
             const nodePort = await freePort();
             const oracle = await runServer({ command: process.execPath, args: [serverEntry], port: nodePort, label: "node" });
             if (!oracle.ok) fail(`Node oracle failed (${oracle.reason})`);
-            // The error page is the one known difference: it misses an async
-            // script chunk that the qzjs render does not emit.
-            const KNOWN = { "/boom": "error page misses one async script chunk" };
+            // The error page carries Next's error digest, a 32-bit string hash of
+            // `err.message + err.stack` (next/dist/server/app-render/create-error-handler).
+            // The stack is engine output (QuickJS vs V8 frames, function names, line/column
+            // numbering), so the digest can never match across engines; everything else on
+            // the page must. Normalize exactly that field for that one route.
+            const NORMALIZE = {
+                "/boom": (text) => text.replace(/\\"digest\\":\\"\d+\\"/g, '\\"digest\\":\\"<engine-stack-hash>\\"'),
+            };
+            const normalize = (route, body) => {
+                const text = body.toString("utf8");
+                return NORMALIZE[route] ? NORMALIZE[route](text) : text;
+            };
             const diffs = [];
             let compared = 0;
             for (const route of Object.keys(result.bodies)) {
-                if (KNOWN[route]) continue;
                 const want = oracle.bodies[route];
                 const got = result.bodies[route];
-                if (!want || !got.equals(want)) {
+                if (!want || !got || normalize(route, got) !== normalize(route, want)) {
                     diffs.push(`${route} (qzjs ${got ? got.length : "missing"}B vs node ${want ? want.length : "missing"}B)`);
                 } else compared++;
             }
             if (diffs.length) fail(`bodies differ from Node: ${diffs.join(", ")}`);
-            console.log(`oracle: ${compared} route bodies byte-identical to Node (${Object.keys(KNOWN).length} known difference)`);
+            console.log(`oracle: ${compared} route bodies identical to Node (${Object.keys(NORMALIZE).length} with the engine stack hash normalized)`);
         }
     } catch (e) {
         console.error(`next-standalone-smoke: ${e.stack || e}`);
