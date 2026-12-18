@@ -9,6 +9,37 @@
  */
 
 export function setupURL() {
+  /* UTF-8 bytes of one code point (percent-encoding works on bytes). */
+  function utf8Bytes(cp) {
+    if (cp < 0x80) return [cp];
+    if (cp < 0x800) return [0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)];
+    if (cp < 0x10000) return [0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)];
+    return [0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)];
+  }
+  /* WHATWG percent-encode: C0 controls and everything above U+007E plus the
+   * component's extra set. '%' is never in a set, so existing escapes survive. */
+  function percentEncode(str, extra) {
+    let out = '';
+    for (let i = 0; i < str.length; i++) {
+      const cp = str.codePointAt(i);
+      if (cp > 0xffff) i++;   /* consume the surrogate pair */
+      const ch = String.fromCodePoint(cp);
+      if (cp < 0x20 || cp > 0x7e || (extra && extra.indexOf(ch) >= 0)) {
+        const bytes = utf8Bytes(cp);
+        for (const b of bytes) out += '%' + ((b < 16 ? '0' : '') + b.toString(16).toUpperCase());
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  }
+  /* The path and userinfo use the path set; the query adds ' for special URLs;
+   * the fragment only encodes the C0 set plus space " < > `. */
+  const PATH_SET = ' "<>`{}?';
+  const QUERY_SET = ' "#<>';
+  const FRAGMENT_SET = ' "<>`';
+  const USERINFO_SET = PATH_SET + '/:;=@[\\]^|';
+
   /**
    * URLSearchParams class
    *
@@ -301,8 +332,8 @@ export function setupURL() {
 
       // Store parsed components
       this._protocol = (protocol || '').toLowerCase();
-      this._username = username || '';
-      this._password = password || '';
+      this._username = percentEncode(username || '', USERINFO_SET);
+      this._password = percentEncode(password || '', USERINFO_SET);
       /* host is lowercased uniformly (including IPv6 hex); port validated 0-65535 */
       const hostName = host ? String(host).toLowerCase() : '';
       let portStr = port || '';
@@ -314,9 +345,9 @@ export function setupURL() {
       }
       this._host = hostName;
       this._port = portStr;
-      this._pathname = path || '/';
-      this._search = query || '';
-      this._hash = hash || '';
+      this._pathname = percentEncode(path || '/', PATH_SET);
+      this._search = percentEncode(query || '', QUERY_SET + ((SPECIAL_SCHEMES[protoName] || protoName === 'file') ? "'" : ''));
+      this._hash = percentEncode(hash || '', FRAGMENT_SET);
 
       // Create searchParams with back-link
       this._searchParams = new URLSearchParams(this._search);
@@ -427,7 +458,7 @@ export function setupURL() {
 
     set pathname(v) {
       v = String(v);
-      this._pathname = v[0] === '/' ? v : '/' + v;
+      this._pathname = percentEncode(v[0] === '/' ? v : '/' + v, PATH_SET);
     }
 
     set search(v) {

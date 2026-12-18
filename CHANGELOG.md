@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(url): percent-encode path, query, fragment and userinfo**. The URL polyfill stored components raw, so spaces and non-ASCII stayed literal (`new URL('file:///tmp/a b.txt').href` was `file:///tmp/a b.txt`). WHATWG encodes C0 controls, everything above U+007E and each component's own set (path: space `" < > \` { } ?`; query: space `" # < >` plus `'` for special schemes; fragment: space `" < > \``), while existing `%XX` escapes are kept. The `pathname` setter encodes too.
 - **test(node-compat): Node-parity harness for builtin modules**. `builtin-parity.mjs` runs `builtin-parity.cjs` on Node (oracle) and on qzjs through the layer, then diffs line by line. It turned the "shape" modules into checked behavior: 24 cases now match Node.
 - **fix(node-compat): gaps found by the parity harness**. `path.join` keeps a trailing slash (`path.normalize` no longer strips it), `path.parse` exists, `querystring.stringify` renders null/undefined as `k=` instead of dropping the key, `util.format` substitutes `%s %d %i %f %j %o %O %%` across arguments, `util.inspect` prints Node's `{ a: [ 1, 2 ], b: 's' }` shape (depth limit, circular marker, quoted strings), and `events.once(emitter, name)` returns a promise of the event arguments (an `error` event rejects it).
 - **fix(url): file URLs serialize the authority**. `file:` is a special scheme, so an empty host still serializes as `file:///path`; `toString` omitted the `//` and produced `file:/path`, which breaks `url.pathToFileURL` consumers.
