@@ -649,6 +649,10 @@ function makeQzvm(strings, opts) {
     const u = BigInt.asUintN(64, x);
     return !(u >> 48n === TAG_HI && (u & 0xffff_ffffn) <= 1n);
   };
+  // ToIntegerOrInfinity for index conversion: undefined/NaN become 0, everything
+  // else is truncated. A bare Math.trunc leaves NaN in place, making every
+  // at/with/toSpliced lookup miss.
+  const toIntOrInf = (x) => { const n = Number(x); return n !== n ? 0 : Math.trunc(n); };
   // 数组迭代器（values/keys/entries）：惰性读 wasm 内存 → 迭代期间的 push/length 变化可见（JS 迭代的是活数组）
   // —— 类名作值：clsId → 缓存 JS 构造器（prototype 链 + 静态方法（含 @@hasInstance））——
   const classObjs = new Map();             // clsId → JS 构造器对象
@@ -970,16 +974,16 @@ function makeQzvm(strings, opts) {
                              const rc2 = (acc, v, i) => toJS(closureCall(a0, bitsOf(acc), bitsOf(v), box(i)));
                              r = toJS(a1) !== undefined ? a2.reduceRight((acc, v, i) => rc2(acc, v, i), toJS(a1))
                                                          : a2.reduceRight((acc, v, i) => rc2(acc, v, i)); break; }
-      case "at":           { const a2 = arr(); const idx0 = toJS(a0); const i = Math.trunc(idx0 === undefined ? 0 : Number(idx0)); r = a2[i < 0 ? a2.length + i : i]; break; }
+      case "at":           { const a2 = arr(); const i = toIntOrInf(toJS(a0)); r = a2[i < 0 ? a2.length + i : i]; break; }
       case "toReversed":   r = arr().slice().reverse(); break;
       // toSpliced/with：start/index 先 ToIntegerOrInfinity 再按负索引加 length，且结果索引必须落在
       // [0,length]（with 为 [0,length)），否则 RangeError。此前不校验：越界静默成 no-op 或夹到端点；
       // 缺索引 toJS(undefined)=undefined 落 NaN → slice 得空数组。
-      case "toSpliced":   { const src = arr(); const stT = toJS(a0); const stRaw = stT === undefined ? 0 : Math.trunc(Number(stT));   // 原数组不变（返回新数组）
+      case "toSpliced":   { const src = arr(); const stRaw = toIntOrInf(toJS(a0));   // 原数组不变（返回新数组）
                             const st2 = stRaw < 0 ? Math.max(src.length + stRaw, 0) : Math.min(stRaw, src.length);
                             const items = [a2, a3].slice(0, 2).filter(givenSlot).map(toJS).concat(ex || []);
-                            r = src.slice(); r.splice(st2, givenSlot(a1) ? Math.max(Math.trunc(Number(toJS(a1))), 0) : src.length - st2, ...items); break; }
-      case "with":         { const wSrc = arr(); const iT = toJS(a0); const iRaw = iT === undefined ? 0 : Math.trunc(Number(iT));
+                            r = src.slice(); r.splice(st2, givenSlot(a1) ? Math.max(toIntOrInf(toJS(a1)), 0) : src.length - st2, ...items); break; }
+      case "with":         { const wSrc = arr(); const iRaw = toIntOrInf(toJS(a0));
                             const wi = iRaw < 0 ? wSrc.length + iRaw : iRaw;
                             if (!(wi >= 0 && wi < wSrc.length)) throw new RangeError("Invalid index : " + iRaw);
                             r = wSrc.slice(); r[wi] = toJS(a1); break; }
@@ -1022,7 +1026,6 @@ function makeQzvm(strings, opts) {
                              r = s.replaceAll(pat instanceof RegExp ? pat : String(pat), typeof rep2 === "function" ? wrapCb(rep2) : String(rep2)); break; }
       case "search":       r = s.search(toJS(a0)); break;
       case "match":        { const x = s.match(toJS(a0)); r = x === null ? null : x; break; }
-      case "at":           { const i = Math.trunc(arg(a0)); r = i < 0 ? s[s.length + i] : s[i]; break; }
       case "trim":         r = s.trim(); break;
       case "trimStart":    r = s.trimStart(); break;
       case "trimEnd":      r = s.trimEnd(); break;
@@ -1039,15 +1042,9 @@ function makeQzvm(strings, opts) {
                              const lim = givenSlot(a1) ? toJS(a1) : undefined;
                              r = s.split(sep instanceof RegExp ? sep : String(sep), lim); break; }
       case "concat":       r = s.concat(...extra().map(String)); break;
-      case "at":           { const idx1 = arg(a0); const i = Math.trunc(idx1 === undefined ? 0 : Number(idx1)); r = s[i < 0 ? s.length + i : i]; break; }
-      case "localeCompare": r = s.localeCompare(String(arg(a0))); break;
-      case "normalize":    r = arg(a0) === undefined ? s.normalize() : s.normalize(String(arg(a0))); break;
+      case "at":           { const i = toIntOrInf(arg(a0)); r = s[i < 0 ? s.length + i : i]; break; }
       case "codePointAt":  r = s.codePointAt(arg(a0)); break;
-      case "match":        r = s.match(toJS(a0)); break;
-      case "search":       r = s.search(toJS(a0)); break;
       case "matchAll":     r = Array.from(s.matchAll(toJS(a0))); break;
-      case "replaceAll":   r = s.replaceAll(toJS(a0), String(arg(a1))); break;
-      case "charAt":       r = s.charAt(arg(a0)); break;
       default: throw new Error("未知字符串方法: " + name);
     }
     // 字符串 → 写回 wasm 堆（[len][utf8]），返回 0x7FFA 句柄（与热路径内存布局一致）；

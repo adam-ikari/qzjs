@@ -161,6 +161,7 @@ async function runTagged() {
     check("mix.toSplicedRange()", call("toSplicedRange", []), "1,2,3,9|9,2,3|1,8,2,3|1,8,3");   // toSpliced start 夹取、deleteCount 夹取
     check("mix.withNoIndex()", call("withNoIndex", []), ",2,3|1,2,3"); // 缺索引 = 索引 0
     check("mix.copyRangeNegOk()", call("copyRangeNegOk", []), "1,9,3,4|8,2,3,4|1,2,3,7");   // 合法负索引仍正确
+    check("mix.atIndexConv()", call("atIndexConv", []), "1|1|3|a|a|b");   // at 的 undefined/NaN 索引归 0
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径

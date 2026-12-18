@@ -230,3 +230,12 @@ function copyRangeNegOk(): any {
   const a: any = [1, 2, 3, 4];
   return a.with(-3, 9).join(",") + "|" + a.toSpliced(-4, 1, 8).join(",") + "|" + a.with(-1, 7).join(",");
 }
+
+// at index conversion follows ToIntegerOrInfinity: undefined and NaN both become 0.
+// It used Math.trunc directly, so both stayed NaN and every lookup was undefined.
+function atIndexConv(): any {
+  const a: any = [1, 2, 3];
+  const s: any = "abc";
+  return String(a.at()) + "|" + String(a.at(NaN)) + "|" + String(a.at(-1)) + "|"
+       + String(s.at()) + "|" + String(s.at(NaN)) + "|" + String(s.at(1.9));   // V8: 1|1|3|a|a|b
+}
