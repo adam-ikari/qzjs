@@ -36,6 +36,7 @@ Pure-JS Node semantics, all implemented on the qzjs JS API:
 | `fs` / `path` / `url` / `util` / `events` / `stream` | Pure JS; fs is built on `qzjs.fs`: the async surface forwards to the W3C File System, the sync surface uses qzjs's sync primitives |
 | `http` / `https` / `net` / `dns` | `fetch` / `serve` / `qzjs.http2` / TCP capabilities |
 | `crypto` | WebCrypto and qzjs hash capabilities |
+| `zlib` (streaming) | `CompressionStream` / `DecompressionStream` (gzip, deflate, deflate-raw); the synchronous and one-shot entries throw, since the host API is async |
 | `sqlite` | the `sqlite` global |
 | `worker_threads` | `Worker` + MessagePort |
 | `timers` / `setImmediate` / `process.nextTick` | the layer's event queue and microtask semantics |
@@ -111,7 +112,7 @@ Cost: the budget is only the engine's check limit and **does not reserve memory*
 - Layer-only regression: `node examples/node-compat/selftest.mjs` bundles `selftest.cjs` with the layer and runs it on qzjs (nextTick argument forwarding, Writable finish, PassThrough pipe, directory require, Buffer encodings, fs callbacks). It needs no Next build and also works on a mock-libuv qzjs.
 - Compat layer and Next load order are now fixed: `require` is installed first in the layer, and readable-stream is loaded lazily at the stream section (it requires buffer/events/string_decoder/process/stream at load time).
 - The standalone server starts on qzjs: `/`, `/about` (prerendered pages) and `/api/hello` (dynamic route handler) all return 200. Remaining gaps are addressed by continuing to regress the same artifact.
-- The layer covers: Buffer (hex/base64/latin1), path, url, util, assert, string_decoder, os, timers, module, process events and stream fields, the sync and async fs surfaces, stream, http/https, net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks shapes, OpenTelemetry no-op, and a minimal require.
+- The layer covers: Buffer (hex/base64/latin1), path, url, util, assert, string_decoder, os, timers, module, process events and stream fields, the sync and async fs surfaces, stream, http/https, net/tls/vm/v8/inspector/tty/dns/querystring/async_hooks shapes, streaming zlib, OpenTelemetry no-op, and a minimal require.
 
 ## Related
 

@@ -19,5 +19,6 @@ Used by the Next standalone experiment: import it before the server bundle.
 
 ## Regression scripts
 
-- `next-standalone-smoke.mjs`: bundles the server artifact of `examples/next-app/.next/standalone` together with the compat layer using esbuild, then starts it on qzjs; it passes once Next prints `Ready`, and on failure it prints the first error and diagnostics. First run `npm install && npx next build` in `examples/next-app`, and `make build`.
+- `next-standalone-smoke.mjs`: bundles the server artifact of `examples/next-app/.next/standalone` together with the compat layer using esbuild, then starts it on qzjs; it passes once `/`, `/about`, `/api/hello`, `/greet/qz`, `/stream` and the first `/_next/static` chunk referenced by `/` all answer 200 (with the expected page text), and on failure it prints the first error and diagnostics. First run `npm install && npx next build` in `examples/next-app`, and `make build`.
+- `selftest.mjs`: bundles `selftest.cjs` with the compat layer and runs it on qzjs (nextTick argument forwarding, Writable finish, PassThrough pipe, directory require, Buffer encodings, fs callbacks). Needs no Next build; `QZJS=build-modes/qzjs` selects the binary.
 - `stack-depth-probe.js`: binary-searches the JS recursion depth (about 1064 frames with the default 1MB stack), for comparing builds with different `QZ_JS_STACK_SIZE`.

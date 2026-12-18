@@ -36,6 +36,7 @@ qzjs 本身不兼容 Node，也不会兼容 Node。Node 兼容是 **qzjs + 兼�
 | `fs` / `path` / `url` / `util` / `events` / `stream` | 纯 JS；fs 建在 `qzjs.fs` 上：异步面转调 W3C File System，同步面用 qzjs 的同步原语 |
 | `http` / `https` / `net` / `dns` | `fetch` / `serve` / `qzjs.http2` / TCP 能力 |
 | `crypto` | WebCrypto 与 qzjs 哈希能力 |
+| `zlib`（流式） | `CompressionStream` / `DecompressionStream`（gzip、deflate、deflate-raw）；同步与一次性入口直接报错，因为宿主 API 是异步的 |
 | `sqlite` | `sqlite` 全局 |
 | `worker_threads` | `Worker` + MessagePort |
 | `timers` / `setImmediate` / `process.nextTick` | 兼容层事件队列与微任务语义 |
@@ -111,7 +112,7 @@ build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): ok / max depth
 - 只测兼容层的回归：`node examples/node-compat/selftest.mjs` 把 `selftest.cjs` 与兼容层一起打包后在 qzjs 上运行（nextTick 实参透传、Writable finish、PassThrough 管道、目录 require、Buffer 编码、fs 回调）。不需要 Next 构建，mock-libuv 的 qzjs 也能跑。
 - 兼容层与 Next 的加载顺序已固定：`require` 在兼容层最前面安装，readable-stream 推迟到 stream 段加载（它在加载期 require buffer/events/string_decoder/process/stream）。
 - standalone server 已在 qzjs 上启动：`/`、`/about`（预渲染页面）与 `/api/hello`（动态 route handler）都返回 200。剩余缺口按同一产物继续回归。
-- 兼容层已覆盖：Buffer（hex/base64/latin1）、path、url、util、assert、string_decoder、os、timers、module、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。
+- 兼容层已覆盖：Buffer（hex/base64/latin1）、path、url、util、assert、string_decoder、os、timers、module、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/dns/querystring/async_hooks 形状、流式 zlib、OpenTelemetry no-op，以及最小 require。
 
 ## 相关
 

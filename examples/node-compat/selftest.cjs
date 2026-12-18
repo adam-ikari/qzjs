@@ -80,6 +80,24 @@ async function run() {
         eq("allocUnsafeSlow", Buffer.isBuffer(Buffer.allocUnsafeSlow(2)), true);
     });
 
+    // Streaming zlib over the host's CompressionStream / DecompressionStream.
+    checkAsync("zlib gzip round-trip", async () => {
+        const zlib = require("zlib");
+        function through(stream, input) {
+            return new Promise((resolve, reject) => {
+                const chunks = [];
+                stream.on("data", (c) => chunks.push(c));
+                stream.on("end", () => resolve(Buffer.concat(chunks)));
+                stream.on("error", reject);
+                stream.end(input);
+            });
+        }
+        const input = Buffer.from("hello hello hello");
+        const gz = await through(zlib.createGzip(), input);
+        if (gz.length === 0 || gz[0] !== 0x1f || gz[1] !== 0x8b) throw new Error("not gzip: " + gz.toString("hex"));
+        eq("gunzip", (await through(zlib.createGunzip(), gz)).toString(), "hello hello hello");
+    });
+
     // Async fs callback surface resolves through nextTick.
     checkAsync("fs callback API", async () => {
         const text = await new Promise((resolve, reject) => {

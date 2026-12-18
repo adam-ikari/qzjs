@@ -1321,8 +1321,7 @@ if (!g.__nodeBuiltins.http) {
                 req.rawHeaders.push(k, requestObj.headers[k]);
             }
         }
-        // The compat layer has no real streaming compression yet (the zlib entry is a shape); do not advertise compressibility to Next.
-        if (req.headers["accept-encoding"]) req.headers["accept-encoding"] = "identity";
+
         req.complete = false;
         req.socket = { remoteAddress: "127.0.0.1", remoteFamily: "IPv4",
             destroy: function (): void {}, setTimeout: function (): any { return this; }, on: function (): any { return this; } };
@@ -1359,7 +1358,9 @@ if (!g.__nodeBuiltins.http) {
         res._headers = {};
         res._chunks = [];
         let sent = false;
-        res.setHeader = function (k: string, v: any): any { res._headers[String(k).toLowerCase()] = v; return res; };
+        res.setHeader = function (k: string, v: any): any {
+            res._headers[String(k).toLowerCase()] = v; return res;
+        };
         res.appendHeader = function (k: string, v: any): any {
             const name = String(k).toLowerCase();
             const cur = res._headers[name];
@@ -1381,7 +1382,10 @@ if (!g.__nodeBuiltins.http) {
             res.headersSent = true;
             return res;
         };
-        res.flushHeaders = function (): void { res.headersSent = true; };
+        // Node flushes through writeHead (_implicitHeader): hooks installed on writeHead
+        // (on-headers, e.g. Next's compression) must run before headersSent flips, or they
+        // see headersSent=true and drop their header.
+        res.flushHeaders = function (): void { res._implicitHeader(); };
         res.flush = function (): void {};
         res._implicitHeader = function (): void { res.writeHead(res.statusCode, res.statusMessage); };
         res.writeContinue = function (): void {};
@@ -1634,24 +1638,66 @@ if (!g.__nodeBuiltins.http) {
         resolve: function (): any { return Promise.resolve(["127.0.0.1"]); },
         resolve4: function (): any { return Promise.resolve(["127.0.0.1"]); },
     });
-    // zlib: synchronous compression is not in qzjs's public surface; keep the module shape and fail loudly on call;
-    // async/streaming entries degrade to passthrough for now, to be filled in when actually called.
+    // zlib: the streaming entries are Transform streams over the public
+    // CompressionStream / DecompressionStream. The synchronous and one-shot
+    // callback entries cannot be built from an async stream API, so they fail
+    // loudly instead of returning the input unchanged (a silent wrong value:
+    // the caller would label the bytes gzip/deflate when they are not).
     const zlibNotSupported = function (name: string): any {
-        return function (): any { throw new Error("zlib." + name + " is not supported (node-compat)"); };
+        return function (): any { throw new Error("zlib." + name + " is not supported (node-compat): qzjs has no synchronous compression API"); };
     };
+    function zlibBytes(chunk: any, enc?: any): Uint8Array {
+        if (typeof chunk === "string") return enc === "latin1" || enc === "binary" ? latin1Encode(chunk) : utf8Encode(chunk);
+        if (chunk instanceof Uint8Array) return chunk;
+        if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
+        return utf8Encode(String(chunk));
+    }
+    function webZlibTransform(StreamCtor: any, format: string): any {
+        const S: any = g.__nodeBuiltins.stream;
+        const web: any = new StreamCtor(format);
+        const writer = web.writable.getWriter();
+        const reader = web.readable.getReader();
+        let markDrained: any;
+        const drained = new Promise<void>(function (resolve: any): void { markDrained = resolve; });
+        const t: any = new S.Transform({
+            transform: function (chunk: any, enc: any, cb: any): void {
+                writer.write(zlibBytes(chunk, enc)).then(function (): void { cb(); }, cb);
+            },
+            flush: function (cb: any): void {
+                writer.close().then(function (): Promise<void> { return drained; }).then(function (): void { cb(); }, cb);
+            },
+        });
+        // Node's zlib streams expose flush(); the host compressor is one-shot
+        // (it emits at close), so there is nothing to flush early - but callers
+        // such as Next's compression middleware call it and would throw.
+        t.flush = function (kind: any, cb: any): void {
+            if (typeof kind === "function") cb = kind;
+            if (typeof cb === "function") cb();
+        };
+        // Push compressed output as soon as the web stream produces it; the loop ends
+        // when close() completes the stream.
+        (function pump(): void {
+            reader.read().then(function (r: any): void {
+                if (r.done) { markDrained(); return; }
+                t.push(g.__qzBuffer.from(r.value));
+                pump();
+            }, function (): void { markDrained(); });
+        })();
+        return t;
+    }
     registerBuiltin("zlib", {
         constants: { Z_NO_FLUSH: 0, Z_SYNC_FLUSH: 2, Z_FINISH: 4, Z_DEFAULT_COMPRESSION: -1, Z_OK: 0, Z_STREAM_END: 1 },
         deflateSync: zlibNotSupported("deflateSync"), inflateSync: zlibNotSupported("inflateSync"),
         gzipSync: zlibNotSupported("gzipSync"), gunzipSync: zlibNotSupported("gunzipSync"),
         brotliCompressSync: zlibNotSupported("brotliCompressSync"), brotliDecompressSync: zlibNotSupported("brotliDecompressSync"),
-        createGzip: function (): any { return new g.__nodeBuiltins.stream.PassThrough(); },
-        createGunzip: function (): any { return new g.__nodeBuiltins.stream.PassThrough(); },
-        createDeflate: function (): any { return new g.__nodeBuiltins.stream.PassThrough(); },
-        createInflate: function (): any { return new g.__nodeBuiltins.stream.PassThrough(); },
-        deflate: function (b: any, cb: any): void { cb(null, b); },
-        inflate: function (b: any, cb: any): void { cb(null, b); },
-        gzip: function (b: any, cb: any): void { cb(null, b); },
-        gunzip: function (b: any, cb: any): void { cb(null, b); },
+        createGzip: function (): any { return webZlibTransform(g.CompressionStream, "gzip"); },
+        createGunzip: function (): any { return webZlibTransform(g.DecompressionStream, "gzip"); },
+        createDeflate: function (): any { return webZlibTransform(g.CompressionStream, "deflate"); },
+        createInflate: function (): any { return webZlibTransform(g.DecompressionStream, "deflate"); },
+        createDeflateRaw: function (): any { return webZlibTransform(g.CompressionStream, "deflate-raw"); },
+        createInflateRaw: function (): any { return webZlibTransform(g.DecompressionStream, "deflate-raw"); },
+        deflate: zlibNotSupported("deflate"), inflate: zlibNotSupported("inflate"),
+        gzip: zlibNotSupported("gzip"), gunzip: zlibNotSupported("gunzip"),
     });
     // inspector is unsupported by contract: url() returns undefined, meaning no debugger attached.
     registerBuiltin("inspector", {
