@@ -395,6 +395,50 @@ if (!g.Buffer) {
         e.code = "ERR_OUT_OF_RANGE";
         return e;
     }
+    function bufferTypeError(what: string, got: any): TypeError {
+        const e: any = new TypeError(`The "${what}" argument must be of type number. Received ${typeof got}`);
+        e.code = "ERR_INVALID_ARG_TYPE";
+        return e;
+    }
+    function bufferSizeError(bits: number): RangeError {
+        const e: any = new RangeError(`Buffer size must be a multiple of ${bits}-bits`);
+        e.code = "ERR_INVALID_BUFFER_SIZE";
+        return e;
+    }
+    // Node validates the offset (number, integer, in bounds) before touching
+    // the bytes; the numeric read/write family below all share that contract.
+    function checkOffset(b: Uint8Array, offset: any, size: number): number {
+        const o = offset === undefined ? 0 : offset;
+        if (typeof o !== "number") throw bufferTypeError("offset", o);
+        if (o < 0 || o % 1 !== 0 || o + size > b.length) throw bufferRangeError("offset", o);
+        return o;
+    }
+    function checkInt(value: any, min: number, max: number): number {
+        const v = typeof value === "number" ? value : Number(value);
+        if (!(v >= min && v <= max)) throw bufferRangeError("value", value);
+        return v;
+    }
+    function checkByteLength(byteLength: any): number {
+        const n = typeof byteLength === "number" ? byteLength : Number(byteLength);
+        if (!(n >= 1 && n <= 6 && n % 1 === 0)) throw bufferRangeError("byteLength", byteLength);
+        return n;
+    }
+    const BIG_ZERO = BigInt(0);
+    const BIG_U64_MAX = BigInt("18446744073709551615");
+    const BIG_I64_MIN = BigInt("-9223372036854775808");
+    const BIG_I64_MAX = BigInt("9223372036854775807");
+    function checkBig(value: any, min: any, max: any): any {
+        if (typeof value !== "bigint") {
+            const e: any = new TypeError('The "value" argument must be of type bigint');
+            e.code = "ERR_INVALID_ARG_TYPE";
+            throw e;
+        }
+        if (value < min || value > max) throw bufferRangeError("value", value);
+        return value;
+    }
+    function dataViewOf(b: Uint8Array): DataView {
+        return new DataView(b.buffer, b.byteOffset, b.byteLength);
+    }
     class Buffer extends Uint8Array {
         static from(value: any, encoding?: any, length?: number): Buffer {
             if (value instanceof ArrayBuffer && typeof encoding === "number") {
@@ -542,6 +586,189 @@ if (!g.Buffer) {
             const n = Math.min(se - ss, target.length - ts);
             for (let i = 0; i < n; i++) target[ts + i] = this[ss + i];
             return n;
+        }
+        // Numeric accessors: Node's Buffer API, implemented over DataView.
+        readUInt8(offset?: number): number { return this[checkOffset(this, offset, 1)]; }
+        readUInt16LE(offset?: number): number { return dataViewOf(this).getUint16(checkOffset(this, offset, 2), true); }
+        readUInt16BE(offset?: number): number { return dataViewOf(this).getUint16(checkOffset(this, offset, 2), false); }
+        readUInt32LE(offset?: number): number { return dataViewOf(this).getUint32(checkOffset(this, offset, 4), true); }
+        readUInt32BE(offset?: number): number { return dataViewOf(this).getUint32(checkOffset(this, offset, 4), false); }
+        readInt8(offset?: number): number {
+            const v = this[checkOffset(this, offset, 1)];
+            return v > 0x7f ? v - 0x100 : v;
+        }
+        readInt16LE(offset?: number): number { return dataViewOf(this).getInt16(checkOffset(this, offset, 2), true); }
+        readInt16BE(offset?: number): number { return dataViewOf(this).getInt16(checkOffset(this, offset, 2), false); }
+        readInt32LE(offset?: number): number { return dataViewOf(this).getInt32(checkOffset(this, offset, 4), true); }
+        readInt32BE(offset?: number): number { return dataViewOf(this).getInt32(checkOffset(this, offset, 4), false); }
+        readUIntLE(offset: number, byteLength: number): number {
+            const n = checkByteLength(byteLength);
+            const o = checkOffset(this, offset, n);
+            let v = 0;
+            for (let i = 0; i < n; i++) v += this[o + i] * Math.pow(2, 8 * i);
+            return v;
+        }
+        readUIntBE(offset: number, byteLength: number): number {
+            const n = checkByteLength(byteLength);
+            const o = checkOffset(this, offset, n);
+            let v = 0;
+            for (let i = 0; i < n; i++) v = v * 256 + this[o + i];
+            return v;
+        }
+        readIntLE(offset: number, byteLength: number): number {
+            const n = checkByteLength(byteLength);
+            const v = this.readUIntLE(offset, n);
+            return v >= Math.pow(2, 8 * n - 1) ? v - Math.pow(2, 8 * n) : v;
+        }
+        readIntBE(offset: number, byteLength: number): number {
+            const n = checkByteLength(byteLength);
+            const v = this.readUIntBE(offset, n);
+            return v >= Math.pow(2, 8 * n - 1) ? v - Math.pow(2, 8 * n) : v;
+        }
+        readBigUInt64LE(offset?: number): any { return dataViewOf(this).getBigUint64(checkOffset(this, offset, 8), true); }
+        readBigUInt64BE(offset?: number): any { return dataViewOf(this).getBigUint64(checkOffset(this, offset, 8), false); }
+        readBigInt64LE(offset?: number): any { return dataViewOf(this).getBigInt64(checkOffset(this, offset, 8), true); }
+        readBigInt64BE(offset?: number): any { return dataViewOf(this).getBigInt64(checkOffset(this, offset, 8), false); }
+        readFloatLE(offset?: number): number { return dataViewOf(this).getFloat32(checkOffset(this, offset, 4), true); }
+        readFloatBE(offset?: number): number { return dataViewOf(this).getFloat32(checkOffset(this, offset, 4), false); }
+        readDoubleLE(offset?: number): number { return dataViewOf(this).getFloat64(checkOffset(this, offset, 8), true); }
+        readDoubleBE(offset?: number): number { return dataViewOf(this).getFloat64(checkOffset(this, offset, 8), false); }
+        writeUInt8(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 1);
+            this[o] = checkInt(value, 0, 0xff) & 0xff;
+            return o + 1;
+        }
+        writeUInt16LE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 2);
+            dataViewOf(this).setUint16(o, checkInt(value, 0, 0xffff), true);
+            return o + 2;
+        }
+        writeUInt16BE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 2);
+            dataViewOf(this).setUint16(o, checkInt(value, 0, 0xffff), false);
+            return o + 2;
+        }
+        writeUInt32LE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 4);
+            dataViewOf(this).setUint32(o, checkInt(value, 0, 0xffffffff), true);
+            return o + 4;
+        }
+        writeUInt32BE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 4);
+            dataViewOf(this).setUint32(o, checkInt(value, 0, 0xffffffff), false);
+            return o + 4;
+        }
+        writeInt8(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 1);
+            const v = checkInt(value, -0x80, 0x7f);
+            this[o] = v < 0 ? v + 0x100 : v;
+            return o + 1;
+        }
+        writeInt16LE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 2);
+            dataViewOf(this).setInt16(o, checkInt(value, -0x8000, 0x7fff), true);
+            return o + 2;
+        }
+        writeInt16BE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 2);
+            dataViewOf(this).setInt16(o, checkInt(value, -0x8000, 0x7fff), false);
+            return o + 2;
+        }
+        writeInt32LE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 4);
+            dataViewOf(this).setInt32(o, checkInt(value, -0x80000000, 0x7fffffff), true);
+            return o + 4;
+        }
+        writeInt32BE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 4);
+            dataViewOf(this).setInt32(o, checkInt(value, -0x80000000, 0x7fffffff), false);
+            return o + 4;
+        }
+        writeUIntLE(value: number, offset: number, byteLength: number): number {
+            const n = checkByteLength(byteLength);
+            const o = checkOffset(this, offset, n);
+            let v = checkInt(value, 0, Math.pow(2, 8 * n) - 1);
+            for (let i = 0; i < n; i++) { this[o + i] = v % 256; v = Math.floor(v / 256); }
+            return o + n;
+        }
+        writeUIntBE(value: number, offset: number, byteLength: number): number {
+            const n = checkByteLength(byteLength);
+            const o = checkOffset(this, offset, n);
+            let v = checkInt(value, 0, Math.pow(2, 8 * n) - 1);
+            for (let i = n - 1; i >= 0; i--) { this[o + i] = v % 256; v = Math.floor(v / 256); }
+            return o + n;
+        }
+        writeIntLE(value: number, offset: number, byteLength: number): number {
+            const n = checkByteLength(byteLength);
+            let v = checkInt(value, -Math.pow(2, 8 * n - 1), Math.pow(2, 8 * n - 1) - 1);
+            if (v < 0) v += Math.pow(2, 8 * n);
+            return this.writeUIntLE(v, offset, n);
+        }
+        writeIntBE(value: number, offset: number, byteLength: number): number {
+            const n = checkByteLength(byteLength);
+            let v = checkInt(value, -Math.pow(2, 8 * n - 1), Math.pow(2, 8 * n - 1) - 1);
+            if (v < 0) v += Math.pow(2, 8 * n);
+            return this.writeUIntBE(v, offset, n);
+        }
+        writeBigUInt64LE(value: any, offset?: number): number {
+            const o = checkOffset(this, offset, 8);
+            dataViewOf(this).setBigUint64(o, checkBig(value, BIG_ZERO, BIG_U64_MAX), true);
+            return o + 8;
+        }
+        writeBigUInt64BE(value: any, offset?: number): number {
+            const o = checkOffset(this, offset, 8);
+            dataViewOf(this).setBigUint64(o, checkBig(value, BIG_ZERO, BIG_U64_MAX), false);
+            return o + 8;
+        }
+        writeBigInt64LE(value: any, offset?: number): number {
+            const o = checkOffset(this, offset, 8);
+            dataViewOf(this).setBigInt64(o, checkBig(value, BIG_I64_MIN, BIG_I64_MAX), true);
+            return o + 8;
+        }
+        writeBigInt64BE(value: any, offset?: number): number {
+            const o = checkOffset(this, offset, 8);
+            dataViewOf(this).setBigInt64(o, checkBig(value, BIG_I64_MIN, BIG_I64_MAX), false);
+            return o + 8;
+        }
+        writeFloatLE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 4);
+            dataViewOf(this).setFloat32(o, value, true);
+            return o + 4;
+        }
+        writeFloatBE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 4);
+            dataViewOf(this).setFloat32(o, value, false);
+            return o + 4;
+        }
+        writeDoubleLE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 8);
+            dataViewOf(this).setFloat64(o, value, true);
+            return o + 8;
+        }
+        writeDoubleBE(value: number, offset?: number): number {
+            const o = checkOffset(this, offset, 8);
+            dataViewOf(this).setFloat64(o, value, false);
+            return o + 8;
+        }
+        swap16(): any {
+            if (this.length % 2 !== 0) throw bufferSizeError(16);
+            for (let i = 0; i + 1 < this.length; i += 2) { const t = this[i]; this[i] = this[i + 1]; this[i + 1] = t; }
+            return this;
+        }
+        swap32(): any {
+            if (this.length % 4 !== 0) throw bufferSizeError(32);
+            for (let i = 0; i < this.length; i += 4) {
+                let t = this[i]; this[i] = this[i + 3]; this[i + 3] = t;
+                t = this[i + 1]; this[i + 1] = this[i + 2]; this[i + 2] = t;
+            }
+            return this;
+        }
+        swap64(): any {
+            if (this.length % 8 !== 0) throw bufferSizeError(64);
+            for (let i = 0; i < this.length; i += 8) {
+                for (let j = 0; j < 4; j++) { const t = this[i + j]; this[i + j] = this[i + 7 - j]; this[i + 7 - j] = t; }
+            }
+            return this;
         }
     }
     g.Buffer = Buffer;

@@ -121,6 +121,39 @@ t("buffer.write", () => {
 t("buffer.write-oob", () => { try { Buffer.alloc(2).write("a", 3); return "no throw"; } catch (e) { return e.code || e.name; } });
 t("buffer.toJSON", () => Buffer.from([1, 2]).toJSON());
 t("buffer.isEncoding", () => ["utf8", "hex", "base64url", "nope"].map((e) => Buffer.isEncoding(e)));
+t("buffer.read-numeric", () => {
+    const b = Buffer.from("0102030405060708", "hex");
+    return [b.readUInt8(0), b.readUInt16BE(0), b.readUInt16LE(0), b.readUInt32BE(0), b.readUInt32LE(0),
+        b.readInt8(0), b.readInt16BE(0), b.readInt32BE(0), b.readUIntLE(0, 5), b.readUIntBE(0, 5),
+        b.readIntLE(0, 3), b.readBigUInt64BE(0).toString(), b.readBigInt64LE(0).toString()];
+});
+t("buffer.write-numeric", () => {
+    const a = Buffer.alloc(8);
+    a.writeUInt8(255, 0); a.writeUInt16BE(0x1234, 1); a.writeInt32LE(-2, 3);
+    const b = Buffer.alloc(8);
+    b.writeUIntLE(0xabcdef, 0, 3); b.writeIntBE(-3, 3, 5);
+    const c = Buffer.alloc(8);
+    c.writeBigUInt64BE(BigInt("18446744073709551615"), 0);
+    return [a.toString("hex"), b.toString("hex"), c.toString("hex")];
+});
+t("buffer.float", () => {
+    const b = Buffer.alloc(8);
+    b.writeFloatLE(1.5, 0);
+    const c = Buffer.alloc(8);
+    c.writeDoubleBE(0.1, 0);
+    return [b.readFloatLE(0), c.readDoubleBE(0), c.toString("hex")];
+});
+t("buffer.swap", () => [
+    Buffer.from("01020304", "hex").swap16().toString("hex"),
+    Buffer.from("0102030405060708", "hex").swap32().toString("hex"),
+    Buffer.from("0102030405060708", "hex").swap64().toString("hex"),
+]);
+t("buffer.numeric-errors", () => {
+    const b = Buffer.alloc(8);
+    const fns = [() => b.readUInt16BE(7), () => b.readUInt8("0"), () => b.readUIntLE(0, 0),
+        () => b.writeUInt8(256), () => b.writeBigUInt64BE(BigInt(-1)), () => Buffer.alloc(3).swap16()];
+    return fns.map((fn) => { try { fn(); return "no throw"; } catch (e) { return e.code || e.name; } });
+});
 
 t("crypto.sha256", () => crypto.createHash("sha256").update("abc").digest("hex"));
 
