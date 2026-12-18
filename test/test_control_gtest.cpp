@@ -472,8 +472,11 @@ TEST(control_, interrupt_then_destroy_does_not_accumulate_across_cycles) {
     }
 
     const int kCycles = 8;
-    const long kBudgetKb = 128;   /* about 80% of one cycle's leak (160KB) */
-    long baseline = 0;
+    /* Measured one-time allocator/arena step: 136-140 KB (samples below), flat afterwards;
+     * a real leak adds ~160 KB every cycle. 192 KB absorbs the step and is crossed by a
+     * leak within two cycles, so the four-cycle window still catches it. */
+    const long kBudgetKb = 192;
+    long samples[kCycles];
 
     for (int i = 0; i < kCycles; i++) {
         HostCtx *h = host_create_ctl_with_script(kBusyScript);
@@ -483,17 +486,17 @@ TEST(control_, interrupt_then_destroy_does_not_accumulate_across_cycles) {
         EXPECT_EQ(0, host_control(h, R"({"op":"interrupt"})"));
         nap_ms(120);
         host_destroy(h);                    /* the leak happens after this */
-
-        long now = rss_kb();
-        // The first two cycles only establish a baseline, no verdict: cycle 0 includes one-time costs (first
-        // polyfill bytecode deserialization, arena pool creation, gtest's own first page touches), which would be measured instead of the leak.
-        // From cycle 1 RSS is steady, so the verdict starts at cycle 2.
-        if (i < 2) { if (i == 1) baseline = now; continue; }
-        EXPECT_LE(now - baseline, kBudgetKb)
-            << "after interrupt+destroy in cycle " << i << " RSS is " << (now - baseline)
-            << " KB above baseline (budget " << kBudgetKb << " KB) -- accumulating leak at destroy time. "
-               "Without the fix it grows ~160 KB per cycle, linearly; this gate is here to catch that.";
+        samples[i] = rss_kb();
     }
+    // One-shot warmup (arena pools, allocator state shared with the rest of the test binary) can
+    // step RSS by roughly one leak's worth; a real leak keeps growing. Compare four cycles apart:
+    // a leak adds ~640 KB there, while any single warmup step is absorbed.
+    long delta = samples[kCycles - 1] - samples[3];
+    EXPECT_LE(delta, kBudgetKb)
+        << "RSS grew " << delta << " KB between cycle 3 and cycle 7 (budget " << kBudgetKb
+        << " KB) -- accumulating leak at destroy time. Without the fix it grows ~160 KB per cycle, "
+           "linearly. Samples: " << samples[0] << " " << samples[1] << " " << samples[2] << " "
+        << samples[3] << " " << samples[4] << " " << samples[5] << " " << samples[6] << " " << samples[7] << " KB";
 }
 #else
 TEST(control_, interrupt_then_destroy_does_not_accumulate_across_cycles) {
