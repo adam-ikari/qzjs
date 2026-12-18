@@ -230,6 +230,14 @@ t("util.isDeepStrictEqual", () => [
     util.isDeepStrictEqual({ a: 1 }, { a: "1" }),
     util.isDeepStrictEqual(NaN, NaN),
 ]);
+t("util.inspect-depth", () => util.inspect({ a: { b: { c: { d: { e: 1 } } } } }));
+t("util.inspect-hidden", () => {
+    const o = { a: 1 };
+    Object.defineProperty(o, "h", { value: 2, enumerable: false });
+    return util.inspect(o, { showHidden: true });
+});
+t("util.getSystemErrorName", () => [util.getSystemErrorName(-2), util.getSystemErrorName(-13)]);
+t("util.stripVTControlCharacters", () => util.stripVTControlCharacters("\u001b[31mred\u001b[0m plain"));
 t("util.formatWithOptions", () => util.formatWithOptions({ colors: false }, "%s=%d", "x", 2));
 t("assert.doesNotThrow", () => {
     const a = (() => { try { assert.doesNotThrow(() => 1); return "ok"; } catch (e) { return "fail"; } })();

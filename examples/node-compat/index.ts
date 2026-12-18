@@ -1097,7 +1097,8 @@ registerBuiltin("url", {
 // util: inspect/format follow Node's output shape closely enough for logs and
 // error messages (quoted strings, [ Array ] / { key: value } layout, depth limit
 // and circular markers).
-function inspectValue(v: any, depth: number, seen: any[]): string {
+function inspectValue(v: any, depth: number, seen: any[], maxDepth?: number, showHidden?: boolean): string {
+    const limit = maxDepth === undefined ? 2 : maxDepth;
     const t = typeof v;
     if (v === null) return "null";
     if (t === "undefined") return "undefined";
@@ -1108,18 +1109,22 @@ function inspectValue(v: any, depth: number, seen: any[]): string {
     if (t === "symbol") return String(v);
     if (t === "function") return v.name ? "[Function: " + v.name + "]" : "[Function (anonymous)]";
     if (seen.indexOf(v) >= 0) return "[Circular *" + (seen.length - seen.indexOf(v)) + "]";
-    if (depth > 4) return Array.isArray(v) ? "[Array]" : "[Object]";
+    if (depth > limit) return Array.isArray(v) ? "[Array]" : "[Object]";
     seen.push(v);
     let out: string;
     if (v instanceof Error) out = String(v.stack || (v.name + ": " + v.message)).split("\n").map((l: string) => l.trim()).join("\n");
     else if (v instanceof Date) out = v.toISOString();
-    else if (Array.isArray(v)) out = v.length === 0 ? "[]" : "[ " + v.map((x: any) => inspectValue(x, depth + 1, seen)).join(", ") + " ]";
+    else if (Array.isArray(v)) out = v.length === 0 ? "[]" : "[ " + v.map((x: any) => inspectValue(x, depth + 1, seen, limit, showHidden)).join(", ") + " ]";
     else if (v instanceof Map) out = "Map(" + v.size + ") {}";
     else if (v instanceof Set) out = "Set(" + v.size + ") {}";
     else {
-        const keys = Object.keys(v);
-        out = keys.length === 0 ? "{}" : "{ " + keys.map((k: string) =>
-            (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : "'" + k + "'") + ": " + inspectValue(v[k], depth + 1, seen)).join(", ") + " }";
+        const keys = showHidden ? Object.getOwnPropertyNames(v) : Object.keys(v);
+        out = keys.length === 0 ? "{}" : "{ " + keys.map((k: string) => {
+            const label = showHidden && !Object.prototype.propertyIsEnumerable.call(v, k)
+                ? "[" + k + "]"
+                : (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : "'" + k + "'");
+            return label + ": " + inspectValue(v[k], depth + 1, seen, limit, showHidden);
+        }).join(", ") + " }";
     }
     seen.pop();
     return out;
@@ -1153,7 +1158,10 @@ function utilFormat(f: any, args: any[]): string {
 const promisifyCustom: any = typeof Symbol === "function" ? Symbol.for("nodejs.util.promisify.custom") : "__promisifyCustom";
 const utilMod: any = {
     format: function (f: any, ...args: any[]): string { return utilFormat(f, args); },
-    inspect: function (v: any): string { return inspectValue(v, 0, []); },
+    inspect: function (v: any, opts?: any): string {
+        const o = opts || {};
+        return inspectValue(v, 0, [], o.depth === undefined ? 2 : o.depth, !!o.showHidden);
+    },
     // Node passes every argument through and appends the callback; a function
     // may also provide its own promisified form under util.promisify.custom
     // (Next reads setImmediate[util.promisify.custom]).
@@ -1193,6 +1201,27 @@ const utilMod: any = {
     },
     TextEncoder: g.TextEncoder,
     TextDecoder: g.TextDecoder,
+    // errno -> name for the codes a caller actually branches on (libuv's table is
+    // per-platform; unknown values get Node's fallback shape).
+    getSystemErrorName: function (errno: number): string {
+        const names: any = { "-1": "EPERM", "-2": "ENOENT", "-4": "EINTR", "-5": "EIO", "-9": "EBADF",
+            "-11": "EAGAIN", "-12": "ENOMEM", "-13": "EACCES", "-14": "EFAULT", "-16": "EBUSY",
+            "-17": "EEXIST", "-20": "ENOTDIR", "-21": "EISDIR", "-22": "EINVAL", "-23": "ENFILE",
+            "-24": "EMFILE", "-28": "ENOSPC", "-32": "EPIPE", "-34": "ERANGE", "-36": "ENAMETOOLONG",
+            "-39": "ENOTEMPTY", "-98": "EADDRINUSE", "-99": "EADDRNOTAVAIL", "-104": "ECONNRESET",
+            "-105": "ENOBUFS", "-106": "EISCONN", "-107": "ENOTCONN", "-110": "ETIMEDOUT",
+            "-111": "ECONNREFUSED", "-113": "EHOSTUNREACH", "-125": "ECANCELED" };
+        const name = names[String(errno)];
+        if (!name) {
+            const e: any = new RangeError(`Unknown system error ${errno}`);
+            e.code = "ERR_OUT_OF_RANGE";
+            throw e;
+        }
+        return name;
+    },
+    stripVTControlCharacters: function (s: any): string {
+        return String(s).replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\u001b\][^\u0007]*(\u0007|\u001b\\)/g, "");
+    },
     types: {
         isPromise: function (v: any): boolean { return !!v && typeof v.then === "function"; },
         isDate: function (v: any): boolean { return v instanceof Date; },
