@@ -9,6 +9,12 @@
  */
 
 export function setupURL() {
+/* A port equal to the scheme's default is not serialized (http://h:80 -> http://h). */
+const SPECIAL_SCHEMES = { http: 1, https: 1, ws: 1, wss: 1, ftp: 1 };
+const DEFAULT_PORTS = { http: '80', https: '443', ws: '80', wss: '443', ftp: '21' };
+function stripDefaultPort(scheme, port) {
+    return DEFAULT_PORTS[scheme] === port ? '' : port;
+}
   /* UTF-8 bytes of one code point (percent-encoding works on bytes). */
   function utf8Bytes(cp) {
     if (cp < 0x80) return [cp];
@@ -294,7 +300,6 @@ export function setupURL() {
        * the first path segment is the host ('http:foo' -> 'http://foo/',
        * 'http:/foo' -> 'http://foo/'). Non-special schemes (mailto:/data: etc.)
        * are left as-is. */
-      const SPECIAL_SCHEMES = { http: 1, https: 1, ws: 1, wss: 1, ftp: 1 };
       const protoName = protocol ? protocol.toLowerCase() : '';
       if (protoName && SPECIAL_SCHEMES[protoName] && !host && path) {
         let rest = path;
@@ -344,7 +349,7 @@ export function setupURL() {
         }
       }
       this._host = hostName;
-      this._port = portStr;
+      this._port = stripDefaultPort(this._protocol, portStr);
       this._pathname = percentEncode(path || '/', PATH_SET);
       this._search = percentEncode(query || '', QUERY_SET + ((SPECIAL_SCHEMES[protoName] || protoName === 'file') ? "'" : ''));
       this._hash = percentEncode(hash || '', FRAGMENT_SET);
@@ -384,7 +389,8 @@ export function setupURL() {
     }
 
     get origin() {
-      if (!this._host) return '';
+      // Opaque origins (file:, data:, no authority) serialize as "null".
+      if (this._protocol === 'file' || !this._host) return 'null';
       // _protocol stores the bare scheme ("http"); origin needs "http://".
       return this._protocol + '://' + this._host + (this._port ? ':' + this._port : '');
     }
@@ -407,6 +413,8 @@ export function setupURL() {
       v = String(v).toLowerCase();
       if (v.endsWith(':')) v = v.slice(0, -1);
       this._protocol = v;
+      // The spec drops a port that became the new scheme's default.
+      this._port = stripDefaultPort(v, this._port);
     }
 
     set username(v) {
@@ -440,7 +448,7 @@ export function setupURL() {
         if (!Number.isInteger(pn) || pn < 0 || pn > 65535) return;   /* Invalid -> no-op */
       }
       this._host = hostPart.toLowerCase();
-      this._port = portPart === '' ? '' : String(Number(portPart));
+      this._port = stripDefaultPort(this._protocol, portPart === '' ? '' : String(Number(portPart)));
     }
 
     set hostname(v) {
@@ -452,7 +460,7 @@ export function setupURL() {
       if (v === '') { this._port = ''; return; }
       const pn = Number(v);
       if (Number.isInteger(pn) && pn >= 0 && pn <= 65535) {
-        this._port = String(pn);
+        this._port = stripDefaultPort(this._protocol, String(pn));
       }
       /* Invalid port: no-op (per spec) */
     }
@@ -464,7 +472,9 @@ export function setupURL() {
 
     set search(v) {
       v = String(v);
-      this._search = v[0] === '?' ? v.slice(1) : v;
+      const q = v[0] === '?' ? v.slice(1) : v;
+      // Same encoding as the parser (special schemes also encode "'").
+      this._search = percentEncode(q, QUERY_SET + ((SPECIAL_SCHEMES[this._protocol] || this._protocol === 'file') ? "'" : ''));
       /* Update existing searchParams in-place (keeps the back-link) */
       if (this._searchParams) {
         this._searchParams._params = [];
@@ -474,7 +484,7 @@ export function setupURL() {
 
     set hash(v) {
       v = String(v);
-      this._hash = v[0] === '#' ? v.slice(1) : v;
+      this._hash = percentEncode(v[0] === '#' ? v.slice(1) : v, FRAGMENT_SET);
     }
 
     set href(v) {

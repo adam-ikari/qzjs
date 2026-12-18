@@ -48,6 +48,22 @@ t("url.parse-query-bool", () => url.parse("http://h/p?a=1&b=2", true).query);
 t("url.format-object", () => url.format({ protocol: "https:", host: "x", pathname: "/a", search: "?b=1", hash: "#c" }));
 t("url.format-roundtrip", () => url.format(url.parse("http://u:p@h:9/a/b?c=d#e")));
 t("url.relative", () => new URL("../d?x=1", "https://a/b/c").href);
+t("url.parse-authority", () => {
+    const u = new URL("http://user:pass@h:8080/p?q#f");
+    return [u.href, u.username, u.password, u.host, u.hostname, u.port, u.origin, u.pathname, u.search, u.hash];
+});
+t("url.default-port", () => [new URL("http://h:80/").href, new URL("https://h:443/").href, new URL("http://h:81/").port]);
+t("url.setters", () => { const u = new URL("http://h/a"); u.pathname = "/b c"; u.search = "?x=1 2"; u.hash = "#f g"; return u.href; });
+t("url.relative-paths", () => ["../x", "./y", "/z", "//other/p", "?q=1", "#f"].map((r) => new URL(r, "http://h/a/b/c").href));
+t("url.file", () => { const u = new URL("file:///tmp/a b.txt"); return [u.href, u.origin, u.pathname]; });
+t("url.ipv6", () => { const u = new URL("http://[::1]:8080/x"); return [u.host, u.hostname, u.port, u.origin]; });
+t("url.search-params", () => {
+    const u = new URL("http://h/?a=1&a=2&b=x+y");
+    const p = u.searchParams;
+    p.append("c", "3"); p.sort();
+    return [u.href, [...p].length, p.getAll("a"), p.toString()];
+});
+t("url.can-parse", () => [URL.canParse("http://h/"), URL.canParse("/x", "http://h"), URL.canParse("nope")]);
 t("url.origin", () => [
     new URL("http://h:8/p").origin,
     new URL("https://h/p").origin,
