@@ -47,6 +47,11 @@ t("url.parse-query-bool", () => url.parse("http://h/p?a=1&b=2", true).query);
 t("url.format-object", () => url.format({ protocol: "https:", host: "x", pathname: "/a", search: "?b=1", hash: "#c" }));
 t("url.format-roundtrip", () => url.format(url.parse("http://u:p@h:9/a/b?c=d#e")));
 t("url.relative", () => new URL("../d?x=1", "https://a/b/c").href);
+t("url.origin", () => [
+    new URL("http://h:8/p").origin,
+    new URL("https://h/p").origin,
+    new URL("http://h/p").origin,
+]);
 t("url.searchParams-sync", () => {
     const u = new URL("https://x/p?a=1");
     u.searchParams.set("b", "x y");

@@ -385,7 +385,8 @@ export function setupURL() {
 
     get origin() {
       if (!this._host) return '';
-      return this._protocol + '//' + this._host + (this._port ? ':' + this._port : '');
+      // _protocol stores the bare scheme ("http"); origin needs "http://".
+      return this._protocol + '://' + this._host + (this._port ? ':' + this._port : '');
     }
 
     get protocol() { return this._protocol + ':'; }
