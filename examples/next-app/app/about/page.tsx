@@ -1,6 +1,6 @@
 import path from "node:path";
 
-// 值都是运行期真实的：standalone 里 cwd 指向应用目录。
+// The values are real at runtime: in the standalone output cwd is the app directory.
 export default function About() {
   const cwd = process.cwd();
   const file = path.join(cwd, "app", "about", "page.tsx");
