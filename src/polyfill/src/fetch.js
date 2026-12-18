@@ -549,8 +549,9 @@ export function setupFetch(pal) {
   };
 
   Request.prototype.blob = function() {
+    var self = this;
     return this.arrayBuffer().then(function(buf) {
-      return new Blob([buf]);
+      return new Blob([buf], { type: (self.headers && self.headers.get('content-type')) || '' });
     });
   };
 
@@ -774,8 +775,9 @@ export function setupFetch(pal) {
   };
 
   Response.prototype.blob = function() {
+    var self = this;
     return this.arrayBuffer().then(function(buf) {
-      return new Blob([buf]);
+      return new Blob([buf], { type: (self.headers && self.headers.get('content-type')) || '' });
     });
   };
 

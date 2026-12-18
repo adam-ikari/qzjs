@@ -240,6 +240,38 @@ t("headers.set-cookie", () => {
     h.delete("set-cookie");
     return [first, second, h.getSetCookie(), h.has("set-cookie")];
 });
+t("fetch.headers-basics", () => {
+    const h = new Headers({ "X-A": "1" });
+    h.append("x-a", "2");
+    h.set("B", "3");
+    h.delete("x-a");
+    return [h.get("b"), h.has("X-A"), h.get("nope"), [...h]];
+});
+ta("fetch.response-json", async () => {
+    const r = Response.json({ a: 1 });
+    return [r.status, r.headers.get("content-type"), r.url, await r.json()];
+});
+t("fetch.response-statics", () => {
+    const r = Response.redirect("http://x/y", 301);
+    let bad;
+    try { Response.redirect("http://x/", 200); bad = "no throw"; } catch (e) { bad = e.name; }
+    return [r.status, r.headers.get("location"), bad, Response.error().status, Response.error().type];
+});
+ta("fetch.request-clone", async () => {
+    const r = new Request("http://x/", { method: "POST", body: "hello" });
+    const c = r.clone();
+    return [await r.text(), await c.text()];
+});
+ta("fetch.body-reuse", async () => {
+    const r = new Response("x");
+    await r.text();
+    try { await r.text(); return "no throw"; } catch (e) { return e.name; }
+});
+ta("fetch.binary-text", async () => new Response(new Uint8Array([0x41, 0xff, 0x42])).text());
+ta("fetch.blob-type", async () => {
+    const b = await new Response("x", { headers: { "content-type": "text/plain" } }).blob();
+    return [b.size, b.type];
+});
 t("net.isIP", () => {
     const cases = ["1.2.3.4", "01.2.3.4", "256.1.1.1", "1.2.3", "::1", "::", "2001:db8::1", "1::2::3",
         "::ffff:1.2.3.4", "fe80::1%eth0", "gggg::1", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8:9"];
