@@ -48,6 +48,12 @@ TEST_F(PolyfillTest, ImmediateAndAnimationFrame) {
     ASSERT_TRUE(host_poll_until_value(h, "_rafTs >= 0", "true", &v));
 }
 
+TEST_F(PolyfillTest, ConsoleTimeLog) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h, "console.time('t'); console.timeLog('t', 'a', 1); console.timeEnd('t'); 1", &out));
+    EXPECT_NE(std::string::npos, out.find("\"ok\":true"));
+}
+
 TEST_F(PolyfillTest, Encoding) {
     std::string v;
 #if QZ_WITH_TEXTCODEC
