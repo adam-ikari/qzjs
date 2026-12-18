@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-19T03:52:45"
+updated: "2026-12-19T04:57:17"
 ---
 
 <!-- compiled_truth -->
@@ -192,4 +192,10 @@ updated: "2026-12-19T03:52:45"
   kind: decision
   summary: "HTTP 客户端地址选择：getaddrinfo 双栈时优先 IPv4（qzjs 服务端默认绑 IPv4，localhost 的 ::1 首址必然失败）；只有 AAAA 的名字仍用 IPv6。剩余地址不重试，是 Node autoSelectFamily 尚未补齐的部分。middleware rewrite 因此跑通（bd113a63）。"
   source: next-standalone smoke 2026-12-19
+  affects: [node-compat-layer]
+
+- time: 2026-12-19T04:57:17
+  kind: evidence
+  summary: "模块导出面对照 Node 的巡检方法：逐模块列 Object.keys 差集，只补 Next 产物真实使用的键。本轮证据：undici 解构 events 的 max-listener 静态函数、过滤 crypto.getHashes()；已补齐并加 parity（26a9229a）。"
+  source: module surface sweep 2026-12-19
   affects: [node-compat-layer]
