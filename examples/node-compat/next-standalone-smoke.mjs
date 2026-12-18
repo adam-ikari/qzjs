@@ -147,17 +147,23 @@ function runOnQzjs(port) {
         // a request that never answers (a dropped promise in the compat layer) used
         // to pass this smoke while the client waited forever.
         // A 200 is not enough: the rendered text proves the page actually ran.
-        const EXPECT = { "/greet/qz": "Hello qz", "/stream": "slow done" };
+        const EXPECT = {
+            "/greet/qz": ["Hello qz"],
+            "/stream": ["slow done"],
+            "/inspect": ["cookie: 1", "ua: yes"],
+        };
+        // Per-route request headers (request-scoped Next APIs read them back).
+        const REQ_HEADERS = { "/inspect": { cookie: "smoke=1", "x-smoke": "yes" } };
         const EXPECT_STATUS = { "/nope": 404, "/boom": 500 };
         async function checkRoutes() {
-            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/nope,/boom").split(",").map((r) => r.trim()).filter(Boolean);
+            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
             let html = "";
             for (const route of routes) {
                 const want = EXPECT_STATUS[route] || 200;
                 let res;
                 try {
-                    res = await fetch(`http://127.0.0.1:${port}${route}`, { signal: AbortSignal.timeout(30000) });
+                    res = await fetch(`http://127.0.0.1:${port}${route}`, { headers: REQ_HEADERS[route], signal: AbortSignal.timeout(30000) });
                 } catch (e) {
                     return finish({ ok: false, reason: `route ${route} did not answer: ${e.message}` });
                 }
@@ -165,8 +171,10 @@ function runOnQzjs(port) {
                 served.push(`${route} ${res.status} ${body.byteLength}B`);
                 if (res.status !== want) return finish({ ok: false, reason: `route ${route} answered ${res.status}, want ${want}` });
                 const text = Buffer.from(body).toString("utf8");
-                if (EXPECT[route] && !text.includes(EXPECT[route]))
-                    return finish({ ok: false, reason: `route ${route} body is missing ${JSON.stringify(EXPECT[route])}` });
+                for (const needle of EXPECT[route] || []) {
+                    if (!text.includes(needle))
+                        return finish({ ok: false, reason: `route ${route} body is missing ${JSON.stringify(needle)}` });
+                }
                 if (route === "/") html = text;
             }
             // Concurrent requests share the runtime's async context; interleaved renders
