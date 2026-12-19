@@ -25,6 +25,15 @@ const pending = [];
 function checkAsync(name, fn) { pending.push({ name, fn }); }
 
 async function run() {
+    // The host has no stdin: the layer models an empty stream that ends once on
+    // resume (pi's non-interactive path awaits stdin's end).
+    checkAsync("process.stdin ends on resume", async () => {
+        await new Promise((resolve, reject) => {
+            process.stdin.once("end", resolve);
+            process.stdin.resume();
+            setTimeout(() => reject(new Error("stdin did not end")), 1000);
+        });
+    });
     // process.nextTick forwards the arguments after the callback (Node contract;
     // readable-stream's Writable finish path depends on it).
     checkAsync("process.nextTick forwards arguments", async () => {

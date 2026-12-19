@@ -39,6 +39,7 @@ pi 自身 import 的 Node 内建模块：
 | `run.mjs cli --version` | `0.73.1` |
 | `run.mjs cli --help` | 完整帮助文本（命令、选项、工具） |
 | `run.mjs cli list` | `No packages installed.`（之前会打印一段 `proper-lockfile` 栈） |
+| `run.mjs cli -p ... "say hi"` | **受阻**：扩展经 jiti 加载失败（`Failed to load extension: not a function`） |
 | `run.mjs agent` | 用 pi 的 **faux provider** 跑一个真实 agent turn：`EVENTS agent_start,turn_start,message_start,message_end,message_start,message_update,message_update,message_update,message_end,turn_end,agent_end`，`MESSAGES 2`，`LAST [{"type":"text","text":"hello from pi"}]` |
 
 agent 用例跑的是 pi-agent-core 的真实循环 + pi-ai 注册的 faux provider：无网络、无 TUI，但 turn/message 机制与 coding agent 相同。
@@ -49,7 +50,7 @@ agent 用例跑的是 pi-agent-core 的真实循环 + pi-ai 注册的 faux provi
 
 1. **缺 `readline` / `readline/promises`**：补了按行切分与终端辅助函数（非 TTY 时为空操作）。
 2. **缺 `diagnostics_channel.tracingChannel`**：lru-cache 在加载期调用；补了 channel 组与空操作 `trace*`。
-3. **缺 `process.stdin`**：pi 在解析参数前读 `process.stdin.isTTY`。
+3. **缺 `process.stdin`**：pi 读 `process.stdin.isTTY`，非交互路径还等待 stdin 的 `end`；层里现在是 `isTTY=false` 的 EventEmitter，`resume()` 时发出一次 `end`（selftest 覆盖）。
 
 由移植垫片解决：
 

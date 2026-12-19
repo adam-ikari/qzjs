@@ -1896,11 +1896,24 @@ if (!g.process.stdout) {
         on: function (): any { return this; }, once: function (): any { return this; }, end: function (): void {} };
 }
 if (!g.process.stdin) {
-    g.process.stdin = { isTTY: false, readable: false, on: function (): any { return this; },
-        once: function (): any { return this; }, resume: function (): any { return this; },
-        pause: function (): any { return this; }, setEncoding: function (): any { return this; },
-        setRawMode: function (): any { return this; }, read: function (): any { return null; },
-        removeListener: function (): any { return this; }, destroy: function (): void {} };
+    // No host stdin exists: model an empty stream that ends once when resumed
+    // (pi's non-interactive path awaits stdin's end before running the prompt).
+    const stdin: any = new g.EventEmitter();
+    stdin.isTTY = false;
+    stdin.readable = false;
+    stdin.setEncoding = function (): any { return stdin; };
+    stdin.setRawMode = function (): any { return stdin; };
+    stdin.resume = function (): any {
+        if (!stdin._qzEnded) {
+            stdin._qzEnded = true;
+            g.process.nextTick(function (): void { stdin.emit("end"); });
+        }
+        return stdin;
+    };
+    stdin.pause = function (): any { return stdin; };
+    stdin.read = function (): any { return null; };
+    stdin.destroy = function (): void {};
+    g.process.stdin = stdin;
 }
 if (!g.process.pid) g.process.pid = 1;
 if (!g.process.ppid) g.process.ppid = 0;
