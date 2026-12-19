@@ -113,6 +113,24 @@ export function setupBlobFileFormData() {
       return Promise.resolve(result);
     }
 
+    bytes() {
+      return this.arrayBuffer().then(function(buf) {
+        return new Uint8Array(buf);
+      });
+    }
+
+    stream() {
+      var self = this;
+      return new ReadableStream({
+        start: function(controller) {
+          self.arrayBuffer().then(function(buf) {
+            if (buf.byteLength) controller.enqueue(new Uint8Array(buf));
+            controller.close();
+          }, function(e) { controller.error(e); });
+        }
+      });
+    }
+
     text() {
       return this.arrayBuffer().then(function(buf) {
         return decodeUint8Array(new Uint8Array(buf));

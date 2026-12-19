@@ -268,6 +268,13 @@ t("web.form-data", () => {
     return [before, keys, f.has("b"), f.getAll("a")];
 });
 ta("web.blob-text", async () => await new Blob(["h\u00e9llo"]).text());
+ta("web.blob-bytes", async () => Array.from(await new Blob(["ab"]).bytes()));
+ta("web.blob-stream", async () => {
+    const reader = new Blob(["ab", "cd"]).stream().getReader();
+    const chunks = [];
+    for (;;) { const { value, done } = await reader.read(); if (done) break; chunks.push(new TextDecoder().decode(value)); }
+    return chunks.join("");
+});
 t("web.abort", () => {
     const c = new AbortController();
     const s = c.signal;
