@@ -2,7 +2,9 @@
 // Covers sum/pick (f64 ABI), greet (tagged i64 + strings), fib (recursion), arrSum (array literal + for-of).
 // Note: a.push in arrSum is inlined by the emitter as a memory array write, not via method_call;
 //     method_call coverage is in e2e_builtin.mjs.
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { WASI } from 'node:wasi';
 
 const args = process.argv.slice(2);
@@ -24,7 +26,9 @@ const mem = L.memory;
 let prodPath2 = prodPath;
 if (!prodPath2 || !existsSync(prodPath2)) {
   const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
-  prodPath2 = new URL('./real_program_inmod.wasm', import.meta.url).pathname;
+  // Scratch dir, not the source tree: a rebuilt artifact used to leave the
+  // tracked real_program_inmod.wasm dirty after every run.
+  prodPath2 = join(mkdtempSync(join(tmpdir(), 'qz-real-program-')), 'real_program_inmod.wasm');
   compileTS(new URL('./real_program.ts', import.meta.url).pathname, prodPath2,
     { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 }
