@@ -533,6 +533,21 @@ ta("fs.exists callback", () => new Promise((resolve) => {
     fs.writeFileSync(p, "x");
     fs.exists(p, (yes) => { fs.unlinkSync(p); fs.exists(p, (no) => resolve([yes, no])); });
 }));
+ta("fs.opendir", () => new Promise((resolve, reject) => {
+    const d = fs.mkdtempSync("/tmp/qz-parity-dir-");
+    fs.writeFileSync(d + "/a.txt", "x");
+    fs.mkdirSync(d + "/sub");
+    const dir = fs.opendirSync(d);
+    const out = [];
+    for (;;) {
+        const e = dir.readSync();
+        if (!e) break;
+        out.push(e.name + ":" + e.isFile() + ":" + e.isDirectory());
+    }
+    dir.closeSync();
+    fs.unlinkSync(d + "/a.txt"); fs.rmdirSync(d + "/sub"); fs.rmdirSync(d);
+    resolve(out.sort());
+}));
 ta("fs.stream classes", () => new Promise((resolve, reject) => {
     const p = "/tmp/qz-parity-stream-" + process.pid;
     const w = new fs.WriteStream(p);

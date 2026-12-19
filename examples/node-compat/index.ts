@@ -2263,6 +2263,13 @@ if (!g.__nodeBuiltins.fs) {
                 return dirent(n, t);
             });
         },
+        opendirSync: function (p: any, opts: any): any { return new Dir(p, opts); },
+        opendir: function (p: any, opts: any, cb: any): void {
+            if (typeof opts === "function") { cb = opts; opts = undefined; }
+            g.process.nextTick(function (): void {
+                try { cb(null, new Dir(p, opts)); } catch (e) { cb(e); }
+            });
+        },
         unlinkSync: function (p: any): void { qfs.unlinkSync(abs(p)); },
         rmdirSync: function (p: any, opts: any): void {
             if (opts && opts.recursive) { fs.rmSync(p, opts); return; }
@@ -2380,6 +2387,7 @@ if (!g.__nodeBuiltins.fs) {
         ftruncate: async function (fd: any, len: any): Promise<void> { fs.ftruncateSync(fd, len); },
         fchmod: async function (fd: any, mode: any): Promise<void> { fs.fchmodSync(fd, mode); },
         futimes: async function (fd: any, atime: any, mtime: any): Promise<void> { fs.futimesSync(fd, atime, mtime); },
+        opendir: async function (p: any, opts: any): Promise<any> { return new Dir(p, opts); },
     };
     // Callback-style API: built on the sync implementation, with the callback on nextTick (Node's async contract).
     function nodeCallback(fn: any, self: any): any {
@@ -2472,6 +2480,35 @@ if (!g.__nodeBuiltins.fs) {
             catch (err) { done(err); }
         });
     };
+    // fs.Dir: directory cursor over readdirSync; entries are Dirents with a
+    // lazily resolved type (Node's opendir does the same per entry).
+    function Dir(this: any, p: any, opts: any): void {
+        this.path = String(p);
+        this._names = fs.readdirSync(p, opts);
+        this._i = 0;
+    }
+    Dir.prototype.readSync = function (): any {
+        if (this._i >= this._names.length) return null;
+        const n = this._names[this._i++];
+        if (typeof n !== "string") return n;   // withFileTypes already returned Dirents
+        let type = "other";
+        try { type = qfs.lstatSync(this.path.replace(/\/$/, "") + "/" + n).type; } catch (e) {}
+        return dirent(n, type);
+    };
+    Dir.prototype.read = function (cb: any): void {
+        g.process.nextTick(() => { try { cb(null, this.readSync()); } catch (e) { cb(e); } });
+    };
+    Dir.prototype.closeSync = function (): void { this._i = this._names.length; };
+    Dir.prototype.close = function (cb: any): void {
+        this.closeSync();
+        if (typeof cb === "function") g.process.nextTick(cb);
+    };
+    Dir.prototype[Symbol.iterator] = function* (): any {
+        let e;
+        while ((e = this.readSync()) !== null) yield e;
+    };
+    fs.Dir = Dir;
+
     g.__nodeBuiltins.fs = fs;
     g.__nodeBuiltins["fs/promises"] = fs.promises;
 }
