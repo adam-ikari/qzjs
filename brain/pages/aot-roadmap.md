@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-12-19T15:28:45"
+updated: "2026-12-19T16:20:02"
 ---
 
 <!-- compiled_truth -->
@@ -865,5 +865,11 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
 - time: 2026-12-19T15:28:45
   kind: evidence
   summary: "跟踪项 ① 部分修复：Promise.resolve(1) 现在可用（宿主对 A.b 静态方法传父对象作为 receiver；JS 与 C 两档都改，commit 0499ce30）。仍缺：new Promise 被 emitter 明确拒绝，以及 promise 回调/await 在 AOT 中的推进；跟踪项 ②（timer 宿主函数）未变。"
+  source: AOT probe 2026-12-19
+  affects: [aot-roadmap]
+
+- time: 2026-12-19T16:20:02
+  kind: evidence
+  summary: "AOT symbol 身份已修：句柄表项（JS 宿主 0x7FFD；C 宿主 0x7FFD 与 0x7FF9 的 idx<POJO 区间）的 === 改为按底层值严格相等，Symbol.for 两次调用相等、Symbol() 不等；mix.ts 的 symEq 由 in-module e2e 覆盖（98bdbf96）。"
   source: AOT probe 2026-12-19
   affects: [aot-roadmap]
