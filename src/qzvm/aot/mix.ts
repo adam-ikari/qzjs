@@ -332,3 +332,21 @@ function symEq(): any {
   const a = Symbol.for("qz");
   return [a === Symbol.for("qz"), Symbol("x") === Symbol("x")].join("|");   // V8: true|false
 }
+
+// Promise construction: the executor runs synchronously and resolve is a
+// callable host function. `new Promise` used to be a compile error in the
+// tagged backend, and the in-module host did not materialize closures.
+function promiseCtor(): any {
+  let ran = 0;
+  const p: any = new Promise<number>((resolve) => { ran = 7; resolve(1); });
+  return ran + "|" + typeof p;   // V8: 7|object
+}
+
+// The then callback is a microtask: a second export reads the settled value
+// after the harness has ticked.
+let promiseOut = 0;
+function promiseAsyncStart(): any {
+  new Promise<number>((resolve) => { resolve(41); }).then((v: any) => { promiseOut = v + 1; });
+  return "started";
+}
+function promiseAsyncValue(): any { return promiseOut; }

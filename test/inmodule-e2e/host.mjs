@@ -117,6 +117,15 @@ const missing = path.join(dataDir, 'NOPE.txt');
   ex.qz_destroy(rt);
 }
 
+// -- 1b: new Promise(executor) + then through the guest microtask queue --
+{
+  const rt = ex.qz_create(0, 0);
+  if (!rt) fail('qz_create returned 0');
+  evalGuest(rt, `new Promise(res => res(41)).then(v => { __qz_set_result('P ' + (v + 1)); });`);
+  check('promise then', await pumpUntilResult(rt), 'P 42');
+  ex.qz_destroy(rt);
+}
+
 // -- 2: rejection path (ENOENT -> reject) --
 {
   const rt = ex.qz_create(0, 0);

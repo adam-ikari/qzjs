@@ -1004,10 +1004,11 @@ static JSValue qz_tojs(JSContext *ctx, int64_t b)
         if (idx < (uint32_t)g_handle_count) return JS_DupValue(ctx, g_handles[idx]);
         return JS_UNDEFINED;
     }
-    /* 闭包值不物化：C 侧在 QuickJS 运行时回调 wasm 蹦床会破坏栈
-     * （"null function or function signature mismatch"）。闭包的**调用**统一走
-     * closure_call 的 call_indirect；属性读写由 prop_get/prop_set 的
-     * 专用分支处理（见 qz_clo_props）。*/
+    /* 闭包值 → JS 函数（惰性 + 按 off 缓存，=== 身份保持）。宿主内建拿回调
+     * （new Promise(executor)、then(cb)、Array.from(x, fn)…）时必须可调用；
+     * qz_js_closure_cb 经 qz_lam_dispatch 回到 wasm，与数组回调同一条蹦床。
+     * 缓存同一 off → 同一函数，避免 f === f 为 false。*/
+    if (tag == 0x7FFF) return qz_closure_materialize(ctx, (uint32_t)(b & 0xFFFFFFFF));
     if (tag == 0x7FFE) { /* 类实例：同 POJO 布局（[0]=clsId [4]=size [f…]），同样物化 */
         uint32_t inst = (uint32_t)(b & 0xFFFFFFFF);
         return inst ? qz_pojo_materialize(ctx, inst) : JS_NewObject(ctx);

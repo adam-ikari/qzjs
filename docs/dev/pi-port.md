@@ -102,19 +102,21 @@ Minimal probes pin the cause to the AOT runtime, not to pi:
 | Probe | Result |
 |---|---|
 | `console.log("AOT hello", 1 + 2)` | prints |
-| `var x = Promise.resolve(1)` | module init fails: `TypeError: not an object` |
+| `var x = Promise.resolve(1)` | resolves (`[object Promise]`) |
+| `new Promise(res => res(1)).then(v => console.log(v))` | executor runs synchronously, `then` callback runs on the microtask queue |
 | `setTimeout(fn, 0)` | qzc compile error: `未定义函数: setTimeout` |
 
-So the AOT line currently covers pure computation: creating even one Promise fails, and timer host
-functions do not exist. pi's entry is an async agent loop, so **AOT compiles it but cannot run it**
-until promise/timer host support lands.
+Promise construction is no longer the blocker: closure arguments are materialized as JS
+functions, so the executor gets a callable `resolve` and `.then` accepts a wasm callback. The AOT
+run of the pi entry still prints nothing - the async pipeline now stops on the missing timer /
+event-loop host surface rather than on Promise.
 
 ## Capabilities qzjs needs
 
 Ordered by what blocks pi the most:
 
-1. **Promise and timer host primitives in AOT** (`Promise` construction, microtask draining,
-   `setTimeout`/`setInterval`), so an async entry can run at all.
+1. **Timer host primitives in AOT** (`setTimeout`/`setInterval` and the event-loop pump),
+   so an async entry can make progress; Promise construction and microtask draining now work.
 2. **`Intl`** at least `Segmenter` (TUI width); a fuller `Intl` helps provider SDKs.
 3. **`process.exit()`** with real process semantics.
 4. **`child_process`** (or a host-provided tool bridge) for the bash tool.

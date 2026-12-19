@@ -171,6 +171,11 @@ async function runTagged() {
     check("mix.cbThisArg()", call("cbThisArg", []), "8,10|1,2");   // map/filter 的 thisArg
     check("mix.errFromHostMethod()", call("errFromHostMethod", []), "true:RangeError");   // 宿主方法的异常可被 catch
     check("mix.elemKeyRead()", call("elemKeyRead", []), "function|null|7|undefined");   // o["k"] 与 o.k 同槽
+    // new Promise：executor 同步执行、resolve 可调用；then 回调在微任务里回写。
+    check("mix.promiseCtor()", call("promiseCtor", []), "7|object");
+    check("mix.promiseAsyncStart()", call("promiseAsyncStart", []), "started");
+    await new Promise((r) => setTimeout(r, 0));
+    check("mix.promiseAsyncValue()", call("promiseAsyncValue", []), 42);
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径
