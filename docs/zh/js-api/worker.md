@@ -41,31 +41,60 @@ worker 仅限本地。
 | `addEventListener(type, cb, options?)` / `removeEventListener(type, cb)` | `function` | Worker 实例上 `message`、`error`、`messageerror` 的标准事件注册。 |
 | `onerror` | `callback` | worker 脚本顶层抛出时触发。`event.data` 是 `{ type: 'error', error: <message> }`。 |
 
+```js
+let w = new Worker('file:///app/counter.js');
+
+w.onmessage = (ev) => {
+  console.log('worker said:', ev.data);
+};
+
+w.onerror = (ev) => {
+  console.error('worker crashed:', ev.data.error);
+};
+
+w.postMessage('increment');
+// ...稍后...
+w.terminate();
+```
+
 ## Worker 侧全局
 
-worker 脚本在 worker 的运行时中运行，可访问：
+worker 脚本里可用以下全局（worker 运行时具备完整 [JS API](/zh/js-api/) 面，另加这些）：
 
-- `self` / `globalThis`、`postMessage`、`onmessage`、`close()`
-- 全部 WinterTC 全局（`fetch`、`crypto.subtle`、`ReadableStream`、timers 等）
-- `importScripts` / worker 引导
+| Global | 说明 |
+|--------|------|
+| `postMessage(value, transfer?)` | 向父线程发消息。支持 `MessagePort` 与 `ArrayBuffer` 的 structured-clone transfer。 |
+| `onmessage` / `addEventListener('message', …)` | 接收父线程的消息。回调收到带 `data` 的 `MessageEvent`。 |
+| `close()` | 在 worker 内部终止自己。 |
+| `importScripts(...urls)` | 同步加载并运行额外脚本。v1 仅 `file://`。 |
 
-worker 侧 `postMessage` 的 `data` 同样经 structured clone 传递。
+```js
+// tasks.js
+onmessage = (ev) => {
+  let { op, values } = ev.data;
+  if (op === 'sum') {
+    postMessage(values.reduce((a, b) => a + b, 0));
+  } else if (op === 'die') {
+    close();
+  }
+};
+```
 
 ## 消息传递
 
-主线程与 worker 之间以 structured clone 传递值（见
-[structured-clone](/zh/js-api/structured-clone)）。支持 transferable 对象以
-避免复制大缓冲区。`MessageChannel` / `MessagePort` 也可跨 worker 传递
-（见 [message-channel](/zh/js-api/message-channel)）。
+- 消息以 [structured-clone](/zh/js-api/structured-clone) 字节经各线程的入站队列传递。
+- 父 → worker 的投递经 `__qz_dispatch__`，worker 侧引导垫片反序列化并触发 `MessageEvent`。
+- `MessagePort` 可随消息 transfer（父→worker 与 worker→父均可），也支持线程间多跳转发。
 
 ## 错误处理
 
-- worker 脚本顶层抛错：THREAD（进程内）后端会先触发 worker 自己的 `onerror`，再通知主线程的 `onerror`（`event.data = { type: 'error', error: <message> }`）；默认的 PROCESS 后端（ISOLATED）只把错误打到 stderr（`qzjs-rt: script error: ...`），两侧 `onerror` 都不会触发。
-- 反序列化失败 → `onmessageerror`。
-- worker 崩溃/终止 → 相关的 `error` 事件（若已注册）。
+- 进程内（THREAD）后端：worker 脚本顶层异常会先派发 `ErrorEvent`（触发 worker 自己的 `onerror`），再通知父线程的 `onerror`（`event.data = { type: 'error', error: <message> }`）。默认 PROCESS 后端（ISOLATED）则把异常打到 stderr（`qzjs-rt: script error: ...`），worker 与父线程的 `onerror` 都不会被通知。
+- worker 发来的消息反序列化失败 → 父 Worker 实例派发 `messageerror`（`w.onmessageerror` 或 `addEventListener('messageerror', …)`）。
+- worker 是独立运行时：未捕获的错误不会拖垮父线程。
 
 ## 说明
 
-- worker 是真正的并行线程（各自 `qz_t`），不是主线程上模拟的协程。
-- 后端可选 `THREAD`（进程内线程）或 `PROCESS`（fork+exec 独立进程）；构建时
-  或运行时配置决定，语义等价。
+- 每个 worker 是独立 OS 线程 + 独立事件循环，适合 CPU 密集或阻塞性工作，不阻塞主运行时。
+- 脚本在构造时同步加载，路径必须已存在于宿主文件系统。
+- v1 不做 worker 池、module worker（`type: 'module'`）或按 `navigator.hardwareConcurrency` 伸缩。
+- 后端可选 `THREAD`（进程内线程）或 `PROCESS`（fork+exec 独立进程）；构建时或运行时配置决定，语义等价。

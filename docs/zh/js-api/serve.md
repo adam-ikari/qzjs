@@ -171,3 +171,6 @@ serve({ port: 50051, grpc: server }, () => 'not-grpc');
 ## 说明
 
 - 支持 HTTP/1.1 keep-alive；客户端请求 `close` 或使用 HTTP/1.0 时响应后关闭连接。
+- `idleTimeout` 在每收到一个字节和每个 keep-alive 响应后重置。
+- 从线上解析的请求头名称统一小写；响应头名称按给定原样输出。
+- 服务器在“每个 handler 运行到完成（或 await）”的意义上是同步的；慢 handler 只阻塞该连接。
