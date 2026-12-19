@@ -87,9 +87,19 @@ async function run() {
         fs.writeFileSync(dir + "/pkg-main/lib/entry.js", "module.exports = { via: 'main' };");
         fs.mkdirSync(dir + "/pkg-index", { recursive: true });
         fs.writeFileSync(dir + "/pkg-index/index.js", "module.exports = { via: 'index' };");
+        // package.json "exports" without "main": Node resolves the "." entry with
+        // the require condition (typebox ships import/default only).
+        fs.mkdirSync(dir + "/pkg-exports", { recursive: true });
+        fs.writeFileSync(dir + "/pkg-exports/package.json", JSON.stringify({
+            exports: { ".": { import: "./esm.mjs", require: "./cjs-entry.js", default: "./fallback.js" } }
+        }));
+        fs.writeFileSync(dir + "/pkg-exports/cjs-entry.js", "module.exports = { via: 'exports-require' };");
+        fs.writeFileSync(dir + "/pkg-exports/esm.mjs", "export default { via: 'exports-import' };");
+        fs.writeFileSync(dir + "/pkg-exports/fallback.js", "module.exports = { via: 'exports-default' };");
         fs.writeFileSync(dir + "/plain.js", "module.exports = { value: 7 };");
         eq("package main", require(dir + "/pkg-main").via, "main");
         eq("index file", require(dir + "/pkg-index").via, "index");
+        eq("package exports", require(dir + "/pkg-exports").via, "exports-require");
         eq("extensionless file", require(dir + "/plain").value, 7);
     });
 

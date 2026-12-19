@@ -416,7 +416,10 @@ t("diagnostics.tracing-channel", () => {
 });
 t("module.shape", () => {
     const m = require("module");
-    return [m.Module === m, typeof m._nodeModulePaths, m._nodeModulePaths("/a/b/c")];
+    const inst = new m.Module("/tmp/x.js");
+    return [m.Module === m, typeof m._nodeModulePaths, m._nodeModulePaths("/a/b/c"),
+        inst.id, inst.filename, inst.loaded, typeof inst.exports,
+        Array.isArray(inst.children), Array.isArray(inst.paths)];
 });
 t("readline.shape", () => {
     const rl = require("readline");

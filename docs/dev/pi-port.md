@@ -46,7 +46,7 @@ Native / platform modules (externalized by the port):
 | `run.mjs cli --version` | `0.73.1` |
 | `run.mjs cli --help` | full help text (commands, options, tools) |
 | `run.mjs cli list` | `No packages installed.` (a `proper-lockfile` stack trace is printed first) |
-| `run.mjs cli -p ... "say hi"` | **blocked**: loading the faux-provider extension fails inside jiti (`Failed to load extension`) |
+| `run.mjs cli -p ... "say hi"` | **blocked on a provider**: a TypeScript extension now loads through jiti (gaps 4-5 fixed), but the CLI stops at `No API key found for the selected model` |
 | `run.mjs agent` | one real agent turn on pi's **faux provider**: `EVENTS agent_start,turn_start,message_start,message_end,message_start,message_update,message_update,message_update,message_end,turn_end,agent_end`, `MESSAGES 2`, `LAST [{"type":"text","text":"hello from pi"}]` |
 
 The agent run is pi-agent-core's real loop over pi-ai's registered faux provider - no network and no
@@ -61,24 +61,35 @@ Fixed in the compat layer (`examples/node-compat/index.ts`):
 2. **`diagnostics_channel.tracingChannel` missing**. lru-cache calls it at load time; added the
    channel bundle and no-op `trace*` helpers.
 3. **`process.stdin` missing**. pi reads `process.stdin.isTTY` and its non-interactive path awaits stdin's `end`; the layer now provides an EventEmitter with `isTTY = false` that emits `end` once on `resume()` (selftest covers it).
+4. **`module.Module` instance shape**. jiti constructs `new Module(id)` and evaluates an
+   extension with `module.exports` as the CommonJS `exports`. The layer's `Module` was a bare
+   function, so `exports` was undefined and the first `Object.defineProperty(exports, ...)` in
+   every transpiled extension threw `not an object`. The constructor now initializes the
+   fields Node 24 sets (`id`, `path`, `exports`, `filename`, `loaded`, `children`); parity
+   compares them.
+5. **package.json `exports`**. The require resolver only read `main`, so an exports-only
+   package (`typebox`, a pi dependency) stayed unresolved and jiti turned the bare
+   specifier into `/typebox`. The resolver now honors the `"."` subpath map with the
+   `require` / `node` / `default` conditions before falling back to `main` / `index`
+   (selftest covers the condition choice).
 
 Shimmed by the port:
 
-4. **`Intl` is absent in qzjs**. pi only uses `Intl.Segmenter` (pi-tui width); `intl-shim.js`
+6. **`Intl` is absent in qzjs**. pi only uses `Intl.Segmenter` (pi-tui width); `intl-shim.js`
    approximates grapheme segmentation and provides formatter shapes.
 
 Open gaps (not fixed):
 
-5. **`process.exit()` cannot exit**. The layer's implementation throws; pi calls it after printing
+7. **`process.exit()` cannot exit**. The layer's implementation throws; pi calls it after printing
    `--version`. The output still appears, but the runtime does not terminate on demand.
-6. **`proper-lockfile` prints a stack trace** on `pi list` while resolving the canonical path
+8. **`proper-lockfile` prints a stack trace** on `pi list` while resolving the canonical path
    (functionality continues).
-7. **`child_process` and `worker_threads.Worker` throw** in the layer; pi's bash tool and any worker
+9. **`child_process` and `worker_threads.Worker` throw** in the layer; pi's bash tool and any worker
    use cannot run.
-8. **No TTY**: pi-tui can render text, but interactive input needs a real terminal and
-   `readline` raw mode.
-9. **Native addons** (`clipboard`, `photon-node`, `koffi`) cannot load; the port externalizes them
-   and pi's optional paths degrade.
+10. **No TTY**: pi-tui can render text, but interactive input needs a real terminal and
+    `readline` raw mode.
+11. **Native addons** (`clipboard`, `photon-node`, `koffi`) cannot load; the port externalizes them
+    and pi's optional paths degrade.
 
 ## AOT result
 

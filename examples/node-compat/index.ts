@@ -48,16 +48,44 @@ if (!g.require) {
         }
         return undefined;
     }
-    function tryDir(p: string): string | undefined {
-        if (!isDir(p)) return undefined;
+    // package.json "exports": a string, a conditions object, a subpath map or
+    // an array of fallbacks. Node's require resolves the "." subpath with the
+    // "require" condition; jiti and other loaders ask for "import"/"default".
+    function exportTarget(exp: any, conditions: string[]): string | undefined {
+        if (typeof exp === "string") return exp;
+        if (Array.isArray(exp)) {
+            for (const item of exp) { const r = exportTarget(item, conditions); if (r !== undefined) return r; }
+            return undefined;
+        }
+        if (exp && typeof exp === "object") {
+            for (const key of Object.keys(exp)) {
+                if (key === "default" || conditions.indexOf(key) >= 0) {
+                    const r = exportTarget(exp[key], conditions);
+                    if (r !== undefined) return r;
+                }
+            }
+        }
+        return undefined;
+    }
+    function tryDir(p: string, depth = 0): string | undefined {
+        if (depth > 5 || !isDir(p)) return undefined;
         const pkgPath = p + "/package.json";
         if (g.qzjs.fs.existsSync(pkgPath)) {
             try {
-                const main = JSON.parse(g.qzjs.fs.readFileSync(pkgPath)).main;
+                const pkg = JSON.parse(g.qzjs.fs.readFileSync(pkgPath));
+                let target: string | undefined;
+                if (pkg.exports !== undefined) {
+                    const exp = pkg.exports;
+                    const isSubpathMap = exp && typeof exp === "object" && !Array.isArray(exp)
+                        && Object.keys(exp).some((k) => k.startsWith("."));
+                    // Conditions active for a CommonJS require (Node: "node", "require", "default").
+                    target = exportTarget(isSubpathMap ? exp["."] : exp, ["require", "node", "default"]);
+                }
+                if (target === undefined && pkg.main) target = pkg.main;
                 // "." would recurse into the same directory forever.
-                if (main && main !== "." && main !== "./") {
-                    const target = resolvePath(p + "/" + main);
-                    const resolved = tryFile(target) || tryDir(target);
+                if (target && target !== "." && target !== "./") {
+                    const resolvedTarget = resolvePath(p + "/" + target);
+                    const resolved = tryFile(resolvedTarget) || tryDir(resolvedTarget, depth + 1);
                     if (resolved) return resolved;
                 }
             } catch (e) { /* an unreadable manifest falls through to index */ }
@@ -886,7 +914,19 @@ registerBuiltin("path/win32", g.path.win32);
 // and patches them. Provide the minimal patchable shape; real resolution still delegates
 // to the compat require.
 (function (): void {
-    const Module: any = function Module(): void {};
+    // Node's Module constructor initializes the instance fields loaders rely on:
+    // jiti does `const m = new Module(id)` and evaluates the module body with
+    // `m.exports` as the CommonJS `exports` object. A bare constructor left it
+    // undefined, so the first `Object.defineProperty(exports, ...)` threw
+    // "not an object" and every TypeScript extension failed to load.
+    const Module: any = function Module(this: any, id?: string): void {
+        this.id = id === undefined ? "" : String(id);
+        this.path = id === undefined ? "" : g.path.dirname(String(id));
+        this.exports = {};
+        this.filename = null;
+        this.loaded = false;
+        this.children = [];
+    };
     Module.prototype.require = g.require;
     Module._resolveFilename = function (request: string): string { return g.require.resolve(request); };
     // Node's module builtin is the Module class itself: the class is its own
