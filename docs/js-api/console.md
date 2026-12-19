@@ -78,10 +78,29 @@ node/deno output). There is no host callback for console.
 
 ## Formatting
 
-Arguments are converted to strings and joined with spaces: strings and primitives via `String()`, objects via `JSON.stringify()`. `Error` objects print their `"Error: message"` head plus stack frames, and functions/symbols print via `String()`. Values JSON cannot serialize (e.g. circular objects) fall back to `String()`. Complex objects are best logged one property at a time.
+The Logger operation follows the Console Standard. When the first argument is
+a string containing format specifiers, they are substituted from the following
+arguments: `%s` (string), `%d` / `%i` (number / integer), `%f` (float), `%o`
+(detailed object), `%O` (object), `%c` (consumes the argument, prints nothing)
+and `%%`. A specifier with no argument left prints literally. Remaining
+arguments are appended, space-separated.
+
+Values use a compact inspect form rather than JSON: `{a: 1, b: 'x'}`,
+`[1, 2]`, `Map(1) {'k' => 1}`, `Set(2) {1, 2}`, `Uint8Array(2) [1, 2]`,
+`[Function: fn]`, `[Circular *1]` for cycles, and `Error: message` plus its
+stack for errors. Nesting stops after two levels (three for `dir()` and `%O`)
+and prints `[Object]` / `[Array]`.
 
 ## Notes
 
-- `console.trace()`, `console.dir()`, `console.time()` / `timeEnd()`, `console.assert()`, `console.count()`, `console.group()` / `groupEnd()`, `console.table()` and `console.clear()` also exist (`table` prints indented JSON, `group` does not indent, `clear` is a no-op)
-- Stack traces from `console.error` are not automatically included — pass `err.stack` explicitly
-- Log levels are internal: output carries no `[WARN]` / `[ERROR]` / `[DEBUG]` prefix
+- The full method set is `log`, `info`, `debug`, `warn`, `error`, `assert`,
+  `clear`, `count`, `countReset`, `dir`, `dirxml`, `group`, `groupCollapsed`,
+  `groupEnd`, `table`, `time`, `timeLog`, `timeEnd` and `trace`.
+- `group` / `groupCollapsed` indent everything logged until `groupEnd`;
+  `table` renders an aligned table; `trace` prints the `Trace:` prefix.
+- `clear()` is a no-op: a text stream cannot be cleared.
+- `time` / `timeLog` / `timeEnd` share a timer per label and warn on a missing
+  one; a second `time` with the same label keeps the first start.
+- Log levels are internal: output carries no `[WARN]` / `[ERROR]` / `[DEBUG]`
+  prefix. Node's `Console` class is not part of this namespace; the
+  node-compat layer provides it.

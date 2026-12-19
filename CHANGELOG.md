@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **docs(console): the console page describes the Console Standard behavior**. It still said objects print via `JSON.stringify`, that groups do not indent and that `table` prints JSON; it now documents format specifiers, the compact inspect form, the full method set and the text-stream limits.
 - **build: `make verify-inmod` covers the AOT in-module line**. The guest async-drain e2e (which also configures/builds the wasm32-wasi `build-inmod`) and the 113-primitive QZ contract e2e were manual commands. The new target runs both against `build-inmod`.
 - **build: `make verify` runs every real-I/O e2e suite CI runs**. The target listed 10 of the 18 scripts; the service-worker suite, seed determinism, memory limit and worker-builtins parity were CI-only, so a local verify could be green while those were red. All eight pass on an ISOLATED build.
 - **test(node-compat): crypto.subtle and web-streams parity cases**. Six subtle cases (digest, AES-GCM round-trip, HMAC, HKDF, ECDSA sign/verify, fixed-key export in raw and JWK) and four stream cases (tee, BYOB reader, TransformStream, TextEncoderStream -> TextDecoderStream) all match Node; no divergence was found, and the cases now lock the host-backed crypto wrapping and the BYOB wiring.

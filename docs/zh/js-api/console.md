@@ -75,10 +75,14 @@ console.debug('请求头:', JSON.stringify(headers));
 
 ## 格式化
 
-参数转换为字符串后用空格连接：字符串和原始类型走 `String()`，对象走 `JSON.stringify()`。`Error` 对象打印 `"Error: message"` 头部加堆栈帧，函数和 symbol 走 `String()`。JSON 无法序列化的值（如循环引用对象）回退到 `String()`。复杂对象最好逐个属性记录。
+Logger 操作遵循 Console 标准。第一个参数是含格式说明符的字符串时，按后续参数替换：`%s`（字符串）、`%d` / `%i`（数字 / 整数）、`%f`（浮点）、`%o`（详细对象）、`%O`（对象）、`%c`（消耗参数，不输出）和 `%%`。没有剩余参数时说明符原样输出。其余参数用空格连接追加。
+
+值使用紧凑的 inspect 形式而不是 JSON：`{a: 1, b: 'x'}`、`[1, 2]`、`Map(1) {'k' => 1}`、`Set(2) {1, 2}`、`Uint8Array(2) [1, 2]`、`[Function: fn]`、循环引用 `[Circular *1]`，错误打印 `Error: message` 加堆栈。嵌套超过两层（`dir()` 和 `%O` 为三层）打印 `[Object]` / `[Array]`。
 
 ## 注意事项
 
-- 也存在 `console.trace()`、`console.dir()`、`console.time()` / `timeEnd()`、`console.assert()`、`console.count()`、`console.group()` / `groupEnd()`、`console.table()` 和 `console.clear()`（`table` 打印缩进 JSON，`group` 不缩进，`clear` 是空操作）
-- `console.error` 的堆栈跟踪不会自动包含——请显式传递 `err.stack`
-- 日志级别是内部的：输出不带 `[WARN]` / `[ERROR]` / `[DEBUG]` 前缀
+- 完整方法集：`log`、`info`、`debug`、`warn`、`error`、`assert`、`clear`、`count`、`countReset`、`dir`、`dirxml`、`group`、`groupCollapsed`、`groupEnd`、`table`、`time`、`timeLog`、`timeEnd`、`trace`。
+- `group` / `groupCollapsed` 会缩进其后的输出直到 `groupEnd`；`table` 渲染对齐的表格；`trace` 输出 `Trace:` 前缀。
+- `clear()` 是空操作：文本流无法清空。
+- `time` / `timeLog` / `timeEnd` 按 label 共享计时器，缺失时告警；同一 label 再次 `time` 保留第一次的起点。
+- 日志级别是内部的：输出不带 `[WARN]` / `[ERROR]` / `[DEBUG]` 前缀。Node 的 `Console` 类不属于这个命名空间，由 node-compat 层提供。
