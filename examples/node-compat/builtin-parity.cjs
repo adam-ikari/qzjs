@@ -240,6 +240,77 @@ t("headers.set-cookie", () => {
     h.delete("set-cookie");
     return [first, second, h.getSetCookie(), h.has("set-cookie")];
 });
+t("web.text-encoder", () => {
+    const e = new TextEncoder();
+    const buf = new Uint8Array(4);
+    const r = e.encodeInto("a\u20ac", buf);
+    return [Array.from(e.encode("h\u00e9")), r.read, r.written, Array.from(buf)];
+});
+t("web.text-decoder", () => {
+    const d = new TextDecoder();
+    const split = d.decode(new Uint8Array([0xe2]), { stream: true }) + d.decode(new Uint8Array([0x82, 0xac]));
+    let fatal;
+    try { new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array([0xff])); fatal = "no throw"; } catch (e) { fatal = e.name; }
+    const bom = [0xef, 0xbb, 0xbf, 0x41];
+    return [split, fatal, new TextDecoder().decode(new Uint8Array(bom)), new TextDecoder("utf-8", { ignoreBOM: true }).decode(new Uint8Array(bom))];
+});
+t("web.blob", () => {
+    const b = new Blob(["ab", "cd"], { type: "TEXT/Plain" });
+    const s = b.slice(1, 3, "x/y");
+    return [b.size, b.type, s.size, s.type];
+});
+t("web.form-data", () => {
+    const f = new FormData();
+    f.append("a", "1"); f.append("a", "2"); f.set("b", "3"); f.append("a", "4");
+    const keys = [...f.keys()];
+    const before = f.getAll("a");
+    f.delete("a");
+    return [before, keys, f.has("b"), f.getAll("a")];
+});
+ta("web.blob-text", async () => await new Blob(["h\u00e9llo"]).text());
+t("web.abort", () => {
+    const c = new AbortController();
+    const s = c.signal;
+    const before = s.aborted;
+    c.abort("why");
+    let thrown;
+    try { s.throwIfAborted(); } catch (e) { thrown = e; }
+    return [before, s.aborted, s.reason, thrown];
+});
+t("web.abort-any", () => {
+    const a = new AbortController(), b = new AbortController();
+    const s = AbortSignal.any([a.signal, b.signal]);
+    b.abort("b");
+    return [s.aborted, s.reason];
+});
+t("web.event-target", () => {
+    const t = new EventTarget();
+    const seq = [];
+    const h = (e) => { seq.push("h1:" + e.type); };
+    t.addEventListener("x", h);
+    t.addEventListener("x", () => seq.push("h2"));
+    t.dispatchEvent(new Event("x"));
+    t.removeEventListener("x", h);
+    t.dispatchEvent(new Event("x"));
+    return seq;
+});
+t("web.structured-clone", () => {
+    const src = { d: new Date(5), m: new Map([["k", { n: 1 }]]), r: /x/g, u: new Uint8Array([1, 2]) };
+    src.self = src;
+    const c = structuredClone(src);
+    return [c.self === c, c.d.getTime(), c.m.get("k").n, c.r.source, Array.from(c.u)];
+});
+t("web.atob", () => {
+    const name = (fn) => { try { fn(); return "no throw"; } catch (e) { return e.name; } };
+    return [atob("aGVsbG8="), name(() => atob("@")), name(() => btoa("\u0100"))];
+});
+ta("web.microtask-order", async () => {
+    const seq = [];
+    queueMicrotask(() => seq.push("micro"));
+    Promise.resolve().then(() => seq.push("promise"));
+    await new Promise((r) => setTimeout(r, 0));
+    return seq;
+});
 t("fetch.headers-basics", () => {
     const h = new Headers({ "X-A": "1" });
     h.append("x-a", "2");

@@ -10,6 +10,14 @@
 
 export function setupEncoding(pal) {
 
+  /* The HTML spec makes both failures an "InvalidCharacterError" DOMException. */
+  function invalidCharacter(message) {
+    if (typeof DOMException === 'function') return new DOMException(message, 'InvalidCharacterError');
+    const e = new Error(message);
+    e.name = 'InvalidCharacterError';
+    return e;
+  }
+
   globalThis.btoa = function(binaryString) {
     if (binaryString === null || binaryString === undefined) {
       throw new TypeError('btoa requires a string argument');
@@ -26,14 +34,8 @@ export function setupEncoding(pal) {
      * (QZ_WITH_TEXTCODEC=OFF) this throws TypeError (no JS fallback). */
     for (let i = 0; i < binaryString.length; i++) {
       if (binaryString.charCodeAt(i) > 255) {
-        if (typeof DOMException === 'function') {
-          throw new DOMException(
-            "Failed to execute 'btoa': The string to be encoded contains characters outside of the Latin1 range.",
-            'InvalidCharacterError');
-        }
-        throw new Error(
-          "Failed to execute 'btoa': The string to be encoded contains characters outside of the Latin1 range."
-        );
+        throw invalidCharacter(
+          "Failed to execute 'btoa': The string to be encoded contains characters outside of the Latin1 range.");
       }
     }
 
@@ -52,9 +54,8 @@ export function setupEncoding(pal) {
     base64String = base64String.replace(/\s/g, '');
 
     if (base64String.length % 4 !== 0) {
-      throw new Error(
-        "Failed to execute 'atob': The string to be decoded is not correctly encoded."
-      );
+      throw invalidCharacter(
+        "Failed to execute 'atob': The string to be decoded is not correctly encoded.");
     }
 
     /* '=' may only appear as trailing padding (at most two, correctly placed);
@@ -63,14 +64,8 @@ export function setupEncoding(pal) {
      * "=A==" do not error), so the strict semantics live here in JS. */
     const validChars = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
     if (!validChars.test(base64String)) {
-      if (typeof DOMException === 'function') {
-        throw new DOMException(
-          "Failed to execute 'atob': The string to be decoded is not correctly encoded.",
-          'InvalidCharacterError');
-      }
-      throw new Error(
-        "Failed to execute 'atob': The string to be decoded is not correctly encoded."
-      );
+      throw invalidCharacter(
+        "Failed to execute 'atob': The string to be decoded is not correctly encoded.");
     }
 
     /* Decoding is fully delegated to the C primitive nativeAtob (same as btoa,
