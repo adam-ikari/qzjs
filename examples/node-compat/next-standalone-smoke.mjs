@@ -6,7 +6,8 @@
 //
 // Prerequisites:
 //   npm install && npx next build     # in examples/next-app (needs output:"standalone")
-//   make build                       # produces build/qzjs
+//   cmake -B build_rt -DQZ_BUILD_TESTS=OFF && cmake --build build_rt
+//                                     # a real-I/O qzjs: serve()/TCP do not exist in the mock-libuv build
 //   npm ci --prefix src/polyfill     # provides esbuild (or set ESBUILD=/path/to/esbuild)
 //
 // Usage:
@@ -60,7 +61,7 @@ function fail(message) {
 }
 
 function assertInputs() {
-    if (!existsSync(qzjsBin)) fail(`qzjs executable not found: ${qzjsBin} (run make build first, or set QZJS=...)`);
+    if (!existsSync(qzjsBin)) fail(`qzjs executable not found: ${qzjsBin} (build a real-I/O qzjs first, e.g. QZJS=build_rt/qzjs)`);
     if (!existsSync(esbuildBin)) fail(`esbuild not found: ${esbuildBin} (run npm ci --prefix src/polyfill first, or set ESBUILD=...)`);
     if (!existsSync(serverEntry)) fail(`Next standalone entry not found: ${serverEntry}\n  run npm install && npx next build in examples/next-app first`);
     if (!existsSync(compatEntry)) fail(`compat layer entry not found: ${compatEntry}`);

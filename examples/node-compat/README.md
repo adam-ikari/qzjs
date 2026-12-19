@@ -34,7 +34,8 @@ that expects Node globals. Used by the Next standalone acceptance artifact.
   `SMOKE_ORACLE=1` it also runs the untouched standalone entry on Node and
   requires identical GET bodies; the only normalized field is the `/boom`
   error digest, which Next derives from the engine's stack. First run
-  `npm install && npx next build` in `examples/next-app`, and `make build`.
+  `npm install && npx next build` in `examples/next-app`, and a real-I/O qzjs build
+  (`QZJS=build_rt/qzjs`; the mock-libuv default has no `serve()`/TCP).
 - `selftest.mjs`: bundles `selftest.cjs` with the compat layer and runs it on
   qzjs (nextTick argument forwarding, Writable finish, PassThrough pipe,
   directory require, Buffer encodings, fs callbacks). Needs no Next build;
