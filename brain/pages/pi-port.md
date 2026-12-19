@@ -1,0 +1,30 @@
+---
+id: pi-port
+title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
+category: project
+status: active
+created: "2026-12-19T14:07:04"
+updated: "2026-12-19T14:07:04"
+---
+
+<!-- compiled_truth -->
+pi（badlogic/pi-mono，@mariozechner/pi 0.73.1）经 Node 兼容层在 qzjs 上可运行：pi --version / --help / list，以及用 faux provider 跑完整 agent turn（agent_start…agent_end，2 条消息）。可运行产物在 examples/pi-port/，完整报告见 docs/dev/pi-port.md。
+
+移植改动：兼容层补 readline/readline-promises、diagnostics_channel.tracingChannel、process.stdin；Intl（pi 只用 Segmenter）由移植垫片近似。未解决：process.exit 不能真退出、proper-lockfile 打印栈、child_process/worker_threads 直接抛、无 TTY、原生 addon（clipboard/photon-node/koffi）不可加载。
+
+AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB wasm），但运行无输出。最小探针：var x = Promise.resolve(1) 在模块初始化失败（TypeError: not an object），setTimeout 在编译期报“未定义函数”。AOT 目前只覆盖纯计算，需要先补 Promise 与 timer 的宿主原语才能跑异步入口。
+
+
+## Timeline
+
+- time: 2026-12-19T14:07:04
+  kind: decision
+  summary: "Created this page: pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
+  source: pi port 2026-12-19
+  affects: [pi-port]
+
+- time: 2026-12-19T14:07:04
+  kind: decision
+  summary: "pi CLI 与 agent loop 在 qzjs 上可运行；AOT 能编译但跑不了异步入口"
+  source: pi port 2026-12-19
+  affects: [pi-port]
