@@ -548,6 +548,11 @@ ta("fs.opendir", () => new Promise((resolve, reject) => {
     fs.unlinkSync(d + "/a.txt"); fs.rmdirSync(d + "/sub"); fs.rmdirSync(d);
     resolve(out.sort());
 }));
+t("fs.constants-native", () => [
+    fs.constants.O_NOFOLLOW, fs.constants.O_DIRECTORY, fs.constants.S_IFMT,
+    fs.constants.S_IFREG, fs.constants.S_IFLNK,
+    typeof fs.realpathSync.native, typeof fs.realpath.native,
+]);
 ta("fs.readv-writev-chmod", () => new Promise((resolve, reject) => {
     const p = "/tmp/qz-parity-vec-" + process.pid;
     fs.writeFileSync(p, "");

@@ -2236,7 +2236,10 @@ if (!g.__nodeBuiltins.fs) {
             F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
             O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128,
             O_TRUNC: 512, O_APPEND: 1024, O_SYNC: 1052672,
+            O_NOCTTY: 256, O_NONBLOCK: 2048, O_DSYNC: 4096, O_DIRECT: 16384, O_DIRECTORY: 65536, O_NOFOLLOW: 131072,
             COPYFILE_EXCL: 1, COPYFILE_FICLONE: 2, COPYFILE_FICLONE_FORCE: 4,
+            S_IFMT: 61440, S_IFREG: 32768, S_IFDIR: 16384, S_IFCHR: 8192, S_IFBLK: 24576,
+            S_IFIFO: 4096, S_IFLNK: 40960, S_IFSOCK: 49152, UV_FS_O_FILEMAP: 0,
         },
         readFileSync: function (p: any, opts: any): any {
             const enc = encOf(opts);
@@ -2443,6 +2446,8 @@ if (!g.__nodeBuiltins.fs) {
     fs.rename = nodeCallback(fs.renameSync, fs);
     fs.chmod = nodeCallback(fs.chmodSync, fs);
     fs.realpath = nodeCallback(fs.realpathSync, fs);
+    (fs.realpathSync as any).native = fs.realpathSync;   // Node keeps the libuv-native form as a property
+    (fs.realpath as any).native = fs.realpath;
     fs.readlink = nodeCallback(fs.readlinkSync, fs);
     fs.symlink = nodeCallback(fs.symlinkSync, fs);
     fs.link = nodeCallback(fs.linkSync, fs);
