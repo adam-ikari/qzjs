@@ -157,6 +157,8 @@ function _utf8(u8, s, e) {
 
 function makeQzvm(strings, opts) {
   const handles = [undefined, null];      // index 0=undefined、1=null（固定槽，供 wasm 内 null 字面量用 0x7FF9|1）；其余从 2 起
+  const timers = new Map();              // timer id → {h: 原生句柄, repeat}
+  let nextTimerId = 1;
 
   const numToBits = (n) => _writeF64(n, true);
   const bitsToNum = (b) => _readF64(BigInt.asIntN(64, b), true);
@@ -1209,6 +1211,23 @@ function makeQzvm(strings, opts) {
         }
       }
       throw new Error("call_value: 被调值不是函数");
+    },
+    // 定时器：wasm 侧只持 id；回调是闭包/宿主函数句柄，经 closureCall 分派。
+    timer_set: (cb, delay, repeat) => {
+      const id = nextTimerId++;
+      const ms = Math.max(0, Number(toJS(delay)));
+      const fire = () => {
+        try { closureCall(cb, TAG, TAG, TAG, TAG, undefined, TAG); }
+        catch (e) { throwValue(e); }
+      };
+      const h = repeat ? setInterval(fire, ms) : setTimeout(fire, ms);
+      timers.set(id, { h, repeat: !!repeat });
+      return box(id);
+    },
+    timer_clear: (id) => {
+      const key = Number(toJS(id)), t = timers.get(key);
+      if (t) { if (t.repeat) clearInterval(t.h); else clearTimeout(t.h); timers.delete(key); }
+      return TAG;
     },
     // 未声明标识符读：查运行期全局（console/URL/process…）；不在 → ReferenceError（可 catch，同 JS）。
     // 此前静默 undefined（zod 断栈顾虑）——违背「静默错值 > loud」裁决；发射本身不再中断。

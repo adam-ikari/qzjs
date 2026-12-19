@@ -104,19 +104,20 @@ Minimal probes pin the cause to the AOT runtime, not to pi:
 | `console.log("AOT hello", 1 + 2)` | prints |
 | `var x = Promise.resolve(1)` | resolves (`[object Promise]`) |
 | `new Promise(res => res(1)).then(v => console.log(v))` | executor runs synchronously, `then` callback runs on the microtask queue |
-| `setTimeout(fn, 0)` | qzc compile error: `未定义函数: setTimeout` |
+| `setTimeout(fn, 0)` | arms a host timer; the callback fires from the tick loop (in-module) or the JS event loop |
+| `async function f(){ await Promise.resolve(); console.log("done") }` | `done` never prints: the await continuation does not resume |
 
-Promise construction is no longer the blocker: closure arguments are materialized as JS
-functions, so the executor gets a callable `resolve` and `.then` accepts a wasm callback. The AOT
-run of the pi entry still prints nothing - the async pipeline now stops on the missing timer /
-event-loop host surface rather than on Promise.
+Promise construction and timers are no longer the blockers: closure arguments are materialized as
+JS functions, and the host owns a timer table driven by `qz_tick` (in-module) or the native event
+loop (JS host). The AOT run of the pi entry still prints nothing - the remaining minimal failure is
+the async/await continuation in interp bytecode, which never resumes.
 
 ## Capabilities qzjs needs
 
 Ordered by what blocks pi the most:
 
-1. **Timer host primitives in AOT** (`setTimeout`/`setInterval` and the event-loop pump),
-   so an async entry can make progress; Promise construction and microtask draining now work.
+1. **Async/await continuation in AOT**: `await Promise.resolve()` never resumes, so an async entry
+   cannot progress even though Promise construction, microtask draining and timers work.
 2. **`Intl`** at least `Segmenter` (TUI width); a fuller `Intl` helps provider SDKs.
 3. **`process.exit()`** with real process semantics.
 4. **`child_process`** (or a host-provided tool bridge) for the bash tool.

@@ -350,3 +350,17 @@ function promiseAsyncStart(): any {
   return "started";
 }
 function promiseAsyncValue(): any { return promiseOut; }
+
+// Timers: the host timer table fires from the tick loop (in-module) or the
+// native event loop (JS host). clearTimeout must cancel before the tick.
+let timerFired = 0;
+function timerStart(): any {
+  const id: any = setTimeout(() => { timerFired = timerFired + 1; }, 0);
+  return typeof id;   // V8: number
+}
+function timerValue(): any { return timerFired; }
+function timerCleared(): any {
+  const id: any = setTimeout(() => { timerFired = timerFired + 100; }, 0);
+  clearTimeout(id);
+  return timerFired;
+}

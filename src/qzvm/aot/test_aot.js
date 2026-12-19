@@ -176,6 +176,13 @@ async function runTagged() {
     check("mix.promiseAsyncStart()", call("promiseAsyncStart", []), "started");
     await new Promise((r) => setTimeout(r, 0));
     check("mix.promiseAsyncValue()", call("promiseAsyncValue", []), 42);
+    // Timers arm on the host table; the JS host event loop fires them.
+    check("mix.timerStart()", call("timerStart", []), "number");
+    await new Promise((r) => setTimeout(r, 20));
+    check("mix.timerValue()", call("timerValue", []), 1);
+    check("mix.timerCleared()", call("timerCleared", []), 1);
+    await new Promise((r) => setTimeout(r, 20));
+    check("mix.timerValue() after clear", call("timerValue", []), 1);
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径

@@ -1404,6 +1404,26 @@ Emitter.prototype.emitTaggedExpr = function (e) {
             return;
         }
         const fn = e.expression.text;
+        // Node 定时器：宿主 timer 表（qz.timer_set / timer_clear），由宿主 tick 驱动。
+        // 先于 builtin 判定：setTimeout 不在 BUILTIN_GLOBALS 里，但也必须处理被局部遮蔽的情况。
+        if ((fn === "setTimeout" || fn === "setInterval" || fn === "clearTimeout" || fn === "clearInterval")
+            && this._local(fn) === undefined && !this.capMap.has(fn)) {
+            const M2 = this.m;
+            if (fn === "clearTimeout" || fn === "clearInterval") {
+                if (e.arguments.length !== 1) throw new Error("[tagged] " + fn + " 需要 1 个实参");
+                this.emitTaggedExpr(e.arguments[0]);
+                M2.call("qz.timer_clear");
+                return;
+            }
+            if (e.arguments.length === 0 || e.arguments.length > 2)
+                throw new Error("[tagged] " + fn + " 需要 callback[, delay]（额外回调实参暂不支持）");
+            this.emitTaggedExpr(e.arguments[0]);
+            if (e.arguments.length > 1) this.emitTaggedExpr(e.arguments[1]);
+            else M2.i64ConstBits(...f64Bits(0));
+            M2.i32Const(fn === "setInterval" ? 1 : 0);
+            M2.call("qz.timer_set");
+            return;
+        }
         // 内建全局函数调用 String(x) / parseInt(s) / isNaN(x) / JSON… → qz.builtin
         if (this._isBuiltinRef(e.expression)) { this._emitBuiltinCall(fn, e.arguments); return; }
         {   // 自递归直调：本 lambda 调自身 → 直接 call 自己的 wasm 函数（不经 closure_call，省宿主栈）

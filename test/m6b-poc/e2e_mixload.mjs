@@ -99,6 +99,16 @@ chk('elemKeyRead()', call('elemKeyRead', []), 'function|null|7|undefined');
 chk('symEq()', call('symEq', []), 'true|false');
 // new Promise(executor): the executor runs synchronously with a callable resolve.
 chk('promiseCtor()', call('promiseCtor', []), '7|object|function');
+// setTimeout arms a host timer and returns a number id; qz_tick fires it.
+chk('timerStart()', call('timerStart', []), 'number');
+{
+  let value = 0;
+  for (let i = 0; i < 100 && value === 0; i++) { L.qz_tick(rt); value = call('timerValue', []); }
+  chk('timerValue()', value, 1);
+  chk('timerCleared()', call('timerCleared', []), 1);
+  for (let i = 0; i < 100; i++) L.qz_tick(rt);
+  chk('timerValue() after clear', call('timerValue', []), 1);
+}
 
 L.qz_destroy(rt);
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }

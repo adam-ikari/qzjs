@@ -1,4 +1,5 @@
 #include <math.h>
+#include <time.h>
 /*
  * qzvm guest entry — in-module wasm32 reactor（IN_MODULE_DESIGN.md §6/§7 M4→M5）。
  *
@@ -396,6 +397,73 @@ int qz_guest_eval_bytecode(uint32_t h, const uint8_t *code, int len)
     return rc;
 }
 
+/* ── 定时器表：setTimeout / setInterval 的宿主队列，qz_tick 驱动 ─────────
+ * wasm 侧只持 timer id（number）；回调是闭包或宿主函数句柄，到点经
+ * closure_call 分派。CLOCK_MONOTONIC 由 wasi-libc 的 clock_time_get 提供。 */
+#define QZ_TIMER_CAP 64
+static struct { int in_use; int id; double due_ms, interval_ms; int64_t cb; } g_timers[QZ_TIMER_CAP];
+static int g_timer_next_id = 1;
+static double qz_mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+static int qz_timers_pending(void)
+{
+    for (int i = 0; i < QZ_TIMER_CAP; i++) if (g_timers[i].in_use) return 1;
+    return 0;
+}
+/* 前向：闭包分派（定义于 closure_call 节）。*/
+int64_t qz_guest_closure_call(int64_t handle, int64_t a0, int64_t a1, int64_t a2,
+                              int64_t a3, int64_t ovf, int64_t recv);
+static int qz_timers_fire(void)
+{
+    int fired = 0;
+    double now = qz_mono_ms();
+    for (int i = 0; i < QZ_TIMER_CAP; i++) {
+        if (!g_timers[i].in_use || g_timers[i].due_ms > now) continue;
+        int64_t cb = g_timers[i].cb;
+        if (g_timers[i].interval_ms > 0) g_timers[i].due_ms = now + g_timers[i].interval_ms;
+        else g_timers[i].in_use = 0;
+        qz_guest_closure_call(cb, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE,
+                              QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE);
+        fired++;
+    }
+    return fired;
+}
+__attribute__((export_name("timer_set")))
+int64_t qz_guest_timer_set(int64_t cb, int64_t delay_bits, int32_t repeat)
+{
+    double delay;
+    memcpy(&delay, &delay_bits, sizeof delay);
+    if (!(delay >= 0)) delay = 0;                 /* NaN / 负数 → 0 */
+    if (delay > 2147483647.0) delay = 2147483647.0;
+    for (int i = 0; i < QZ_TIMER_CAP; i++) {
+        if (g_timers[i].in_use) continue;
+        g_timers[i].in_use = 1;
+        g_timers[i].id = g_timer_next_id++;
+        g_timers[i].due_ms = qz_mono_ms() + delay;
+        g_timers[i].interval_ms = repeat ? (delay > 0 ? delay : 1) : 0;
+        g_timers[i].cb = cb;
+        double d = (double)g_timers[i].id;
+        int64_t out;
+        memcpy(&out, &d, sizeof out);
+        return out;
+    }
+    return QZ_UNDEF_HANDLE;
+}
+__attribute__((export_name("timer_clear")))
+int64_t qz_guest_timer_clear(int64_t id_bits)
+{
+    double d;
+    memcpy(&d, &id_bits, sizeof d);
+    int id = (int)d;
+    for (int i = 0; i < QZ_TIMER_CAP; i++)
+        if (g_timers[i].in_use && g_timers[i].id == id) { g_timers[i].in_use = 0; break; }
+    return QZ_UNDEF_HANDLE;
+}
+
 /* qz_tick：§5.4/§10.4 tick 拉模型——先拉 host 完成队列并 dispatch resolve，
  * 再排空 JS 微任务（resolve 的 JS_Call 把 .then reaction 入 job 队列，由后续
  * qz_tick 跑）。**去自旋**：drain 一批后 return，宿主下轮再调。 */
@@ -439,9 +507,11 @@ int qz_guest_tick(uint32_t h)
             dispatched++;
         }
     }
-    /* 排空微任务（resolve/reject 的 .then reaction 在此跑） */
+    /* 触发到期定时器，再排空微任务（resolve/reject 与 timer 回调的 .then 在此跑） */
+    int timers = qz_timers_fire();
     int micro = qz_tick(rt);
-    return dispatched + micro;
+    /* 未到期但仍有定时器：返回非零让宿主循环继续等（Node 在定时器耗尽前不退出）。 */
+    return dispatched + micro + timers + ((timers == 0 && qz_timers_pending()) ? 1 : 0);
 }
 
 /* ── M5 proof 原语：fsRead（异步，§10.4 回流）────────────────────── */

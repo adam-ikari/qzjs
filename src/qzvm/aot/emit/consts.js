@@ -162,6 +162,8 @@ const QZ = {
   builtin_spread: { params: ["i32", "i64"], results: ["i64"] },        // builtin function + spread args
   spread_into: { params: ["i64", "i64"], results: ["i64"] },    // [...x]: merge into an array by the iteration protocol
   call_value: { params: ["i64", "i64", "i64", "i64", "i64", "i64", "i64"], results: ["i64"] },   // v, a0..a3, overflow args array, recv   // value call (closure/host function)
+  timer_set: { params: ["i64", "i64", "i32"], results: ["i64"] },   // callback handle, delay ms, repeat -> timer id (number)
+  timer_clear: { params: ["i64"], results: ["i64"] },               // timer id -> undefined
   call_named_rest: { params: ["i32", "i64", "i32"], results: ["i64"] },             // spread args + rest trailing args for the callee
   env_get: { params: ["i32", "i32"], results: ["i64"] }, // (envIdx, nameId) -> tagged (along the __parent chain)
   env_set: { params: ["i32", "i32", "i64"], results: [] },
