@@ -66,7 +66,10 @@ if (mode === "cli") {
     const entry = join(buildDir, "cli-entry.cjs");
     writeFileSync(entry, fill("cli-entry.cjs"));
     const outfile = join(buildDir, "pi-cli.bundle.js");
-    bundle(entry, outfile, [`--define:import.meta.url="file://${piRoot}/@mariozechner/pi-coding-agent/dist/cli.js"`]);
+    bundle(entry, outfile, [
+        `--define:import.meta.url="file://${piRoot}/@mariozechner/pi-coding-agent/dist/cli.js"`,
+        "--define:import.meta.resolve=globalThis.__piResolve__",
+    ]);
     process.exit(run(qzjsBin, [outfile, ...(rest.length ? rest : ["--version"])]));
 } else if (mode === "agent") {
     const entry = join(buildDir, "agent-entry.mjs");

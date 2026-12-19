@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(pi-port): `import.meta.resolve` in the CLI bundle**. esbuild's IIFE output has no `import.meta.resolve`, which pi's extension loader uses to map package ids to files; the bundle now defines it via a compat-require resolver.
 - **fix(polyfill): `Blob.bytes()` and `Blob.stream()`**. Both are part of the File API (Node has them) and were missing, so a Blob body could only be read as text/arrayBuffer. `bytes()` resolves the raw bytes; `stream()` yields them as a ReadableStream. Parity covers both.
 - **test(node-compat): the ISR oracle assertion is deterministic**. `/isr` used `revalidate = 3600`, so an artifact older than an hour was served as `STALE` and the `x-nextjs-cache: HIT` check went red. A year keeps the assertion meaningful for any checkout that sits around.
 - **feat(node-compat): `module.Module` and `module._nodeModulePaths`**. Node's module builtin is the Module class itself (the class is its own `.Module` property) and exposes `_nodeModulePaths`; jiti, which pi uses to load extensions, constructs a `Module` and computes its lookup paths. Parity covers the self-reference and the path list.
