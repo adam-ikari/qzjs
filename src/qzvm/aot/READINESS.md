@@ -168,9 +168,9 @@ interp 回退（`stripModuleSyntax`）另修一处：`target.name` 对匿名默�
 **新增验证**：`glue_corpus_overload.js`（4 例），走 `glue_audit.js` 链路。
 修复前 1/4 → 修复后 4/4。
 
-### 新发现（未修）
+### 已修复：类字段数组字面量（2026-12-20 复核）
 
-`audit_diff` 的 pure-wasm 路径（`instantiate` 两参、无 AOT）在「类字段为
+`audit_diff` 的 pure-wasm 路径（`instantiate` 两参、无 AOT）曾在「类字段为
 数组字面量」时崩 `Cannot convert undefined to a BigInt`，而**同一份 wasm
 经 AOT 执行正确**：
 
@@ -179,5 +179,6 @@ class C { content: string[] = []; add(s: string) { this.content.push(s); } }
 export function f() { const c = new C(); c.add("a"); return c.content.join("|"); }
 ```
 
-这是 WAMR AOT 与 wasm 解释器的语义差异，独立于本次修复（修复前即存在）。
-影响面：仅 `audit_diff` 这条测试路径；产物走 AOT 不受影响。
+2026-12-20 用同一片段在 `audit_diff` 复跑：1/1 match，已不再复现。该片段已加入
+`test/aot-corpus/audit_corpus.js`（`class-field-array-literal`）作为回归用例；
+全量 corpus 47/47 match。

@@ -499,4 +499,9 @@ export function f(): any {
   for (const v of a) t += v;
   return s + "|" + t + "|" + a.length;
 }` },
+  // Regression: a class field initialized with an array literal used to crash
+  // the pure-wasm audit path ("Cannot convert undefined to a BigInt") while the
+  // same wasm ran correctly through AOT (READINESS.md, 2026-10-30 note).
+  { name: "class-field-array-literal", fn: "f", ts: `class C { content: string[] = []; add(s: string) { this.content.push(s); } }
+export function f() { const c = new C(); c.add("a"); return c.content.join("|"); }` },
 ];
