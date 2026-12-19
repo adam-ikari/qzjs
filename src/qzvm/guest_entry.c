@@ -269,6 +269,16 @@ static const char qz_sqlite_shim[] =
 
 void qz_guest_destroy(uint32_t h);   /* 定义在下方，shim 失败时清理 */
 
+/* performance.now()：单调毫秒。产物里的 performance 是宿主提供的对象，
+ * 与 Node 的 globalThis.performance 同形（undici/pi 用它计时）。 */
+static JSValue js_guest_perf_now(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return JS_NewFloat64(ctx, (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6);
+}
+
 /* qz_create：建 JSRuntime + 主 realm（内核 qz_ctx_create）+ 注册 M5 原语
  * （fsRead / __qz_set_result）为 global。完整 polyfill/pal 属 M6。 */
 __attribute__((export_name("qz_create")))
@@ -293,6 +303,9 @@ uint32_t qz_guest_create(uint32_t cfg_ptr, uint32_t cfg_len)
         JS_NewCFunction(jctx, js_guest_fs_read, "fsRead", 1));
     JS_SetPropertyStr(jctx, g, "__qz_set_result",
         JS_NewCFunction(jctx, js_set_result, "__qz_set_result", 1));
+    JSValue perf = JS_NewObject(jctx);
+    JS_SetPropertyStr(jctx, perf, "now", JS_NewCFunction(jctx, js_guest_perf_now, "now", 0));
+    JS_SetPropertyStr(jctx, g, "performance", perf);
     /* 事件桥（内部约定，无 ABI 承诺）：宿主把事件串写进线性内存，按 (ptr,len) 取。 */
     JS_SetPropertyStr(jctx, g, "__qzEventArg",
         JS_NewCFunction(jctx, js_guest_event_arg, "__qzEventArg", 2));

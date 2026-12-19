@@ -114,6 +114,7 @@ chk('immediateStart()', call('immediateStart', []), 0);
 L.qz_tick(rt);
 chk('microtaskValue()', call('microtaskValue', []), 1);
 chk('immediateValue()', call('immediateValue', []), 1);
+chk('perfNow()', call('perfNow', []), 'number|true');
 
 L.qz_destroy(rt);
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }

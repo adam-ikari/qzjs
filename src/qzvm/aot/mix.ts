@@ -372,3 +372,10 @@ function microtaskValue(): any { return microRan; }
 let immediateRan = 0;
 function immediateStart(): any { setImmediate(() => { immediateRan = immediateRan + 1; }); return immediateRan; }   // 0
 function immediateValue(): any { return immediateRan; }
+
+// performance.now(): the guest provides a monotonic clock object; the JS host
+// has Node's global. Both return a positive number.
+function perfNow(): any {
+  const t = performance.now();
+  return typeof t + "|" + (t > 0);   // V8: number|true
+}
