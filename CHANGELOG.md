@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): `readline`, `tracingChannel` and `process.stdin`**. The pi port needed all three: `readline`/`readline/promises` (line splitting plus terminal helpers as no-ops on a non-TTY), `diagnostics_channel.tracingChannel` (lru-cache calls it at load time), and a `process.stdin` shape (pi reads `process.stdin.isTTY`). Parity covers the first two and the process surface.
 - **test(node-compat): the ISR cache path in the acceptance artifact**. `/isr` is prerendered and served from the incremental cache (`x-nextjs-cache: HIT`, body `render: 1`), exercising the cache read through the compat fs. The smoke now covers 18 route bodies identical to Node.
 - **build: `make verify-fuzz` reproduces the bytecode fuzz smoke locally**. The harness lived inline in ci.yml only; `test/fuzz_bc.c` plus a target now build the clang/ASan-instrumented `qjs`, replay the committed corpus and fuzz for `FUZZ_SECONDS` (default 60). `setarch -R` disables ASLR because clang 14's ASan intermittently segfaults at startup under high-entropy ASLR (measured 0/20 with ASLR off, 6/20 on).
 - **build: `make verify-thread` covers the THREAD process model**. There was no local THREAD build, so the second process-model configuration (and its API-surface gate, which `make gates` silently skipped without `build_thread/libqzjs.a`) was never exercised. The new target configures/builds `build_thread` and runs the offline suite.

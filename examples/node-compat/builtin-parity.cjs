@@ -403,13 +403,21 @@ ta("fetch.blob-type", async () => {
     const b = await new Response("x", { headers: { "content-type": "text/plain" } }).blob();
     return [b.size, b.type];
 });
+t("diagnostics.tracing-channel", () => {
+    const tc = require("diagnostics_channel").tracingChannel("parity-probe");
+    return [typeof tc.traceSync, tc.traceSync(() => 7), typeof tc.start.subscribe];
+});
+t("readline.shape", () => {
+    const rl = require("readline");
+    return [typeof rl.createInterface, typeof rl.clearLine, typeof rl.cursorTo, typeof rl.moveCursor];
+});
 t("net.isIP", () => {
     const cases = ["1.2.3.4", "01.2.3.4", "256.1.1.1", "1.2.3", "::1", "::", "2001:db8::1", "1::2::3",
         "::ffff:1.2.3.4", "fe80::1%eth0", "gggg::1", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8:9"];
     return cases.map((s) => s + ":" + net.isIP(s) + "/" + net.isIPv4(s) + "/" + net.isIPv6(s));
 });
 t("path.delimiter", () => path.delimiter);
-t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd", "memoryUsage"].map((k) => k + ":" + typeof process[k]));
+t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd", "memoryUsage", "stdin"].map((k) => k + ":" + typeof process[k]));
 t("events.max-listeners", () => {
     const em = new events.EventEmitter();
     events.setMaxListeners(7, em);

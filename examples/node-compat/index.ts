@@ -949,9 +949,35 @@ registerBuiltin("path/win32", g.path.win32);
         return fn.apply(thisArg, args);
     };
     function channel(name: string): any { return channels[name] || (channels[name] = new Channel(name)); }
+    // tracingChannel: a bundle of start/end/asyncStart/asyncEnd/error channels.
+    // Consumers that never subscribe (lru-cache) only need the shape and the
+    // trace* helpers to run the callback.
+    function tracingChannel(name: string): any {
+        const tc: any = {
+            start: channel(name + ":start"),
+            end: channel(name + ":end"),
+            asyncStart: channel(name + ":asyncStart"),
+            asyncEnd: channel(name + ":asyncEnd"),
+            error: channel(name + ":error"),
+            subscribe: function (fn: any): void { tc.start.subscribe(fn); },
+            unsubscribe: function (fn: any): void { tc.start.unsubscribe(fn); },
+            traceSync: function (fn: any, context: any, thisArg: any, ...args: any[]): any { return fn.apply(thisArg, args); },
+            tracePromise: function (fn: any, context: any, thisArg: any, ...args: any[]): any { return Promise.resolve(fn.apply(thisArg, args)); },
+            traceCallback: function (fn: any, context: any, thisArg: any, ...args: any[]): any {
+                const cb = args.pop();
+                args.push(function (this: any, ...rest: any[]): any { return cb.apply(this, rest); });
+                return fn.apply(thisArg, args);
+            },
+        };
+        Object.defineProperty(tc, "hasSubscribers", {
+            get: function (): boolean { return ["start", "end", "asyncStart", "asyncEnd", "error"].some((k) => tc[k].hasSubscribers); },
+        });
+        return tc;
+    }
     registerBuiltin("diagnostics_channel", {
         Channel: Channel,
         channel: channel,
+        tracingChannel: tracingChannel,
         subscribe: function (name: string, fn: any): void { channel(name).subscribe(fn); },
         unsubscribe: function (name: string, fn: any): void { channel(name).unsubscribe(fn); },
         hasSubscribers: function (name: string): boolean { return channel(name).hasSubscribers; },
@@ -1868,6 +1894,13 @@ if (!g.process.stdout) {
         on: function (): any { return this; }, once: function (): any { return this; }, end: function (): void {} };
     g.process.stderr = { isTTY: false, write: function (s: any): boolean { console.error(String(s).replace(/\n$/, "")); return true; },
         on: function (): any { return this; }, once: function (): any { return this; }, end: function (): void {} };
+}
+if (!g.process.stdin) {
+    g.process.stdin = { isTTY: false, readable: false, on: function (): any { return this; },
+        once: function (): any { return this; }, resume: function (): any { return this; },
+        pause: function (): any { return this; }, setEncoding: function (): any { return this; },
+        setRawMode: function (): any { return this; }, read: function (): any { return null; },
+        removeListener: function (): any { return this; }, destroy: function (): void {} };
 }
 if (!g.process.pid) g.process.pid = 1;
 if (!g.process.ppid) g.process.ppid = 0;
@@ -2835,6 +2868,62 @@ if (!g.__nodeBuiltins.http) {
         isatty: function (): boolean { return false; },
         ReadStream: function () {},
         WriteStream: function () {},
+    });
+    // readline: line splitting over an input stream plus the terminal helpers.
+    // The terminal helpers are no-ops on a non-TTY; pi imports readline while
+    // building its TUI even when it only prints --version.
+    function createReadlineInterface(opts: any): any {
+        const input = opts && opts.input;
+        const output = opts && opts.output;
+        const iface: any = new g.EventEmitter();
+        let buf = "";
+        if (input && typeof input.on === "function") {
+            input.on("data", function (d: any): void {
+                buf += String(d);
+                let i;
+                while ((i = buf.indexOf("\n")) >= 0) {
+                    const line = buf.slice(0, i).replace(/\r$/, "");
+                    buf = buf.slice(i + 1);
+                    iface.emit("line", line);
+                }
+            });
+            input.on("end", function (): void {
+                if (buf) { iface.emit("line", buf); buf = ""; }
+                iface.emit("close");
+            });
+        }
+        iface.question = function (q: string, cb: any): void {
+            if (output && output.write) output.write(q);
+            iface.once("line", function (line: string): void { cb(line); });
+        };
+        iface.setPrompt = function (): void {};
+        iface.prompt = function (): void {};
+        iface.pause = function (): any { return iface; };
+        iface.resume = function (): any { return iface; };
+        iface.close = function (): void { iface.emit("close"); };
+        iface.write = function (d: any): void { if (output && output.write) output.write(d); };
+        return iface;
+    }
+    registerBuiltin("readline", {
+        createInterface: createReadlineInterface,
+        Interface: function () {},
+        clearLine: function (stream: any, dir: any, cb?: any): boolean { if (cb) cb(); return true; },
+        clearScreenDown: function (stream: any, cb?: any): boolean { if (cb) cb(); return true; },
+        cursorTo: function (stream: any, x: any, y?: any, cb?: any): boolean { if (typeof y === "function") { cb = y; } if (cb) cb(); return true; },
+        moveCursor: function (stream: any, dx: any, dy: any, cb?: any): boolean { if (cb) cb(); return true; },
+        emitKeypressEvents: function (): void {},
+    });
+    registerBuiltin("readline/promises", {
+        createInterface: function (opts: any): any {
+            const iface: any = createReadlineInterface(opts);
+            iface.question = function (q: string): Promise<string> {
+                return new Promise(function (resolve: any): void {
+                    if (opts && opts.output && opts.output.write) opts.output.write(q);
+                    iface.once("line", resolve);
+                });
+            };
+            return iface;
+        },
     });
     // vm: contexts are sandbox objects used as the scope of a direct eval (with).
     // This is not V8's realm isolation -- var declarations do not land on the
