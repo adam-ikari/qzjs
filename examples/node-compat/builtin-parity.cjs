@@ -508,6 +508,19 @@ t("fs.fstat-fsync", () => {
     fs.unlinkSync(p);
     return [st.isFile(), st.size, text];
 });
+t("fs.symlink-link-readlink", () => {
+    const dir = "/tmp/qz-parity-ln-" + process.pid;
+    fs.mkdirSync(dir, { recursive: true });
+    const target = dir + "/target.txt", link = dir + "/link.txt", hard = dir + "/hard.txt";
+    fs.writeFileSync(target, "data");
+    fs.symlinkSync(target, link);
+    fs.linkSync(target, hard);
+    const rl = fs.readlinkSync(link);
+    const isLink = fs.lstatSync(link).isSymbolicLink();
+    const hardText = fs.readFileSync(hard, "utf8");
+    fs.unlinkSync(link); fs.unlinkSync(hard); fs.unlinkSync(target); fs.rmdirSync(dir);
+    return [rl === target, isLink, hardText];
+});
 ta("fs.exists callback", () => new Promise((resolve) => {
     const p = "/tmp/qz-parity-exists-" + process.pid;
     fs.writeFileSync(p, "x");

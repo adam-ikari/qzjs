@@ -86,6 +86,9 @@ static JSValue js_pal_fs_rename_sync(JSContext *ctx, JSValueConst this_val, int 
 static JSValue js_pal_fs_realpath_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_chmod_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_utimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_readlink_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_symlink_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_link_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_read_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1665,6 +1668,81 @@ static JSValue js_pal_fs_utimes_sync(JSContext *ctx, JSValueConst this_val, int 
     return JS_UNDEFINED;
 }
 
+static JSValue js_pal_fs_readlink_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsReadlinkSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    char buf[PATH_MAX];
+    ssize_t n = readlink(path, buf, sizeof(buf) - 1);
+    if (n < 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "readlink", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_NewStringLen(ctx, buf, (size_t)n);
+}
+
+/* symlink(target, path): the target is stored verbatim (it need not exist and
+ * may point outside the sandbox); the link location is validated. */
+static JSValue js_pal_fs_symlink_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 2) return JS_ThrowTypeError(ctx, "fsSymlinkSync requires target, path");
+    const char *target = JS_ToCString(ctx, argv[0]);
+    if (!target) return JS_EXCEPTION;
+    const char *path = JS_ToCString(ctx, argv[1]);
+    if (!path) { JS_FreeCString(ctx, target); return JS_EXCEPTION; }
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, target); JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    int rc = symlink(target, path);
+    JS_FreeCString(ctx, target);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "symlink", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_UNDEFINED;
+}
+
+/* link(existing, newpath): a hard link; both paths are sandbox-validated. */
+static JSValue js_pal_fs_link_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 2) return JS_ThrowTypeError(ctx, "fsLinkSync requires existing, newpath");
+    const char *from = JS_ToCString(ctx, argv[0]);
+    if (!from) return JS_EXCEPTION;
+    const char *to = JS_ToCString(ctx, argv[1]);
+    if (!to) { JS_FreeCString(ctx, from); return JS_EXCEPTION; }
+    if (!bridge_validate_path(rt, from) || !bridge_validate_path(rt, to)) {
+        JS_FreeCString(ctx, from); JS_FreeCString(ctx, to);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    int rc = link(from, to);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "link", to);
+        JS_FreeCString(ctx, from); JS_FreeCString(ctx, to);
+        return e;
+    }
+    JS_FreeCString(ctx, from); JS_FreeCString(ctx, to);
+    return JS_UNDEFINED;
+}
+
 /* mode: numbers follow POSIX (F_OK=0, X_OK=1, W_OK=2, R_OK=4), strings are "rwx" combinations. */
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -3004,6 +3082,9 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "fsRmdirSync", JS_NewCFunction(jsctx, js_pal_fs_rmdir_sync, "fsRmdirSync", 1));
     JS_SetPropertyStr(jsctx, pal, "fsRenameSync", JS_NewCFunction(jsctx, js_pal_fs_rename_sync, "fsRenameSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsRealpathSync", JS_NewCFunction(jsctx, js_pal_fs_realpath_sync, "fsRealpathSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsReadlinkSync", JS_NewCFunction(jsctx, js_pal_fs_readlink_sync, "fsReadlinkSync", 1));
+    JS_SetPropertyStr(jsctx, pal, "fsSymlinkSync", JS_NewCFunction(jsctx, js_pal_fs_symlink_sync, "fsSymlinkSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsLinkSync", JS_NewCFunction(jsctx, js_pal_fs_link_sync, "fsLinkSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsChmodSync", JS_NewCFunction(jsctx, js_pal_fs_chmod_sync, "fsChmodSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsUtimesSync", JS_NewCFunction(jsctx, js_pal_fs_utimes_sync, "fsUtimesSync", 3));
     JS_SetPropertyStr(jsctx, pal, "fsAccessSync", JS_NewCFunction(jsctx, js_pal_fs_access_sync, "fsAccessSync", 2));

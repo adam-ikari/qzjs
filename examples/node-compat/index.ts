@@ -2274,6 +2274,10 @@ if (!g.__nodeBuiltins.fs) {
         },
         renameSync: function (from: any, to: any): void { qfs.renameSync(abs(from), abs(to)); },
         realpathSync: function (p: any): string { return qfs.realpathSync(abs(p)); },
+        readlinkSync: function (p: any): string { return qfs.readlinkSync(abs(p)); },
+        // The link target is stored verbatim (Node does not resolve it either).
+        symlinkSync: function (target: any, p: any, type?: any): void { qfs.symlinkSync(String(target), abs(p)); },
+        linkSync: function (existing: any, p: any): void { qfs.linkSync(abs(existing), abs(p)); },
         chmodSync: function (p: any, mode: any): void { qfs.chmodSync(abs(p), mode); },
         // Node accepts seconds or a Date for each timestamp; qzjs.fs takes seconds.
         utimesSync: function (p: any, atime: any, mtime: any): void {
@@ -2416,6 +2420,9 @@ if (!g.__nodeBuiltins.fs) {
     fs.ftruncate = nodeCallback(fs.ftruncateSync, fs);
     fs.rename = nodeCallback(fs.renameSync, fs);
     fs.realpath = nodeCallback(fs.realpathSync, fs);
+    fs.readlink = nodeCallback(fs.readlinkSync, fs);
+    fs.symlink = nodeCallback(fs.symlinkSync, fs);
+    fs.link = nodeCallback(fs.linkSync, fs);
     fs.access = nodeCallback(fs.accessSync, fs);
     fs.open = nodeCallback(fs.openSync, fs);
     fs.close = nodeCallback(fs.closeSync, fs);

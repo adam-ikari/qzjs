@@ -2881,8 +2881,20 @@ TEST_F(PolyfillTest, FsSyncFace) {
         "Math.floor(_ut.mtimeMs / 1000) + ':' + Math.floor(_ut.atimeMs / 1000)").c_str(), &v));
     EXPECT_EQ("1600000000:1700000000", v);
 
+    /* symlink / hard link / readlink */
+    std::string link = file + ".link";
+    std::string hard = file + ".hard";
+    std::string llit = JSON_string(link.c_str());
+    std::string hlit = JSON_string(hard.c_str());
+    ASSERT_TRUE(host_value(h, ("qzjs.fs.symlinkSync(" + plit + ", " + llit + ");"
+        "qzjs.fs.linkSync(" + plit + ", " + hlit + ");"
+        "qzjs.fs.readlinkSync(" + llit + ")").c_str(), &v));
+    EXPECT_EQ(file, v);
+
     /* cleanup */
-    ASSERT_TRUE(host_value(h, ("qzjs.fs.unlinkSync(" + plit + ");"
+    ASSERT_TRUE(host_value(h, ("qzjs.fs.unlinkSync(" + llit + ");"
+        "qzjs.fs.unlinkSync(" + hlit + ");"
+        "qzjs.fs.unlinkSync(" + plit + ");"
         "qzjs.fs.rmdirSync(" + ablit + ");"
         "qzjs.fs.rmdirSync(" + alit + ");"
         "qzjs.fs.rmdirSync(" + dlit + ");"
