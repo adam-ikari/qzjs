@@ -16,6 +16,7 @@
 // Under whole-table clearing, step 3 (or 4) wipes 1+2 and neither breakpoint
 // ever hits.
 import { EventEmitter } from 'node:events';
+import { runtimeExecutable } from './lib/runtime.mjs';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { QzjsDebugSession } from '../out/adapter/qzjsDebugSession.js';
@@ -39,9 +40,7 @@ const cfg = {
   request: 'launch',
   name: 'breakpoint-scope',
   program: SRC,
-  runtimeExecutable:
-    process.env.QZJS_RUNTIME ||
-    fileURLToPath(new URL('../../../build_dbg/qzjs', import.meta.url)),
+  runtimeExecutable,
   runtimeArgs: [],
   env: {},
 };

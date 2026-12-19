@@ -6,6 +6,7 @@
 // bump). Also asserts program stdout still reaches the Debug Console after
 // the relay-parser rewrite (the `r 7` line printed once the function returns).
 import { EventEmitter } from 'node:events';
+import { runtimeExecutable } from './lib/runtime.mjs';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { QzjsDebugSession } from '../out/adapter/qzjsDebugSession.js';
@@ -29,9 +30,7 @@ const cfg = {
   request: 'launch',
   name: 'variables-expand',
   program: SRC,
-  runtimeExecutable:
-    process.env.QZJS_RUNTIME ||
-    fileURLToPath(new URL('../../../build_dbg/qzjs', import.meta.url)),
+  runtimeExecutable,
   runtimeArgs: [],
   env: {},
 };
