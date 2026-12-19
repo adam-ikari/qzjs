@@ -4,7 +4,7 @@ title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
 category: project
 status: active
 created: "2026-12-19T14:07:04"
-updated: "2026-12-20T07:31:11"
+updated: "2026-12-20T07:49:22"
 ---
 
 <!-- compiled_truth -->
@@ -57,4 +57,10 @@ AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB w
   kind: evidence
   summary: "AOT 定时器嵌套闭包缺陷（2026-12-20）：在函数内 arm 的 setTimeout，回调为 wasm 闭包时不会触发（模块级闭包会触发；函数内传 console.log 这类宿主函数回调也会触发）。探针 p9d/p9e：arm(){ setTimeout(()=>{globalThis.__t=2},0) } 后 __t 仍 undefined；arm(){ setTimeout(console.log,0) } 能输出。stdout 丢失问题已由 81f1f257 修复（qz_destroy flush）。"
   source: probes /tmp/opencode/aotprobe p9c/p9d/p9e
+  affects: [pi-port]
+
+- time: 2026-12-20T07:49:22
+  kind: evidence
+  summary: "AOT 回调内宿主对象属性写失败（2026-12-20）：在 setTimeout 回调里 (Math as any).__x=1 后读回 undefined，(globalThis as any).__t=2 同样丢失；同一回调里 Math.floor 读正常、POJO o.b=2 写入正常，模块顶层对 globalThis 的写入也正常。探针 p9g/p9h。说明写路径在 job 回调内静默失效，不是定时器未触发（回调确实执行）。"
+  source: probes /tmp/opencode/aotprobe p9g/p9h
   affects: [pi-port]
