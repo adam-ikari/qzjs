@@ -4,7 +4,7 @@ title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
 category: project
 status: active
 created: "2026-12-19T14:07:04"
-updated: "2026-12-20T06:34:20"
+updated: "2026-12-20T07:31:11"
 ---
 
 <!-- compiled_truth -->
@@ -51,4 +51,10 @@ AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB w
   kind: evidence
   summary: "AOT async 续体实测新证据（2026-12-20）：await 之后的续体确实执行（继续体里 throw 的 Error 被 rejection tracker 观察到），外层 promise 也会 resolve；但续体里的 console.log 不产生输出、也不到达 qz.log，而同位置的 String(1) 正常。先前探针里挂带副作用的 then 回调才让 resumed 出现。下一步：查 await 后 console 绑定与 g_current_rt/句柄表的关系。探针在 /tmp/opencode/aotprobe（plogthrow/pcon/pe）。"
   source: "probes /tmp/opencode/aotprobe; build 2026-12-20"
+  affects: [pi-port]
+
+- time: 2026-12-20T07:31:11
+  kind: evidence
+  summary: "AOT 定时器嵌套闭包缺陷（2026-12-20）：在函数内 arm 的 setTimeout，回调为 wasm 闭包时不会触发（模块级闭包会触发；函数内传 console.log 这类宿主函数回调也会触发）。探针 p9d/p9e：arm(){ setTimeout(()=>{globalThis.__t=2},0) } 后 __t 仍 undefined；arm(){ setTimeout(console.log,0) } 能输出。stdout 丢失问题已由 81f1f257 修复（qz_destroy flush）。"
+  source: probes /tmp/opencode/aotprobe p9c/p9d/p9e
   affects: [pi-port]
