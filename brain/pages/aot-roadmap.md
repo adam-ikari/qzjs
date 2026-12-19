@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-12-18T16:50:11"
+updated: "2026-12-19T14:38:50"
 ---
 
 <!-- compiled_truth -->
@@ -855,3 +855,9 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
   summary: "num 档位运算越界 trap 已修（2026-12-18）：brain 2026-11-25 记录的『emitBitI32 对 >>> 0 用 i32.trunc_f64_s 直接 trap』确诊并修复。排查中发现更大的测试盲区：audit_diff.js 对所有参数一律 _fromJS 成 tagged i64 位型（BigInt），num 模式导出收到 BigInt 在调用边界就抛 'Cannot convert a BigInt value to a number'，因此带参数的 num 函数从未真正被差分审计过。修法：audit_diff 对 num 函数直接传 JS number；emitBitI32 与一元 ~ 改为先调宿主 qz.to_i32（JS host x|0；C guest fmod(trunc(x),2^32)）再做 i32 运算，与 JS ToInt32/ToUint32 一致（mod 2^32、NaN/Inf→0）。新增 10 个 corpus47 边界用例（2^31、-2^31-1、2^32、NaN、Inf、-1e300、小数、移位、~）。验证：test_aot ALL PASS；corpus47 audit_diff 179/179、glue 179/179；test_m6b_e2e 全组 PASS。"
   source: "commit fix(aot): num-mode bitwise ops wrap like ToInt32/ToUint32"
   affects: [aot-roadmap]
+
+- time: 2026-12-19T14:38:50
+  kind: note
+  summary: "长期跟踪（pi 移植实测）：① Promise 未支持——new Promise 被 emitter 明确拒绝（内建类 Promise 未实现），而 Promise.resolve(1) 能编译却在模块初始化失败 TypeError: not an object；② setTimeout 等 timer 宿主函数在编译期即报未定义函数。结论：AOT 目前不能运行异步入口。复现与上下文见 docs/dev/pi-port.md 与 brain pi-port。"
+  source: pi port 2026-12-19
+  affects: [aot-roadmap, pi-port]
