@@ -280,3 +280,12 @@ if(QZ_NODE_EXECUTABLE AND QZ_BUILD_CLI)
             ENVIRONMENT "QZJS=$<TARGET_FILE:qz_cli>")
     endforeach()
 endif()
+
+# AOT differential harness: compiles the TS corpus with the in-tree emitter and
+# runs the wasm on Node's WebAssembly (no wamrc needed). Needs Node and the
+# typescript package installed in src/qzvm/aot/node_modules.
+if(QZ_NODE_EXECUTABLE AND EXISTS "${PROJECT_SOURCE_DIR}/src/qzvm/aot/node_modules/typescript")
+    add_test(NAME test_aot
+      COMMAND ${QZ_NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/src/qzvm/aot/test_aot.js)
+    set_tests_properties(test_aot PROPERTIES LABELS "offline;aot")
+endif()

@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **test(aot): the AOT differential runs under ctest**. `src/qzvm/aot/test_aot.js` (the TS→wasm emitter corpus run on Node's WebAssembly, 370 checks) was a manual command; it is now registered as `test_aot` (label `offline`) when Node and the `typescript` package in `src/qzvm/aot/node_modules` are available. `ctest -L offline` is 45/45.
 - **fix(aot): symbol identity across host handles**. `Symbol.for("a") === Symbol.for("a")` was false: each host return tagged a fresh handle and `===` compared handle indices. Both hosts now compare the underlying values for real handle-table entries (JS host: `0x7FFD`; C host: `0x7FFD` and `0x7FF9` indices below the POJO range) via strict equality, so registered symbols match while `Symbol("x")` stays distinct. `mix.ts` gains a `symEq` workload checked by the in-module e2e.
 - **fix(aot): static builtin methods get their parent object as receiver**. `Promise.resolve(1)` compiled but failed at module init with `TypeError: not an object`, because the host invoked dotted builtins with `this = undefined` and `Promise.resolve` requires `this` to be the Promise constructor. The JS host (`qzvm.js`) and the C in-module host (`guest_entry.c`) now resolve the parent for `A.b` and pass it as the receiver. `new Promise` remains the tracked AOT gap.
 - **docs(compress): the English page carries the notes the Chinese one had**. The miniz backing and the `serve()` gzip example were only documented in Chinese. Found by the reverse direction of the inline-code identifier diff.
