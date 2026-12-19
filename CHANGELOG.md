@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **docs(fetch): the Chinese fetch page matches the English one**. It still claimed redirects are not followed, that request bodies are always strings (no FormData/Blob), and that `blob()` returns text; it now documents the real redirect modes, accepted body types, constructor validation and the `Blob` content-type.
 - **docs(console): the console page describes the Console Standard behavior**. It still said objects print via `JSON.stringify`, that groups do not indent and that `table` prints JSON; it now documents format specifiers, the compact inspect form, the full method set and the text-stream limits.
 - **build: `make verify-inmod` covers the AOT in-module line**. The guest async-drain e2e (which also configures/builds the wasm32-wasi `build-inmod`) and the 113-primitive QZ contract e2e were manual commands. The new target runs both against `build-inmod`.
 - **build: `make verify` runs every real-I/O e2e suite CI runs**. The target listed 10 of the 18 scripts; the service-worker suite, seed determinism, memory limit and worker-builtins parity were CI-only, so a local verify could be green while those were red. All eight pass on an ISOLATED build.

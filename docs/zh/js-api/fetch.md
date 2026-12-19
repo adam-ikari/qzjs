@@ -142,7 +142,10 @@ try {
 ## 注意事项
 
 - 仅支持 HTTP/HTTPS 协议（不支持 `file://`、`data://`）
-- 重定向不会自动跟随——返回服务器发送的任何内容
-- 请求体始终以字符串形式发送（不支持 FormData 或 Blob 上传）
-- `response.blob()` 以文本形式返回响应体（Blob 类型尚未完全可用）
+- 仅支持 HTTP/HTTPS 协议（不支持 `file://`、`data://`）
+- 默认跟随重定向（`init.redirect` 默认 `'follow'`，最多 20 跳；`Location` 相对响应 URL 解析，301/302/303 按规范把 POST 改为 GET）。`redirect: 'manual'` 返回 `opaqueredirect` 响应；`redirect: 'error'` 遇到 3xx 抛 `TypeError`
+- `Headers.get(name)` 只在头不存在时返回 `null`——存在但值为空的头返回 `''`
+- `Request`/`Response` 构造器校验输入：`method` 必须是合法 HTTP token（非空、无空白），URL 必须是绝对地址，`status` 必须是 200–599 的整数（`Response.error()` 内部用 status 0）
+- `request.arrayBuffer()` / `response.arrayBuffer()` 返回真实 `ArrayBuffer`；`request.blob()` / `response.blob()` 返回 `Blob` 实例（带响应体的 content-type）
+- 请求体接受字符串、`Uint8Array`、`ArrayBuffer` 或 `ReadableStream`（传输时序列化为字节）
 - 请求头行最大长度为 4096 字节（实现限制）
