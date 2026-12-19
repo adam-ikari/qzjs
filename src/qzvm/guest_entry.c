@@ -1401,6 +1401,16 @@ static int qz_strict_eq(JSContext *ctx, int64_t a, int64_t b)
         return memcmp((const void *)(uintptr_t)((uint32_t)ua + 4),
                       (const void *)(uintptr_t)((uint32_t)ub + 4), la) == 0;
     }
+    /* 句柄表里的真实 JS 值（0x7FFD；0x7FF9 的 idx 2..QZ_POJO_MIN_OFF-1）：
+     * 同一个值（如 Symbol.for 的结果）可能每次拿到不同索引，按底层值严格
+     * 相等比较。0x7FF9 的 0/1 是 undefined/null，>= QZ_POJO_MIN_OFF 是内存块
+     * （物化每次新建对象，仍按偏移比较）；闭包 0x7FFF 不可物化，不在此列。 */
+    if (ta == 0x7FFD || (ta == 0x7FF9 && (uint32_t)ua >= 2 && (uint32_t)ua < QZ_POJO_MIN_OFF)) {
+        JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
+        int same = JS_IsStrictEqual(ctx, va, vb);
+        JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb);
+        return same;
+    }
     /* 其余句柄：引用相等即偏移相等（对象/数组/闭包/实例）；
      * null/undefined/布尔按低位。 */
     return (uint32_t)(ua & 0xFFFFFFFFu) == (uint32_t)(ub & 0xFFFFFFFFu);

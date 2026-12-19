@@ -2286,7 +2286,16 @@ function makeQzvm(strings, opts) {
     ge:   (a, b) => bool(toJS(a) >= toJS(b)),
     // == / === 对「对象类句柄」（POJO 0x7FF9|off≥8、实例 0x7FFE、宿主 0x7FFD）按 (tag|off) 身份比较
     // （物化对象每次新建，不能靠引用相等）；其余按 toJS 值比较（宽松 == 另走 qz.eq）。
-    seq:  (a, b) => { const ua = BigInt.asUintN(64, a), ub = BigInt.asUintN(64, b); const oa = isObjHandle(ua), ob = isObjHandle(ub); return oa || ob ? bool(oa && ob && ua === ub) : bool(toJS(a) === toJS(b)); },
+    seq:  (a, b) => {
+      const ua = BigInt.asUintN(64, a), ub = BigInt.asUintN(64, b);
+      const oa = isObjHandle(ua), ob = isObjHandle(ub);
+      if (oa && ob && (ua >> 48n) === HOST_HI && (ub >> 48n) === HOST_HI) {
+          // 宿主承载值：同一 JS 值（如 Symbol.for 的结果）可能每次拿到不同句柄，
+          // 按底层值的严格相等比较（对象/symbol 身份、字符串内容）。
+          return bool(toJS(a) === toJS(b));
+      }
+      return oa || ob ? bool(oa && ob && ua === ub) : bool(toJS(a) === toJS(b));
+  },
     sne:  (a, b) => { const ua = BigInt.asUintN(64, a), ub = BigInt.asUintN(64, b); const oa = isObjHandle(ua), ob = isObjHandle(ub); return oa || ob ? bool(!(oa && ob && ua === ub)) : bool(toJS(a) !== toJS(b)); },
     // 宽松相等 == / 不等 !=：JS 强制转换（ToPrimitive/ToNumber；1=="1"=true、null==undefined=true）
     eq:   (a, b) => { const ua = BigInt.asUintN(64, a), ub = BigInt.asUintN(64, b); const oa = isObjHandle(ua), ob = isObjHandle(ub); return bool(oa && ob ? ua === ub : toJS(a) == toJS(b)); },   // 两个对象 → 身份；其余走 JS 宽松相等（含对象↔原始值强转）

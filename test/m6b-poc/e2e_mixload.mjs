@@ -96,6 +96,7 @@ chk('cbReduceRight()', call('cbReduceRight', []), 's:3:2:2:1:1:0|undefined:2');
 chk('cbThisArg()', call('cbThisArg', []), '8,10|1,2');
 chk('errFromHostMethod()', call('errFromHostMethod', []), 'true:RangeError');
 chk('elemKeyRead()', call('elemKeyRead', []), 'function|null|7|undefined');
+chk('symEq()', call('symEq', []), 'true|false');
 
 L.qz_destroy(rt);
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }

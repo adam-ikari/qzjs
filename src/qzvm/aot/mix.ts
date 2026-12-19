@@ -324,3 +324,11 @@ function elemKeyRead(): any {
   const h = o["f"];
   return typeof h + "|" + String(o["f"](null)) + "|" + String(o["n"]) + "|" + String(o["missing"]);   // V8: function|null|7|undefined
 }
+
+// Symbol identity survives host round-trips: Symbol.for returns the same
+// registered symbol, Symbol() a fresh one. Both hosts compared handle indices,
+// so two calls gave different handles for the same symbol.
+function symEq(): any {
+  const a = Symbol.for("qz");
+  return [a === Symbol.for("qz"), Symbol("x") === Symbol("x")].join("|");   // V8: true|false
+}
