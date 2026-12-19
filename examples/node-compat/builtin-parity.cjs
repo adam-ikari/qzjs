@@ -311,6 +311,66 @@ ta("web.microtask-order", async () => {
     await new Promise((r) => setTimeout(r, 0));
     return seq;
 });
+ta("web.subtle-digest", async () => {
+    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("abc"));
+    return Array.from(new Uint8Array(d)).slice(0, 8);
+});
+ta("web.subtle-aes-gcm", async () => {
+    const key = await crypto.subtle.importKey("raw", new Uint8Array(16), "AES-GCM", false, ["encrypt", "decrypt"]);
+    const iv = new Uint8Array(12);
+    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode("hello"));
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
+    return [new TextDecoder().decode(pt), new Uint8Array(ct).length];
+});
+ta("web.subtle-hmac", async () => {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("k"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("data"));
+    return Array.from(new Uint8Array(sig)).slice(0, 8);
+});
+ta("web.subtle-hkdf", async () => {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("secret"), "HKDF", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new Uint8Array(0) }, key, 128);
+    return Array.from(new Uint8Array(bits)).slice(0, 8);
+});
+ta("web.subtle-ecdsa", async () => {
+    const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const data = new TextEncoder().encode("m");
+    const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, kp.privateKey, data);
+    return [await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, kp.publicKey, sig, data), sig.byteLength > 0];
+});
+ta("web.subtle-export", async () => {
+    const key = await crypto.subtle.importKey("raw", new Uint8Array([1, 2, 3, 4]), { name: "HMAC", hash: "SHA-256" }, true, ["sign"]);
+    const raw = await crypto.subtle.exportKey("raw", key);
+    const jwk = await crypto.subtle.exportKey("jwk", key);
+    return [Array.from(new Uint8Array(raw)), jwk.kty, jwk.alg, typeof jwk.k];
+});
+ta("web.streams-tee", async () => {
+    const rs = new ReadableStream({ start(c) { c.enqueue(1); c.enqueue(2); c.close(); } });
+    const [a, b] = rs.tee();
+    const readAll = async (r) => { const out = []; for (;;) { const { value, done } = await r.read(); if (done) return out; out.push(value); } };
+    return [await readAll(a.getReader()), await readAll(b.getReader())];
+});
+ta("web.streams-byob", async () => {
+    const rs = new ReadableStream({ type: "bytes", pull(c) { c.enqueue(new Uint8Array([1, 2, 3, 4])); c.close(); } });
+    const reader = rs.getReader({ mode: "byob" });
+    const first = await reader.read(new Uint8Array(8));
+    return [Array.from(first.value), first.done];
+});
+ta("web.transform-stream", async () => {
+    const rs = new ReadableStream({ start(c) { c.enqueue("a"); c.enqueue("b"); c.close(); } });
+    const ts = new TransformStream({ transform(chunk, ctrl) { ctrl.enqueue(chunk.toUpperCase()); } });
+    const reader = rs.pipeThrough(ts).getReader();
+    const out = [];
+    for (;;) { const { value, done } = await reader.read(); if (done) break; out.push(value); }
+    return out;
+});
+ta("web.text-streams", async () => {
+    const rs = new ReadableStream({ start(c) { c.enqueue("h\u00e9"); c.close(); } });
+    const reader = rs.pipeThrough(new TextEncoderStream()).pipeThrough(new TextDecoderStream()).getReader();
+    const out = [];
+    for (;;) { const { value, done } = await reader.read(); if (done) break; out.push(value); }
+    return out.join("");
+});
 t("fetch.headers-basics", () => {
     const h = new Headers({ "X-A": "1" });
     h.append("x-a", "2");
