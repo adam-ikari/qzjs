@@ -45,7 +45,7 @@ Native / platform modules (externalized by the port):
 |---|---|
 | `run.mjs cli --version` | `0.73.1` |
 | `run.mjs cli --help` | full help text (commands, options, tools) |
-| `run.mjs cli list` | `No packages installed.` (a `proper-lockfile` stack trace is printed first) |
+| `run.mjs cli list` | `No packages installed.` |
 | `run.mjs cli -p ... "say hi"` | **blocked on a provider**: a TypeScript extension now loads through jiti (gaps 4-5 fixed), but the CLI stops at `No API key found for the selected model` |
 | `run.mjs agent` | one real agent turn on pi's **faux provider**: `EVENTS agent_start,turn_start,message_start,message_end,message_start,message_update,message_update,message_update,message_end,turn_end,agent_end`, `MESSAGES 2`, `LAST [{"type":"text","text":"hello from pi"}]` |
 
@@ -82,13 +82,11 @@ Open gaps (not fixed):
 
 7. **`process.exit()` cannot exit**. The layer's implementation throws; pi calls it after printing
    `--version`. The output still appears, but the runtime does not terminate on demand.
-8. **`proper-lockfile` prints a stack trace** on `pi list` while resolving the canonical path
-   (functionality continues).
-9. **`child_process` and `worker_threads.Worker` throw** in the layer; pi's bash tool and any worker
+8. **`child_process` and `worker_threads.Worker` throw** in the layer; pi's bash tool and any worker
    use cannot run.
-10. **No TTY**: pi-tui can render text, but interactive input needs a real terminal and
-    `readline` raw mode.
-11. **Native addons** (`clipboard`, `photon-node`, `koffi`) cannot load; the port externalizes them
+9. **No TTY**: pi-tui can render text, but interactive input needs a real terminal and
+   `readline` raw mode.
+10. **Native addons** (`clipboard`, `photon-node`, `koffi`) cannot load; the port externalizes them
     and pi's optional paths degrade.
 
 ## AOT result
