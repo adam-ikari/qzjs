@@ -81,7 +81,7 @@ Node 的模块加载、配置读取和大量服务端代码在调用点需要同
 
 因此 qzjs 公开一组同步原语（`qzjs.fs` 的 sync 面），C 层只提供能力：
 
-- 路径级：`statSync` / `lstatSync` / `mkdirSync` / `readdirSync` / `unlinkSync` / `rmdirSync` / `renameSync` / `realpathSync` / `chmodSync` / `accessSync` / `existsSync`
+- 路径级：`statSync` / `lstatSync` / `mkdirSync` / `readdirSync` / `unlinkSync` / `rmdirSync` / `renameSync` / `realpathSync` / `chmodSync` / `utimesSync` / `accessSync` / `existsSync`
 - 内容级：`readFileSync` / `readFileBinarySync` / `writeFileSync`
 - fd 级：`openSync`（flags 字符串或数字、mode）/ `closeSync` / `readSync` / `writeSync` / `preadSync` / `pwriteSync` / `ftruncateSync` / `fsyncSync` / `fstatSync` / `sizeSync`
 

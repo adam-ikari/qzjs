@@ -81,7 +81,7 @@ Node's module loading, config reading, and a lot of server code need synchronous
 
 So qzjs exposes a set of sync primitives (the sync surface of `qzjs.fs`), with the C layer providing only capabilities:
 
-- Path level: `statSync` / `lstatSync` / `mkdirSync` / `readdirSync` / `unlinkSync` / `rmdirSync` / `renameSync` / `realpathSync` / `chmodSync` / `accessSync` / `existsSync`
+- Path level: `statSync` / `lstatSync` / `mkdirSync` / `readdirSync` / `unlinkSync` / `rmdirSync` / `renameSync` / `realpathSync` / `chmodSync` / `utimesSync` / `accessSync` / `existsSync`
 - Content level: `readFileSync` / `readFileBinarySync` / `writeFileSync`
 - fd level: `openSync` (flags string or number, mode) / `closeSync` / `readSync` / `writeSync` / `preadSync` / `pwriteSync` / `ftruncateSync` / `fsyncSync` / `fstatSync` / `sizeSync`
 

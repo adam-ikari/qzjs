@@ -34,6 +34,8 @@
 #include <string.h>
 #include <stdbool.h>
 #include <sys/stat.h>
+#include <sys/time.h>  /* utimes: struct timeval */
+#include <math.h>      /* floor -- fractional utimes seconds */
 #include <errno.h>
 #include <unistd.h>   /* pread/pwrite/ftruncate/fsync/close -- SyncAccessHandle internals */
 #include <fcntl.h>    /* open() */
@@ -83,6 +85,7 @@ static JSValue js_pal_fs_rmdir_sync(JSContext *ctx, JSValueConst this_val, int a
 static JSValue js_pal_fs_rename_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_realpath_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_chmod_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_utimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_read_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1397,6 +1400,7 @@ static JSValue bridge_stat_object(JSContext *ctx, const struct stat *st)
     JS_SetPropertyStr(ctx, obj, "size", JS_NewInt64(ctx, (int64_t)st->st_size));
     JS_SetPropertyStr(ctx, obj, "mode", JS_NewInt32(ctx, (int32_t)(st->st_mode & 07777)));
     JS_SetPropertyStr(ctx, obj, "mtimeMs", JS_NewFloat64(ctx, (double)st->st_mtime * 1000.0));
+    JS_SetPropertyStr(ctx, obj, "atimeMs", JS_NewFloat64(ctx, (double)st->st_atime * 1000.0));
     JS_SetPropertyStr(ctx, obj, "ctimeMs", JS_NewFloat64(ctx, (double)st->st_ctime * 1000.0));
     JS_SetPropertyStr(ctx, obj, "ino", JS_NewInt64(ctx, (int64_t)st->st_ino));
     return obj;
@@ -1617,6 +1621,43 @@ static JSValue js_pal_fs_chmod_sync(JSContext *ctx, JSValueConst this_val, int a
     if (rc != 0) {
         int err = errno;
         JSValue e = bridge_throw_fs(ctx, err, "chmod", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_UNDEFINED;
+}
+
+/* utimes(path, atime, mtime): seconds since the epoch (fractional allowed),
+ * the same unit Node's fs.utimes takes for numbers. */
+static JSValue js_pal_fs_utimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    double atime = 0.0, mtime = 0.0;
+    if (argc < 3) return JS_ThrowTypeError(ctx, "fsUtimesSync requires path, atime, mtime");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    if (JS_ToFloat64(ctx, &atime, argv[1]) || JS_ToFloat64(ctx, &mtime, argv[2])) {
+        JS_FreeCString(ctx, path);
+        return JS_EXCEPTION;
+    }
+    struct timeval times[2];
+    double vals[2] = { atime, mtime };
+    for (int i = 0; i < 2; i++) {
+        /* floor keeps negative pre-epoch times correct: -1.5s -> sec -2, usec 500000. */
+        double sec = floor(vals[i]);
+        times[i].tv_sec = (time_t)sec;
+        times[i].tv_usec = (suseconds_t)((vals[i] - sec) * 1000000.0);
+    }
+    int rc = utimes(path, times);
+    if (rc != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "utimes", path);
         JS_FreeCString(ctx, path);
         return e;
     }
@@ -2964,6 +3005,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "fsRenameSync", JS_NewCFunction(jsctx, js_pal_fs_rename_sync, "fsRenameSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsRealpathSync", JS_NewCFunction(jsctx, js_pal_fs_realpath_sync, "fsRealpathSync", 1));
     JS_SetPropertyStr(jsctx, pal, "fsChmodSync", JS_NewCFunction(jsctx, js_pal_fs_chmod_sync, "fsChmodSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsUtimesSync", JS_NewCFunction(jsctx, js_pal_fs_utimes_sync, "fsUtimesSync", 3));
     JS_SetPropertyStr(jsctx, pal, "fsAccessSync", JS_NewCFunction(jsctx, js_pal_fs_access_sync, "fsAccessSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsReadFdSync", JS_NewCFunction(jsctx, js_pal_fs_read_fd_sync, "fsReadFdSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsWriteFdSync", JS_NewCFunction(jsctx, js_pal_fs_write_fd_sync, "fsWriteFdSync", 2));

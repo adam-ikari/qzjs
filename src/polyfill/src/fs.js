@@ -327,6 +327,7 @@ export function setupFS(pal) {
     renameSync(from, to) { pal.fsRenameSync(from, to); },
     realpathSync(path) { return pal.fsRealpathSync(path); },
     chmodSync(path, mode) { pal.fsChmodSync(path, mode); },
+    utimesSync(path, atime, mtime) { pal.fsUtimesSync(path, atime, mtime); },
     accessSync(path, mode) { pal.fsAccessSync(path, mode); },
     openSync(path, flags, mode) {
       return mode === undefined ? pal.fsOpenSync(path, flags) : pal.fsOpenSync(path, flags, mode);

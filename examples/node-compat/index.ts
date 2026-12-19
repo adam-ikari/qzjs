@@ -2193,7 +2193,8 @@ if (!g.__nodeBuiltins.fs) {
         this.mtime = new Date(info.mtimeMs);
         this.ctimeMs = info.ctimeMs === undefined ? info.mtimeMs : info.ctimeMs;
         this.ctime = new Date(this.ctimeMs);
-        this.atime = this.mtime;
+        this.atimeMs = info.atimeMs === undefined ? info.mtimeMs : info.atimeMs;
+        this.atime = new Date(this.atimeMs);
         this.birthtime = this.mtime;
         this.ino = info.ino || 0;
         this._type = info.type;
@@ -2273,6 +2274,12 @@ if (!g.__nodeBuiltins.fs) {
         renameSync: function (from: any, to: any): void { qfs.renameSync(abs(from), abs(to)); },
         realpathSync: function (p: any): string { return qfs.realpathSync(abs(p)); },
         chmodSync: function (p: any, mode: any): void { qfs.chmodSync(abs(p), mode); },
+        // Node accepts seconds or a Date for each timestamp; qzjs.fs takes seconds.
+        utimesSync: function (p: any, atime: any, mtime: any): void {
+            // Numbers are already seconds (Node); a Date is milliseconds.
+            const secs = function (t: any): number { return t instanceof Date ? t.getTime() / 1000 : Number(t); };
+            qfs.utimesSync(abs(p), secs(atime), secs(mtime));
+        },
         accessSync: function (p: any, mode: any): void { qfs.accessSync(abs(p), mode); },
         openSync: function (p: any, flags: any, mode: any): number { return qfs.openSync(abs(p), flags, mode); },
         closeSync: function (fd: number): void { qfs.closeSync(fd); },
@@ -2370,6 +2377,7 @@ if (!g.__nodeBuiltins.fs) {
     fs.unlink = nodeCallback(fs.unlinkSync, fs);
     fs.rmdir = nodeCallback(fs.rmdirSync, fs);
     fs.rm = nodeCallback(fs.rmSync, fs);
+    fs.utimes = nodeCallback(fs.utimesSync, fs);
     fs.rename = nodeCallback(fs.renameSync, fs);
     fs.realpath = nodeCallback(fs.realpathSync, fs);
     fs.access = nodeCallback(fs.accessSync, fs);

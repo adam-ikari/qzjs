@@ -2875,6 +2875,12 @@ TEST_F(PolyfillTest, FsSyncFace) {
     ASSERT_TRUE(host_value(h, "qzjs.fs.realpathSync('/tmp')", &v));
     EXPECT_EQ("/tmp", v);
 
+    /* utimes: seconds in, stat reports both timestamps back */
+    ASSERT_TRUE(host_value(h, ("qzjs.fs.utimesSync(" + plit + ", 1700000000, 1600000000);"
+        "var _ut = qzjs.fs.statSync(" + plit + ");"
+        "Math.floor(_ut.mtimeMs / 1000) + ':' + Math.floor(_ut.atimeMs / 1000)").c_str(), &v));
+    EXPECT_EQ("1600000000:1700000000", v);
+
     /* cleanup */
     ASSERT_TRUE(host_value(h, ("qzjs.fs.unlinkSync(" + plit + ");"
         "qzjs.fs.rmdirSync(" + ablit + ");"

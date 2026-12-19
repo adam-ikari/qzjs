@@ -465,6 +465,7 @@ t("fs.sync-roundtrip", () => {
     fs.writeFileSync(dir + "/a.txt", "hello");
     fs.writeFileSync(dir + "/sub/b.txt", "x");
     const names = fs.readdirSync(dir).sort();
+    fs.utimesSync(dir + "/a.txt", 1700000000, 1600000000);
     const stFile = fs.statSync(dir + "/a.txt");
     const stDir = fs.statSync(dir);
     const text = fs.readFileSync(dir + "/a.txt", "utf8");
@@ -472,7 +473,8 @@ t("fs.sync-roundtrip", () => {
     fs.unlinkSync(dir + "/sub/b.txt");
     fs.rmdirSync(dir + "/sub");
     fs.rmdirSync(dir);
-    return [names, stFile.isFile(), stDir.isDirectory(), text];
+    return [names, stFile.isFile(), stDir.isDirectory(), text,
+        Math.floor(stFile.mtimeMs / 1000), Math.floor(stFile.atimeMs / 1000)];
 });
 
 // Additional shape cases from the module surface sweep.
