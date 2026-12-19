@@ -91,6 +91,7 @@ let decrypted = await crypto.subtle.decrypt(
 | 算法 | 模式 | 密钥大小 |
 |-----------|-------|-----------|
 | `AES-CBC` | encrypt, decrypt | 128, 192, 256 |
+| `AES-GCM` | encrypt, decrypt（`iv`，可选 `additionalData`、`tagLength`） | 128, 192, 256 |
 | `AES-CTR` | encrypt, decrypt | 128, 192, 256 |
 
 ### `crypto.subtle.generateKey(algorithm, extractable, keyUsages)`

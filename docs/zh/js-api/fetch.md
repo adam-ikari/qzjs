@@ -34,7 +34,12 @@ let response = await fetch('https://example.com/api/data', {
 | `input` | `string \| Request` | URL 或 Request 对象 |
 | `init.method` | `string` | HTTP 方法（默认：`"GET"`） |
 | `init.headers` | `Headers \| object \| [string, string][]` | 请求头 |
-| `init.body` | `string \| null` | 请求体 |
+| `init.body` | `string \| Uint8Array \| ArrayBuffer \| ReadableStream \| null` | 请求体 |
+| `init.redirect` | `string` | `'follow'`（默认，最多 20 跳）/ `'manual'`（返回 `opaqueredirect`）/ `'error'`（3xx 抛 `TypeError`） |
+| `init.keepalive` | `boolean` | keep-alive 提示（默认：`false`） |
+| `init.cache` | `string` | 缓存模式（默认：`'default'`） |
+| `init.mode` | `string` | 请求模式（默认：`'cors'`） |
+| `init.credentials` | `string` | 凭据策略（默认：`'same-origin'`） |
 | `init.signal` | `AbortSignal` | 用于取消的中止信号 |
 
 ### Response 对象
