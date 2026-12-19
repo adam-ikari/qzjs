@@ -2214,12 +2214,15 @@ if (!g.__nodeBuiltins.fs) {
     Stats.prototype.isFIFO = function (): boolean { return false; };
     Stats.prototype.isSocket = function (): boolean { return false; };
     function statsOf(info: any): any { return new Stats(info); }
-    function dirent(name: string, type: string): any {
-        return { name: name,
-            isFile: function (): boolean { return type === "file"; },
-            isDirectory: function (): boolean { return type === "directory"; },
-            isSymbolicLink: function (): boolean { return type === "symlink"; } };
+    // Node exports the Dirent class and readdir/opendir entries are instances.
+    function Dirent(this: any, name: string, type: string): void {
+        this.name = name;
+        this._type = type;
     }
+    Dirent.prototype.isFile = function (): boolean { return this._type === "file"; };
+    Dirent.prototype.isDirectory = function (): boolean { return this._type === "directory"; };
+    Dirent.prototype.isSymbolicLink = function (): boolean { return this._type === "symlink"; };
+    function dirent(name: string, type: string): any { return new Dirent(name, type); }
     function writeAll(p: any, data: any, flag: string): void {
         const fd = qfs.openSync(abs(p), flag);
         try {
@@ -2334,6 +2337,27 @@ if (!g.__nodeBuiltins.fs) {
         fsyncSync: function (fd: any): void { qfs.fsyncSync(Number(fd)); },
         // fdatasync skips metadata flushes; fsync is a safe stronger implementation.
         fdatasyncSync: function (fd: any): void { qfs.fsyncSync(Number(fd)); },
+        Dirent: Dirent,
+        readvSync: function (fd: number, buffers: any[], position?: number): number {
+            let total = 0;
+            for (let i = 0; i < buffers.length; i++) {
+                const view = buffers[i] instanceof Uint8Array ? buffers[i] : new Uint8Array(buffers[i]);
+                const n = fs.readSync(fd, view, 0, view.length,
+                    position === undefined || position === null ? null : position + total);
+                total += n;
+                if (n < view.length) break;
+            }
+            return total;
+        },
+        writevSync: function (fd: number, buffers: any[], position?: number): number {
+            let total = 0;
+            for (let i = 0; i < buffers.length; i++) {
+                const view = buffers[i] instanceof Uint8Array ? buffers[i] : new Uint8Array(buffers[i]);
+                total += fs.writeSync(fd, view, 0, view.length,
+                    position === undefined || position === null ? null : position + total);
+            }
+            return total;
+        },
         readSync: function (fd: number, buffer: any, offset: number, length: number, position: number): number {
             const view = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
             const off = offset || 0;
@@ -2417,6 +2441,7 @@ if (!g.__nodeBuiltins.fs) {
     fs.truncate = nodeCallback(fs.truncateSync, fs);
     fs.ftruncate = nodeCallback(fs.ftruncateSync, fs);
     fs.rename = nodeCallback(fs.renameSync, fs);
+    fs.chmod = nodeCallback(fs.chmodSync, fs);
     fs.realpath = nodeCallback(fs.realpathSync, fs);
     fs.readlink = nodeCallback(fs.readlinkSync, fs);
     fs.symlink = nodeCallback(fs.symlinkSync, fs);

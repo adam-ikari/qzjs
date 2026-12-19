@@ -548,6 +548,22 @@ ta("fs.opendir", () => new Promise((resolve, reject) => {
     fs.unlinkSync(d + "/a.txt"); fs.rmdirSync(d + "/sub"); fs.rmdirSync(d);
     resolve(out.sort());
 }));
+ta("fs.readv-writev-chmod", () => new Promise((resolve, reject) => {
+    const p = "/tmp/qz-parity-vec-" + process.pid;
+    fs.writeFileSync(p, "");
+    const fd = fs.openSync(p, "r+");
+    const nw = fs.writevSync(fd, [Buffer.from("ab"), Buffer.from("cd")], 0);
+    const b1 = Buffer.alloc(2), b2 = Buffer.alloc(2);
+    const nr = fs.readvSync(fd, [b1, b2], 0);
+    fs.closeSync(fd);
+    fs.chmod(p, 0o600, (e) => {
+        if (e) return reject(e);
+        const mode = fs.statSync(p).mode & 0o777;
+        const isDirent = fs.readdirSync("/tmp", { withFileTypes: true }).every((e) => e instanceof fs.Dirent);
+        fs.unlinkSync(p);
+        resolve([nw, nr, b1.toString() + b2.toString(), mode, isDirent]);
+    });
+}));
 ta("fs.stream classes", () => new Promise((resolve, reject) => {
     const p = "/tmp/qz-parity-stream-" + process.pid;
     const w = new fs.WriteStream(p);
