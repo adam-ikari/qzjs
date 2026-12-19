@@ -161,15 +161,19 @@ function runServer({ command, args, port, label }) {
             "/api/stream": ["chunk-1", "chunk-3"],
             "/mw-redirect": ["About"], // followed to /about
             "/mw-rewrite": ["About"], // rewritten to /about
+            "/isr": ["render: 1"], // prerendered, served from the ISR cache
         };
         // Per-route request headers (request-scoped Next APIs read them back).
         const REQ_HEADERS = { "/inspect": { cookie: "smoke=1", "x-smoke": "yes" } };
         // Response headers the runtime must produce (middleware sets both).
         // Values are substrings: set-cookie carries attributes we do not pin.
-        const EXPECT_HEADERS = { "/mw": { "x-mw": "yes:/mw", "set-cookie": "mw=1" } };
+        const EXPECT_HEADERS = {
+            "/mw": { "x-mw": "yes:/mw", "set-cookie": "mw=1" },
+            "/isr": { "x-nextjs-cache": "HIT" },
+        };
         const EXPECT_STATUS = { "/nope": 404, "/notfound": 404, "/boom": 500 };
         async function checkRoutes() {
-            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom,/search?q=hi,/redirect,/meta,/counter,/notfound,/api/stream,/mw,/mw-redirect,/mw-rewrite").split(",").map((r) => r.trim()).filter(Boolean);
+            const routes = (process.env.SMOKE_ROUTES || "/,/about,/api/hello,/greet/qz,/stream,/inspect,/nope,/boom,/search?q=hi,/redirect,/meta,/counter,/notfound,/api/stream,/mw,/mw-redirect,/mw-rewrite,/isr").split(",").map((r) => r.trim()).filter(Boolean);
             const served = [];
             const bodies = {};
             let html = "";
