@@ -5599,8 +5599,19 @@ int64_t qz_guest_builtin(int32_t id, int32_t n, int64_t a0, int64_t a1,
      * Error/RegExp/Array/TypedArray 的 [[Call]] 本就等价于 construct。
      * new 形态的发射走 qz.new_builtin（construct 语义 + 实参数 n），不经此分支；
      * 无 [[Call]] 的名字（Map/Set/WeakMap/WeakSet/Proxy）已在上面抛 TypeError。 */
-    JSValue res = JS_Call(ctx, fn, JS_UNDEFINED, argc, argv);
+    /* 点号成员（Promise.resolve / Number.isInteger…）的 this 是父对象：
+     * 静态方法按规范检查 this，传 undefined 会 TypeError。 */
+    JSValue self = JS_UNDEFINED;
+    const char *dot = strrchr(nm, '.');
+    if (dot) {
+        char parent[128];
+        size_t plen = (size_t)(dot - nm);
+        memcpy(parent, nm, plen); parent[plen] = '\0';
+        self = qz_global_path(ctx, parent);
+    }
+    JSValue res = JS_Call(ctx, fn, self, argc, argv);
     for (int i = 0; i < argc; i++) JS_FreeValue(ctx, argv[i]);
+    JS_FreeValue(ctx, self);
     JS_FreeValue(ctx, fn);
     if (JS_IsException(res)) {
         JS_FreeValue(ctx, res);

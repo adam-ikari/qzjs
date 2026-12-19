@@ -2244,10 +2244,13 @@ function makeQzvm(strings, opts) {
       }
       let fn = BUILTIN_FNS[name] || (BUILTIN_CTORS.has(name) ? globalThis[name] : undefined);
       if (fn === undefined && typeof globalThis[name] === "function") fn = globalThis[name];   // 内建全局函数作调用（Symbol/BigInt/Reflect/…）
+      let recv;                                                             // 点号成员的接收者（静态方法要求 this = 父对象）
       if (fn === undefined && name.indexOf(".") > 0) {                       // 点号成员（Symbol.for / Reflect.has / Number.isInteger…）
+        const segs = name.split(".");
         let cur = globalThis;
-        for (const seg of name.split(".")) { cur = cur == null ? undefined : cur[seg]; if (cur === undefined) break; }
-        fn = cur;
+        for (let i = 0; i < segs.length - 1; i++) { cur = cur == null ? undefined : cur[segs[i]]; }
+        recv = cur;
+        fn = cur == null ? undefined : cur[segs[segs.length - 1]];
       }
       let arity = 0;                                  // 表项 [fn, arity] = 固定元数（调用点按此裁剪实参）
       if (Array.isArray(fn)) { arity = fn[1]; fn = fn[0]; }
@@ -2262,7 +2265,7 @@ function makeQzvm(strings, opts) {
       }
       // 普通调用按各自 [[Call]]：Date(x) 产字符串；Error/RegExp/Array 的 [[Call]] 等价 construct。
       // 结果经 ret → 对象落宿主句柄表（两档同形，方法/属性走真 JS 对象路径）。
-      return ret(fn.apply(null, args));
+      return ret(fn.apply(recv, args));
       } catch (e) {
         const msg = e && e.message ? String(e.message) : "";
         if (!(e instanceof Error) || /^(qz\.|builtin_spread|未定义)/.test(msg)) throw e;
