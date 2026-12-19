@@ -495,6 +495,25 @@ t("fs.copy-mkdtemp-truncate", () => {
     return [excl, modeSame, text, suffix.length, isDir];
 });
 
+t("fs.fstat-fsync", () => {
+    const p = "/tmp/qz-parity-fd-" + process.pid;
+    fs.writeFileSync(p, "abc");
+    const fd = fs.openSync(p, "r+");
+    fs.writeSync(fd, "Z", 0);
+    fs.fsyncSync(fd);
+    fs.fdatasyncSync(fd);
+    const st = fs.fstatSync(fd);
+    fs.closeSync(fd);
+    const text = fs.readFileSync(p, "utf8");
+    fs.unlinkSync(p);
+    return [st.isFile(), st.size, text];
+});
+ta("fs.exists callback", () => new Promise((resolve) => {
+    const p = "/tmp/qz-parity-exists-" + process.pid;
+    fs.writeFileSync(p, "x");
+    fs.exists(p, (yes) => { fs.unlinkSync(p); fs.exists(p, (no) => resolve([yes, no])); });
+}));
+
 // Additional shape cases from the module surface sweep.
 t("path.format", () => [
     path.format({ dir: "/x", name: "a", ext: ".md" }), path.format({ root: "/", name: "a", ext: ".md" }),

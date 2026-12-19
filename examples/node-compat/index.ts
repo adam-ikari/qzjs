@@ -2307,6 +2307,10 @@ if (!g.__nodeBuiltins.fs) {
         accessSync: function (p: any, mode: any): void { qfs.accessSync(abs(p), mode); },
         openSync: function (p: any, flags: any, mode: any): number { return qfs.openSync(abs(p), flags, mode); },
         closeSync: function (fd: number): void { qfs.closeSync(fd); },
+        fstatSync: function (fd: any): any { return statsOf(qfs.fstatSync(Number(fd))); },
+        fsyncSync: function (fd: any): void { qfs.fsyncSync(Number(fd)); },
+        // fdatasync skips metadata flushes; fsync is a safe stronger implementation.
+        fdatasyncSync: function (fd: any): void { qfs.fsyncSync(Number(fd)); },
         readSync: function (fd: number, buffer: any, offset: number, length: number, position: number): number {
             const view = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
             const off = offset || 0;
@@ -2415,6 +2419,11 @@ if (!g.__nodeBuiltins.fs) {
     fs.access = nodeCallback(fs.accessSync, fs);
     fs.open = nodeCallback(fs.openSync, fs);
     fs.close = nodeCallback(fs.closeSync, fs);
+    fs.fstat = nodeCallback(fs.fstatSync, fs);
+    fs.fsync = nodeCallback(fs.fsyncSync, fs);
+    fs.fdatasync = nodeCallback(fs.fdatasyncSync, fs);
+    // Deprecated Node API: the callback receives one boolean, not (err, value).
+    fs.exists = function (p: any, cb: any): void { g.process.nextTick(function (): void { cb(fs.existsSync(p)); }); };
     fs.read = function (fd: number, buffer: any, offset: any, length: any, position: any, cb: any): void {
         const args = Array.prototype.slice.call(arguments);
         const done = args.pop();
