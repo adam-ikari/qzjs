@@ -4,7 +4,7 @@ title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
 category: project
 status: active
 created: "2026-12-19T14:07:04"
-updated: "2026-12-20T01:31:48"
+updated: "2026-12-20T06:34:20"
 ---
 
 <!-- compiled_truth -->
@@ -45,4 +45,10 @@ AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB w
   kind: decision
   summary: "AOT async 续体仍不自动恢复：await Promise.resolve() 后不继续，除非返回的 promise 挂上真实 then 回调（空箭头 then 仍不恢复）；Promise 构造与定时器已通。下一步查 QuickJS async function 与句柄生命周期的交互。另 queueMicrotask/setImmediate 已接入 AOT。"
   source: "commit 1b9ada39; probes /tmp/opencode/aotprobe p10/pa/pb/pn"
+  affects: [pi-port]
+
+- time: 2026-12-20T06:34:20
+  kind: evidence
+  summary: "AOT async 续体实测新证据（2026-12-20）：await 之后的续体确实执行（继续体里 throw 的 Error 被 rejection tracker 观察到），外层 promise 也会 resolve；但续体里的 console.log 不产生输出、也不到达 qz.log，而同位置的 String(1) 正常。先前探针里挂带副作用的 then 回调才让 resumed 出现。下一步：查 await 后 console 绑定与 g_current_rt/句柄表的关系。探针在 /tmp/opencode/aotprobe（plogthrow/pcon/pe）。"
+  source: "probes /tmp/opencode/aotprobe; build 2026-12-20"
   affects: [pi-port]
