@@ -13,6 +13,7 @@
 #   make docs       构建文档站（docs/.vitepress/dist）
 #   make docs-dev   VitePress dev server
 #   make verify     全套本地验证（= CI 在本地跑的那些东西，见该目标注释）
+#   make verify-next  Next standalone 验收（真实 I/O，与 Node 逐字节对拍）
 #   make asan       ASan+LSan 的测试套件（ctest，tests=ON）
 #   make asan-rt    ASan+LSan 的真实 ISOLATED 构建（tests=OFF，含两个端点探针）
 #   make ubsan      UBSan 的测试套件（tests=ON）
@@ -28,7 +29,7 @@ BUILD_TYPE  ?= Release
 QZC_TS_OPT  = $(if $(filter %.ts,$(SRC)),-DQZ_QZC_TS=ON,)
 
 .PHONY: all build build-qzc qzjs run qzc bc example grpc test test-offline test-external test-qzc \
-        docs docs-dev verify asan asan-rt ubsan gates clean
+        docs docs-dev verify verify-next verify-inmod asan asan-rt ubsan gates clean
 
 all: build
 
@@ -197,6 +198,17 @@ verify: gates
 	$(MAKE) asan
 	$(MAKE) ubsan
 	$(MAKE) test-external
+
+## Next standalone 验收（真实 I/O + 与 Node 对拍）。需要 examples/next-app 的 standalone 产物：
+##   npm install && npx next build     # in examples/next-app
+## SMOKE_ORACLE=0 可关掉逐字节对拍。
+verify-next:
+	$(CMAKE) -B build_rt -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=OFF \
+	  -DQZ_BUILD_CLI=ON -DQZ_BUILD_EXAMPLES=ON
+	$(CMAKE) --build build_rt --parallel
+	@test -f examples/next-app/.next/standalone/examples/next-app/server.js || \
+	  { echo "verify-next: examples/next-app/.next/standalone 不存在（先 npm install && npx next build）"; exit 1; }
+	QZJS=build_rt/qzjs SMOKE_ORACLE=$${SMOKE_ORACLE:-1} node examples/node-compat/next-standalone-smoke.mjs
 
 ## AOT in-module 线：guest e2e 负责配置/构建 build-inmod（wasm32-wasi），m6b 接着验证 QZ 契约面。
 verify-inmod:
