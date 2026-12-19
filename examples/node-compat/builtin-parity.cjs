@@ -432,6 +432,9 @@ t("net.isIP", () => {
 });
 t("path.delimiter", () => path.delimiter);
 t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd", "memoryUsage", "stdin"].map((k) => k + ":" + typeof process[k]));
+// The compat cwd is seeded from the host's real cwd; the parity driver runs
+// both runtimes from the same directory.
+t("process.cwd", () => process.cwd());
 t("events.max-listeners", () => {
     const em = new events.EventEmitter();
     events.setMaxListeners(7, em);

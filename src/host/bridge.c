@@ -104,6 +104,7 @@ static JSValue js_pal_storage_get(JSContext *ctx, JSValueConst this_val, int arg
 static JSValue js_pal_storage_set(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_storage_del(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_random_bytes(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_cwd(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_post_message(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_read_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_write_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1942,6 +1943,17 @@ static JSValue js_pal_storage_del(JSContext *ctx, JSValueConst this_val, int arg
  * Returns an ArrayBuffer filled with len random bytes.
  * ================================================================ */
 
+/* cwd(): the host process's working directory. The compat layer seeds its
+ * virtual cwd from this, so relative paths resolve where the user launched
+ * qzjs (chdir stays virtual inside the layer). */
+static JSValue js_pal_cwd(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    char buf[PATH_MAX];
+    if (!getcwd(buf, sizeof buf)) return bridge_throw_fs(ctx, errno, "getcwd", NULL);
+    return JS_NewString(ctx, buf);
+}
+
 static JSValue js_pal_random_bytes(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val);
@@ -3134,6 +3146,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
 
     /* Sync CSPRNG */
     JS_SetPropertyStr(jsctx, pal, "randomBytes", JS_NewCFunction(jsctx, js_pal_random_bytes, "randomBytes", 1));
+    JS_SetPropertyStr(jsctx, pal, "cwd", JS_NewCFunction(jsctx, js_pal_cwd, "cwd", 0));
 
     /* MessagePort transfer: allocate a globally unique pair of port ids (usable by worker and parent) */
     JS_SetPropertyStr(jsctx, pal, "portCreate", JS_NewCFunction(jsctx, js_pal_port_create, "portCreate", 0));

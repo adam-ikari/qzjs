@@ -273,7 +273,13 @@ function nextTick(fn: any, ...args: any[]): void {
 if (!g.process) {
     g.process = {
         env: g.env || {}, platform: "linux", version: "v22.0.0", versions: { node: "22.0.0" },
-        argv: ["qzjs", "/"], cwd: function () { return "/"; },
+        argv: ["qzjs", "/"],
+        // Seed from the host's real cwd when the runtime exposes it (qzjs pal.cwd);
+        // chdir stays virtual inside the compat layer (Next standalone chdirs into
+        // its output directory).
+        cwd: function () {
+            return (g.__native__ && typeof g.__native__.cwd === "function") ? g.__native__.cwd() : "/";
+        },
         nextTick: nextTick,
         exit: function (code: number) { throw new Error("process.exit(" + (code || 0) + ")"); },
     };
