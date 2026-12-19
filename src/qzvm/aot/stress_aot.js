@@ -84,7 +84,9 @@ async function runCase(c, dir, seq) {
       const raw = (c.args || []).slice();
       const nPar = m ? m.params : raw.length;
       while (raw.length < nPar) raw.push(m && m.mode === "num" ? NaN : undefined);
-      const args = raw.slice(0, nPar).map(x => qz._fromJS(x));
+      // num functions take f64 parameters: passing the tagged i64 bits (a BigInt)
+      // throws "Cannot convert a BigInt value to a number" before the wasm runs.
+      const args = m && m.mode === "num" ? raw.slice(0, nPar) : raw.slice(0, nPar).map(x => qz._fromJS(x));
       const res = instance.exports[c.fn](...args);
       if (qz.take_err) qz.take_err();          // host exit for cross-function throw (glue convention)
       got = m && m.mode === "num" ? res : qz._toJS(res);
@@ -99,6 +101,11 @@ async function runCase(c, dir, seq) {
   const j = (v) => (typeof v === "number" ? (Number.isNaN(v) ? "NaN" : !isFinite(v) ? (v > 0 ? "Infinity" : "-Infinity") : (Object.is(v, -0) ? "-0" : String(v))) : JSON.stringify(v));
   /* Known gaps (corpus entry `unsupported`): AOT must fail explicitly to pass; silent wrong values still fail. */
   if (c.unsupported) return aotErr ? null : { name: c.name || c.fn, got: j(got), exp: "unsupported: " + c.unsupported };
+  /* Unspecified-behavior registry (corpus entry `impldiff` + `want`): sort under a
+   * contradictory comparator and call counts are not specified, so the pinned
+   * deterministic value is the oracle (same contract as audit_diff). */
+  if (c.impldiff) return (!aotErr && j(got) === j(c.want)) ? null
+    : { name: c.name || c.fn, got: aotErr || j(got), exp: "impldiff(pinned " + j(c.want) + "): " + c.impldiff };
   const same = (aotErr || jsErr)
     ? (!!aotErr === !!jsErr)
     : (typeof got === "number" && typeof exp === "number")
