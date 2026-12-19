@@ -2226,6 +2226,7 @@ if (!g.__nodeBuiltins.fs) {
             F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
             O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128,
             O_TRUNC: 512, O_APPEND: 1024, O_SYNC: 1052672,
+            COPYFILE_EXCL: 1, COPYFILE_FICLONE: 2, COPYFILE_FICLONE_FORCE: 4,
         },
         readFileSync: function (p: any, opts: any): any {
             const enc = encOf(opts);
@@ -2280,6 +2281,29 @@ if (!g.__nodeBuiltins.fs) {
             const secs = function (t: any): number { return t instanceof Date ? t.getTime() / 1000 : Number(t); };
             qfs.utimesSync(abs(p), secs(atime), secs(mtime));
         },
+        copyFileSync: function (src: any, dest: any, mode: any): void {
+            const flags = typeof mode === "number" ? mode : 0;
+            if ((flags & 1) && qfs.existsSync(abs(dest))) {   // COPYFILE_EXCL
+                const e: any = new Error("EEXIST: file already exists, copyfile '" + src + "' -> '" + dest + "'");
+                e.code = "EEXIST";
+                throw e;
+            }
+            const data = qfs.readFileBinarySync(abs(src));
+            const fd = qfs.openSync(abs(dest), "w");
+            try { qfs.writeSync(fd, data); } finally { qfs.closeSync(fd); }
+            try { qfs.chmodSync(abs(dest), qfs.statSync(abs(src)).mode); } catch (e) {}   // Node copies the mode
+        },
+        mkdtempSync: function (prefix: any): string {
+            // Node appends six random characters; pad so a short base36 fraction still yields six.
+            const base = String(prefix) + (Math.random().toString(36) + "000000").slice(2, 8);
+            qfs.mkdirSync(base);
+            return base;
+        },
+        truncateSync: function (p: any, len: any): void {
+            const fd = qfs.openSync(abs(p), "r+");
+            try { qfs.ftruncateSync(fd, Number(len) || 0); } finally { qfs.closeSync(fd); }
+        },
+        ftruncateSync: function (fd: any, len: any): void { qfs.ftruncateSync(Number(fd), Number(len) || 0); },
         accessSync: function (p: any, mode: any): void { qfs.accessSync(abs(p), mode); },
         openSync: function (p: any, flags: any, mode: any): number { return qfs.openSync(abs(p), flags, mode); },
         closeSync: function (fd: number): void { qfs.closeSync(fd); },
@@ -2354,6 +2378,10 @@ if (!g.__nodeBuiltins.fs) {
         rename: async function (a: any, b: any): Promise<void> { fs.renameSync(a, b); },
         realpath: async function (p: any): Promise<string> { return fs.realpathSync(p); },
         access: async function (p: any, m: any): Promise<void> { fs.accessSync(p, m); },
+        copyFile: async function (a: any, b: any, m: any): Promise<void> { fs.copyFileSync(a, b, m); },
+        mkdtemp: async function (prefix: any): Promise<string> { return fs.mkdtempSync(prefix); },
+        truncate: async function (p: any, len: any): Promise<void> { fs.truncateSync(p, len); },
+        ftruncate: async function (fd: any, len: any): Promise<void> { fs.ftruncateSync(fd, len); },
     };
     // Callback-style API: built on the sync implementation, with the callback on nextTick (Node's async contract).
     function nodeCallback(fn: any, self: any): any {
@@ -2378,6 +2406,10 @@ if (!g.__nodeBuiltins.fs) {
     fs.rmdir = nodeCallback(fs.rmdirSync, fs);
     fs.rm = nodeCallback(fs.rmSync, fs);
     fs.utimes = nodeCallback(fs.utimesSync, fs);
+    fs.copyFile = nodeCallback(fs.copyFileSync, fs);
+    fs.mkdtemp = nodeCallback(fs.mkdtempSync, fs);
+    fs.truncate = nodeCallback(fs.truncateSync, fs);
+    fs.ftruncate = nodeCallback(fs.ftruncateSync, fs);
     fs.rename = nodeCallback(fs.renameSync, fs);
     fs.realpath = nodeCallback(fs.realpathSync, fs);
     fs.access = nodeCallback(fs.accessSync, fs);

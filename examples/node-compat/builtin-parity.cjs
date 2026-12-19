@@ -477,6 +477,24 @@ t("fs.sync-roundtrip", () => {
         Math.floor(stFile.mtimeMs / 1000), Math.floor(stFile.atimeMs / 1000)];
 });
 
+t("fs.copy-mkdtemp-truncate", () => {
+    const dir = "/tmp/qz-parity-" + process.pid + "-" + Math.random().toString(36).slice(2);
+    fs.mkdirSync(dir, { recursive: true });
+    const src = dir + "/src.txt", dst = dir + "/dst.txt";
+    fs.writeFileSync(src, "hello world");
+    fs.copyFileSync(src, dst);
+    let excl = "";
+    try { fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL); } catch (e) { excl = e.code; }
+    const modeSame = (fs.statSync(dst).mode & 0o777) === (fs.statSync(src).mode & 0o777);
+    fs.truncateSync(dst, 5);
+    const text = fs.readFileSync(dst, "utf8");
+    const tmp = fs.mkdtempSync(dir + "/t-");
+    const suffix = tmp.slice((dir + "/t-").length);
+    const isDir = fs.statSync(tmp).isDirectory();
+    fs.unlinkSync(dst); fs.unlinkSync(src); fs.rmdirSync(tmp); fs.rmdirSync(dir);
+    return [excl, modeSame, text, suffix.length, isDir];
+});
+
 // Additional shape cases from the module surface sweep.
 t("path.format", () => [
     path.format({ dir: "/x", name: "a", ext: ".md" }), path.format({ root: "/", name: "a", ext: ".md" }),
