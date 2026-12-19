@@ -2331,8 +2331,14 @@ if (!g.__nodeBuiltins.fs) {
             return bytes.length;
         },
         writeSync: function (fd: number, data: any, offset: number, length: number, position: number): number {
-            let view = typeof data === "string" ? new TextEncoder().encode(data)
-                : (data instanceof Uint8Array ? data : new Uint8Array(data));
+            if (typeof data === "string") {
+                // Node's string form is writeSync(fd, string[, position[, encoding]]):
+                // the third argument is the position, not a buffer offset.
+                const ab = new TextEncoder().encode(data).slice().buffer;
+                return (offset === null || offset === undefined)
+                    ? qfs.writeSync(fd, ab) : qfs.pwriteSync(fd, ab, offset);
+            }
+            let view = data instanceof Uint8Array ? data : new Uint8Array(data);
             if (offset !== undefined && offset !== null)
                 view = view.subarray(offset, length === undefined ? view.length : offset + length);
             const ab = view.slice().buffer;
@@ -2432,6 +2438,37 @@ if (!g.__nodeBuiltins.fs) {
     fs.link = nodeCallback(fs.linkSync, fs);
     fs.access = nodeCallback(fs.accessSync, fs);
     fs.open = nodeCallback(fs.openSync, fs);
+    // read/write have Node-specific callback shapes, so they cannot use nodeCallback:
+    // read(fd, buffer[, offset[, length[, position]]], cb) and
+    // write(fd, buffer|string[, offset[, length[, position]]], cb).
+    fs.read = function (fd: any, buffer: any, offset?: any, length?: any, position?: any, cb?: any): void {
+        if (typeof offset === "function") { cb = offset; offset = 0; length = buffer.length; position = null; }
+        else if (typeof length === "function") { cb = length; length = buffer.length - offset; position = null; }
+        else if (typeof position === "function") { cb = position; position = null; }
+        g.process.nextTick(function (): void {
+            try { const n = fs.readSync(fd, buffer, offset, length, position); cb(null, n, buffer); }
+            catch (e) { cb(e); }
+        });
+    };
+    fs.write = function (fd: any, data: any, offset?: any, length?: any, position?: any, cb?: any): void {
+        if (typeof data === "string") {   // write(fd, string[, position[, encoding]], cb)
+            if (typeof offset === "function") { cb = offset; offset = null; }
+            else if (typeof length === "function") { cb = length; length = undefined; }
+            else if (typeof position === "function") { cb = position; position = null; }
+            g.process.nextTick(function (): void {
+                try { const n = fs.writeSync(fd, data, typeof offset === "number" ? offset : null); cb(null, n, data); }
+                catch (e) { cb(e); }
+            });
+            return;
+        }
+        if (typeof offset === "function") { cb = offset; offset = 0; length = data.length; position = null; }
+        else if (typeof length === "function") { cb = length; length = data.length - offset; position = null; }
+        else if (typeof position === "function") { cb = position; position = null; }
+        g.process.nextTick(function (): void {
+            try { const n = fs.writeSync(fd, data, offset, length, position); cb(null, n, data); }
+            catch (e) { cb(e); }
+        });
+    };
     fs.close = nodeCallback(fs.closeSync, fs);
     fs.fstat = nodeCallback(fs.fstatSync, fs);
     fs.fsync = nodeCallback(fs.fsyncSync, fs);

@@ -528,6 +528,28 @@ ta("fs.exists callback", () => new Promise((resolve) => {
     fs.writeFileSync(p, "x");
     fs.exists(p, (yes) => { fs.unlinkSync(p); fs.exists(p, (no) => resolve([yes, no])); });
 }));
+ta("fs.read-write callback", () => new Promise((resolve, reject) => {
+    const p = "/tmp/qz-parity-rw-" + process.pid;
+    fs.writeFileSync(p, "abcdef");
+    fs.open(p, "r+", (err, fd) => {
+        if (err) return reject(err);
+        const buf = Buffer.alloc(3);
+        fs.read(fd, buf, 0, 3, null, (e1, n1) => {
+            if (e1) return reject(e1);
+            fs.write(fd, Buffer.from("XY"), 0, 2, 1, (e2, n2) => {
+                if (e2) return reject(e2);
+                fs.write(fd, "Z", 0, (e3, n3) => {
+                    if (e3) return reject(e3);
+                    fs.close(fd, () => {
+                        const text = fs.readFileSync(p, "utf8");
+                        fs.unlinkSync(p);
+                        resolve([n1, buf.toString(), n2, n3, text]);
+                    });
+                });
+            });
+        });
+    });
+}));
 
 // Additional shape cases from the module surface sweep.
 t("path.format", () => [
