@@ -4,7 +4,7 @@ title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
 category: project
 status: active
 created: "2026-12-19T14:07:04"
-updated: "2026-12-20T00:21:23"
+updated: "2026-12-20T01:06:05"
 ---
 
 <!-- compiled_truth -->
@@ -33,4 +33,10 @@ AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB w
   kind: decision
   summary: "AOT new Promise 已支持：wasm 闭包实参物化为 JS 函数（同一蹦床），executor 同步执行、then 走微任务。pi 异步入口仍无输出，下一缺口是 timer/事件循环宿主面。"
   source: commit f4ea675a
+  affects: [pi-port]
+
+- time: 2026-12-20T01:06:05
+  kind: decision
+  summary: "AOT 定时器宿主面已落地：setTimeout/setInterval/clear* 经 qz.timer_set/timer_clear，in-module 由 qz_tick 驱动、JS 宿主用原生事件循环。最小探针 await Promise.resolve() 仍不恢复，下一阻塞是 async/await 续体。"
+  source: commit 0cdc3dbe
   affects: [pi-port]
