@@ -46,7 +46,7 @@ Native / platform modules (externalized by the port):
 | `run.mjs cli --version` | `0.73.1` |
 | `run.mjs cli --help` | full help text (commands, options, tools) |
 | `run.mjs cli list` | `No packages installed.` (a `proper-lockfile` stack trace is printed first) |
-| `run.mjs cli -p ... "say hi"` | **blocked**: loading the faux-provider extension fails in jiti (`Failed to load extension: not a function`) |
+| `run.mjs cli -p ... "say hi"` | **blocked**: loading the faux-provider extension fails inside jiti (`Failed to load extension`) |
 | `run.mjs agent` | one real agent turn on pi's **faux provider**: `EVENTS agent_start,turn_start,message_start,message_end,message_start,message_update,message_update,message_update,message_end,turn_end,agent_end`, `MESSAGES 2`, `LAST [{"type":"text","text":"hello from pi"}]` |
 
 The agent run is pi-agent-core's real loop over pi-ai's registered faux provider - no network and no

@@ -407,6 +407,10 @@ t("diagnostics.tracing-channel", () => {
     const tc = require("diagnostics_channel").tracingChannel("parity-probe");
     return [typeof tc.traceSync, tc.traceSync(() => 7), typeof tc.start.subscribe];
 });
+t("module.shape", () => {
+    const m = require("module");
+    return [m.Module === m, typeof m._nodeModulePaths, m._nodeModulePaths("/a/b/c")];
+});
 t("readline.shape", () => {
     const rl = require("readline");
     return [typeof rl.createInterface, typeof rl.clearLine, typeof rl.cursorTo, typeof rl.moveCursor];

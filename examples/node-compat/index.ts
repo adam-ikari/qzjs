@@ -889,6 +889,20 @@ registerBuiltin("path/win32", g.path.win32);
     const Module: any = function Module(): void {};
     Module.prototype.require = g.require;
     Module._resolveFilename = function (request: string): string { return g.require.resolve(request); };
+    // Node's module builtin is the Module class itself: the class is its own
+    // `.Module` property, and jiti constructs instances via `new mod.Module(id)`.
+    Module.Module = Module;
+    Module._nodeModulePaths = function (from: string): string[] {
+        const out: string[] = [];
+        let dir = String(from);
+        while (dir.length > 1) {
+            if (dir.slice(-13) !== "/node_modules") out.push((dir === "/" ? "" : dir) + "/node_modules");
+            const at = dir.lastIndexOf("/");
+            dir = at > 0 ? dir.slice(0, at) : "/";
+        }
+        out.push("/node_modules");
+        return out;
+    };
     // createRequire(filename): Next's edge-runtime sandbox builds a require bound
     // to the middleware bundle's own file. Builtins ignore the location; package
     // ids resolve from that file's directory through the compat resolver.
