@@ -203,6 +203,12 @@ verify-inmod:
 	bash test/test_inmodule_guest_e2e.sh build-inmod
 	bash test/test_m6b_e2e.sh build-inmod
 
+## THREAD 进程模型（默认构建是 ISOLATED）：单独目录构建并跑离线测试。
+verify-thread:
+	$(CMAKE) -B build_thread -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON -DQZ_PROCESS_MODEL=THREAD
+	$(CMAKE) --build build_thread --parallel
+	cd build_thread && ctest -L offline --output-on-failure
+
 ## 清理构建产物
 clean:
 	rm -rf $(BUILD_DIR) $(GRPC_DIR) build_thread build_asan build_asan_rt build_ubsan build_rt

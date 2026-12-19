@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **build: `make verify-thread` covers the THREAD process model**. There was no local THREAD build, so the second process-model configuration (and its API-surface gate, which `make gates` silently skipped without `build_thread/libqzjs.a`) was never exercised. The new target configures/builds `build_thread` and runs the offline suite.
 - **docs(crypto,fetch): the Chinese pages carry the same parameters as the English ones**. The AES-GCM row (with `iv`, `additionalData`, `tagLength`) and the fetch init options (`redirect`, `keepalive`, `cache`, `mode`, `credentials`, the full body types) were only documented in English. Found by diffing inline-code identifiers between the language pairs.
 - **docs: the Chinese worker and serve pages match the English ones**. worker.md was missing the two usage examples, the worker-side globals table, the message-passing internals and the v1 limits; serve.md was missing the idle-timeout, header-casing and handler-blocking notes.
 - **docs(fetch): the Chinese fetch page matches the English one**. It still claimed redirects are not followed, that request bodies are always strings (no FormData/Blob), and that `blob()` returns text; it now documents the real redirect modes, accepted body types, constructor validation and the `Blob` content-type.
