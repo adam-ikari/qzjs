@@ -364,3 +364,11 @@ function timerCleared(): any {
   clearTimeout(id);
   return timerFired;
 }
+
+// queueMicrotask and setImmediate: both defer, read back after a tick.
+let microRan = 0;
+function microtaskStart(): any { queueMicrotask(() => { microRan = microRan + 1; }); return microRan; }   // 0
+function microtaskValue(): any { return microRan; }
+let immediateRan = 0;
+function immediateStart(): any { setImmediate(() => { immediateRan = immediateRan + 1; }); return immediateRan; }   // 0
+function immediateValue(): any { return immediateRan; }

@@ -183,6 +183,11 @@ async function runTagged() {
     check("mix.timerCleared()", call("timerCleared", []), 1);
     await new Promise((r) => setTimeout(r, 20));
     check("mix.timerValue() after clear", call("timerValue", []), 1);
+    check("mix.microtaskStart()", call("microtaskStart", []), 0);
+    check("mix.immediateStart()", call("immediateStart", []), 0);
+    await new Promise((r) => setTimeout(r, 10));
+    check("mix.microtaskValue()", call("microtaskValue", []), 1);
+    check("mix.immediateValue()", call("immediateValue", []), 1);
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径

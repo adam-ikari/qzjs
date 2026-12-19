@@ -109,6 +109,11 @@ chk('timerStart()', call('timerStart', []), 'number');
   for (let i = 0; i < 100; i++) L.qz_tick(rt);
   chk('timerValue() after clear', call('timerValue', []), 1);
 }
+chk('microtaskStart()', call('microtaskStart', []), 0);
+chk('immediateStart()', call('immediateStart', []), 0);
+L.qz_tick(rt);
+chk('microtaskValue()', call('microtaskValue', []), 1);
+chk('immediateValue()', call('immediateValue', []), 1);
 
 L.qz_destroy(rt);
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }

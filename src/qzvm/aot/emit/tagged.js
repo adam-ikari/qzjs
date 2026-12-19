@@ -1406,19 +1406,21 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         const fn = e.expression.text;
         // Node 定时器：宿主 timer 表（qz.timer_set / timer_clear），由宿主 tick 驱动。
         // 先于 builtin 判定：setTimeout 不在 BUILTIN_GLOBALS 里，但也必须处理被局部遮蔽的情况。
-        if ((fn === "setTimeout" || fn === "setInterval" || fn === "clearTimeout" || fn === "clearInterval")
+        if ((fn === "setTimeout" || fn === "setInterval" || fn === "setImmediate"
+             || fn === "clearTimeout" || fn === "clearInterval" || fn === "clearImmediate")
             && this._local(fn) === undefined && !this.capMap.has(fn)) {
             const M2 = this.m;
-            if (fn === "clearTimeout" || fn === "clearInterval") {
+            if (fn === "clearTimeout" || fn === "clearInterval" || fn === "clearImmediate") {
                 if (e.arguments.length !== 1) throw new Error("[tagged] " + fn + " 需要 1 个实参");
                 this.emitTaggedExpr(e.arguments[0]);
                 M2.call("qz.timer_clear");
                 return;
             }
-            if (e.arguments.length === 0 || e.arguments.length > 2)
+            const maxArgs = fn === "setImmediate" ? 1 : 2;
+            if (e.arguments.length === 0 || e.arguments.length > maxArgs)
                 throw new Error("[tagged] " + fn + " 需要 callback[, delay]（额外回调实参暂不支持）");
             this.emitTaggedExpr(e.arguments[0]);
-            if (e.arguments.length > 1) this.emitTaggedExpr(e.arguments[1]);
+            if (fn !== "setImmediate" && e.arguments.length > 1) this.emitTaggedExpr(e.arguments[1]);
             else M2.i64ConstBits(...f64Bits(0));
             M2.i32Const(fn === "setInterval" ? 1 : 0);
             M2.call("qz.timer_set");
