@@ -719,7 +719,19 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         M.ifBlock("i64");
         this._emitStrLitHandle("undefined");
         M.else_();
+        // 0x7FF9|非0：句柄表里可能是函数（模块函数作值、宿主方法）。由宿主判定，
+        // 否则 in-module 档把 Promise#then 这类值报成 "object"（JS 宿主是 0x7FFD 走上面分支）。
+        M.localGet(this.scratch); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ff9n); M.i64Eq();
+        M.ifBlock("i64");
+        M.localGet(this.scratch); M.call("qz.typeof_host");
+        M.ifBlock("i64");
+        this._emitStrLitHandle("function");
+        M.else_();
         this._emitStrLitHandle("object");
+        M.end();
+        M.else_();
+        this._emitStrLitHandle("object");
+        M.end();
         M.end();
         M.else_();
         M.localGet(this.scratch); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffcn); M.i64Eq();

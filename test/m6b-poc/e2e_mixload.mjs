@@ -98,7 +98,7 @@ chk('errFromHostMethod()', call('errFromHostMethod', []), 'true:RangeError');
 chk('elemKeyRead()', call('elemKeyRead', []), 'function|null|7|undefined');
 chk('symEq()', call('symEq', []), 'true|false');
 // new Promise(executor): the executor runs synchronously with a callable resolve.
-chk('promiseCtor()', call('promiseCtor', []), '7|object');
+chk('promiseCtor()', call('promiseCtor', []), '7|object|function');
 
 L.qz_destroy(rt);
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }

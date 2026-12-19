@@ -172,7 +172,7 @@ async function runTagged() {
     check("mix.errFromHostMethod()", call("errFromHostMethod", []), "true:RangeError");   // 宿主方法的异常可被 catch
     check("mix.elemKeyRead()", call("elemKeyRead", []), "function|null|7|undefined");   // o["k"] 与 o.k 同槽
     // new Promise：executor 同步执行、resolve 可调用；then 回调在微任务里回写。
-    check("mix.promiseCtor()", call("promiseCtor", []), "7|object");
+    check("mix.promiseCtor()", call("promiseCtor", []), "7|object|function");
     check("mix.promiseAsyncStart()", call("promiseAsyncStart", []), "started");
     await new Promise((r) => setTimeout(r, 0));
     check("mix.promiseAsyncValue()", call("promiseAsyncValue", []), 42);

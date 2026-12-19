@@ -339,7 +339,7 @@ function symEq(): any {
 function promiseCtor(): any {
   let ran = 0;
   const p: any = new Promise<number>((resolve) => { ran = 7; resolve(1); });
-  return ran + "|" + typeof p;   // V8: 7|object
+  return ran + "|" + typeof p + "|" + typeof p.then;   // V8: 7|object|function
 }
 
 // The then callback is a microtask: a second export reads the settled value
