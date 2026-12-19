@@ -379,3 +379,13 @@ function perfNow(): any {
   const t = performance.now();
   return typeof t + "|" + (t > 0);   // V8: number|true
 }
+
+// TextEncoder/TextDecoder: the guest provides UTF-8 codecs (the JS host has
+// Node's). Lone surrogates encode as U+FFFD and invalid bytes decode to U+FFFD.
+function textCodec(): any {
+  const bytes: any = new TextEncoder().encode("héllo 世界");
+  const back: any = new TextDecoder().decode(bytes);
+  const lone: any = new TextEncoder().encode("\uD800");
+  const bad: any = new TextDecoder().decode(new Uint8Array([0x61, 0xff, 0x62]));
+  return bytes.length + "|" + back + "|" + lone.length + "|" + bad;   // V8: 13|héllo 世界|3|a�b
+}

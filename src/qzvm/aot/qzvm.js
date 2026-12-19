@@ -83,7 +83,7 @@ const BUILTIN_FNS = {
 // 内建构造器（new X(...) / X(...)）：宿主直接调用（返回宿主对象句柄 0x7FFD）。
 const BUILTIN_CTORS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError",
   "EvalError", "URIError", "Map", "Set", "WeakMap", "WeakSet", "Date", "Array", "Object", "RegExp", "Promise", "Proxy",
-  "Uint8Array", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "ArrayBuffer", "DataView", "URL", "URLSearchParams", "File", "Blob"]);
+  "Uint8Array", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "ArrayBuffer", "DataView", "URL", "URLSearchParams", "File", "Blob", "TextEncoder", "TextDecoder"]);
 // ES 规范「无 [[Call]]」的内建构造器：普通调用必须 TypeError（Map()/Set()/WeakMap()/Proxy），
 // 与 V8/规范一致。其余（Date/RegExp/Array/TypedArray/Error 族…）无 new 也可调用。
 const BUILTIN_REQUIRE_NEW = new Set(["Map", "Set", "WeakMap", "WeakSet", "Proxy"]);

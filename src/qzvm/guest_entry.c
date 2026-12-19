@@ -279,6 +279,148 @@ static JSValue js_guest_perf_now(JSContext *ctx, JSValueConst this_val, int argc
     return JS_NewFloat64(ctx, (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6);
 }
 
+/* ── TextEncoder / TextDecoder（UTF-8）──────────────────────────────────
+ * qzjs 的 polyfill 不在 AOT guest 里，而 undici/pi 与 node-compat 到处用它们。
+ * 编码：JS 字符串（QuickJS 的 WTF-8）→ UTF-8，孤立代理项按 WHATWG 编成 U+FFFD。
+ * 解码：WHATWG UTF-8 解码，非法序列按最大子部分替换为 U+FFFD。*/
+static int qz_utf8_seq_len(uint8_t b)
+{
+    if (b < 0x80) return 1;
+    if (b >= 0xC2 && b <= 0xDF) return 2;
+    if (b >= 0xE0 && b <= 0xEF) return 3;
+    if (b >= 0xF0 && b <= 0xF4) return 4;
+    return 0;
+}
+static uint8_t *qz_utf8_encode_sanitized(const uint8_t *in, size_t len, size_t *out_len)
+{
+    uint8_t *out = (uint8_t *)malloc(len ? len : 1);
+    if (!out) return NULL;
+    size_t o = 0;
+    for (size_t i = 0; i < len; ) {
+        int n = qz_utf8_seq_len(in[i]);
+        if (n == 3 && i + 2 < len) {
+            uint32_t cp = ((uint32_t)(in[i] & 0x0F) << 12) | ((uint32_t)(in[i + 1] & 0x3F) << 6) | (in[i + 2] & 0x3F);
+            if (cp >= 0xD800 && cp <= 0xDFFF) {   /* lone surrogate -> U+FFFD */
+                out[o++] = 0xEF; out[o++] = 0xBF; out[o++] = 0xBD; i += 3; continue;
+            }
+        }
+        if (n == 0 || i + (size_t)n > len) {     /* malformed WTF-8: replace one byte */
+            out[o++] = 0xEF; out[o++] = 0xBF; out[o++] = 0xBD; i++; continue;
+        }
+        memcpy(out + o, in + i, (size_t)n); o += (size_t)n; i += (size_t)n;
+    }
+    *out_len = o;
+    return out;
+}
+/* WHATWG UTF-8 decode of one sequence; *consumed = maximal subpart length. */
+static uint32_t qz_utf8_decode_one(const uint8_t *p, size_t len, size_t *consumed)
+{
+    uint8_t b0 = p[0];
+    if (b0 < 0x80) { *consumed = 1; return b0; }
+    int need;
+    uint32_t cp;
+    uint8_t lo = 0x80, hi = 0xBF;
+    if (b0 >= 0xC2 && b0 <= 0xDF) { need = 1; cp = b0 & 0x1F; }
+    else if (b0 >= 0xE0 && b0 <= 0xEF) {
+        need = 2; cp = b0 & 0x0F;
+        if (b0 == 0xE0) lo = 0xA0; else if (b0 == 0xED) hi = 0x9F;
+    } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+        need = 3; cp = b0 & 0x07;
+        if (b0 == 0xF0) lo = 0x90; else if (b0 == 0xF4) hi = 0x8F;
+    } else { *consumed = 1; return 0xFFFD; }
+    size_t i = 1;
+    for (; i <= (size_t)need; i++) {
+        if (i >= len) { *consumed = i; return 0xFFFD; }
+        uint8_t b = p[i];
+        if (b < (i == 1 ? lo : 0x80) || b > (i == 1 ? hi : 0xBF)) { *consumed = i; return 0xFFFD; }
+        cp = (cp << 6) | (b & 0x3F);
+    }
+    *consumed = i;
+    return cp;
+}
+static JSValue js_guest_textencoder_encode(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    size_t len = 0;
+    const char *s = JS_ToCStringLen(ctx, &len, argc > 0 ? argv[0] : JS_UNDEFINED);
+    if (!s) return JS_EXCEPTION;
+    size_t olen = 0;
+    uint8_t *out = qz_utf8_encode_sanitized((const uint8_t *)s, len, &olen);
+    JS_FreeCString(ctx, s);
+    if (!out) return JS_ThrowOutOfMemory(ctx);
+    JSValue r = JS_NewUint8ArrayCopy(ctx, out, olen);
+    free(out);
+    return r;
+}
+/* ArrayBuffer / TypedArray → bytes (borrowed). */
+static uint8_t *qz_bytes_of(JSContext *ctx, JSValueConst v, size_t *len)
+{
+    uint8_t *data = JS_GetArrayBuffer(ctx, len, v);
+    if (data) return data;
+    JSValue ex = JS_GetException(ctx);
+    JS_FreeValue(ctx, ex);
+    size_t off = 0, blen = 0, bpe = 0;
+    JSValue ab = JS_GetTypedArrayBuffer(ctx, v, &off, &blen, &bpe);
+    if (JS_IsException(ab)) { JS_FreeValue(ctx, ab); return NULL; }
+    uint8_t *buf = JS_GetArrayBuffer(ctx, len, ab);
+    JS_FreeValue(ctx, ab);
+    if (!buf) return NULL;
+    *len = blen;
+    return buf + off;
+}
+static JSValue js_guest_textdecoder_decode(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    (void)this_val;
+    if (argc == 0 || JS_IsUndefined(argv[0]) || JS_IsNull(argv[0])) return JS_NewStringLen(ctx, "", 0);
+    size_t len = 0;
+    uint8_t *data = qz_bytes_of(ctx, argv[0], &len);
+    if (!data) return JS_ThrowTypeError(ctx, "TextDecoder.decode expects an ArrayBuffer or TypedArray");
+    /* worst case: each input byte becomes U+FFFD (3 bytes) */
+    uint8_t *out = (uint8_t *)malloc(len * 3 + 4);
+    if (!out) return JS_ThrowOutOfMemory(ctx);
+    size_t o = 0;
+    for (size_t i = 0; i < len; ) {
+        size_t used = 0;
+        uint32_t cp = qz_utf8_decode_one(data + i, len - i, &used);
+        i += used;
+        if (cp < 0x80) out[o++] = (uint8_t)cp;
+        else if (cp < 0x800) { out[o++] = (uint8_t)(0xC0 | (cp >> 6)); out[o++] = (uint8_t)(0x80 | (cp & 0x3F)); }
+        else if (cp < 0x10000) { out[o++] = (uint8_t)(0xE0 | (cp >> 12)); out[o++] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F)); out[o++] = (uint8_t)(0x80 | (cp & 0x3F)); }
+        else { out[o++] = (uint8_t)(0xF0 | (cp >> 18)); out[o++] = (uint8_t)(0x80 | ((cp >> 12) & 0x3F)); out[o++] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F)); out[o++] = (uint8_t)(0x80 | (cp & 0x3F)); }
+    }
+    JSValue r = JS_NewStringLen(ctx, (const char *)out, o);
+    free(out);
+    return r;
+}
+static JSValue js_guest_textencoder_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    (void)new_target; (void)argc; (void)argv;
+    JSValue obj = JS_NewObject(ctx);
+    if (JS_IsException(obj)) return obj;
+    JS_SetPropertyStr(ctx, obj, "encoding", JS_NewString(ctx, "utf-8"));
+    JS_SetPropertyStr(ctx, obj, "encode", JS_NewCFunction(ctx, js_guest_textencoder_encode, "encode", 1));
+    return obj;
+}
+static JSValue js_guest_textdecoder_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    (void)new_target;
+    const char *label = "utf-8";
+    if (argc > 0 && JS_IsString(argv[0])) {
+        const char *s = JS_ToCString(ctx, argv[0]);
+        if (!s) return JS_EXCEPTION;
+        if (strcmp(s, "utf-8") != 0 && strcmp(s, "utf8") != 0) {
+            JS_FreeCString(ctx, s);
+            return JS_ThrowRangeError(ctx, "TextDecoder: unsupported encoding label");
+        }
+        JS_FreeCString(ctx, s);
+    }
+    JSValue obj = JS_NewObject(ctx);
+    if (JS_IsException(obj)) return obj;
+    JS_SetPropertyStr(ctx, obj, "encoding", JS_NewString(ctx, label));
+    JS_SetPropertyStr(ctx, obj, "decode", JS_NewCFunction(ctx, js_guest_textdecoder_decode, "decode", 1));
+    return obj;
+}
+
 /* qz_create：建 JSRuntime + 主 realm（内核 qz_ctx_create）+ 注册 M5 原语
  * （fsRead / __qz_set_result）为 global。完整 polyfill/pal 属 M6。 */
 __attribute__((export_name("qz_create")))
@@ -306,6 +448,10 @@ uint32_t qz_guest_create(uint32_t cfg_ptr, uint32_t cfg_len)
     JSValue perf = JS_NewObject(jctx);
     JS_SetPropertyStr(jctx, perf, "now", JS_NewCFunction(jctx, js_guest_perf_now, "now", 0));
     JS_SetPropertyStr(jctx, g, "performance", perf);
+    JS_SetPropertyStr(jctx, g, "TextEncoder",
+        JS_NewCFunction2(jctx, js_guest_textencoder_ctor, "TextEncoder", 0, JS_CFUNC_constructor_or_func, 0));
+    JS_SetPropertyStr(jctx, g, "TextDecoder",
+        JS_NewCFunction2(jctx, js_guest_textdecoder_ctor, "TextDecoder", 0, JS_CFUNC_constructor_or_func, 0));
     /* 事件桥（内部约定，无 ABI 承诺）：宿主把事件串写进线性内存，按 (ptr,len) 取。 */
     JS_SetPropertyStr(jctx, g, "__qzEventArg",
         JS_NewCFunction(jctx, js_guest_event_arg, "__qzEventArg", 2));

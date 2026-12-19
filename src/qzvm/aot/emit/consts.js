@@ -186,7 +186,7 @@ const BUILTIN_GLOBALS = new Set(["Math", "JSON", "Array", "Object", "String", "N
 // Builtin classes usable as `new X(...)` targets (host-constructed; matches qzvm BUILTIN_CTORS).
 const EMITTER_BUILTIN_CTORS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError",
     "EvalError", "URIError", "Map", "Set", "WeakMap", "WeakSet", "Date", "Array", "Object", "RegExp", "Promise", "Proxy",
-    "Uint8Array", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "ArrayBuffer", "DataView", "URL", "URLSearchParams", "File", "Blob"]);
+    "Uint8Array", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "ArrayBuffer", "DataView", "URL", "URLSearchParams", "File", "Blob", "TextEncoder", "TextDecoder"]);
 // Register qz.* imports. only = the collected "actually used" set (Set<"qz.<name>">); omitted/undefined
 // registers everything (backward compatible). Registering on demand is required by brain [[aot-generic-compiler-target]]:
 // the import surface = the demand-driven minimal contract surface, not the whole qzjs private ABI.
