@@ -198,6 +198,11 @@ verify: gates
 	$(MAKE) ubsan
 	$(MAKE) test-external
 
+## AOT in-module 线：guest e2e 负责配置/构建 build-inmod（wasm32-wasi），m6b 接着验证 QZ 契约面。
+verify-inmod:
+	bash test/test_inmodule_guest_e2e.sh build-inmod
+	bash test/test_m6b_e2e.sh build-inmod
+
 ## 清理构建产物
 clean:
 	rm -rf $(BUILD_DIR) $(GRPC_DIR) build_thread build_asan build_asan_rt build_ubsan build_rt
