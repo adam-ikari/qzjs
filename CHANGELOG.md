@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **build: `make verify-fuzz` reproduces the bytecode fuzz smoke locally**. The harness lived inline in ci.yml only; `test/fuzz_bc.c` plus a target now build the clang/ASan-instrumented `qjs`, replay the committed corpus and fuzz for `FUZZ_SECONDS` (default 60). `setarch -R` disables ASLR because clang 14's ASan intermittently segfaults at startup under high-entropy ASLR (measured 0/20 with ASLR off, 6/20 on).
 - **build: `make verify-thread` covers the THREAD process model**. There was no local THREAD build, so the second process-model configuration (and its API-surface gate, which `make gates` silently skipped without `build_thread/libqzjs.a`) was never exercised. The new target configures/builds `build_thread` and runs the offline suite.
 - **docs(crypto,fetch): the Chinese pages carry the same parameters as the English ones**. The AES-GCM row (with `iv`, `additionalData`, `tagLength`) and the fetch init options (`redirect`, `keepalive`, `cache`, `mode`, `credentials`, the full body types) were only documented in English. Found by diffing inline-code identifiers between the language pairs.
 - **docs: the Chinese worker and serve pages match the English ones**. worker.md was missing the two usage examples, the worker-side globals table, the message-passing internals and the v1 limits; serve.md was missing the idle-timeout, header-casing and handler-blocking notes.

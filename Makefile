@@ -209,6 +209,20 @@ verify-thread:
 	$(CMAKE) --build build_thread --parallel
 	cd build_thread && ctest -L offline --output-on-failure
 
+## 字节码读取器 fuzz 冒烟（libFuzzer + ASan，60s）。setarch -R 关闭 ASLR：
+## clang 14 的 ASan 在高熵 ASLR 下会间歇性启动段错误（与 qzjs 无关，实测 0/20）。
+FUZZ_SECONDS ?= 60
+verify-fuzz:
+	$(CMAKE) -B build_fuzz -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+	  -DCMAKE_C_FLAGS="-fsanitize=fuzzer-no-link,address -g -O1"
+	$(CMAKE) --build build_fuzz --target qjs --parallel
+	clang -O1 -g -fsanitize=fuzzer,address -I deps/quickjs-ng test/fuzz_bc.c \
+	  build_fuzz/deps/quickjs-ng/libqjs.a -lm -lpthread -ldl -o build_fuzz/fuzz_bc
+	@mkdir -p build_fuzz/corpus && cp test/fuzz-corpus/* build_fuzz/corpus/ && \
+	  if ls build/fuzz-corpus/* >/dev/null 2>&1; then cp build/fuzz-corpus/* build_fuzz/corpus/; fi
+	setarch $$(uname -m) -R env ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 \
+	  build_fuzz/fuzz_bc build_fuzz/corpus -max_total_time=$(FUZZ_SECONDS)
+
 ## 清理构建产物
 clean:
 	rm -rf $(BUILD_DIR) $(GRPC_DIR) build_thread build_asan build_asan_rt build_ubsan build_rt
