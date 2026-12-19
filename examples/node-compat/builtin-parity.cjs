@@ -435,6 +435,8 @@ t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd",
 // The compat cwd is seeded from the host's real cwd; the parity driver runs
 // both runtimes from the same directory.
 t("process.cwd", () => process.cwd());
+t("process.stdio", () => [typeof process.stdout.write, process.stdout.fd, typeof process.stderr.write, process.stderr.fd]);
+t("process.pid", () => process.pid > 0 && fs.existsSync("/proc/" + process.pid));
 t("events.max-listeners", () => {
     const em = new events.EventEmitter();
     events.setMaxListeners(7, em);

@@ -105,6 +105,9 @@ static JSValue js_pal_storage_set(JSContext *ctx, JSValueConst this_val, int arg
 static JSValue js_pal_storage_del(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_random_bytes(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_cwd(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_pid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_write_stdout(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_write_stderr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_post_message(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_read_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_write_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1954,6 +1957,37 @@ static JSValue js_pal_cwd(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     return JS_NewString(ctx, buf);
 }
 
+static JSValue js_pal_pid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    return JS_NewInt32(ctx, (int32_t)getpid());
+}
+
+/* Raw stdio writes: process.stdout/stderr in the compat layer need exact bytes
+ * (console.log would add newlines). Returns the byte count written. */
+static JSValue js_pal_write_stream(JSContext *ctx, JSValueConst v, FILE *out)
+{
+    size_t len = 0;
+    const char *s = JS_ToCStringLen(ctx, &len, v);
+    if (!s) return JS_EXCEPTION;
+    size_t n = fwrite(s, 1, len, out);
+    fflush(out);
+    JS_FreeCString(ctx, s);
+    return JS_NewInt64(ctx, (int64_t)n);
+}
+static JSValue js_pal_write_stdout(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "writeStdout requires text");
+    return js_pal_write_stream(ctx, argv[0], stdout);
+}
+static JSValue js_pal_write_stderr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "writeStderr requires text");
+    return js_pal_write_stream(ctx, argv[0], stderr);
+}
+
 static JSValue js_pal_random_bytes(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val);
@@ -3147,6 +3181,9 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     /* Sync CSPRNG */
     JS_SetPropertyStr(jsctx, pal, "randomBytes", JS_NewCFunction(jsctx, js_pal_random_bytes, "randomBytes", 1));
     JS_SetPropertyStr(jsctx, pal, "cwd", JS_NewCFunction(jsctx, js_pal_cwd, "cwd", 0));
+    JS_SetPropertyStr(jsctx, pal, "pid", JS_NewCFunction(jsctx, js_pal_pid, "pid", 0));
+    JS_SetPropertyStr(jsctx, pal, "writeStdout", JS_NewCFunction(jsctx, js_pal_write_stdout, "writeStdout", 1));
+    JS_SetPropertyStr(jsctx, pal, "writeStderr", JS_NewCFunction(jsctx, js_pal_write_stderr, "writeStderr", 1));
 
     /* MessagePort transfer: allocate a globally unique pair of port ids (usable by worker and parent) */
     JS_SetPropertyStr(jsctx, pal, "portCreate", JS_NewCFunction(jsctx, js_pal_port_create, "portCreate", 0));

@@ -274,6 +274,7 @@ if (!g.process) {
     g.process = {
         env: g.env || {}, platform: "linux", version: "v22.0.0", versions: { node: "22.0.0" },
         argv: ["qzjs", "/"],
+        pid: (g.__native__ && typeof g.__native__.pid === "function") ? g.__native__.pid() : 0,
         // Seed from the host's real cwd when the runtime exposes it (qzjs pal.cwd);
         // chdir stays virtual inside the compat layer (Next standalone chdirs into
         // its output directory).
@@ -2535,6 +2536,26 @@ if (!g.__nodeBuiltins.stream) {
         },
     };
     g.__nodeBuiltins.stream = streamMod;
+    // process.stdout/stderr: exact-byte Writable streams over the host fds
+    // (console.log would add newlines and always go through the console). The
+    // early placeholder is replaced here once the stream module exists.
+    {
+        const nat: any = g.__native__;
+        const makeStdio = function (fd: number, writeFn: any): any {
+            const w: any = new rs.Writable({
+                write: function (chunk: any, enc: any, cb: any): void {
+                    try { writeFn(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)); cb(); }
+                    catch (e) { cb(e); }
+                }
+            });
+            w.fd = fd; w.isTTY = false;
+            return w;
+        };
+        if (nat && typeof nat.writeStdout === "function") {
+            g.process.stdout = makeStdio(1, function (s: string): void { nat.writeStdout(s); });
+            g.process.stderr = makeStdio(2, function (s: string): void { nat.writeStderr(s); });
+        }
+    }
     registerBuiltin("stream/promises", streamMod.promises);
     registerBuiltin("stream/web", {
         ReadableStream: g.ReadableStream,
