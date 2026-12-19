@@ -115,6 +115,9 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
     add_test(NAME test_qzc_guest_serve_errors
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_qzc_guest_serve_errors.sh
                 $<TARGET_FILE_DIR:qz_qzc>)
+    add_test(NAME test_aot_stdout_flush
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_aot_stdout_flush.sh
+                $<TARGET_FILE_DIR:qz_qzc>)
     add_test(NAME test_encoder_kernel_equivalence
         COMMAND ${CMAKE_COMMAND} -E env NODE_PATH=${CMAKE_SOURCE_DIR}/node_modules
                 node ${CMAKE_CURRENT_SOURCE_DIR}/test_encoder_kernel_equivalence.cjs)
@@ -133,7 +136,7 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
             "QZ_POLYFILL_FILE=${CMAKE_BINARY_DIR}/generated/polyfill/polyfill_default.polyfill")
     endif()
     set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e test_qzc_instruction_split
-        test_qzc_guest_serve_errors
+        test_qzc_guest_serve_errors test_aot_stdout_flush
         test_encoder_kernel_equivalence test_encoder_kernel_aot test_encoder_kernel_module
         PROPERTIES LABELS "offline" TIMEOUT 600
         ENVIRONMENT "${_qzc_test_env}")

@@ -514,6 +514,10 @@ void qz_guest_destroy(uint32_t h)
     if (rt->jsrt) JS_FreeRuntime(rt->jsrt);
     rt->magic = 0;
     free(rt);
+    /* The host process may exit without a libc exit(), so flush whatever the
+     * guest's stdio buffered (QuickJS console output is fully buffered on a pipe). */
+    fflush(stdout);
+    fflush(stderr);
 }
 
 /* qz_eval：在活动 realm 上 eval 全局脚本。源经 ptr+len 传，guest 内拷 NUL
