@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-12-19T14:38:50"
+updated: "2026-12-19T15:28:45"
 ---
 
 <!-- compiled_truth -->
@@ -861,3 +861,9 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
   summary: "长期跟踪（pi 移植实测）：① Promise 未支持——new Promise 被 emitter 明确拒绝（内建类 Promise 未实现），而 Promise.resolve(1) 能编译却在模块初始化失败 TypeError: not an object；② setTimeout 等 timer 宿主函数在编译期即报未定义函数。结论：AOT 目前不能运行异步入口。复现与上下文见 docs/dev/pi-port.md 与 brain pi-port。"
   source: pi port 2026-12-19
   affects: [aot-roadmap, pi-port]
+
+- time: 2026-12-19T15:28:45
+  kind: evidence
+  summary: "跟踪项 ① 部分修复：Promise.resolve(1) 现在可用（宿主对 A.b 静态方法传父对象作为 receiver；JS 与 C 两档都改，commit 0499ce30）。仍缺：new Promise 被 emitter 明确拒绝，以及 promise 回调/await 在 AOT 中的推进；跟踪项 ②（timer 宿主函数）未变。"
+  source: AOT probe 2026-12-19
+  affects: [aot-roadmap]
