@@ -2352,40 +2352,10 @@ if (!g.__nodeBuiltins.fs) {
             return (position === null || position === undefined)
                 ? qfs.writeSync(fd, ab) : qfs.pwriteSync(fd, ab, position);
         },
-        createWriteStream: function (p: any, opts: any): any {
-            const S: any = g.__nodeBuiltins.stream;
-            const fd = qfs.openSync(abs(p), (opts && opts.flags) || "w");
-            const w: any = new S.Writable({ write: function (chunk: any, enc: any, cb: any): void {
-                try {
-                    const view = typeof chunk === "string" ? new TextEncoder().encode(chunk) : new Uint8Array(chunk);
-                    qfs.writeSync(fd, view.slice().buffer);
-                    cb();
-                } catch (e) { cb(e); }
-            } });
-            const origEnd = w.end;
-            w.end = function (chunk?: any, enc?: any, cb?: any): any {
-                const r = origEnd.call(w, chunk, enc);
-                try { qfs.closeSync(fd); } catch (e) {}
-                if (typeof cb === "function") cb();
-                return r;
-            };
-            return w;
-        },
-        createReadStream: function (p: any, opts: any): any {
-            const S: any = g.__nodeBuiltins.stream;
-            const fd = qfs.openSync(abs(p), "r");
-            const r: any = new S.Readable({ read: function (): void {} });
-            r._read = function (): void {
-                const ab = qfs.readSync(fd, (opts && opts.highWaterMark) || 65536);
-                if (!ab.byteLength) { r.push(null); try { qfs.closeSync(fd); } catch (e) {} return; }
-                r.push(g.__qzBuffer.from(new Uint8Array(ab)));
-            };
-            r.destroy = function (err?: any): any {
-                try { qfs.closeSync(fd); } catch (e) {}
-                return S.Readable.prototype.destroy.call(r, err);
-            };
-            return r;
-        },
+        // ReadStream / WriteStream are assigned in the stream section (they
+        // extend readable-stream's classes), so delegate at call time.
+        createWriteStream: function (p: any, opts: any): any { return new fs.WriteStream(p, opts); },
+        createReadStream: function (p: any, opts: any): any { return new fs.ReadStream(p, opts); },
         watch: function (): any { return { on: function (): any { return this; }, close: function (): void {} }; },
         watchFile: function (): any { return { close: function (): void {} }; },
         unwatchFile: function (): void {},
@@ -2556,6 +2526,77 @@ if (!g.__nodeBuiltins.stream) {
             g.process.stderr = makeStdio(2, function (s: string): void { nat.writeStderr(s); });
         }
     }
+    // fs.ReadStream / fs.WriteStream: real readable-stream subclasses. graceful-fs
+    // wraps them with `fs$ReadStream.apply(this)` and inherits their prototype, so
+    // they must initialize `this` (readable-stream is ES5-callable), not return a
+    // different object.
+    const fsb: any = g.__nodeBuiltins.fs;
+    const absStreamPath = function (p: any): string {
+        return path.isAbsolute(String(p)) ? String(p) : path.resolve(g.process.cwd(), String(p));
+    };
+    function ReadStream(this: any, p: any, opts: any): any {
+        if (!(this instanceof ReadStream)) return new (ReadStream as any)(p, opts);
+        rs.Readable.call(this, opts);
+        const self: any = this;
+        const file = absStreamPath(p);
+        const hwm = (opts && opts.highWaterMark) || 65536;
+        let fd = -1;
+        this.path = String(p);
+        this.fd = null;
+        this.bytesRead = 0;
+        const openFd = function (): void { if (fd < 0) fd = fsb.openSync(file, "r"); self.fd = fd; };
+        this._read = function (): void {
+            try {
+                openFd();
+                const buf: any = g.__qzBuffer.alloc(hwm);
+                const n = fsb.readSync(fd, buf, 0, hwm, null);
+                if (!n) { self.push(null); return; }
+                self.bytesRead += n;
+                self.push(buf.subarray(0, n));
+            } catch (e) { self.destroy(e); }
+        };
+        this._destroy = function (err: any, cb: any): void {
+            try { if (fd >= 0) fsb.closeSync(fd); } catch (e) {}
+            cb(err);
+        };
+        g.process.nextTick(function (): void {
+            try { openFd(); self.emit("open", fd); self.emit("ready"); } catch (e) { self.destroy(e); }
+        });
+    }
+    ReadStream.prototype = Object.create(rs.Readable.prototype);
+    ReadStream.prototype.constructor = ReadStream;
+    function WriteStream(this: any, p: any, opts: any): any {
+        if (!(this instanceof WriteStream)) return new (WriteStream as any)(p, opts);
+        rs.Writable.call(this, opts);
+        const self: any = this;
+        const file = absStreamPath(p);
+        const flags = (opts && opts.flags) || "w";
+        let fd = -1;
+        this.path = String(p);
+        this.fd = null;
+        this.bytesWritten = 0;
+        const openFd = function (): void { if (fd < 0) fd = fsb.openSync(file, flags); self.fd = fd; };
+        this._write = function (chunk: any, enc: any, cb: any): void {
+            try {
+                openFd();
+                const view = typeof chunk === "string" ? new TextEncoder().encode(chunk) : new Uint8Array(chunk);
+                self.bytesWritten += fsb.writeSync(fd, view);
+                cb();
+            } catch (e) { cb(e); }
+        };
+        this._destroy = function (err: any, cb: any): void {
+            try { if (fd >= 0) fsb.closeSync(fd); } catch (e) {}
+            cb(err);
+        };
+        g.process.nextTick(function (): void {
+            try { openFd(); self.emit("open", fd); self.emit("ready"); } catch (e) { self.destroy(e); }
+        });
+    }
+    WriteStream.prototype = Object.create(rs.Writable.prototype);
+    WriteStream.prototype.constructor = WriteStream;
+    fsb.ReadStream = ReadStream;
+    fsb.WriteStream = WriteStream;
+
     registerBuiltin("stream/promises", streamMod.promises);
     registerBuiltin("stream/web", {
         ReadableStream: g.ReadableStream,

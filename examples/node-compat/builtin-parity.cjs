@@ -533,6 +533,22 @@ ta("fs.exists callback", () => new Promise((resolve) => {
     fs.writeFileSync(p, "x");
     fs.exists(p, (yes) => { fs.unlinkSync(p); fs.exists(p, (no) => resolve([yes, no])); });
 }));
+ta("fs.stream classes", () => new Promise((resolve, reject) => {
+    const p = "/tmp/qz-parity-stream-" + process.pid;
+    const w = new fs.WriteStream(p);
+    w.on("error", reject);
+    w.write("hello");
+    w.end(() => {
+        const r = new fs.ReadStream(p);
+        let data = "";
+        r.on("data", (c) => { data += c; });
+        r.on("error", reject);
+        r.on("end", () => {
+            fs.unlinkSync(p);
+            resolve([data, r instanceof fs.ReadStream, w instanceof fs.WriteStream]);
+        });
+    });
+}));
 ta("fs.read-write callback", () => new Promise((resolve, reject) => {
     const p = "/tmp/qz-parity-rw-" + process.pid;
     fs.writeFileSync(p, "abcdef");
