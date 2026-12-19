@@ -331,6 +331,8 @@ export function setupFS(pal) {
     linkSync(existing, newpath) { pal.fsLinkSync(existing, newpath); },
     chmodSync(path, mode) { pal.fsChmodSync(path, mode); },
     utimesSync(path, atime, mtime) { pal.fsUtimesSync(path, atime, mtime); },
+    fchmodSync(fd, mode) { pal.fsFchmodSync(fd, mode); },
+    futimesSync(fd, atime, mtime) { pal.fsFutimesSync(fd, atime, mtime); },
     accessSync(path, mode) { pal.fsAccessSync(path, mode); },
     openSync(path, flags, mode) {
       return mode === undefined ? pal.fsOpenSync(path, flags) : pal.fsOpenSync(path, flags, mode);

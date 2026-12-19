@@ -502,11 +502,13 @@ t("fs.fstat-fsync", () => {
     fs.writeSync(fd, "Z", 0);
     fs.fsyncSync(fd);
     fs.fdatasyncSync(fd);
+    fs.fchmodSync(fd, 0o640);
+    fs.futimesSync(fd, 1700000001, 1600000001);
     const st = fs.fstatSync(fd);
     fs.closeSync(fd);
     const text = fs.readFileSync(p, "utf8");
     fs.unlinkSync(p);
-    return [st.isFile(), st.size, text];
+    return [st.isFile(), st.size, text, st.mode & 0o777, Math.floor(st.mtimeMs / 1000)];
 });
 t("fs.symlink-link-readlink", () => {
     const dir = "/tmp/qz-parity-ln-" + process.pid;

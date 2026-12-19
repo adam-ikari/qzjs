@@ -44,7 +44,7 @@ Returns: `Promise<ArrayBuffer>`.
 Read a file synchronously as a string. The synchronous surface also covers
 `readFileBinarySync`, `writeFileSync`, `existsSync`, `statSync`, `lstatSync`,
 `mkdirSync`, `readdirSync`, `unlinkSync`, `rmdirSync`, `renameSync`,
-`realpathSync`, `readlinkSync`, `symlinkSync`, `linkSync`, `chmodSync`, `utimesSync`, `accessSync`, `openSync` / `closeSync`,
+`realpathSync`, `readlinkSync`, `symlinkSync`, `linkSync`, `chmodSync`, `utimesSync`, `fchmodSync`, `futimesSync`, `accessSync`, `openSync` / `closeSync`,
 `readSync` / `writeSync`, `preadSync` / `pwriteSync`, `fstatSync`,
 `ftruncateSync`, `fsyncSync` and `sizeSync`.
 

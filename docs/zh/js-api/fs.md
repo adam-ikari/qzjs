@@ -43,7 +43,7 @@ new Uint8Array(bytes); // 原始文件内容的 ArrayBuffer
 
 同步读取文件内容为字符串。同步面还包括 `readFileBinarySync`、`writeFileSync`、
 `existsSync`、`statSync`、`lstatSync`、`mkdirSync`、`readdirSync`、`unlinkSync`、
-`rmdirSync`、`renameSync`、`realpathSync`、`readlinkSync`、`symlinkSync`、`linkSync`、`chmodSync`、`utimesSync`、`accessSync`、
+`rmdirSync`、`renameSync`、`realpathSync`、`readlinkSync`、`symlinkSync`、`linkSync`、`chmodSync`、`utimesSync`、`fchmodSync`、`futimesSync`、`accessSync`、
 `openSync` / `closeSync`、`readSync` / `writeSync`、`preadSync` / `pwriteSync`、
 `fstatSync`、`ftruncateSync`、`fsyncSync` 与 `sizeSync`。
 

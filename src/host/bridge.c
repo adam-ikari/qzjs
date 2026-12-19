@@ -89,6 +89,8 @@ static JSValue js_pal_fs_utimes_sync(JSContext *ctx, JSValueConst this_val, int 
 static JSValue js_pal_fs_readlink_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_symlink_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_link_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_fchmod_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_futimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_read_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1631,13 +1633,26 @@ static JSValue js_pal_fs_chmod_sync(JSContext *ctx, JSValueConst this_val, int a
     return JS_UNDEFINED;
 }
 
+/* atime/mtime (seconds, fractional allowed) -> struct timeval pair. */
+static int bridge_timeval_pair(JSContext *ctx, JSValueConst at, JSValueConst mt, struct timeval times[2])
+{
+    double vals[2];
+    if (JS_ToFloat64(ctx, &vals[0], at) || JS_ToFloat64(ctx, &vals[1], mt)) return -1;
+    for (int i = 0; i < 2; i++) {
+        /* floor keeps negative pre-epoch times correct: -1.5s -> sec -2, usec 500000. */
+        double sec = floor(vals[i]);
+        times[i].tv_sec = (time_t)sec;
+        times[i].tv_usec = (suseconds_t)((vals[i] - sec) * 1000000.0);
+    }
+    return 0;
+}
+
 /* utimes(path, atime, mtime): seconds since the epoch (fractional allowed),
  * the same unit Node's fs.utimes takes for numbers. */
 static JSValue js_pal_fs_utimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val);
     qz_t *rt = qz_get_rt_from_ctx(ctx);
-    double atime = 0.0, mtime = 0.0;
     if (argc < 3) return JS_ThrowTypeError(ctx, "fsUtimesSync requires path, atime, mtime");
     const char *path = JS_ToCString(ctx, argv[0]);
     if (!path) return JS_EXCEPTION;
@@ -1645,17 +1660,10 @@ static JSValue js_pal_fs_utimes_sync(JSContext *ctx, JSValueConst this_val, int 
         JS_FreeCString(ctx, path);
         return JS_ThrowTypeError(ctx, "Path traversal detected");
     }
-    if (JS_ToFloat64(ctx, &atime, argv[1]) || JS_ToFloat64(ctx, &mtime, argv[2])) {
+    struct timeval times[2];
+    if (bridge_timeval_pair(ctx, argv[1], argv[2], times)) {
         JS_FreeCString(ctx, path);
         return JS_EXCEPTION;
-    }
-    struct timeval times[2];
-    double vals[2] = { atime, mtime };
-    for (int i = 0; i < 2; i++) {
-        /* floor keeps negative pre-epoch times correct: -1.5s -> sec -2, usec 500000. */
-        double sec = floor(vals[i]);
-        times[i].tv_sec = (time_t)sec;
-        times[i].tv_usec = (suseconds_t)((vals[i] - sec) * 1000000.0);
     }
     int rc = utimes(path, times);
     if (rc != 0) {
@@ -1740,6 +1748,30 @@ static JSValue js_pal_fs_link_sync(JSContext *ctx, JSValueConst this_val, int ar
         return e;
     }
     JS_FreeCString(ctx, from); JS_FreeCString(ctx, to);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_pal_fs_fchmod_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd = 0, mode = 0;
+    if (argc < 2) return JS_ThrowTypeError(ctx, "fsFchmodSync requires fd, mode");
+    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToInt32(ctx, &mode, argv[1])) return JS_EXCEPTION;
+    if (fchmod(fd, (mode_t)mode) != 0) return bridge_throw_fs(ctx, errno, "fchmod", NULL);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_pal_fs_futimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd = 0;
+    if (argc < 3) return JS_ThrowTypeError(ctx, "fsFutimesSync requires fd, atime, mtime");
+    if (JS_ToInt32(ctx, &fd, argv[0])) return JS_EXCEPTION;
+    struct timeval times[2];
+    if (bridge_timeval_pair(ctx, argv[1], argv[2], times)) return JS_EXCEPTION;
+    struct timespec ts[2];   /* futimens is POSIX; futimes is a BSD extension not declared under _POSIX_C_SOURCE */
+    for (int i = 0; i < 2; i++) { ts[i].tv_sec = times[i].tv_sec; ts[i].tv_nsec = times[i].tv_usec * 1000; }
+    if (futimens(fd, ts) != 0) return bridge_throw_fs(ctx, errno, "futimens", NULL);
     return JS_UNDEFINED;
 }
 
@@ -3085,6 +3117,8 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "fsReadlinkSync", JS_NewCFunction(jsctx, js_pal_fs_readlink_sync, "fsReadlinkSync", 1));
     JS_SetPropertyStr(jsctx, pal, "fsSymlinkSync", JS_NewCFunction(jsctx, js_pal_fs_symlink_sync, "fsSymlinkSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsLinkSync", JS_NewCFunction(jsctx, js_pal_fs_link_sync, "fsLinkSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsFchmodSync", JS_NewCFunction(jsctx, js_pal_fs_fchmod_sync, "fsFchmodSync", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsFutimesSync", JS_NewCFunction(jsctx, js_pal_fs_futimes_sync, "fsFutimesSync", 3));
     JS_SetPropertyStr(jsctx, pal, "fsChmodSync", JS_NewCFunction(jsctx, js_pal_fs_chmod_sync, "fsChmodSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsUtimesSync", JS_NewCFunction(jsctx, js_pal_fs_utimes_sync, "fsUtimesSync", 3));
     JS_SetPropertyStr(jsctx, pal, "fsAccessSync", JS_NewCFunction(jsctx, js_pal_fs_access_sync, "fsAccessSync", 2));

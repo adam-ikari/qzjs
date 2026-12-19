@@ -2891,6 +2891,15 @@ TEST_F(PolyfillTest, FsSyncFace) {
         "qzjs.fs.readlinkSync(" + llit + ")").c_str(), &v));
     EXPECT_EQ(file, v);
 
+    /* fd-level metadata: fchmod / futimes on an open descriptor */
+    ASSERT_TRUE(host_value(h, ("var _mf = qzjs.fs.openSync(" + plit + ", 'r+');"
+        "qzjs.fs.fchmodSync(_mf, 416);"
+        "qzjs.fs.futimesSync(_mf, 1700000001, 1600000001);"
+        "qzjs.fs.closeSync(_mf);"
+        "var _fs = qzjs.fs.statSync(" + plit + ");"
+        "(_fs.mode & 511) + ':' + Math.floor(_fs.mtimeMs / 1000)").c_str(), &v));
+    EXPECT_EQ("416:1600000001", v);
+
     /* cleanup */
     ASSERT_TRUE(host_value(h, ("qzjs.fs.unlinkSync(" + llit + ");"
         "qzjs.fs.unlinkSync(" + hlit + ");"

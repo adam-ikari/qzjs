@@ -2285,6 +2285,11 @@ if (!g.__nodeBuiltins.fs) {
             const secs = function (t: any): number { return t instanceof Date ? t.getTime() / 1000 : Number(t); };
             qfs.utimesSync(abs(p), secs(atime), secs(mtime));
         },
+        fchmodSync: function (fd: any, mode: any): void { qfs.fchmodSync(Number(fd), mode); },
+        futimesSync: function (fd: any, atime: any, mtime: any): void {
+            const secs = function (t: any): number { return t instanceof Date ? t.getTime() / 1000 : Number(t); };
+            qfs.futimesSync(Number(fd), secs(atime), secs(mtime));
+        },
         copyFileSync: function (src: any, dest: any, mode: any): void {
             const flags = typeof mode === "number" ? mode : 0;
             if ((flags & 1) && qfs.existsSync(abs(dest))) {   // COPYFILE_EXCL
@@ -2390,6 +2395,8 @@ if (!g.__nodeBuiltins.fs) {
         mkdtemp: async function (prefix: any): Promise<string> { return fs.mkdtempSync(prefix); },
         truncate: async function (p: any, len: any): Promise<void> { fs.truncateSync(p, len); },
         ftruncate: async function (fd: any, len: any): Promise<void> { fs.ftruncateSync(fd, len); },
+        fchmod: async function (fd: any, mode: any): Promise<void> { fs.fchmodSync(fd, mode); },
+        futimes: async function (fd: any, atime: any, mtime: any): Promise<void> { fs.futimesSync(fd, atime, mtime); },
     };
     // Callback-style API: built on the sync implementation, with the callback on nextTick (Node's async contract).
     function nodeCallback(fn: any, self: any): any {
@@ -2429,6 +2436,8 @@ if (!g.__nodeBuiltins.fs) {
     fs.fstat = nodeCallback(fs.fstatSync, fs);
     fs.fsync = nodeCallback(fs.fsyncSync, fs);
     fs.fdatasync = nodeCallback(fs.fdatasyncSync, fs);
+    fs.fchmod = nodeCallback(fs.fchmodSync, fs);
+    fs.futimes = nodeCallback(fs.futimesSync, fs);
     // Deprecated Node API: the callback receives one boolean, not (err, value).
     fs.exists = function (p: any, cb: any): void { g.process.nextTick(function (): void { cb(fs.existsSync(p)); }); };
     fs.read = function (fd: number, buffer: any, offset: any, length: any, position: any, cb: any): void {
