@@ -4,7 +4,7 @@ title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
 category: project
 status: active
 created: "2026-12-19T14:07:04"
-updated: "2026-12-20T07:49:22"
+updated: "2026-12-20T08:18:22"
 ---
 
 <!-- compiled_truth -->
@@ -63,4 +63,10 @@ AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB w
   kind: evidence
   summary: "AOT 回调内宿主对象属性写失败（2026-12-20）：在 setTimeout 回调里 (Math as any).__x=1 后读回 undefined，(globalThis as any).__t=2 同样丢失；同一回调里 Math.floor 读正常、POJO o.b=2 写入正常，模块顶层对 globalThis 的写入也正常。探针 p9g/p9h。说明写路径在 job 回调内静默失效，不是定时器未触发（回调确实执行）。"
   source: probes /tmp/opencode/aotprobe p9g/p9h
+  affects: [pi-port]
+
+- time: 2026-12-20T08:18:22
+  kind: evidence
+  summary: "AOT 回调内宿主写更新（2026-12-20）：给 qz.prop_set / qz.object_set 加打印后，setTimeout 回调里的 (Math as any).__x=1 与 (globalThis as any).__t=2 都没有走到这两个原语，而读 Math.floor 与 POJO 字段写正常。说明赋值在发射层被路由到别的路径（疑似按 0x7FF9 内存基址快路径）。下一步：对 p9h 产物 wasm2wat，定位该赋值附近的 call 目标。g_current_rt pin 的试改已回退（未能解释现象）。"
+  source: "probes /tmp/opencode/aotprobe p9g/p9h; build 2026-12-20"
   affects: [pi-port]
