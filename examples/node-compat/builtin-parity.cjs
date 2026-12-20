@@ -650,6 +650,16 @@ t("fs.cp", () => {
     fs.rmSync(src, { recursive: true, force: true });
     return [dirErr, got, existErr];
 });
+ta("fs.promises.glob", async () => {
+    const dir = "/tmp/qz-parity-pglob-" + process.pid;
+    fs.mkdirSync(dir + "/sub", { recursive: true });
+    fs.writeFileSync(dir + "/a.txt", "x");
+    fs.writeFileSync(dir + "/sub/b.txt", "x");
+    const out = [];
+    for await (const e of fs.promises.glob("**/*.txt", { cwd: dir })) out.push(e);
+    fs.rmSync(dir, { recursive: true, force: true });
+    return out.sort();
+});
 ta("fs.opendir", () => new Promise((resolve, reject) => {
     const d = fs.mkdtempSync("/tmp/qz-parity-dir-");
     fs.writeFileSync(d + "/a.txt", "x");

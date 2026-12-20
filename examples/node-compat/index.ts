@@ -2761,6 +2761,9 @@ if (!g.__nodeBuiltins.fs) {
         futimes: async function (fd: any, atime: any, mtime: any): Promise<void> { fs.futimesSync(fd, atime, mtime); },
         lutimes: async function (p: any, atime: any, mtime: any): Promise<void> { fs.lutimesSync(p, atime, mtime); },
         opendir: async function (p: any, opts: any): Promise<any> { return new Dir(p, opts); },
+        glob: async function* (pattern: any, opts: any): any {
+            for (const e of globSyncImpl(pattern, opts || {})) yield e;
+        },
         cp: async function (a: any, b: any, opts: any): Promise<void> { fs.cpSync(a, b, opts); },
     };
     // Callback-style API: built on the sync implementation, with the callback on nextTick (Node's async contract).
