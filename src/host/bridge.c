@@ -41,6 +41,7 @@
 #include <fcntl.h>    /* open() */
 #include <dirent.h>   /* opendir/readdir/closedir -- synchronous readdir primitive */
 #include <sys/sysinfo.h>  /* os.totalmem/freemem/uptime */
+#include <sys/vfs.h>      /* statfs -- fs.statfsSync */
 #include <signal.h>       /* process.kill */
 #include <sys/utsname.h>  /* os.machine */
 #include <libgen.h>   /* dirname() -- strict mode resolving the parent of a nonexistent path */
@@ -107,6 +108,7 @@ static JSValue js_pal_getgid(JSContext *ctx, JSValueConst this_val, int argc, JS
 static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_exec_path(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_kill(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_statfs_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_futimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1907,6 +1909,36 @@ static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, J
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
     return JS_NewInt32(ctx, (int32_t)getppid());
 }
+static JSValue js_pal_fs_statfs_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "fsStatfsSync requires path");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    struct statfs st;
+    if (statfs(path, &st) != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "statfs", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    JSValue obj = JS_NewObject(ctx);
+    if (JS_IsException(obj)) return obj;
+    JS_SetPropertyStr(ctx, obj, "type", JS_NewInt64(ctx, (int64_t)st.f_type));
+    JS_SetPropertyStr(ctx, obj, "bsize", JS_NewInt64(ctx, (int64_t)st.f_bsize));
+    JS_SetPropertyStr(ctx, obj, "blocks", JS_NewInt64(ctx, (int64_t)st.f_blocks));
+    JS_SetPropertyStr(ctx, obj, "bfree", JS_NewInt64(ctx, (int64_t)st.f_bfree));
+    JS_SetPropertyStr(ctx, obj, "bavail", JS_NewInt64(ctx, (int64_t)st.f_bavail));
+    JS_SetPropertyStr(ctx, obj, "files", JS_NewInt64(ctx, (int64_t)st.f_files));
+    JS_SetPropertyStr(ctx, obj, "ffree", JS_NewInt64(ctx, (int64_t)st.f_ffree));
+    return obj;
+}
 static JSValue js_pal_exec_path(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
@@ -3320,6 +3352,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "getppid", JS_NewCFunction(jsctx, js_pal_getppid, "getppid", 0));
     JS_SetPropertyStr(jsctx, pal, "execPath", JS_NewCFunction(jsctx, js_pal_exec_path, "execPath", 0));
     JS_SetPropertyStr(jsctx, pal, "kill", JS_NewCFunction(jsctx, js_pal_kill, "kill", 2));
+    JS_SetPropertyStr(jsctx, pal, "fsStatfsSync", JS_NewCFunction(jsctx, js_pal_fs_statfs_sync, "fsStatfsSync", 1));
     JS_SetPropertyStr(jsctx, pal, "cpuCount", JS_NewCFunction(jsctx, js_pal_cpu_count, "cpuCount", 0));
     JS_SetPropertyStr(jsctx, pal, "totalmem", JS_NewCFunction(jsctx, js_pal_totalmem, "totalmem", 0));
     JS_SetPropertyStr(jsctx, pal, "freemem", JS_NewCFunction(jsctx, js_pal_freemem, "freemem", 0));

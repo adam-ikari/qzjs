@@ -2339,6 +2339,15 @@ if (!g.__nodeBuiltins.fs) {
         },
         renameSync: function (from: any, to: any): void { qfs.renameSync(abs(from), abs(to)); },
         realpathSync: function (p: any): string { return qfs.realpathSync(abs(p)); },
+        statfsSync: function (p: any): any {
+            const st = qfs.statfsSync(abs(p));
+            return { type: st.type, bsize: st.bsize, blocks: st.blocks, bfree: st.bfree,
+                     bavail: st.bavail, files: st.files, ffree: st.ffree };
+        },
+        openAsBlob: async function (p: any, opts: any): Promise<any> {
+            const data = qfs.readFileBinarySync(abs(p));
+            return new g.Blob([new Uint8Array(data)], { type: (opts && opts.type) || "" });
+        },
         readlinkSync: function (p: any): string { return qfs.readlinkSync(abs(p)); },
         // The link target is stored verbatim (Node does not resolve it either).
         symlinkSync: function (target: any, p: any, type?: any): void { qfs.symlinkSync(String(target), abs(p)); },
@@ -2553,6 +2562,7 @@ if (!g.__nodeBuiltins.fs) {
     fs.rename = nodeCallback(fs.renameSync, fs);
     fs.chmod = nodeCallback(fs.chmodSync, fs);
     fs.realpath = nodeCallback(fs.realpathSync, fs);
+    fs.statfs = nodeCallback(fs.statfsSync, fs);
     (fs.realpathSync as any).native = fs.realpathSync;   // Node keeps the libuv-native form as a property
     (fs.realpath as any).native = fs.realpath;
     fs.readlink = nodeCallback(fs.readlinkSync, fs);

@@ -548,6 +548,16 @@ ta("fs.exists callback", () => new Promise((resolve) => {
     fs.writeFileSync(p, "x");
     fs.exists(p, (yes) => { fs.unlinkSync(p); fs.exists(p, (no) => resolve([yes, no])); });
 }));
+ta("fs.statfs-openAsBlob", async () => {
+    const st = fs.statfsSync("/");
+    const p = "/tmp/qz-parity-blob-" + process.pid;
+    fs.writeFileSync(p, "hello blob");
+    const blob = await fs.openAsBlob(p);
+    const text = await blob.text();
+    fs.unlinkSync(p);
+    return [typeof st.type, typeof st.bsize, st.bsize > 0, st.blocks > 0, typeof st.ffree,
+        text, blob.size, blob.type];
+});
 ta("fs.opendir", () => new Promise((resolve, reject) => {
     const d = fs.mkdtempSync("/tmp/qz-parity-dir-");
     fs.writeFileSync(d + "/a.txt", "x");

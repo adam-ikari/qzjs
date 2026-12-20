@@ -319,6 +319,7 @@ export function setupFS(pal) {
     },
     existsSync(path) { return pal.fsExistsSync(path); },
     statSync(path) { return pal.fsStatSync(path, true); },
+    statfsSync(path) { return pal.fsStatfsSync(path); },
     lstatSync(path) { return pal.fsStatSync(path, false); },
     mkdirSync(path, options) { pal.fsMkdirSync(path, !!(options && options.recursive)); },
     readdirSync(path) { return pal.fsReaddirSync(path); },
