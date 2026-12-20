@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(test): pass the external polyfill file to the node-compat tests**. With `QZ_POLYFILL_MODE=external` the qzjs binary loads the polyfill from `QZ_POLYFILL_FILE`, but the three node-compat tests only set `QZJS`, so they failed at runtime init. They now get the same environment as the qzc AOT tests; `make test-external` is green (47/47).
 - **feat(os): `version`, `devNull` and `constants`**. `os.version()` reads `uname().release` through the PAL, `os.devNull` is `/dev/null`, and `os.constants` carries the common signal, priority and errno tables a Node program branches on. builtin-parity pins the values against Node.
 - **feat(node-compat): `url.URLPattern` and `url.fileURLToPathBuffer`**. The url module did not re-export the URLPattern global and had no Buffer form of fileURLToPath. builtin-parity checks both and the decoded path.
 - **feat(node-compat): `assert.CallTracker`**. The deprecated class was missing: `calls(fn[, exact])` returns a counting wrapper, `report()` / `verify()` expose mismatches as Node-shaped AssertionErrors, and `reset()` clears the tracked list. builtin-parity checks a satisfied and a failing tracker.

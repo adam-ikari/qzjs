@@ -275,13 +275,19 @@ find_program(QZ_NODE_EXECUTABLE node)
 # add_subdirectory(test) runs before the CLI target is defined, so guard on the
 # option; $<TARGET_FILE:qz_cli> is resolved at generate time, when it exists.
 if(QZ_NODE_EXECUTABLE AND QZ_BUILD_CLI)
+    set(_node_compat_env "QZJS=$<TARGET_FILE:qz_cli>")
+    # external polyfill mode: qzjs loads the polyfill from this file at runtime.
+    if(QZ_POLYFILL_MODE STREQUAL "external")
+        list(APPEND _node_compat_env
+            "QZ_POLYFILL_FILE=${CMAKE_BINARY_DIR}/generated/polyfill/polyfill_default.polyfill")
+    endif()
     foreach(node_compat_script builtin-parity selftest exit-check)
         add_test(NAME node_compat_${node_compat_script}
           COMMAND ${QZ_NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/examples/node-compat/${node_compat_script}.mjs)
         set_tests_properties(node_compat_${node_compat_script} PROPERTIES
             LABELS "offline;node-compat"
             SKIP_RETURN_CODE 77
-            ENVIRONMENT "QZJS=$<TARGET_FILE:qz_cli>")
+            ENVIRONMENT "${_node_compat_env}")
     endforeach()
 endif()
 
