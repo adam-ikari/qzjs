@@ -3275,9 +3275,20 @@ if (!g.__nodeBuiltins.http) {
     }
     Agent.prototype.destroy = function (): void {};
 
+    // Server/ClientRequest/OutgoingMessage are exported classes in Node; consumers use
+    // them for instanceof checks. They are EventEmitter subclasses here.
+    function Server(this: any): void { g.EventEmitter.call(this); }
+    Server.prototype = Object.create(g.EventEmitter.prototype);
+    Server.prototype.constructor = Server;
+    function OutgoingMessage(this: any): void { g.EventEmitter.call(this); }
+    OutgoingMessage.prototype = Object.create(g.EventEmitter.prototype);
+    OutgoingMessage.prototype.constructor = OutgoingMessage;
+    function ClientRequest(this: any): void { OutgoingMessage.call(this); }
+    ClientRequest.prototype = Object.create(OutgoingMessage.prototype);
+    ClientRequest.prototype.constructor = ClientRequest;
     function createServer(opts: any, listener?: any): any {
         if (typeof opts === "function") { listener = opts; opts = {}; }
-        const server: any = new g.EventEmitter();
+        const server: any = new Server();
         server.keepAliveTimeout = 5000;
         server.headersTimeout = 60000;
         server.requestTimeout = 300000;
@@ -3354,7 +3365,7 @@ if (!g.__nodeBuiltins.http) {
             target = String(protocol) + "//" + host + (o.port ? ":" + o.port : "")
                 + (pathPart.charAt(0) === "/" ? pathPart : "/" + pathPart);
         }
-        const req: any = new g.EventEmitter();
+        const req: any = new ClientRequest();
         const chunks: any[] = [];
         req.write = function (c: any): boolean { chunks.push(toBytes(c)); return true; };
         req.setHeader = function (): any { return req; };
@@ -3423,9 +3434,36 @@ if (!g.__nodeBuiltins.http) {
     function get(url: any, opts: any, cb?: any): any { const r = request(url, opts, cb); r.end(); return r; }
     const httpMod: any = {
         createServer: createServer, Agent: Agent, globalAgent: new Agent({ keepAlive: true }),
+        Server: Server, ClientRequest: ClientRequest, OutgoingMessage: OutgoingMessage,
         IncomingMessage: getIncomingMessageCtor(),
         ServerResponse: getServerResponseCtor(),
         request: request, get: get, maxHeaderSize: 16384,
+        validateHeaderName: function (name: any): void {
+            if (typeof name !== "string" || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) {
+                const e: any = new TypeError('Header name must be a valid HTTP token ["' + String(name) + '"]');
+                e.code = "ERR_INVALID_HTTP_TOKEN";
+                throw e;
+            }
+        },
+        validateHeaderValue: function (name: any, value: any): void {
+            httpMod.validateHeaderName(name);
+            if (value === undefined) {
+                const e: any = new TypeError('Invalid value "undefined" for header "' + name + '"');
+                e.code = "ERR_HTTP_INVALID_HEADER_VALUE";
+                throw e;
+            }
+            const str = String(value);
+            for (let i = 0; i < str.length; i++) {
+                const c = str.charCodeAt(i);
+                if (c === 9 || (c >= 0x20 && c <= 0xff && c !== 0x7f)) continue;   // HTAB and printable/8-bit
+                const e: any = new TypeError('Invalid character in header content ["' + name + '"]');
+                e.code = "ERR_INVALID_CHAR";
+                throw e;
+            }
+        },
+        setMaxIdleHTTPParsers: function (n: any): void {
+            if (typeof n !== "number" || !isFinite(n) || n < 0) throw new RangeError("Invalid value for setMaxIdleHTTPParsers");
+        },
         STATUS_CODES: { 200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently",
             302: "Found", 304: "Not Modified", 307: "Temporary Redirect", 308: "Permanent Redirect",
             400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",

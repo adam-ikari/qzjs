@@ -970,6 +970,23 @@ t("http.shape", () => [
     ["createServer", "request", "get", "Agent"].map((k) => k + ":" + typeof http[k]),
     typeof http.IncomingMessage, typeof http.ServerResponse,
 ]);
+t("http.validate", () => {
+    const http = require("http");
+    const out = [];
+    for (const v of ["x-ok", "bad name", "", undefined, 1]) {
+        try { http.validateHeaderName(v); out.push("ok"); } catch (e) { out.push(e.code); }
+    }
+    for (const [n, v] of [["x", "ok"], ["x", "bad\nvalue"], ["x", undefined], ["x", 1], ["x", "é"], ["x", "\u0100"]]) {
+        try { http.validateHeaderValue(n, v); out.push("ok"); } catch (e) { out.push(e.code); }
+    }
+    const server = http.createServer();
+    out.push(server instanceof http.Server);
+    const req = http.request({ host: "127.0.0.1", port: 1, path: "/" });
+    out.push(req instanceof http.ClientRequest, req instanceof http.OutgoingMessage);
+    req.on("error", () => {});
+    req.destroy();
+    return out;
+});
 t("http.agent-sockets", () => {
     const a = new http.Agent({ keepAlive: true, maxSockets: 3 });
     return [a.maxSockets, a.keepAlive, a.totalSocketCount, Object.keys(a.freeSockets).length];
