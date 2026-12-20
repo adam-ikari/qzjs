@@ -2253,14 +2253,15 @@ if (!g.__nodeBuiltins.fs) {
     Stats.prototype.isSocket = function (): boolean { return false; };
     function statsOf(info: any): any { return new Stats(info); }
     // Node exports the Dirent class and readdir/opendir entries are instances.
-    function Dirent(this: any, name: string, type: string): void {
+    function Dirent(this: any, name: any, type: string, parentPath?: string): void {
         this.name = name;
+        this.parentPath = parentPath;
         this._type = type;
     }
     Dirent.prototype.isFile = function (): boolean { return this._type === "file"; };
     Dirent.prototype.isDirectory = function (): boolean { return this._type === "directory"; };
     Dirent.prototype.isSymbolicLink = function (): boolean { return this._type === "symlink"; };
-    function dirent(name: string, type: string): any { return new Dirent(name, type); }
+    function dirent(name: any, type: string, parentPath?: string): any { return new Dirent(name, type, parentPath); }
     function writeAll(p: any, data: any, flag: string): void {
         const fd = qfs.openSync(abs(p), flag);
         try {
@@ -2300,12 +2301,15 @@ if (!g.__nodeBuiltins.fs) {
         mkdirSync: function (p: any, opts: any): void { qfs.mkdirSync(abs(p), opts); },
         readdirSync: function (p: any, opts: any): any {
             const list = qfs.readdirSync(abs(p)).filter(function (n: string): boolean { return n !== "." && n !== ".."; });
-            if (!(opts && opts.withFileTypes)) return list;
-            return list.map(function (n: string): any {
-                let t = "other";
-                try { t = qfs.lstatSync(abs(p) + "/" + n).type; } catch (e) {}
-                return dirent(n, t);
-            });
+            if (opts && opts.withFileTypes) {
+                return list.map(function (n: string): any {
+                    let t = "other";
+                    try { t = qfs.lstatSync(abs(p) + "/" + n).type; } catch (e) {}
+                    return dirent(n, t, String(p));
+                });
+            }
+            if (opts && opts.encoding === "buffer") return list.map(function (n: string): any { return g.__qzBuffer.from(n); });
+            return list;
         },
         opendirSync: function (p: any, opts: any): any { return new Dir(p, opts); },
         opendir: function (p: any, opts: any, cb: any): void {
@@ -2683,7 +2687,7 @@ if (!g.__nodeBuiltins.fs) {
         if (typeof n !== "string") return n;   // withFileTypes already returned Dirents
         let type = "other";
         try { type = qfs.lstatSync(this.path.replace(/\/$/, "") + "/" + n).type; } catch (e) {}
-        return dirent(n, type);
+        return dirent(n, type, this.path);
     };
     Dir.prototype.read = function (cb: any): void {
         g.process.nextTick(() => { try { cb(null, this.readSync()); } catch (e) { cb(e); } });

@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): `readdir` options and `Dirent.parentPath`**. `readdirSync` ignored `encoding: "buffer"`, and Dirent had no `parentPath` (Node 24 sets it to the directory argument). builtin-parity covers the plain, buffer and withFileTypes forms.
 - **feat(fs): `lutimes`**. The PAL sets a symlink's own timestamps with `utimensat(AT_SYMLINK_NOFOLLOW)` (POSIX; `lutimes` is a BSD extension), the polyfill exposes `lutimesSync`, and the Node layer adds sync, callback and promise forms with Date-or-seconds timestamps. builtin-parity checks the link's mtime changed while the target's did not.
 - **feat(node-compat): `fs.cp` / `cpSync`**. Recursive directory copy was missing (Node requires `recursive: true` for directories and throws `ERR_FS_EISDIR` otherwise). The layer supports `force`, `errorOnExist` (`ERR_FS_CP_EEXIST`), `filter`, `dereference` and `preserveTimestamps`, plus the callback and promise forms. builtin-parity covers the directory error, a recursive copy and the existing-file error.
 - **feat(fs): `statfsSync` and `openAsBlob`**. The PAL exposes `statfs(2)` (type, block size, blocks/free/available, files/free), `qzjs.fs.statfsSync` returns it, and the Node layer adds `fs.statfsSync` / `fs.statfs` plus `fs.openAsBlob` (a Blob over the file bytes). builtin-parity compares the statfs field types and a Blob round-trip.

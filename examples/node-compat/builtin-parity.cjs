@@ -615,6 +615,16 @@ t("fs.chown-own", () => {
     fs.unlinkSync(p);
     return [st.uid === process.getuid(), st.gid === process.getgid(), st.isFile()];
 });
+t("fs.readdir-options", () => {
+    const d = "/tmp/qz-parity-rd-" + process.pid;
+    fs.mkdirSync(d);
+    fs.writeFileSync(d + "/a.txt", "x");
+    const plain = fs.readdirSync(d);
+    const buf = fs.readdirSync(d, { encoding: "buffer" });
+    const ent = fs.readdirSync(d, { withFileTypes: true })[0];
+    fs.unlinkSync(d + "/a.txt"); fs.rmdirSync(d);
+    return [plain, Buffer.isBuffer(buf[0]), buf[0].toString(), ent.name, ent.parentPath === d];
+});
 t("fs.lutimes", () => {
     const p = "/tmp/qz-parity-lutimes-" + process.pid;
     const l = p + "-link";
