@@ -3742,19 +3742,73 @@ if (!g.__nodeBuiltins.http) {
         if (groups.length !== 8) return false;
         return groups.every(function (x: string, i: number): boolean { return okGroup(x, i === 7); });
     }
+    // net.Socket / net.Server are real constructors (instanceof works); the
+    // no-op socket methods keep shape-only consumers alive. Connecting is still
+    // unsupported (createServer/connect throw).
+    function Socket(this: any, opts?: any): void {
+        g.EventEmitter.call(this);
+        this.destroyed = false; this.connecting = false;
+        this.readable = true; this.writable = true;
+        this.remoteAddress = undefined; this.remoteFamily = undefined; this.remotePort = undefined;
+    }
+    Socket.prototype = Object.create(g.EventEmitter.prototype);
+    Socket.prototype.constructor = Socket;
+    Socket.prototype.destroy = function (): void { this.destroyed = true; };
+    Socket.prototype.setTimeout = function (_ms?: any, cb?: any): any { if (typeof cb === "function") this.once("timeout", cb); return this; };
+    Socket.prototype.write = function (): boolean { return true; };
+    Socket.prototype.end = function (): void {};
+    Socket.prototype.setNoDelay = function (): any { return this; };
+    Socket.prototype.setKeepAlive = function (): any { return this; };
+    Socket.prototype.ref = function (): any { return this; };
+    Socket.prototype.unref = function (): any { return this; };
+    Socket.prototype.address = function (): any { return {}; };
+    function NetServer(this: any, listener?: any): void {
+        g.EventEmitter.call(this);
+        if (typeof listener === "function") this.on("connection", listener);
+    }
+    NetServer.prototype = Object.create(g.EventEmitter.prototype);
+    NetServer.prototype.constructor = NetServer;
+    NetServer.prototype.listen = function (): any { throw new Error("net.Server.listen is not supported (node-compat)"); };
+    NetServer.prototype.close = function (cb?: any): any { if (typeof cb === "function") g.process.nextTick(cb); return this; };
+    NetServer.prototype.address = function (): any { return {}; };
+    // autoSelectFamily defaults are runtime state; the HTTP client does not
+    // consult them yet, but the get/set contract (validation) is real.
+    let autoSelectFamily = true;
+    let autoSelectFamilyAttemptTimeout = 250;
     registerBuiltin("net", {
         isIPv4: isIPv4Fn,
         isIPv6: isIPv6Fn,
         isIP: function (s: any): number { return isIPv4Fn(s) ? 4 : isIPv6Fn(s) ? 6 : 0; },
-        Socket: function () {
-            const s: any = new g.EventEmitter();
-            s.destroy = function (): void {};
-            s.setTimeout = function (): any { return s; };
-            s.write = function (): boolean { return true; };
-            s.end = function (): void {};
-            return s;
-        },
+        Socket: Socket,
+        Server: NetServer,
+        Stream: g.EventEmitter,
         createServer: function (): any { throw new Error("net.createServer is not supported (node-compat)"); },
+        connect: function (): any { throw new Error("net.connect is not supported (node-compat)"); },
+        createConnection: function (): any { throw new Error("net.createConnection is not supported (node-compat)"); },
+        getDefaultAutoSelectFamily: function (): boolean { return autoSelectFamily; },
+        setDefaultAutoSelectFamily: function (v: any): void {
+            if (typeof v !== "boolean") {
+                const e: any = new TypeError("The \"val\" argument must be of type boolean. Received " + typeof v);
+                e.code = "ERR_INVALID_ARG_TYPE";
+                throw e;
+            }
+            autoSelectFamily = v;
+        },
+        getDefaultAutoSelectFamilyAttemptTimeout: function (): number { return autoSelectFamilyAttemptTimeout; },
+        setDefaultAutoSelectFamilyAttemptTimeout: function (v: any): void {
+            const n = Number(v);
+            if (typeof v !== "number" || Number.isNaN(n)) {
+                const e: any = new TypeError("The \"value\" argument must be of type number. Received " + typeof v);
+                e.code = "ERR_INVALID_ARG_TYPE";
+                throw e;
+            }
+            if (n <= 0 || n > 2147483647) {
+                const e: any = new RangeError("The value of \"value\" is out of range. It must be >= 0 && <= 2147483647. Received " + n);
+                e.code = "ERR_OUT_OF_RANGE";
+                throw e;
+            }
+            autoSelectFamilyAttemptTimeout = n < 10 ? 10 : n;
+        },
     });
     registerBuiltin("tls", {
         connect: function (): any { throw new Error("tls.connect is not supported (node-compat)"); },

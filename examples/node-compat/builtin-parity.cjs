@@ -166,6 +166,26 @@ t("events.listenerCount", () => {
 });
 
 t("os.shape", () => [os.platform(), os.EOL]);
+t("net.classes-family", () => {
+    const net = require("net");
+    const sock = new net.Socket();
+    const srv = new net.Server();
+    const out = [sock instanceof net.Socket, srv instanceof net.Server,
+        typeof sock.setNoDelay, typeof sock.ref, typeof srv.listen];
+    const fam = net.getDefaultAutoSelectFamily();
+    net.setDefaultAutoSelectFamily(!fam);
+    out.push(net.getDefaultAutoSelectFamily() === !fam);
+    net.setDefaultAutoSelectFamily(fam);
+    const to = net.getDefaultAutoSelectFamilyAttemptTimeout();
+    net.setDefaultAutoSelectFamilyAttemptTimeout(5);
+    out.push(net.getDefaultAutoSelectFamilyAttemptTimeout(), to);
+    net.setDefaultAutoSelectFamilyAttemptTimeout(to);
+    for (const bad of [0, "x"]) {
+        try { net.setDefaultAutoSelectFamilyAttemptTimeout(bad); out.push("ok"); }
+        catch (e) { out.push(e.code); }
+    }
+    return out;
+});
 t("os.more", () => [os.devNull, typeof os.version(), os.version().length > 0,
     os.constants.signals.SIGTERM, os.constants.priority.PRIORITY_NORMAL, os.constants.errno.ENOENT]);
 t("os.host-facts", () => [
