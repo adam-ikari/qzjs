@@ -82,7 +82,7 @@ build directory when mixing presets with explicit overrides.
 | `QZ_BUILD_TESTS` | OFF | Build the test suite. Enables FetchContent for GoogleTest. |
 | `QZ_BUILD_EXAMPLES` | OFF | Build the examples in `examples/` (httpserver, grpc-hello, stream-pipeline, worker orchestration). |
 | `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI (`build/qzjs`, `build/qzjs-ctl`, `build/qzjs-rt`) and `qzc`. |
-| `QZ_BUILD_DEBUGGER` | OFF | Build the DAP step-debugger (adds `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` to `libqzjs`). |
+| `QZ_BUILD_DEBUGGER` | OFF | Build the DAP step-debugger (adds `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` to `libqzjs.a`). |
 | `QZ_QZC_TS` | ON | Add TypeScript-to-wasm mode to `qzc`. Needs Node/npm, `wamrc`, and clang with a WASI sysroot; when any of them is missing, configure warns and builds `qzc` without TypeScript support instead of failing. `qzc` runs Binaryen `wasm-merge` when compiling TypeScript. See [TypeScript to Wasm](/qzc/). |
 | `QZ_QZJS_GUEST` | OFF | Build the no-WASI qzjs guest used by `qzc`. |
 

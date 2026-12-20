@@ -66,7 +66,7 @@ globalThis.onmessage = (e) => postMessage("echo: " + e.data.cmd);
 ```
 
 在 `-DQZ_PROCESS_MODEL=THREAD` 下 worker 运行于并行线程；在默认的
-`ISOLATED` 模型下运行于独立子进程。见
+`ISOLATED` 模型下运行于独立子进程（`qzjs-rt` 作为子进程被 spawn）。见
 [多上下文](/zh/guide/multi-context)。
 
 ## 4. 扩展全局对象

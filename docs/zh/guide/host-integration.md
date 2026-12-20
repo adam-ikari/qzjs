@@ -5,7 +5,7 @@ description: 在 C 应用中嵌入 qzjs 的主机集成路径 —— create、JS
 
 # 主机集成
 
-在 C 应用里嵌入 qzjs 分五步。宿主和运行时只通过 JSON 消息通信。且 qzjs 从不执行宿主代码——没有任何回调：所有出站消息进入邮箱，由宿主在自己的线程上自选时机消费。
+在 C 应用里嵌入 qzjs 分五步。qzjs 没有 `qz_eval`：宿主和运行时只通过 JSON 消息通信。且 qzjs 从不执行宿主代码——没有任何回调：所有出站消息进入邮箱，由宿主在自己的线程上自选时机消费。
 
 ## 五步
 
@@ -25,7 +25,7 @@ ISOLATED（默认）下 [`qz_create`](/zh/c-api/runtime) spawn 主RT 进程（`q
 **库自己启动宿主侧线程 + loop**——宿主什么都不用注入、什么都不用驱动。它阻塞等待
 mainRT 的 `CONTROL{ready}` 回执；ready 前到达的帧已被重放进邮箱，宿主的第一个
 `qz_recv_message` 就能拿到它们。THREAD 构建下则启动 qzjs 内部线程、拉起 libuv 循环。
-两种形态下它都阻塞到就绪才返回，这时运行时已活、`initial_script` 已跑完。失败返回 `NULL`。
+两种形态下它都阻塞到就绪才返回，这时运行时已活、`cfg.initial_script` 已跑完。失败返回 `NULL`。
 
 ```c
 qz_config_t cfg;
