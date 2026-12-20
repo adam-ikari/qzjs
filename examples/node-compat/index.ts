@@ -1218,6 +1218,20 @@ if (g.EventEmitter) {
             for (const t of targets) if (t && typeof t === "object") t._maxListeners = n;
         };
     }
+    // Node's Disposable helper: the listener runs on abort (or right after, if
+    // already aborted) and the returned object removes it.
+    if (!g.EventEmitter.addAbortListener) {
+        g.EventEmitter.addAbortListener = function (signal: any, listener: any): any {
+            const disposeKey: any = (typeof Symbol === "function" && (Symbol as any).dispose) ? (Symbol as any).dispose : "dispose";
+            if (signal.aborted) {
+                queueMicrotask(listener);
+                return { [disposeKey]: function (): void {} };
+            }
+            const handler = function (): void { listener(); };
+            signal.addEventListener("abort", handler, { once: true });
+            return { [disposeKey]: function (): void { signal.removeEventListener("abort", handler); } };
+        };
+    }
     registerBuiltin("events", g.EventEmitter);
 }
 
@@ -3578,6 +3592,11 @@ if (!g.__nodeBuiltins.http) {
         g.__nodeBuiltins.querystring.encode = g.__nodeBuiltins.querystring.stringify;
         g.__nodeBuiltins.querystring.decode = g.__nodeBuiltins.querystring.parse;
     }
+    const dnsPromises: any = {
+        lookup: function (): any { return Promise.resolve({ address: "127.0.0.1", family: 4 }); },
+        resolve: function (): any { return Promise.resolve(["127.0.0.1"]); },
+        resolve4: function (): any { return Promise.resolve(["127.0.0.1"]); },
+    };
     registerBuiltin("dns", {
         lookup: function (host: any, opts: any, cb: any): void {
             if (typeof opts === "function") { cb = opts; }
@@ -3585,12 +3604,9 @@ if (!g.__nodeBuiltins.http) {
         },
         resolve: function (host: any, cb: any): void { cb(null, ["127.0.0.1"]); },
         resolve4: function (host: any, cb: any): void { cb(null, ["127.0.0.1"]); },
+        promises: dnsPromises,
     });
-    registerBuiltin("dns/promises", {
-        lookup: function (): any { return Promise.resolve({ address: "127.0.0.1", family: 4 }); },
-        resolve: function (): any { return Promise.resolve(["127.0.0.1"]); },
-        resolve4: function (): any { return Promise.resolve(["127.0.0.1"]); },
-    });
+    registerBuiltin("dns/promises", dnsPromises);
     // zlib: the streaming entries are Transform streams over the public
     // CompressionStream / DecompressionStream. The synchronous and one-shot
     // callback entries cannot be built from an async stream API, so they fail

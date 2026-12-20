@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): `events.addAbortListener` and `dns.promises`**. `addAbortListener` was missing (undici uses it on abort paths); it returns a disposable that removes the abort listener (a microtask runs the listener when the signal is already aborted). `dns.promises` is now exposed on the dns module as well as `dns/promises`. builtin-parity covers the abort callback/dispose and the promises shape.
 - **feat(node-compat): the rest of the `stream` module surface**. `isDestroyed`, `isDisturbed`, `isErrored`, `isReadable`, `isWritable`, `addAbortSignal`, `destroy`, `compose`, `setDefaultHighWaterMark` / `getDefaultHighWaterMark`, `Stream`, `_isUint8Array` and `_uint8ArrayToBuffer` were missing while readable-stream already provides them; `duplexPair` remains absent (readable-stream does not export it). builtin-parity compares the typeof of each.
 - **feat(node-compat): `readdir` options and `Dirent.parentPath`**. `readdirSync` ignored `encoding: "buffer"`, and Dirent had no `parentPath` (Node 24 sets it to the directory argument). builtin-parity covers the plain, buffer and withFileTypes forms.
 - **feat(fs): `lutimes`**. The PAL sets a symlink's own timestamps with `utimensat(AT_SYMLINK_NOFOLLOW)` (POSIX; `lutimes` is a BSD extension), the polyfill exposes `lutimesSync`, and the Node layer adds sync, callback and promise forms with Date-or-seconds timestamps. builtin-parity checks the link's mtime changed while the target's did not.

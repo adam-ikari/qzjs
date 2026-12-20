@@ -846,6 +846,18 @@ ta("timers.clear-immediate", async () => {
 
 // Streams carry every Next response, so the event order and callback contract
 // are checked differentially, not just "it did not throw".
+t("events.addAbortListener", () => {
+    const ac = new AbortController();
+    let hits = 0;
+    const d = events.addAbortListener(ac.signal, () => { hits++; });
+    const disposeKey = (typeof Symbol === "function" && Symbol.dispose) || "dispose";
+    const shape = typeof d[disposeKey];
+    ac.abort();
+    const after = hits;
+    d[disposeKey]();
+    return [shape, after, hits];
+});
+t("dns.promises-shape", () => ["lookup", "resolve", "resolve4"].map((k) => typeof require("dns").promises[k]));
 t("stream.surface", () => ["isDestroyed", "isDisturbed", "isErrored", "isReadable", "isWritable",
     "addAbortSignal", "destroy", "compose", "setDefaultHighWaterMark", "getDefaultHighWaterMark",
     "Stream", "pipeline", "finished"].map((k) => k + ":" + typeof stream[k]));
