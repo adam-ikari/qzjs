@@ -601,6 +601,30 @@ ta("fs.promises FileHandle", async () => {
     fs.unlinkSync(p);
     return [n, buf.toString(), st.isFile(), st.size, text];
 });
+ta("fs FileHandle streams", async () => {
+    const p = "/tmp/qz-parity-fhs-" + process.pid;
+    fs.writeFileSync(p, "stream me");
+    const fh = await fs.promises.open(p, "r");
+    const chunks = [];
+    await new Promise((res, rej) => {
+        const st = fh.createReadStream({ highWaterMark: 4 });
+        st.on("data", (c) => chunks.push(String(c)));
+        st.on("end", res);
+        st.on("error", rej);
+    });
+    await fh.close();
+    const fw = await fs.promises.open(p, "w");
+    await new Promise((res, rej) => {
+        const st = fw.createWriteStream();
+        st.on("finish", res);
+        st.on("error", rej);
+        st.end("hello");
+    });
+    await fw.close();
+    const text = fs.readFileSync(p, "utf8");
+    fs.unlinkSync(p);
+    return [chunks.join(""), chunks.length, text];
+});
 ta("fs.statfs-openAsBlob", async () => {
     const st = fs.statfsSync("/");
     const p = "/tmp/qz-parity-blob-" + process.pid;

@@ -2710,6 +2710,30 @@ if (!g.__nodeBuiltins.fs) {
     FileHandle.prototype.sync = async function (): Promise<void> { fs.fsyncSync(this.fd); };
     FileHandle.prototype.datasync = async function (): Promise<void> { fs.fdatasyncSync(this.fd); };
     FileHandle.prototype.close = async function (): Promise<void> { fs.closeSync(this.fd); };
+    FileHandle.prototype.createReadStream = function (opts: any): any {
+        const S: any = g.__nodeBuiltins.stream;
+        const self: any = this;
+        const r: any = new S.Readable({ highWaterMark: opts && opts.highWaterMark, read: function (): void {} });
+        const hwm = (opts && opts.highWaterMark) || 65536;
+        r._read = function (): void {
+            const buf: any = g.__qzBuffer.alloc(hwm);
+            const n = fs.readSync(self.fd, buf, 0, hwm, null);
+            if (!n) { r.push(null); return; }
+            r.push(buf.subarray(0, n));
+        };
+        return r;
+    };
+    FileHandle.prototype.createWriteStream = function (opts: any): any {
+        const S: any = g.__nodeBuiltins.stream;
+        const self: any = this;
+        return new S.Writable({ write: function (chunk: any, enc: any, cb: any): void {
+            try {
+                const view = typeof chunk === "string" ? new TextEncoder().encode(chunk) : new Uint8Array(chunk);
+                fs.writeSync(self.fd, view);
+                cb();
+            } catch (e) { cb(e); }
+        } });
+    };
     fs.promises = {
         open: async function (p: any, flags: any, mode: any): Promise<any> { return new FileHandle(fs.openSync(p, flags, mode)); },
         constants: fs.constants,
