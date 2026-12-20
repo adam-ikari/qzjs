@@ -635,6 +635,8 @@ int qz_guest_tick(uint32_t h)
 {
     qz_t *rt = rt_from(h);
     if (!rt || rt->magic != QZ_MAGIC) return -1;
+    qz_t *prev_rt = g_current_rt;
+    g_current_rt = rt;
     JSContext *jctx = qz_get_active_jsctx(rt);
     int dispatched = 0;
     if (jctx) {
@@ -673,6 +675,7 @@ int qz_guest_tick(uint32_t h)
     /* 触发到期定时器，再排空微任务（resolve/reject 与 timer 回调的 .then 在此跑） */
     int timers = qz_timers_fire();
     int micro = qz_tick(rt);
+    g_current_rt = prev_rt;
     /* 未到期但仍有定时器：返回非零让宿主循环继续等（Node 在定时器耗尽前不退出）。 */
     return dispatched + micro + timers + ((timers == 0 && qz_timers_pending()) ? 1 : 0);
 }

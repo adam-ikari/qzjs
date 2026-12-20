@@ -389,3 +389,11 @@ function textCodec(): any {
   const bad: any = new TextDecoder().decode(new Uint8Array([0x61, 0xff, 0x62]));
   return bytes.length + "|" + back + "|" + lone.length + "|" + bad;   // V8: 13|héllo 世界|3|a�b
 }
+
+// Builtin globals inside a lambda resolve at call time. They used to be
+// captured into an env cell that the initializer never wrote, so `Math`
+// read back undefined inside the closure.
+function builtinCapture(n: any): any {
+  const f = () => Math.max(n, 3);
+  return f();   // V8: max(n, 3)
+}

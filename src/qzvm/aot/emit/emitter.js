@@ -405,6 +405,10 @@ class Emitter {
                 if (!isLocal(name) && !seen.has(name) && !(this.fnNames.has(name) && this._isFnValueIdent(n))
                     && !(this.classes.has(this._className(name) || name) && this._isClassValueIdent(n))   // class names are not free vars (closures use the class-object path); a shadowing local must still be captured
                     && !(this.moduleGlobals && this.moduleGlobals.has(name) && !localShadow)   // module globals are read at call time inside closures (capturing at creation time breaks self-recursive arrow consts)
+                    // Builtin globals resolve at use time too: the env initializer only
+                    // defines capturable locals/module globals, so a captured Math/Promise
+                    // cell is never written and reads back undefined inside the closure.
+                    && !(BUILTIN_GLOBALS.has(name) && !localShadow)
                     && !/^(undefined|null|NaN|Infinity)$/.test(name)) { seen.add(name); out.push(name); if (nodeMap && !nodeMap.has(name)) nodeMap.set(name, n); }
                 return;
             }

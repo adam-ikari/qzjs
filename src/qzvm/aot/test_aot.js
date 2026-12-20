@@ -190,6 +190,8 @@ async function runTagged() {
     check("mix.immediateValue()", call("immediateValue", []), 1);
     check("mix.perfNow()", call("perfNow", []), "number|true");
     check("mix.textCodec()", call("textCodec", []), "13|héllo 世界|3|a\uFFFDb");
+    check("mix.builtinCapture(2)", call("builtinCapture", [2]), 3);
+    check("mix.builtinCapture(9)", call("builtinCapture", [9]), 9);
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径
