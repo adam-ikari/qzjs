@@ -1242,6 +1242,16 @@ registerBuiltin("buffer", {
     File: g.File,
     isUtf8: isUtf8Bytes,
     isAscii: isAsciiBytes,
+    // Node supports only the single-byte/UTF encodings here (no base64/hex).
+    transcode: function (source: any, fromEnc: any, toEnc: any): any {
+        const ok = /^(utf8|utf-8|utf16le|ucs2|ucs-2|latin1|binary|ascii)$/i;
+        if (!ok.test(String(fromEnc)) || !ok.test(String(toEnc))) {
+            const e: any = new TypeError("Unknown encoding: " + (!ok.test(String(fromEnc)) ? fromEnc : toEnc));
+            e.code = "U_ILLEGAL_ARGUMENT_ERROR";
+            throw e;
+        }
+        return g.__qzBuffer.from(g.__qzBuffer.from(source).toString(fromEnc), toEnc);
+    },
     atob: g.atob,
     btoa: g.btoa,
     constants: {},

@@ -205,7 +205,11 @@ t("child_process.execSync", () => {
 });
 t("buffer.extras", () => {
     const buffer = require("buffer");
-    return [typeof buffer.SlowBuffer, buffer.INSPECT_MAX_BYTES, buffer.SlowBuffer(4).length];
+    const t = buffer.transcode(Buffer.from("hé", "utf8"), "utf8", "latin1");
+    let bad = "";
+    try { buffer.transcode(Buffer.from("x"), "utf8", "hex"); } catch (e) { bad = e.code; }
+    return [typeof buffer.SlowBuffer, buffer.INSPECT_MAX_BYTES, buffer.SlowBuffer(4).length,
+        t.toString("hex"), bad];
 });
 t("zlib.ctypes", () => ["Gzip", "Gunzip", "Deflate", "Inflate", "DeflateRaw", "InflateRaw"]
     .map((k) => k + ":" + typeof require("zlib")[k]));

@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): `buffer.transcode`**. Converts between the encodings Node supports there (utf8, utf16le/ucs2, latin1/binary, ascii) by decoding to a string and re-encoding; other encodings throw `U_ILLEGAL_ARGUMENT_ERROR` like Node. builtin-parity covers a utf8→latin1 conversion and the error code.
 - **feat(fs): more `Stats` fields**. `dev`, `rdev`, `nlink`, `blksize` and `blocks` were missing from the stat object (only size/mode/times/ino/uid/gid were bridged). They now come from `struct stat`, and builtin-parity checks their types and `nlink >= 1`.
 - **fix(test): pass the external polyfill file to the node-compat tests**. With `QZ_POLYFILL_MODE=external` the qzjs binary loads the polyfill from `QZ_POLYFILL_FILE`, but the three node-compat tests only set `QZJS`, so they failed at runtime init. They now get the same environment as the qzc AOT tests; `make test-external` is green (47/47).
 - **feat(os): `version`, `devNull` and `constants`**. `os.version()` reads `uname().release` through the PAL, `os.devNull` is `/dev/null`, and `os.constants` carries the common signal, priority and errno tables a Node program branches on. builtin-parity pins the values against Node.
