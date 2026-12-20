@@ -1246,6 +1246,8 @@ registerBuiltin("buffer", {
     btoa: g.btoa,
     constants: {},
     kMaxLength: 0x7fffffff,
+    INSPECT_MAX_BYTES: 50,
+    SlowBuffer: function (n: number): any { return g.__qzBuffer.allocUnsafeSlow(n); },
 });
 
 // url: file URL <-> path conversion is how Next reads chunk paths.
@@ -2087,6 +2089,18 @@ const cryptoMod: any = {
         if (typeof g.crypto.getRandomValues === "function") g.crypto.getRandomValues(slice);
         else for (let i = 0; i < slice.length; i++) slice[i] = (Math.random() * 256) | 0;
         return buf;
+    },
+    randomInt: function (min: any, max: any, cb?: any): any {
+        if (max === undefined || typeof max === "function") { cb = typeof max === "function" ? max : cb; max = min; min = 0; }
+        min = Math.ceil(Number(min)); max = Math.floor(Number(max));
+        if (!(max > min)) throw new RangeError("The value of \"max\" is out of range. It must be greater than \"min\". Received " + max);
+        const range = max - min, limit = Math.floor(0x100000000 / range) * range;
+        const buf = new Uint8Array(4);
+        let v: number;
+        do { g.crypto.getRandomValues(buf); v = ((buf[0] << 24) >>> 0) + (buf[1] << 16) + (buf[2] << 8) + buf[3]; } while (v >= limit);
+        const out = min + (v % range);
+        if (typeof cb === "function") { g.process.nextTick(function (): void { cb(null, out); }); return undefined; }
+        return out;
     },
     randomFill: function (buf: any, offset?: any, size?: any, cb?: any): void {
         if (typeof offset === "function") { cb = offset; offset = 0; size = undefined; }
@@ -3810,7 +3824,7 @@ if (!g.__nodeBuiltins.http) {
         })();
         return t;
     }
-    registerBuiltin("zlib", {
+    const zlibMod: any = {
         constants: { Z_NO_FLUSH: 0, Z_SYNC_FLUSH: 2, Z_FINISH: 4, Z_DEFAULT_COMPRESSION: -1, Z_OK: 0, Z_STREAM_END: 1 },
         deflateSync: zlibNotSupported("deflateSync"), inflateSync: zlibNotSupported("inflateSync"),
         gzipSync: zlibNotSupported("gzipSync"), gunzipSync: zlibNotSupported("gunzipSync"),
@@ -3823,7 +3837,12 @@ if (!g.__nodeBuiltins.http) {
         createInflateRaw: function (): any { return webZlibTransform(g.DecompressionStream, "deflate-raw"); },
         deflate: zlibNotSupported("deflate"), inflate: zlibNotSupported("inflate"),
         gzip: zlibNotSupported("gzip"), gunzip: zlibNotSupported("gunzip"),
-    });
+    };
+    // The stream classes are constructors in Node; the factories return the same
+    // stream objects, so `new zlib.Gzip()` works through them.
+    for (const k of ["Gzip", "Gunzip", "Deflate", "Inflate", "DeflateRaw", "InflateRaw", "Unzip"])
+        zlibMod[k] = zlibMod["create" + k];
+    registerBuiltin("zlib", zlibMod);
     // inspector is unsupported by contract: url() returns undefined, meaning no debugger attached.
     registerBuiltin("inspector", {
         url: function (): any { return undefined; },

@@ -170,6 +170,18 @@ t("os.host-facts", () => [
     os.availableParallelism() > 0, os.cpus().length > 0,
 ]);
 
+t("buffer.extras", () => {
+    const buffer = require("buffer");
+    return [typeof buffer.SlowBuffer, buffer.INSPECT_MAX_BYTES, buffer.SlowBuffer(4).length];
+});
+t("zlib.ctypes", () => ["Gzip", "Gunzip", "Deflate", "Inflate", "DeflateRaw", "InflateRaw"]
+    .map((k) => k + ":" + typeof require("zlib")[k]));
+ta("crypto.randomInt", async () => {
+    const crypto = require("crypto");
+    const a = crypto.randomInt(5);
+    const b = await new Promise((res) => crypto.randomInt(2, 5, (e, v) => res(e ? "err" : v)));
+    return [typeof a, a >= 0 && a < 5, typeof b, b >= 2 && b < 5];
+});
 t("buffer.concat", () => Buffer.concat([Buffer.from("ab"), Buffer.from("cd")]).toString("hex"));
 t("buffer.isBuffer", () => [Buffer.isBuffer(Buffer.from("x")), Buffer.isBuffer(new Uint8Array(1))]);
 t("buffer.compare", () => [Buffer.compare(Buffer.from("a"), Buffer.from("b")), Buffer.compare(Buffer.from("b"), Buffer.from("a"))]);
