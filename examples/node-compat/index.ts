@@ -2305,6 +2305,13 @@ if (!g.__nodeBuiltins.fs) {
                 try { cb(null, new Dir(p, opts)); } catch (e) { cb(e); }
             });
         },
+        globSync: function (pattern: any, opts: any): any[] { return globSyncImpl(pattern, opts); },
+        glob: function (pattern: any, opts: any, cb: any): void {
+            if (typeof opts === "function") { cb = opts; opts = undefined; }
+            g.process.nextTick(function (): void {
+                try { cb(null, globSyncImpl(pattern, opts)); } catch (e) { cb(e); }
+            });
+        },
         unlinkSync: function (p: any): void { qfs.unlinkSync(abs(p)); },
         rmdirSync: function (p: any, opts: any): void {
             if (opts && opts.recursive) { fs.rmSync(p, opts); return; }
@@ -2576,6 +2583,68 @@ if (!g.__nodeBuiltins.fs) {
         while ((e = this.readSync()) !== null) yield e;
     };
     fs.Dir = Dir;
+
+    // fs.glob(Sync): walk cwd, match with a small minimatch-style subset
+    // (*, **, ?, [...] and {a,b}); dotfiles only when the segment starts with ".".
+    function globToRegExp(pattern: string): RegExp {
+        const expand = (p: string): string[] => {
+            const m = p.match(/\{([^{}]*)\}/);
+            if (!m || m.index === undefined) return [p];
+            const out: string[] = [];
+            for (const alt of m[1].split(",")) out.push(...expand(p.slice(0, m.index) + alt + p.slice(m.index + m[0].length)));
+            return out;
+        };
+        const alts = expand(pattern).map((p) => {
+            const segs = p.split("/").filter((x) => x !== "" && x !== ".");
+            let re = "";
+            for (const seg of segs) {
+                if (seg === "**") { re += "(?:(?!\\.)[^/]+/)*"; continue; }
+                let part = "";
+                for (let j = 0; j < seg.length; j++) {
+                    const ch = seg[j];
+                    if (ch === "*") part += "[^/]*";
+                    else if (ch === "?") part += "[^/]";
+                    else if (ch === "[") {
+                        const end = seg.indexOf("]", j + 1);
+                        if (end > j) { let cls = seg.slice(j + 1, end); if (cls[0] === "!") cls = "^" + cls.slice(1); part += "[" + cls + "]"; j = end; }
+                        else part += "\\[";
+                    } else part += ch.replace(/[.+^${}()|\\]/g, "\\$&");
+                }
+                if (!seg.startsWith(".")) part = "(?!\\.)" + part;
+                re += part + "/";
+            }
+            return re.replace(/\/$/, "");
+        });
+        return new RegExp("^(?:" + alts.join("|") + ")$");
+    }
+    function globSyncImpl(pattern: any, opts: any): any[] {
+        const opt = opts || {};
+        const cwd = opt.cwd ? abs(opt.cwd) : g.process.cwd();
+        const patterns: string[] = (Array.isArray(pattern) ? pattern : [pattern]).map(String);
+        const inc = globToRegExpAll(patterns);
+        const excPats = opt.exclude === undefined ? null : (typeof opt.exclude === "function" ? opt.exclude : globToRegExpAll((Array.isArray(opt.exclude) ? opt.exclude : [opt.exclude]).map(String)));
+        const out: any[] = [];
+        const walk = (rel: string): void => {
+            let names: string[];
+            try { names = fs.readdirSync(rel ? cwd + "/" + rel : cwd); } catch (e) { return; }
+            for (const n of names) {
+                const r = rel ? rel + "/" + n : n;
+                let isDir = false;
+                try { isDir = qfs.lstatSync(cwd + "/" + r).type === "directory"; } catch (e) {}
+                if (inc(r) && !(excPats && excPats(r))) {
+                    if (opt.withFileTypes) out.push(dirent(n, isDir ? "directory" : "file"));
+                    else out.push(opt.absolute ? cwd + "/" + r : r);
+                }
+                if (isDir) walk(r);
+            }
+        };
+        walk("");
+        return out;
+    }
+    function globToRegExpAll(patterns: string[]): (p: string) => boolean {
+        const res = patterns.map(globToRegExp);
+        return (p: string): boolean => res.some((re) => re.test(p));
+    }
 
     g.__nodeBuiltins.fs = fs;
     g.__nodeBuiltins["fs/promises"] = fs.promises;

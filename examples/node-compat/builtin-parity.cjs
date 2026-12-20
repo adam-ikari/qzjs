@@ -563,6 +563,17 @@ ta("fs.opendir", () => new Promise((resolve, reject) => {
     fs.unlinkSync(d + "/a.txt"); fs.rmdirSync(d + "/sub"); fs.rmdirSync(d);
     resolve(out.sort());
 }));
+t("fs.glob", () => {
+    const dir = "/tmp/qz-parity-glob-" + process.pid;
+    fs.mkdirSync(dir + "/sub/deep", { recursive: true });
+    fs.mkdirSync(dir + "/.hidden", { recursive: true });
+    for (const f of ["a.txt", "b.md", "sub/c.txt", "sub/deep/d.txt", ".hidden/e.txt", "sub/.h.txt"])
+        fs.writeFileSync(dir + "/" + f, "x");
+    const pat = (p) => fs.globSync(p, { cwd: dir }).sort();
+    const out = [pat("**/*.txt"), pat("*.md"), pat("sub/*.txt"), pat("{a,sub/c}.txt")];
+    fs.rmSync(dir, { recursive: true, force: true });
+    return out;
+});
 t("fs.constants-native", () => [
     fs.constants.O_NOFOLLOW, fs.constants.O_DIRECTORY, fs.constants.S_IFMT,
     fs.constants.S_IFREG, fs.constants.S_IFLNK,
