@@ -148,6 +148,25 @@ async function run() {
         });
     });
 
+    // fs.watch polls: a new file in a watched directory emits "rename".
+    checkAsync("fs.watch sees a new file", async () => {
+        const d = "/tmp/qz-compat-watchdir-" + String(process.pid);
+        fs.mkdirSync(d, { recursive: true });
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("watch did not fire")), 3000);
+            const w = fs.watch(d, (ev, name) => {
+                if (ev === "rename" && name === "x.txt") {
+                    clearTimeout(timer);
+                    w.close();
+                    fs.unlinkSync(d + "/x.txt");
+                    fs.rmdirSync(d);
+                    resolve();
+                }
+            });
+            setTimeout(() => fs.writeFileSync(d + "/x.txt", "x"), 50);
+        });
+    });
+
     // Async fs callback surface resolves through nextTick.
     checkAsync("fs callback API", async () => {
         const text = await new Promise((resolve, reject) => {

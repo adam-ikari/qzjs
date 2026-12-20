@@ -2438,7 +2438,39 @@ if (!g.__nodeBuiltins.fs) {
         // extend readable-stream's classes), so delegate at call time.
         createWriteStream: function (p: any, opts: any): any { return new fs.WriteStream(p, opts); },
         createReadStream: function (p: any, opts: any): any { return new fs.ReadStream(p, opts); },
-        watch: function (): any { return { on: function (): any { return this; }, close: function (): void {} }; },
+        // fs.watch: polling FSWatcher (no inotify primitive). A file emits
+        // "change"; a directory emits "rename" for added/removed entries.
+        watch: function (p: any, opts: any, listener: any): any {
+            if (typeof opts === "function") { listener = opts; opts = undefined; }
+            const target = abs(p);
+            const emitter: any = new g.EventEmitter();
+            let prev: any = null;
+            try { prev = fs.statSync(target); } catch (e) {}
+            let prevNames: string[] = [];
+            if (prev && prev.isDirectory()) { try { prevNames = fs.readdirSync(target); } catch (e) {} }
+            const timer: any = setInterval(function (): void {
+                try {
+                    let curr: any = null;
+                    try { curr = fs.statSync(target); } catch (e) {}
+                    if (!curr) return;
+                    if (curr.isDirectory()) {
+                        const names = fs.readdirSync(target);
+                        for (const n of names) if (prevNames.indexOf(n) < 0) emitter.emit("change", "rename", n);
+                        for (const n of prevNames) if (names.indexOf(n) < 0) emitter.emit("change", "rename", n);
+                        prevNames = names;
+                    } else if (!prev || curr.mtimeMs !== prev.mtimeMs || curr.size !== prev.size) {
+                        emitter.emit("change", "change", path.basename(target));
+                    }
+                    prev = curr;
+                } catch (e) { emitter.emit("error", e); }
+            }, (opts && opts.interval) || 200);
+            if (opts && opts.persistent === false && timer && typeof timer.unref === "function") timer.unref();
+            emitter.close = function (): void { clearInterval(timer); };
+            emitter.ref = function (): any { return emitter; };
+            emitter.unref = function (): any { if (timer && timer.unref) timer.unref(); return emitter; };
+            if (listener) emitter.on("change", listener);
+            return emitter;
+        },
         // fs.watchFile is polling by contract (Node's default interval is 5007ms):
         // stat the path and call the listener when mtime/size changes.
         watchFile: function (p: any, opts: any, listener: any): any {
@@ -2456,7 +2488,7 @@ if (!g.__nodeBuiltins.fs) {
                     const before = prev; prev = curr; listener(curr, before);
                 }
             }, interval);
-            if (timer && typeof timer.unref === "function") timer.unref();
+            if (opts && opts.persistent === false && timer && typeof timer.unref === "function") timer.unref();
             const w = { close: function (): void { clearInterval(timer); delete fileWatchers[key]; } };
             fileWatchers[key] = w;
             return w;
