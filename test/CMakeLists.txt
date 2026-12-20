@@ -146,6 +146,7 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
     if(NOT WASM_MERGE)
         set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e
             test_qzc_instruction_split test_qzc_guest_serve_errors
+            test_aot_stdout_flush
             test_encoder_kernel_aot test_encoder_kernel_module
             PROPERTIES SKIP_REGULAR_EXPRESSION
             "wasm-merge not found|wasm-merge is required")
