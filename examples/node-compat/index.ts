@@ -1666,6 +1666,45 @@ function deepCmp(a: any, b: any, strict: boolean, seenA: any[], seenB: any[]): b
     }
     return true;
 }
+// assert.partialDeepStrictEqual: expected must be a partial of actual.
+// Objects: every expected key matches. Arrays: expected is an order-preserving
+// subsequence of actual (Node's semantics). Other containers fall back to full
+// strict comparison.
+function partialCmp(actual: any, expected: any, seenA: any[], seenE: any[]): boolean {
+    if (Object.is(actual, expected)) return true;
+    if (isPrimitiveValue(actual) || isPrimitiveValue(expected)) return false;
+    const tagA = Object.prototype.toString.call(actual);
+    const tagE = Object.prototype.toString.call(expected);
+    if (tagA !== tagE) return false;
+    if (tagA === "[object Map]") {
+        for (const [k, v] of expected.entries()) {
+            if (!actual.has(k) || !partialCmp(actual.get(k), v, seenA, seenE)) return false;
+        }
+        return true;
+    }
+    if (tagA === "[object Set]") {
+        const actualVals = Array.from(actual.values());
+        for (const v of expected.values()) {
+            if (!actualVals.some((x: any) => partialCmp(x, v, seenA, seenE))) return false;
+        }
+        return true;
+    }
+    if (tagA !== "[object Object]" && !Array.isArray(expected)) return deepCmp(actual, expected, true, [], []);
+    if (Array.isArray(expected)) {
+        let i = 0;
+        for (let j = 0; j < actual.length && i < expected.length; j++)
+            if (partialCmp(actual[j], expected[i], seenA, seenE)) i++;
+        return i === expected.length;
+    }
+    const known = seenA.indexOf(actual);
+    if (known !== -1) return seenE[known] === expected;
+    seenA.push(actual); seenE.push(expected);
+    for (const k of Object.keys(expected)) {
+        if (!Object.prototype.hasOwnProperty.call(actual, k)) return false;
+        if (!partialCmp(actual[k], expected[k], seenA, seenE)) return false;
+    }
+    return true;
+}
 const assertMod: any = function (v: any, msg?: any): void {
     if (!v) throw assertionError("The expression evaluated to a falsy value" + (msg ? ": " + msg : ""), v, true, "==");
 };
@@ -1690,6 +1729,10 @@ assertMod.notDeepEqual = function (a: any, b: any, msg?: any): void {
 };
 assertMod.deepStrictEqual = function (a: any, b: any, msg?: any): void {
     if (!deepCmp(a, b, true, [], [])) throw assertionError(msg || "Expected values to be strictly deep-equal", a, b, "deepStrictEqual");
+};
+assertMod.partialDeepStrictEqual = function (actual: any, expected: any, msg?: any): void {
+    if (!partialCmp(actual, expected, [], []))
+        throw assertionError(msg || "Expected values to be partially deep-strict-equal", actual, expected, "partialDeepStrictEqual");
 };
 assertMod.notDeepStrictEqual = function (a: any, b: any, msg?: any): void {
     if (deepCmp(a, b, true, [], [])) throw assertionError(msg || "Expected values not to be strictly deep-equal", a, b, "notDeepStrictEqual");

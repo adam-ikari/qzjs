@@ -836,6 +836,18 @@ t("util.parseArgs", () => {
         run({ args: ["pos", "--", "-x"], options: {}, allowPositionals: true }),
     ];
 });
+t("assert.partialDeepStrictEqual", () => {
+    const assert = require("assert");
+    const run = (a, b) => { try { assert.partialDeepStrictEqual(a, b); return "pass"; } catch (e) { return e.name; } };
+    return [
+        run({ a: 1, b: { c: 2, d: 3 } }, { a: 1, b: { c: 2 } }),
+        run({ a: 1 }, { a: 2 }),
+        run([1, 2, 3], [1, 3]),
+        run([1, 2], [2, 1]),
+        run(new Map([["a", 1], ["b", 2]]), new Map([["a", 1]])),
+        run("x", "x"),
+    ];
+});
 t("util.isDeepStrictEqual", () => [
     util.isDeepStrictEqual({ a: [1] }, { a: [1] }),
     util.isDeepStrictEqual({ a: 1 }, { a: "1" }),
