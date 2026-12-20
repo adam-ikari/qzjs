@@ -586,6 +586,21 @@ ta("fs.exists callback", () => new Promise((resolve) => {
     fs.writeFileSync(p, "x");
     fs.exists(p, (yes) => { fs.unlinkSync(p); fs.exists(p, (no) => resolve([yes, no])); });
 }));
+ta("fs.promises FileHandle", async () => {
+    const p = "/tmp/qz-parity-fh-" + process.pid;
+    fs.writeFileSync(p, "abc");
+    const fh = await fs.promises.open(p, "r+");
+    const buf = Buffer.alloc(3);
+    const n = await fh.read(buf, 0, 3, 0);
+    await fh.write(Buffer.from("Z"), 0, 1, 0);
+    await fh.truncate(2);
+    const st = await fh.stat();
+    await fh.sync();
+    await fh.close();
+    const text = fs.readFileSync(p, "utf8");
+    fs.unlinkSync(p);
+    return [n, buf.toString(), st.isFile(), st.size, text];
+});
 ta("fs.statfs-openAsBlob", async () => {
     const st = fs.statfsSync("/");
     const p = "/tmp/qz-parity-blob-" + process.pid;

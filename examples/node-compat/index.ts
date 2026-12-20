@@ -2691,7 +2691,28 @@ if (!g.__nodeBuiltins.fs) {
             if (w) w.close();
         },
     };
+    // FileHandle: the fs.promises.open() result, backed by the fd primitives.
+    function FileHandle(this: any, fd: number): void { this.fd = fd; }
+    // Node resolves these to { bytesRead, buffer } / { bytesWritten, buffer }.
+    FileHandle.prototype.read = async function (buffer: any, offset: any, length: any, position: any): Promise<any> {
+        return { bytesRead: fs.readSync(this.fd, buffer, offset, length, position), buffer: buffer };
+    };
+    FileHandle.prototype.write = async function (data: any, offset?: any, length?: any, position?: any): Promise<any> {
+        const n = typeof data === "string" ? fs.writeSync(this.fd, data, offset) : fs.writeSync(this.fd, data, offset, length, position);
+        return { bytesWritten: n, buffer: data };
+    };
+    FileHandle.prototype.readv = async function (buffers: any[], position: any): Promise<any> { return { bytesRead: fs.readvSync(this.fd, buffers, position), buffers: buffers }; };
+    FileHandle.prototype.writev = async function (buffers: any[], position: any): Promise<any> { return { bytesWritten: fs.writevSync(this.fd, buffers, position), buffers: buffers }; };
+    FileHandle.prototype.stat = async function (): Promise<any> { const st: any = fs.fstatSync(this.fd); return st; };
+    FileHandle.prototype.truncate = async function (len: any): Promise<void> { fs.ftruncateSync(this.fd, len); };
+    FileHandle.prototype.chmod = async function (mode: any): Promise<void> { fs.fchmodSync(this.fd, mode); };
+    FileHandle.prototype.utimes = async function (atime: any, mtime: any): Promise<void> { fs.futimesSync(this.fd, atime, mtime); };
+    FileHandle.prototype.sync = async function (): Promise<void> { fs.fsyncSync(this.fd); };
+    FileHandle.prototype.datasync = async function (): Promise<void> { fs.fdatasyncSync(this.fd); };
+    FileHandle.prototype.close = async function (): Promise<void> { fs.closeSync(this.fd); };
     fs.promises = {
+        open: async function (p: any, flags: any, mode: any): Promise<any> { return new FileHandle(fs.openSync(p, flags, mode)); },
+        constants: fs.constants,
         readFile: async function (p: any, opts: any): Promise<any> { return fs.readFileSync(p, opts); },
         writeFile: async function (p: any, data: any, opts: any): Promise<void> { fs.writeFileSync(p, data, opts); },
         appendFile: async function (p: any, data: any, opts: any): Promise<void> { fs.appendFileSync(p, data, opts); },
