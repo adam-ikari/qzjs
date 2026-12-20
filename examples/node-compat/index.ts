@@ -1264,6 +1264,8 @@ function pathToFileURL(p: any): any {
 registerBuiltin("url", {
     URL: g.URL, URLSearchParams: g.URLSearchParams,
     fileURLToPath: fileURLToPath, pathToFileURL: pathToFileURL,
+    URLPattern: g.URLPattern,
+    fileURLToPathBuffer: function (u: any): any { return g.__qzBuffer.from(fileURLToPath(u)); },
     // Legacy url.parse/format: Next and its dependencies still call them, so the
     // object must carry Node's fields (auth, path, parsed query) instead of a
     // silent subset.

@@ -55,6 +55,11 @@ t("url.parse-authority", () => {
 t("url.default-port", () => [new URL("http://h:80/").href, new URL("https://h:443/").href, new URL("http://h:81/").port]);
 t("url.setters", () => { const u = new URL("http://h/a"); u.pathname = "/b c"; u.search = "?x=1 2"; u.hash = "#f g"; return u.href; });
 t("url.relative-paths", () => ["../x", "./y", "/z", "//other/p", "?q=1", "#f"].map((r) => new URL(r, "http://h/a/b/c").href));
+t("url.extras", () => {
+    const url = require("url");
+    const b = url.fileURLToPathBuffer("file:///tmp/a%20b.txt");
+    return [typeof url.URLPattern, Buffer.isBuffer(b), b.toString()];
+});
 t("url.file", () => { const u = new URL("file:///tmp/a b.txt"); return [u.href, u.origin, u.pathname]; });
 t("url.ipv6", () => { const u = new URL("http://[::1]:8080/x"); return [u.host, u.hostname, u.port, u.origin]; });
 t("url.search-params", () => {
