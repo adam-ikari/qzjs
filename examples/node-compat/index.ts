@@ -2563,6 +2563,13 @@ if (!g.__nodeBuiltins.fs) {
                 fs.utimesSync(dest, s2.atimeMs / 1000, s2.mtimeMs / 1000);
             }
         },
+        mkdtempDisposableSync: function (prefix: any): any {
+            const dir = fs.mkdtempSync(prefix);
+            const disposeKey: any = (typeof Symbol === "function" && (Symbol as any).dispose) ? (Symbol as any).dispose : "dispose";
+            const handle: any = { path: dir, remove: function (): void { fs.rmSync(dir, { recursive: true, force: true }); } };
+            handle[disposeKey] = handle.remove;
+            return handle;
+        },
         mkdtempSync: function (prefix: any): string {
             // Node appends six random characters; pad so a short base36 fraction still yields six.
             const base = String(prefix) + (Math.random().toString(36) + "000000").slice(2, 8);
@@ -2734,6 +2741,22 @@ if (!g.__nodeBuiltins.fs) {
             } catch (e) { cb(e); }
         } });
     };
+    FileHandle.prototype.readFile = async function (opts: any): Promise<any> {
+        const chunks: any[] = [];
+        for (;;) {
+            const b: any = g.__qzBuffer.alloc(65536);
+            const n = fs.readSync(this.fd, b, 0, b.length, null);
+            if (!n) break;
+            chunks.push(b.subarray(0, n));
+        }
+        const all: any = g.__qzBuffer.concat(chunks);
+        const enc = typeof opts === "string" ? opts : (opts && opts.encoding);
+        return enc ? all.toString(enc) : all;
+    };
+    FileHandle.prototype.writeFile = async function (data: any, opts: any): Promise<void> {
+        fs.writeSync(this.fd, typeof data === "string" ? data : new Uint8Array(data));
+    };
+    FileHandle.prototype.appendFile = FileHandle.prototype.writeFile;
     fs.promises = {
         open: async function (p: any, flags: any, mode: any): Promise<any> { return new FileHandle(fs.openSync(p, flags, mode)); },
         constants: fs.constants,

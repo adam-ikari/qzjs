@@ -650,6 +650,29 @@ t("fs.cp", () => {
     fs.rmSync(src, { recursive: true, force: true });
     return [dirErr, got, existErr];
 });
+t("fs.mkdtempDisposable", () => {
+    const d = fs.mkdtempDisposableSync("/tmp/qz-parity-disp-");
+    const isDir = fs.statSync(d.path).isDirectory();
+    const disposeKey = (typeof Symbol === "function" && Symbol.dispose) || "dispose";
+    const shape = [typeof d.path, typeof d.remove, typeof d[disposeKey]];
+    d[disposeKey]();
+    return [isDir, shape, fs.existsSync(d.path)];
+});
+ta("fs FileHandle readFile/writeFile", async () => {
+    const p = "/tmp/qz-parity-fhrw-" + process.pid;
+    const w = await fs.promises.open(p, "w");
+    await w.writeFile("hello ");
+    await w.appendFile("world");
+    await w.close();
+    const r = await fs.promises.open(p, "r");
+    const text = await r.readFile("utf8");
+    const buf = await fs.promises.open(p, "r");
+    const bytes = await buf.readFile();
+    await r.close();
+    await buf.close();
+    fs.unlinkSync(p);
+    return [text, Buffer.isBuffer(bytes), bytes.length];
+});
 ta("fs.promises.glob", async () => {
     const dir = "/tmp/qz-parity-pglob-" + process.pid;
     fs.mkdirSync(dir + "/sub", { recursive: true });
