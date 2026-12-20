@@ -2475,6 +2475,11 @@ if (!g.__nodeBuiltins.fs) {
         this.ino = info.ino || 0;
         this.uid = info.uid === undefined ? 0 : info.uid;
         this.gid = info.gid === undefined ? 0 : info.gid;
+        this.dev = info.dev === undefined ? 0 : info.dev;
+        this.rdev = info.rdev === undefined ? 0 : info.rdev;
+        this.nlink = info.nlink === undefined ? 1 : info.nlink;
+        this.blksize = info.blksize === undefined ? 4096 : info.blksize;
+        this.blocks = info.blocks === undefined ? 0 : info.blocks;
         this._type = info.type;
     }
     Stats.prototype.isFile = function (): boolean { return this._type === "file"; };

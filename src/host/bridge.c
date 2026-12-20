@@ -1438,6 +1438,11 @@ static JSValue bridge_stat_object(JSContext *ctx, const struct stat *st)
     JS_SetPropertyStr(ctx, obj, "ino", JS_NewInt64(ctx, (int64_t)st->st_ino));
     JS_SetPropertyStr(ctx, obj, "uid", JS_NewInt32(ctx, (int32_t)st->st_uid));
     JS_SetPropertyStr(ctx, obj, "gid", JS_NewInt32(ctx, (int32_t)st->st_gid));
+    JS_SetPropertyStr(ctx, obj, "dev", JS_NewInt64(ctx, (int64_t)st->st_dev));
+    JS_SetPropertyStr(ctx, obj, "rdev", JS_NewInt64(ctx, (int64_t)st->st_rdev));
+    JS_SetPropertyStr(ctx, obj, "nlink", JS_NewInt64(ctx, (int64_t)st->st_nlink));
+    JS_SetPropertyStr(ctx, obj, "blksize", JS_NewInt64(ctx, (int64_t)st->st_blksize));
+    JS_SetPropertyStr(ctx, obj, "blocks", JS_NewInt64(ctx, (int64_t)st->st_blocks));
     return obj;
 }
 

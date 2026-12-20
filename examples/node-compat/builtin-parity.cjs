@@ -723,6 +723,13 @@ t("fs.glob", () => {
     fs.rmSync(dir, { recursive: true, force: true });
     return out;
 });
+t("fs.stats-fields", () => {
+    const p = "/tmp/qz-parity-stats-" + process.pid;
+    fs.writeFileSync(p, "x");
+    const st = fs.statSync(p);
+    fs.unlinkSync(p);
+    return [st.nlink >= 1, typeof st.dev, typeof st.rdev, typeof st.blksize, st.blocks >= 0];
+});
 t("fs.constants-native", () => [
     fs.constants.O_NOFOLLOW, fs.constants.O_DIRECTORY, fs.constants.S_IFMT,
     fs.constants.S_IFREG, fs.constants.S_IFLNK,
