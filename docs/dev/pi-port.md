@@ -105,26 +105,27 @@ Minimal probes pin the cause to the AOT runtime, not to pi:
 | `var x = Promise.resolve(1)` | resolves (`[object Promise]`) |
 | `new Promise(res => res(1)).then(v => console.log(v))` | executor runs synchronously, `then` callback runs on the microtask queue |
 | `setTimeout(fn, 0)` | arms a host timer; the callback fires from the tick loop (in-module) or the JS event loop |
-| `async function f(){ await Promise.resolve(); console.log("done") }` | `done` never prints: the await continuation does not resume |
+| `async function f(){ await Promise.resolve(); console.log("done") }` | prints `done` |
+| `async function f(){ await new Promise(r => setTimeout(r, 0)); console.log("done") }` | prints `done` (timer globals exist for interp code) |
 
-Promise construction and timers are no longer the blockers: closure arguments are materialized as
-JS functions, and the host owns a timer table driven by `qz_tick` (in-module) or the native event
-loop (JS host). The AOT run of the pi entry still prints nothing - the remaining minimal failure is
-the async/await continuation in interp bytecode, which never resumes.
+Promise construction, timers and the await continuation now work in minimal programs: closure
+arguments are materialized as JS functions, the host owns a timer table driven by `qz_tick`
+(in-module) or the native event loop (JS host), and interp code sees the timer globals. The AOT run
+of the pi entry still prints nothing, so the remaining blocker is somewhere in the entry's own
+pipeline and has not been isolated yet.
 
 ## Capabilities qzjs needs
 
 Ordered by what blocks pi the most:
 
-1. **Async/await continuation in AOT**: `await Promise.resolve()` never resumes, so an async entry
-   cannot progress even though Promise construction, microtask draining and timers work.
-2. **`Intl`** at least `Segmenter` (TUI width); a fuller `Intl` helps provider SDKs.
-3. **`process.exit()`** with real process semantics.
-4. **`child_process`** (or a host-provided tool bridge) for the bash tool.
-5. **`worker_threads`** for extensions that parallelize.
-6. **A TTY / raw-mode readline** for the interactive TUI.
-7. **Native addon alternatives**: clipboard (optional), image processing, FFI.
-8. **Address-family fallback** in the HTTP client (dual-stack `localhost`).
+1. **`Intl`** at least `Segmenter` (TUI width); a fuller `Intl` helps provider SDKs.
+2. **`process.exit()`** with real process semantics.
+3. **`child_process`** (or a host-provided tool bridge) for the bash tool.
+4. **`worker_threads`** for extensions that parallelize.
+5. **A TTY / raw-mode readline** for the interactive TUI.
+6. **Native addon alternatives**: clipboard (optional), image processing, FFI.
+7. **Address-family fallback** in the HTTP client (dual-stack `localhost`).
+8. **Isolating why the pi agent entry stalls under AOT** despite the minimal async/timer chains passing.
 
 ## Reproduction
 
