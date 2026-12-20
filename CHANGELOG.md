@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): `stream.duplexPair`**. readable-stream does not export it, so it is built from two PassThrough pairs: each Duplex end writes into one and reads the other, with the requested options. builtin-parity sends a message each way and compares the received values.
 - **feat(node-compat): monotonic `process.hrtime`, `uptime` and `release`**. `hrtime` was `Date.now`-based (non-monotonic) and `bigint` multiplied a millisecond clock; both now derive from `performance.now()` in nanoseconds, including the elapsed-array form. `uptime` uses `os.uptime` and `release` exposes Node's shape. builtin-parity checks the array/seconds shape.
 - **feat(node-compat): `FileHandle.readFile` / `writeFile` / `appendFile` and `fs.mkdtempDisposableSync`**. The FileHandle could only stream; it now reads to EOF (Buffer or encoded string) and writes/appends at the current position. `mkdtempDisposableSync` returns Node's `{path, remove}` object with `[Symbol.dispose]`. builtin-parity covers the read/write/append round-trip and the disposable removal.
 - **feat(node-compat): `fs.promises.glob`**. The promise API exposes glob as an async iterable over the same matcher as `globSync`. builtin-parity collects `**/*.txt` from a fixture tree with `for await`.

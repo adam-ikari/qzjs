@@ -1003,6 +1003,16 @@ t("events.addAbortListener", () => {
     return [shape, after, hits];
 });
 t("dns.promises-shape", () => ["lookup", "resolve", "resolve4"].map((k) => typeof require("dns").promises[k]));
+ta("stream.duplexPair", async () => {
+    const [a, b] = stream.duplexPair({ objectMode: true });
+    const gotB = [], gotA = [];
+    b.on("data", (x) => gotB.push(x));
+    a.on("data", (x) => gotA.push(x));
+    a.write("to-b"); b.write("to-a");
+    await new Promise((r) => setTimeout(r, 50));
+    a.destroy(); b.destroy();
+    return [gotB, gotA];
+});
 t("stream.surface", () => ["isDestroyed", "isDisturbed", "isErrored", "isReadable", "isWritable",
     "addAbortSignal", "destroy", "compose", "setDefaultHighWaterMark", "getDefaultHighWaterMark",
     "Stream", "pipeline", "finished"].map((k) => k + ":" + typeof stream[k]));

@@ -3011,8 +3011,30 @@ if (!g.__nodeBuiltins.stream) {
     streamMod.PassThrough = rs.PassThrough;
     streamMod.pipeline = rs.pipeline;
     streamMod.finished = rs.finished;
+    // duplexPair: two Duplex ends connected back-to-back (Node has it, readable-
+    // stream does not). Each end writes into one PassThrough and reads the other.
+    streamMod.duplexPair = function (opts: any): any {
+        const o = opts || {};
+        const s1: any = new rs.PassThrough(o);
+        const s2: any = new rs.PassThrough(o);
+        const make = function (writeTo: any, readFrom: any): any {
+            const d: any = new rs.Duplex({
+                objectMode: !!o.objectMode,
+                write: function (chunk: any, enc: any, cb: any): void { writeTo.write(chunk, enc, cb); },
+                final: function (cb: any): void { writeTo.end(cb); },
+                read: function (): void {
+                    let c = readFrom.read();
+                    while (c !== null) { if (!d.push(c)) return; c = readFrom.read(); }
+                    readFrom.once("readable", function (): void { d.read(); });
+                },
+                destroy: function (err: any, cb: any): void { writeTo.destroy(); readFrom.destroy(); cb(err); },
+            });
+            return d;
+        };
+        return [make(s1, s2), make(s2, s1)];
+    };
     // The rest of Node's stream surface: readable-stream provides these, so
-    // copy them instead of reimplementing (duplexPair is the one it lacks).
+    // copy them instead of reimplementing.
     for (const key of ["isDestroyed", "isDisturbed", "isErrored", "isReadable", "isWritable",
                        "addAbortSignal", "destroy", "compose", "setDefaultHighWaterMark",
                        "getDefaultHighWaterMark", "Stream", "_isUint8Array", "_uint8ArrayToBuffer"]) {
