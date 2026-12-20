@@ -90,6 +90,11 @@ static JSValue js_pal_fs_readlink_sync(JSContext *ctx, JSValueConst this_val, in
 static JSValue js_pal_fs_symlink_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_link_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_fchmod_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_chown_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_lchown_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_fchown_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_getuid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_getgid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_futimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1412,6 +1417,8 @@ static JSValue bridge_stat_object(JSContext *ctx, const struct stat *st)
     JS_SetPropertyStr(ctx, obj, "atimeMs", JS_NewFloat64(ctx, (double)st->st_atime * 1000.0));
     JS_SetPropertyStr(ctx, obj, "ctimeMs", JS_NewFloat64(ctx, (double)st->st_ctime * 1000.0));
     JS_SetPropertyStr(ctx, obj, "ino", JS_NewInt64(ctx, (int64_t)st->st_ino));
+    JS_SetPropertyStr(ctx, obj, "uid", JS_NewInt32(ctx, (int32_t)st->st_uid));
+    JS_SetPropertyStr(ctx, obj, "gid", JS_NewInt32(ctx, (int32_t)st->st_gid));
     return obj;
 }
 
@@ -1777,6 +1784,62 @@ static JSValue js_pal_fs_futimes_sync(JSContext *ctx, JSValueConst this_val, int
     for (int i = 0; i < 2; i++) { ts[i].tv_sec = times[i].tv_sec; ts[i].tv_nsec = times[i].tv_usec * 1000; }
     if (futimens(fd, ts) != 0) return bridge_throw_fs(ctx, errno, "futimens", NULL);
     return JS_UNDEFINED;
+}
+
+/* chown family: path + numeric uid/gid; lchown does not follow a symlink. */
+static int bridge_apply_chown(int rc, JSContext *ctx, const char *syscall, const char *path)
+{
+    if (rc == 0) { if (path) JS_FreeCString(ctx, path); return 0; }
+    int err = errno;
+    JSValue e = bridge_throw_fs(ctx, err, syscall, path);
+    if (path) JS_FreeCString(ctx, path);
+    (void)e;
+    return -1;
+}
+static JSValue js_pal_fs_chown_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    int32_t uid = 0, gid = 0;
+    if (argc < 3) return JS_ThrowTypeError(ctx, "fsChownSync requires path, uid, gid");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) { JS_FreeCString(ctx, path); return JS_ThrowTypeError(ctx, "Path traversal detected"); }
+    if (JS_ToInt32(ctx, &uid, argv[1]) || JS_ToInt32(ctx, &gid, argv[2])) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
+    if (bridge_apply_chown(chown(path, (uid_t)uid, (gid_t)gid), ctx, "chown", path) < 0) return JS_EXCEPTION;
+    return JS_UNDEFINED;
+}
+static JSValue js_pal_fs_lchown_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    int32_t uid = 0, gid = 0;
+    if (argc < 3) return JS_ThrowTypeError(ctx, "fsLchownSync requires path, uid, gid");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) { JS_FreeCString(ctx, path); return JS_ThrowTypeError(ctx, "Path traversal detected"); }
+    if (JS_ToInt32(ctx, &uid, argv[1]) || JS_ToInt32(ctx, &gid, argv[2])) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
+    if (bridge_apply_chown(lchown(path, (uid_t)uid, (gid_t)gid), ctx, "lchown", path) < 0) return JS_EXCEPTION;
+    return JS_UNDEFINED;
+}
+static JSValue js_pal_fs_fchown_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t fd = 0, uid = 0, gid = 0;
+    if (argc < 3) return JS_ThrowTypeError(ctx, "fsFchownSync requires fd, uid, gid");
+    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToInt32(ctx, &uid, argv[1]) || JS_ToInt32(ctx, &gid, argv[2])) return JS_EXCEPTION;
+    if (bridge_apply_chown(fchown(fd, (uid_t)uid, (gid_t)gid), ctx, "fchown", NULL) < 0) return JS_EXCEPTION;
+    return JS_UNDEFINED;
+}
+static JSValue js_pal_getuid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    return JS_NewInt32(ctx, (int32_t)getuid());
+}
+static JSValue js_pal_getgid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    return JS_NewInt32(ctx, (int32_t)getgid());
 }
 
 /* mode: numbers follow POSIX (F_OK=0, X_OK=1, W_OK=2, R_OK=4), strings are "rwx" combinations. */
@@ -3165,6 +3228,11 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "fsLinkSync", JS_NewCFunction(jsctx, js_pal_fs_link_sync, "fsLinkSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsFchmodSync", JS_NewCFunction(jsctx, js_pal_fs_fchmod_sync, "fsFchmodSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsFutimesSync", JS_NewCFunction(jsctx, js_pal_fs_futimes_sync, "fsFutimesSync", 3));
+    JS_SetPropertyStr(jsctx, pal, "fsChownSync", JS_NewCFunction(jsctx, js_pal_fs_chown_sync, "fsChownSync", 3));
+    JS_SetPropertyStr(jsctx, pal, "fsLchownSync", JS_NewCFunction(jsctx, js_pal_fs_lchown_sync, "fsLchownSync", 3));
+    JS_SetPropertyStr(jsctx, pal, "fsFchownSync", JS_NewCFunction(jsctx, js_pal_fs_fchown_sync, "fsFchownSync", 3));
+    JS_SetPropertyStr(jsctx, pal, "getuid", JS_NewCFunction(jsctx, js_pal_getuid, "getuid", 0));
+    JS_SetPropertyStr(jsctx, pal, "getgid", JS_NewCFunction(jsctx, js_pal_getgid, "getgid", 0));
     JS_SetPropertyStr(jsctx, pal, "fsChmodSync", JS_NewCFunction(jsctx, js_pal_fs_chmod_sync, "fsChmodSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsUtimesSync", JS_NewCFunction(jsctx, js_pal_fs_utimes_sync, "fsUtimesSync", 3));
     JS_SetPropertyStr(jsctx, pal, "fsAccessSync", JS_NewCFunction(jsctx, js_pal_fs_access_sync, "fsAccessSync", 2));

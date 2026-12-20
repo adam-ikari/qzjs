@@ -275,6 +275,8 @@ if (!g.process) {
         env: g.env || {}, platform: "linux", version: "v22.0.0", versions: { node: "22.0.0" },
         argv: ["qzjs", "/"],
         pid: (g.__native__ && typeof g.__native__.pid === "function") ? g.__native__.pid() : 0,
+        getuid: function (): number { return (g.__native__ && typeof g.__native__.getuid === "function") ? g.__native__.getuid() : 0; },
+        getgid: function (): number { return (g.__native__ && typeof g.__native__.getgid === "function") ? g.__native__.getgid() : 0; },
         // Seed from the host's real cwd when the runtime exposes it (qzjs pal.cwd);
         // chdir stays virtual inside the compat layer (Next standalone chdirs into
         // its output directory).
@@ -2204,6 +2206,8 @@ if (!g.__nodeBuiltins.fs) {
         this.atime = new Date(this.atimeMs);
         this.birthtime = this.mtime;
         this.ino = info.ino || 0;
+        this.uid = info.uid === undefined ? 0 : info.uid;
+        this.gid = info.gid === undefined ? 0 : info.gid;
         this._type = info.type;
     }
     Stats.prototype.isFile = function (): boolean { return this._type === "file"; };
@@ -2306,6 +2310,9 @@ if (!g.__nodeBuiltins.fs) {
             qfs.utimesSync(abs(p), secs(atime), secs(mtime));
         },
         fchmodSync: function (fd: any, mode: any): void { qfs.fchmodSync(Number(fd), mode); },
+        chownSync: function (p: any, uid: any, gid: any): void { qfs.chownSync(abs(p), uid, gid); },
+        lchownSync: function (p: any, uid: any, gid: any): void { qfs.lchownSync(abs(p), uid, gid); },
+        fchownSync: function (fd: any, uid: any, gid: any): void { qfs.fchownSync(Number(fd), uid, gid); },
         futimesSync: function (fd: any, atime: any, mtime: any): void {
             const secs = function (t: any): number { return t instanceof Date ? t.getTime() / 1000 : Number(t); };
             qfs.futimesSync(Number(fd), secs(atime), secs(mtime));
@@ -2413,6 +2420,9 @@ if (!g.__nodeBuiltins.fs) {
         truncate: async function (p: any, len: any): Promise<void> { fs.truncateSync(p, len); },
         ftruncate: async function (fd: any, len: any): Promise<void> { fs.ftruncateSync(fd, len); },
         fchmod: async function (fd: any, mode: any): Promise<void> { fs.fchmodSync(fd, mode); },
+        chown: async function (p: any, uid: any, gid: any): Promise<void> { fs.chownSync(p, uid, gid); },
+        lchown: async function (p: any, uid: any, gid: any): Promise<void> { fs.lchownSync(p, uid, gid); },
+        fchown: async function (fd: any, uid: any, gid: any): Promise<void> { fs.fchownSync(fd, uid, gid); },
         futimes: async function (fd: any, atime: any, mtime: any): Promise<void> { fs.futimesSync(fd, atime, mtime); },
         opendir: async function (p: any, opts: any): Promise<any> { return new Dir(p, opts); },
     };
@@ -2489,6 +2499,9 @@ if (!g.__nodeBuiltins.fs) {
     fs.fsync = nodeCallback(fs.fsyncSync, fs);
     fs.fdatasync = nodeCallback(fs.fdatasyncSync, fs);
     fs.fchmod = nodeCallback(fs.fchmodSync, fs);
+    fs.chown = nodeCallback(fs.chownSync, fs);
+    fs.lchown = nodeCallback(fs.lchownSync, fs);
+    fs.fchown = nodeCallback(fs.fchownSync, fs);
     fs.futimes = nodeCallback(fs.futimesSync, fs);
     // Deprecated Node API: the callback receives one boolean, not (err, value).
     fs.exists = function (p: any, cb: any): void { g.process.nextTick(function (): void { cb(fs.existsSync(p)); }); };

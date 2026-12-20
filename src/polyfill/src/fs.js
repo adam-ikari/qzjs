@@ -333,6 +333,9 @@ export function setupFS(pal) {
     utimesSync(path, atime, mtime) { pal.fsUtimesSync(path, atime, mtime); },
     fchmodSync(fd, mode) { pal.fsFchmodSync(fd, mode); },
     futimesSync(fd, atime, mtime) { pal.fsFutimesSync(fd, atime, mtime); },
+    chownSync(path, uid, gid) { pal.fsChownSync(path, uid, gid); },
+    lchownSync(path, uid, gid) { pal.fsLchownSync(path, uid, gid); },
+    fchownSync(fd, uid, gid) { pal.fsFchownSync(fd, uid, gid); },
     accessSync(path, mode) { pal.fsAccessSync(path, mode); },
     openSync(path, flags, mode) {
       return mode === undefined ? pal.fsOpenSync(path, flags) : pal.fsOpenSync(path, flags, mode);

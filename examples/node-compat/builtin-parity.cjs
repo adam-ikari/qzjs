@@ -553,6 +553,17 @@ t("fs.constants-native", () => [
     fs.constants.S_IFREG, fs.constants.S_IFLNK,
     typeof fs.realpathSync.native, typeof fs.realpath.native,
 ]);
+t("fs.chown-own", () => {
+    const p = "/tmp/qz-parity-own-" + process.pid;
+    fs.writeFileSync(p, "x");
+    fs.chownSync(p, process.getuid(), process.getgid());
+    const fd = fs.openSync(p, "r+");
+    fs.fchownSync(fd, process.getuid(), process.getgid());
+    fs.closeSync(fd);
+    const st = fs.statSync(p);
+    fs.unlinkSync(p);
+    return [st.uid === process.getuid(), st.gid === process.getgid(), st.isFile()];
+});
 ta("fs.readv-writev-chmod", () => new Promise((resolve, reject) => {
     const p = "/tmp/qz-parity-vec-" + process.pid;
     fs.writeFileSync(p, "");
