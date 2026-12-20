@@ -270,11 +270,26 @@ function nextTick(fn: any, ...args: any[]): void {
     if (!tickScheduled) { tickScheduled = true; queueMicrotask(drainTicks); }
 }
 
+// Signal names accepted by process.kill (Node also accepts numbers).
+const _sigNums: Record<string, number> = {
+    SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGUSR1: 10, SIGUSR2: 12,
+    SIGPIPE: 13, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19,
+};
 if (!g.process) {
     g.process = {
         env: g.env || {}, platform: "linux", version: "v22.0.0", versions: { node: "22.0.0" },
-        argv: ["qzjs", "/"],
+        argv: ["qzjs", "/"], argv0: "qzjs",
         pid: (g.__native__ && typeof g.__native__.pid === "function") ? g.__native__.pid() : 0,
+        ppid: (g.__native__ && typeof g.__native__.getppid === "function") ? g.__native__.getppid() : 0,
+        execPath: (g.__native__ && typeof g.__native__.execPath === "function") ? g.__native__.execPath() : "",
+        kill: function (pid: any, sig?: any): boolean {
+            const nat: any = g.__native__;
+            const name = sig === undefined ? "SIGTERM" : sig;
+            const num = typeof name === "number" ? name : _sigNums[String(name)];
+            if (num === undefined) throw new Error("unknown signal: " + String(name));
+            if (!nat || typeof nat.kill !== "function") throw new Error("process.kill unavailable");
+            return nat.kill(Number(pid), num);
+        },
         getuid: function (): number { return (g.__native__ && typeof g.__native__.getuid === "function") ? g.__native__.getuid() : 0; },
         getgid: function (): number { return (g.__native__ && typeof g.__native__.getgid === "function") ? g.__native__.getgid() : 0; },
         // Seed from the host's real cwd when the runtime exposes it (qzjs pal.cwd);

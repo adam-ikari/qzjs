@@ -41,6 +41,7 @@
 #include <fcntl.h>    /* open() */
 #include <dirent.h>   /* opendir/readdir/closedir -- synchronous readdir primitive */
 #include <sys/sysinfo.h>  /* os.totalmem/freemem/uptime */
+#include <signal.h>       /* process.kill */
 #include <sys/utsname.h>  /* os.machine */
 #include <libgen.h>   /* dirname() -- strict mode resolving the parent of a nonexistent path */
 #include <limits.h>   /* PATH_MAX -- strict mode realpath buffer */
@@ -103,6 +104,9 @@ static JSValue js_pal_uptime(JSContext *ctx, JSValueConst this_val, int argc, JS
 static JSValue js_pal_machine(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_getgid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_exec_path(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_kill(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_futimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1397,6 +1401,7 @@ static JSValue bridge_throw_fs(JSContext *ctx, int err, const char *syscall, con
     case ENOTEMPTY: code = "ENOTEMPTY"; break;
     case EBADF: code = "EBADF"; break;
     case EINVAL: code = "EINVAL"; break;
+    case ESRCH: code = "ESRCH"; break;
     default: break;
     }
     char msg[PATH_MAX + 160];
@@ -1895,6 +1900,30 @@ static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, J
     if (JS_IsException(arr)) return arr;
     for (int i = 0; i < 3; i++) JS_SetPropertyUint32(ctx, arr, (uint32_t)i, JS_NewFloat64(ctx, a[i]));
     return arr;
+}
+
+static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    return JS_NewInt32(ctx, (int32_t)getppid());
+}
+static JSValue js_pal_exec_path(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    char buf[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+    if (n < 0) return JS_NewString(ctx, "");
+    return JS_NewStringLen(ctx, buf, (size_t)n);
+}
+static JSValue js_pal_kill(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    int32_t pid = 0, sig = 15;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "kill requires pid");
+    if (JS_ToInt32(ctx, &pid, argv[0])) return JS_EXCEPTION;
+    if (argc > 1 && JS_ToInt32(ctx, &sig, argv[1])) return JS_EXCEPTION;
+    if (kill((pid_t)pid, sig) != 0) return bridge_throw_fs(ctx, errno, "kill", NULL);
+    return JS_TRUE;
 }
 
 /* mode: numbers follow POSIX (F_OK=0, X_OK=1, W_OK=2, R_OK=4), strings are "rwx" combinations. */
@@ -3288,6 +3317,9 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "fsFchownSync", JS_NewCFunction(jsctx, js_pal_fs_fchown_sync, "fsFchownSync", 3));
     JS_SetPropertyStr(jsctx, pal, "getuid", JS_NewCFunction(jsctx, js_pal_getuid, "getuid", 0));
     JS_SetPropertyStr(jsctx, pal, "getgid", JS_NewCFunction(jsctx, js_pal_getgid, "getgid", 0));
+    JS_SetPropertyStr(jsctx, pal, "getppid", JS_NewCFunction(jsctx, js_pal_getppid, "getppid", 0));
+    JS_SetPropertyStr(jsctx, pal, "execPath", JS_NewCFunction(jsctx, js_pal_exec_path, "execPath", 0));
+    JS_SetPropertyStr(jsctx, pal, "kill", JS_NewCFunction(jsctx, js_pal_kill, "kill", 2));
     JS_SetPropertyStr(jsctx, pal, "cpuCount", JS_NewCFunction(jsctx, js_pal_cpu_count, "cpuCount", 0));
     JS_SetPropertyStr(jsctx, pal, "totalmem", JS_NewCFunction(jsctx, js_pal_totalmem, "totalmem", 0));
     JS_SetPropertyStr(jsctx, pal, "freemem", JS_NewCFunction(jsctx, js_pal_freemem, "freemem", 0));

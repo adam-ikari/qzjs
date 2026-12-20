@@ -444,6 +444,13 @@ t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd",
 // both runtimes from the same directory.
 t("process.cwd", () => process.cwd());
 t("process.stdio", () => [typeof process.stdout.write, process.stdout.fd, typeof process.stderr.write, process.stderr.fd]);
+t("process.kill-exec", () => {
+    const self = process.kill(process.pid, 0);
+    let err = "";
+    try { process.kill(999999999, 0); } catch (e) { err = e.code; }
+    return [self, err, typeof process.execPath, process.execPath.length > 0,
+        typeof process.ppid, process.ppid > 0, typeof process.argv0];
+});
 t("process.pid", () => process.pid > 0 && fs.existsSync("/proc/" + process.pid));
 t("events.max-listeners", () => {
     const em = new events.EventEmitter();
