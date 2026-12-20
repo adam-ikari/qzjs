@@ -209,6 +209,7 @@ static void qz_worker_thread_main(void *arg)
 static void qz_worker_release_runtime(qz_worker_t *w)
 {
     if (w->self) {
+        free(w->self->strict_root);   /* inherited strict-mode copy (qz_worker_create) */
         free(w->self);
         w->self = NULL;
     }
@@ -345,6 +346,26 @@ qz_worker_t *qz_worker_create(qz_t *parent, const char *script, int *out_err)
      * explicitly instead of inheriting: the truth is what was created here,
      * not what the parent was configured with. */
     self->config.worker_backend = QZ_WORKER_BACKEND_THREAD;
+    /* Strict mode must not degrade across the Worker boundary: the worker
+     * runtime is a fresh calloc'd qz_t and qz_create's deep copy never runs
+     * for it, so strict_mode/sandbox_root would silently fall back to the
+     * permissive defaults -- fs unconfined, processSpawn unrestricted. A
+     * worker is not a way out of the sandbox
+     * (brain/pages/strict-mode-sandbox.md). Copy the parent's owned
+     * strict_root (released in qz_worker_release_runtime); env_allowlist is
+     * not inherited because workers get no globalThis.env injection -- the
+     * CLI bootstrap fills only the runtime it creates. */
+    self->config.strict_mode = parent->config.strict_mode;
+    if (parent->strict_root) {
+        self->strict_root = strdup(parent->strict_root);
+        if (!self->strict_root) {
+            free(w->script);
+            free(self);
+            free(w);
+            if (out_err) *out_err = QZ_ERR_NO_MEMORY;
+            return NULL;
+        }
+    }
 
     /* 继承父 runtime 的 CA 信任库。
      *

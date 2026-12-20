@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(worker): thread workers inherit strict mode**. A worker runtime is a fresh `qz_t`, and `qz_create`'s deep copy of `strict_mode` / `sandbox_root` never runs for it, so under strict mode `new Worker()` produced an unrestricted runtime (fs read outside the sandbox root, arbitrary `processSpawn`, full env) - a sandbox escape. `qz_worker_create` now copies `strict_mode` and the owned `strict_root` (released with the worker runtime); the env allowlist is not inherited because workers get no `globalThis.env` injection. `test_strict_mode_gtest` drives an fs read from inside a worker: in-root passes, out-of-root is denied.
 - **feat(node-compat): `crypto.Hash` / `Hmac` exports**. `createHash` / `createHmac` returned instances of classes the module did not export, so `instanceof crypto.Hash` failed. Both constructors are exported now. builtin-parity checks the type and instanceof.
 - **feat(node-compat): `buffer.transcode`**. Converts between the encodings Node supports there (utf8, utf16le/ucs2, latin1/binary, ascii) by decoding to a string and re-encoding; other encodings throw `U_ILLEGAL_ARGUMENT_ERROR` like Node. builtin-parity covers a utf8→latin1 conversion and the error code.
 - **feat(fs): more `Stats` fields**. `dev`, `rdev`, `nlink`, `blksize` and `blocks` were missing from the stat object (only size/mode/times/ino/uid/gid were bridged). They now come from `struct stat`, and builtin-parity checks their types and `nlink >= 1`.

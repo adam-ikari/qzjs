@@ -30,11 +30,23 @@ void mk_sandbox() {
     g_outside = g_sandbox + "_outside.txt";
     f = fopen(g_outside.c_str(), "w");
     if (f) { fputs("SECRET\n", f); fclose(f); }
+    /* The worker script itself must live inside the sandbox: under strict the
+     * Worker constructor's script load goes through the same fs gate. */
+    FILE *src = fopen(TEST_DIR "/worker_strict_fs.js", "r");
+    FILE *dst = src ? fopen((g_sandbox + "/worker.js").c_str(), "w") : nullptr;
+    if (src && dst) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, src)) > 0) fwrite(buf, 1, n, dst);
+    }
+    if (src) fclose(src);
+    if (dst) fclose(dst);
 }
 
 void rm_sandbox() {
     if (g_sandbox.empty()) return;
     unlink((g_sandbox + "/inside.txt").c_str());
+    unlink((g_sandbox + "/worker.js").c_str());
     rmdir((g_sandbox + "/sub").c_str());
     unlink(g_outside.c_str());
     rmdir(g_sandbox.c_str());
@@ -71,6 +83,21 @@ bool fs_read_expect(HostCtx *h, const std::string &path, const char *expected) {
     return host_poll_until_value(h, "_sc", expected, &v);
 }
 
+// Run one fs read inside a thread worker and return the worker's verdict
+// ('ok' or 'rej:<name>'). The worker is a separate qz_t; strict confinement
+// must hold there too, otherwise `new Worker()` is a way out of the sandbox.
+bool worker_fs_read(HostCtx *h, const std::string &path, std::string *out) {
+    std::string code =
+        "globalThis.w = new Worker('file://" + g_sandbox + "/worker.js');\n"
+        "w.onmessage = function(e){ postMessage({w: e.data}); };\n"
+        "w.onerror = function(e){ postMessage({w: 'worker-error:' + (e && e.message)}); };\n"
+        "w.postMessage(" + JSON_string(path.c_str()) + ");\n"
+        "'started'";
+    std::string ack;
+    if (!host_eval(h, code.c_str(), &ack)) return false;
+    return host_wait_msg(h, out);
+}
+
 }  // namespace
 
 class StrictModeTest : public ::testing::Test {
@@ -96,7 +123,23 @@ TEST_F(StrictModeTest, AbsoluteEscapeDenied) {
         << "root-external absolute path must be denied";
 }
 
-// ".." escape -> rejected (pre-existing baseline protection, also rejected under strict).
+// Worker boundary: the worker runtime is a fresh qz_t, so the parent's strict
+// configuration must be copied into it explicitly. In-root stays allowed...
+TEST_F(StrictModeTest, WorkerInRootPathAllowed) {
+    std::string out;
+    ASSERT_TRUE(worker_fs_read(h, g_sandbox + "/inside.txt", &out)) << out;
+    EXPECT_NE(std::string::npos, out.find("\"w\":\"ok\"")) << "got: " << out;
+}
+
+// ...and an out-of-root read from inside the worker is still denied. Without
+// the inheritance this is 'ok' -- a sandbox escape through `new Worker()`.
+TEST_F(StrictModeTest, WorkerAbsoluteEscapeDenied) {
+    std::string out;
+    ASSERT_TRUE(worker_fs_read(h, g_outside, &out)) << out;
+    EXPECT_NE(std::string::npos, out.find("\"w\":\"rej")) << "got: " << out;
+}
+
+// ".." 逃逸 → 拒绝（既有基线防护，strict 下同样拒）。
 TEST_F(StrictModeTest, DotDotEscapeDenied) {
     ASSERT_TRUE(fs_read_expect(h, g_sandbox + "/../" + g_outside, "rej"));
 }
