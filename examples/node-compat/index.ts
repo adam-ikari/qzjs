@@ -1699,17 +1699,27 @@ StringDecoder.prototype.end = function (chunk: any): string {
 };
 registerBuiltin("string_decoder", { StringDecoder: StringDecoder });
 
-// os additions
+// os additions (host facts come from the PAL when the runtime provides them)
+const _osnat: any = g.__native__;
+const _osHas = function (name: string): boolean { return !!_osnat && typeof _osnat[name] === "function"; };
 g.os.homedir = function (): string { return (g.process.env && g.process.env.HOME) || "/"; };
 g.os.arch = function (): string { return "x64"; };
 g.os.endianness = function (): string { return "LE"; };
-g.os.cpus = function (): any[] { return [{}]; };
-g.os.availableParallelism = function (): number { return 1; };
+g.os.availableParallelism = function (): number { return _osHas("cpuCount") ? _osnat.cpuCount() : 1; };
+g.os.cpus = function (): any[] {
+    const out: any[] = [];
+    for (let i = 0, n = g.os.availableParallelism(); i < n; i++)
+        out.push({ model: "", speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } });
+    return out;
+};
 g.os.release = function (): string { return "0.0.0"; };
 g.os.type = function (): string { return "Linux"; };
 g.os.hostname = function (): string { return "qzjs"; };
-g.os.freemem = function (): number { return 0; };
-g.os.totalmem = function (): number { return 0; };
+g.os.freemem = function (): number { return _osHas("freemem") ? _osnat.freemem() : 0; };
+g.os.totalmem = function (): number { return _osHas("totalmem") ? _osnat.totalmem() : 0; };
+g.os.uptime = function (): number { return _osHas("uptime") ? _osnat.uptime() : 0; };
+g.os.machine = function (): string { return _osHas("machine") ? _osnat.machine() : "x86_64"; };
+g.os.loadavg = function (): number[] { return _osHas("loadavg") ? _osnat.loadavg() : [0, 0, 0]; };
 
 // crypto: the WebCrypto globals + Node's synchronous helpers.
 // createHash needs a synchronous digest; WebCrypto only has async digest, so

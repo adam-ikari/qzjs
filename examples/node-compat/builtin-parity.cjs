@@ -161,6 +161,14 @@ t("events.listenerCount", () => {
 });
 
 t("os.shape", () => [os.platform(), os.EOL]);
+t("os.host-facts", () => [
+    typeof os.totalmem(), os.totalmem() > 0,
+    typeof os.freemem(), os.freemem() > 0,
+    typeof os.uptime(), os.uptime() > 0,
+    typeof os.machine(), os.machine().length > 0,
+    Array.isArray(os.loadavg()), os.loadavg().length,
+    os.availableParallelism() > 0, os.cpus().length > 0,
+]);
 
 t("buffer.concat", () => Buffer.concat([Buffer.from("ab"), Buffer.from("cd")]).toString("hex"));
 t("buffer.isBuffer", () => [Buffer.isBuffer(Buffer.from("x")), Buffer.isBuffer(new Uint8Array(1))]);

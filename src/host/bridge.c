@@ -40,6 +40,8 @@
 #include <unistd.h>   /* pread/pwrite/ftruncate/fsync/close -- SyncAccessHandle internals */
 #include <fcntl.h>    /* open() */
 #include <dirent.h>   /* opendir/readdir/closedir -- synchronous readdir primitive */
+#include <sys/sysinfo.h>  /* os.totalmem/freemem/uptime */
+#include <sys/utsname.h>  /* os.machine */
 #include <libgen.h>   /* dirname() -- strict mode resolving the parent of a nonexistent path */
 #include <limits.h>   /* PATH_MAX -- strict mode realpath buffer */
 /* ipc_envelope.h is pure C99 (no uv dependency), so mock builds need it too --
@@ -94,6 +96,12 @@ static JSValue js_pal_fs_chown_sync(JSContext *ctx, JSValueConst this_val, int a
 static JSValue js_pal_fs_lchown_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_fchown_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_getuid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_cpu_count(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_totalmem(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_freemem(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_uptime(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_machine(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_getgid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_futimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1842,6 +1850,53 @@ static JSValue js_pal_getgid(JSContext *ctx, JSValueConst this_val, int argc, JS
     return JS_NewInt32(ctx, (int32_t)getgid());
 }
 
+/* os facts: CPU count, memory, uptime, machine and load average. */
+static JSValue js_pal_cpu_count(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return JS_NewInt64(ctx, n > 0 ? n : 1);
+}
+static JSValue js_pal_totalmem(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    struct sysinfo si;
+    if (sysinfo(&si) != 0) return JS_NewFloat64(ctx, 0);
+    return JS_NewFloat64(ctx, (double)si.totalram * (double)si.mem_unit);
+}
+static JSValue js_pal_freemem(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    struct sysinfo si;
+    if (sysinfo(&si) != 0) return JS_NewFloat64(ctx, 0);
+    return JS_NewFloat64(ctx, (double)si.freeram * (double)si.mem_unit);
+}
+static JSValue js_pal_uptime(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    struct sysinfo si;
+    if (sysinfo(&si) != 0) return JS_NewFloat64(ctx, 0);
+    return JS_NewFloat64(ctx, (double)si.uptime);
+}
+static JSValue js_pal_machine(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    struct utsname u;
+    if (uname(&u) != 0) return JS_NewString(ctx, "");
+    return JS_NewString(ctx, u.machine);
+}
+static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    double a[3] = { 0, 0, 0 };
+    FILE *f = fopen("/proc/loadavg", "r");
+    if (f) { if (fscanf(f, "%lf %lf %lf", &a[0], &a[1], &a[2]) != 3) { a[0] = a[1] = a[2] = 0; } fclose(f); }
+    JSValue arr = JS_NewArray(ctx);
+    if (JS_IsException(arr)) return arr;
+    for (int i = 0; i < 3; i++) JS_SetPropertyUint32(ctx, arr, (uint32_t)i, JS_NewFloat64(ctx, a[i]));
+    return arr;
+}
+
 /* mode: numbers follow POSIX (F_OK=0, X_OK=1, W_OK=2, R_OK=4), strings are "rwx" combinations. */
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -3233,6 +3288,12 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "fsFchownSync", JS_NewCFunction(jsctx, js_pal_fs_fchown_sync, "fsFchownSync", 3));
     JS_SetPropertyStr(jsctx, pal, "getuid", JS_NewCFunction(jsctx, js_pal_getuid, "getuid", 0));
     JS_SetPropertyStr(jsctx, pal, "getgid", JS_NewCFunction(jsctx, js_pal_getgid, "getgid", 0));
+    JS_SetPropertyStr(jsctx, pal, "cpuCount", JS_NewCFunction(jsctx, js_pal_cpu_count, "cpuCount", 0));
+    JS_SetPropertyStr(jsctx, pal, "totalmem", JS_NewCFunction(jsctx, js_pal_totalmem, "totalmem", 0));
+    JS_SetPropertyStr(jsctx, pal, "freemem", JS_NewCFunction(jsctx, js_pal_freemem, "freemem", 0));
+    JS_SetPropertyStr(jsctx, pal, "uptime", JS_NewCFunction(jsctx, js_pal_uptime, "uptime", 0));
+    JS_SetPropertyStr(jsctx, pal, "machine", JS_NewCFunction(jsctx, js_pal_machine, "machine", 0));
+    JS_SetPropertyStr(jsctx, pal, "loadavg", JS_NewCFunction(jsctx, js_pal_loadavg, "loadavg", 0));
     JS_SetPropertyStr(jsctx, pal, "fsChmodSync", JS_NewCFunction(jsctx, js_pal_fs_chmod_sync, "fsChmodSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsUtimesSync", JS_NewCFunction(jsctx, js_pal_fs_utimes_sync, "fsUtimesSync", 3));
     JS_SetPropertyStr(jsctx, pal, "fsAccessSync", JS_NewCFunction(jsctx, js_pal_fs_access_sync, "fsAccessSync", 2));
