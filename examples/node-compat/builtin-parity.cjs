@@ -170,6 +170,14 @@ t("os.host-facts", () => [
     os.availableParallelism() > 0, os.cpus().length > 0,
 ]);
 
+t("child_process.execSync", () => {
+    const cp = require("child_process");
+    const a = cp.execSync("printf hi");
+    const b = cp.execSync("echo hi", { encoding: "utf8" });
+    let err = "";
+    try { cp.execSync("exit 3"); } catch (e) { err = e.status + ":" + Buffer.isBuffer(e.stdout); }
+    return [Buffer.isBuffer(a), a.toString(), b, err];
+});
 t("buffer.extras", () => {
     const buffer = require("buffer");
     return [typeof buffer.SlowBuffer, buffer.INSPECT_MAX_BYTES, buffer.SlowBuffer(4).length];

@@ -43,6 +43,7 @@
 #include <sys/sysinfo.h>  /* os.totalmem/freemem/uptime */
 #include <sys/vfs.h>      /* statfs -- fs.statfsSync */
 #include <signal.h>       /* process.kill */
+#include <sys/wait.h>     /* WEXITSTATUS -- execSync */
 #include <sys/utsname.h>  /* os.machine */
 #include <libgen.h>   /* dirname() -- strict mode resolving the parent of a nonexistent path */
 #include <limits.h>   /* PATH_MAX -- strict mode realpath buffer */
@@ -109,6 +110,7 @@ static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, J
 static JSValue js_pal_exec_path(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_kill(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_statfs_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_exec_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_futimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_lutimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1910,6 +1912,34 @@ static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, J
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
     return JS_NewInt32(ctx, (int32_t)getppid());
 }
+/* execSync(command): run a shell command, collect stdout and the exit status. */
+static JSValue js_pal_exec_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    if (argc < 1) return JS_ThrowTypeError(ctx, "execSync requires command");
+    const char *cmd = JS_ToCString(ctx, argv[0]);
+    if (!cmd) return JS_EXCEPTION;
+    FILE *f = popen(cmd, "r");
+    if (!f) { JS_FreeCString(ctx, cmd); return bridge_throw_fs(ctx, errno, "popen", NULL); }
+    size_t cap = 4096, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) { pclose(f); JS_FreeCString(ctx, cmd); return JS_ThrowOutOfMemory(ctx); }
+    for (;;) {
+        if (len == cap) { cap *= 2; char *nb = (char *)realloc(buf, cap); if (!nb) break; buf = nb; }
+        size_t n = fread(buf + len, 1, cap - len, f);
+        len += n;
+        if (n == 0) break;
+    }
+    int st = pclose(f);
+    JS_FreeCString(ctx, cmd);
+    JSValue obj = JS_NewObject(ctx);
+    if (JS_IsException(obj)) { free(buf); return obj; }
+    JS_SetPropertyStr(ctx, obj, "stdout", JS_NewStringLen(ctx, buf, len));
+    JS_SetPropertyStr(ctx, obj, "status", JS_NewInt32(ctx, WIFEXITED(st) ? WEXITSTATUS(st) : -1));
+    free(buf);
+    return obj;
+}
+
 static JSValue js_pal_fs_statfs_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val);
@@ -3380,6 +3410,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "getppid", JS_NewCFunction(jsctx, js_pal_getppid, "getppid", 0));
     JS_SetPropertyStr(jsctx, pal, "execPath", JS_NewCFunction(jsctx, js_pal_exec_path, "execPath", 0));
     JS_SetPropertyStr(jsctx, pal, "kill", JS_NewCFunction(jsctx, js_pal_kill, "kill", 2));
+    JS_SetPropertyStr(jsctx, pal, "execSync", JS_NewCFunction(jsctx, js_pal_exec_sync, "execSync", 1));
     JS_SetPropertyStr(jsctx, pal, "fsStatfsSync", JS_NewCFunction(jsctx, js_pal_fs_statfs_sync, "fsStatfsSync", 1));
     JS_SetPropertyStr(jsctx, pal, "cpuCount", JS_NewCFunction(jsctx, js_pal_cpu_count, "cpuCount", 0));
     JS_SetPropertyStr(jsctx, pal, "totalmem", JS_NewCFunction(jsctx, js_pal_totalmem, "totalmem", 0));

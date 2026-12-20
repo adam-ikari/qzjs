@@ -3568,7 +3568,26 @@ if (!g.__nodeBuiltins.http) {
         spawn: function (): any { throw new Error("child_process.spawn is not supported (node-compat)"); },
         spawnSync: function (): any { throw new Error("child_process.spawnSync is not supported (node-compat)"); },
         exec: function (): any { throw new Error("child_process.exec is not supported (node-compat)"); },
-        execSync: function (): any { throw new Error("child_process.execSync is not supported (node-compat)"); },
+        // execSync runs through popen in the PAL. Only the shell command is
+        // supported: cwd is applied by the shell, input/env are refused loudly.
+        execSync: function (command: any, options: any): any {
+            const o = options || {};
+            if (o.input !== undefined) throw new Error("child_process.execSync input is not supported (node-compat)");
+            if (o.env !== undefined) throw new Error("child_process.execSync env is not supported (node-compat)");
+            const nat: any = g.__native__;
+            if (!nat || typeof nat.execSync !== "function") throw new Error("child_process.execSync is not supported (node-compat)");
+            let cmd = String(command);
+            if (o.cwd !== undefined) cmd = "cd '" + String(o.cwd).replace(/'/g, "'\\''") + "' && " + cmd;
+            const r: any = nat.execSync(cmd);
+            const out: any = o.encoding ? String(r.stdout) : g.__qzBuffer.from(r.stdout);
+            if (r.status !== 0) {
+                const e: any = new Error("Command failed: " + command);
+                e.status = r.status; e.signal = null; e.pid = 0;
+                e.stdout = out; e.stderr = g.__qzBuffer.alloc(0);
+                throw e;
+            }
+            return out;
+        },
         execFile: function (): any { throw new Error("child_process.execFile is not supported (node-compat)"); },
         execFileSync: function (): any { throw new Error("child_process.execFileSync is not supported (node-compat)"); },
         fork: function (): any { throw new Error("child_process.fork is not supported (node-compat)"); },
