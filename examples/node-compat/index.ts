@@ -2152,10 +2152,18 @@ if (!g.process.argv0) g.process.argv0 = "qzjs";
 if (!g.process.execArgv) g.process.execArgv = [];
 if (!g.process.uptime) g.process.uptime = function (): number { return 0; };
 if (!g.process.memoryUsage) g.process.memoryUsage = function (): any { return { rss: 0, heapTotal: 0, heapUsed: 0 }; };
-if (!g.process.hrtime) g.process.hrtime = function (): any { const t = g.qzjs.hrtime ? g.qzjs.hrtime() : 0; return [Math.floor(t / 1e9), t % 1e9]; };
+// Monotonic clock (performance.now is ms, hrtime is ns); Date.now is not monotonic.
+if (!g.process.hrtime) g.process.hrtime = function (prev?: any): any {
+    const ns = Math.round(performance.now() * 1e6);
+    let sec = Math.floor(ns / 1e9), nsec = ns % 1e9;
+    if (prev) { sec -= prev[0]; nsec -= prev[1]; if (nsec < 0) { sec--; nsec += 1e9; } }
+    return [sec, nsec];
+};
 if (!g.process.hrtime.bigint) {
-    g.process.hrtime.bigint = function (): any { return BigInt(Date.now()) * BigInt(1000000); };
+    g.process.hrtime.bigint = function (): any { return BigInt(Math.round(performance.now() * 1e6)); };
 }
+if (!g.process.uptime) g.process.uptime = function (): number { return g.os && g.os.uptime ? g.os.uptime() : 0; };
+if (!g.process.release) g.process.release = { name: "node", sourceUrl: "", headersUrl: "" };
 if (!g.process.emit) {
     const procEvents: any = {};
     g.process.on = function (name: string, fn: any): any { (procEvents[name] = procEvents[name] || []).push(fn); return this; };

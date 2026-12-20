@@ -481,6 +481,13 @@ t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd",
 // The compat cwd is seeded from the host's real cwd; the parity driver runs
 // both runtimes from the same directory.
 t("process.cwd", () => process.cwd());
+t("process.time-release", () => {
+    const a = process.hrtime();
+    const d = process.hrtime(a);
+    return [Array.isArray(a), a.length, a[0] >= 0, a[1] >= 0,
+        d[0] >= 0 && d[1] >= 0, typeof process.hrtime.bigint(), typeof process.uptime() + ":" + (process.uptime() >= 0),
+        process.release.name, typeof process.release.sourceUrl];
+});
 t("process.stdio", () => [typeof process.stdout.write, process.stdout.fd, typeof process.stderr.write, process.stderr.fd]);
 t("process.kill-exec", () => {
     const self = process.kill(process.pid, 0);
