@@ -2359,6 +2359,10 @@ if (!g.__nodeBuiltins.fs) {
             const secs = function (t: any): number { return t instanceof Date ? t.getTime() / 1000 : Number(t); };
             qfs.utimesSync(abs(p), secs(atime), secs(mtime));
         },
+        lutimesSync: function (p: any, atime: any, mtime: any): void {
+            const secs = function (t: any): number { return t instanceof Date ? t.getTime() / 1000 : Number(t); };
+            qfs.lutimesSync(abs(p), secs(atime), secs(mtime));
+        },
         fchmodSync: function (fd: any, mode: any): void { qfs.fchmodSync(Number(fd), mode); },
         chownSync: function (p: any, uid: any, gid: any): void { qfs.chownSync(abs(p), uid, gid); },
         lchownSync: function (p: any, uid: any, gid: any): void { qfs.lchownSync(abs(p), uid, gid); },
@@ -2560,6 +2564,7 @@ if (!g.__nodeBuiltins.fs) {
         lchown: async function (p: any, uid: any, gid: any): Promise<void> { fs.lchownSync(p, uid, gid); },
         fchown: async function (fd: any, uid: any, gid: any): Promise<void> { fs.fchownSync(fd, uid, gid); },
         futimes: async function (fd: any, atime: any, mtime: any): Promise<void> { fs.futimesSync(fd, atime, mtime); },
+        lutimes: async function (p: any, atime: any, mtime: any): Promise<void> { fs.lutimesSync(p, atime, mtime); },
         opendir: async function (p: any, opts: any): Promise<any> { return new Dir(p, opts); },
         cp: async function (a: any, b: any, opts: any): Promise<void> { fs.cpSync(a, b, opts); },
     };
@@ -2642,6 +2647,7 @@ if (!g.__nodeBuiltins.fs) {
     fs.lchown = nodeCallback(fs.lchownSync, fs);
     fs.fchown = nodeCallback(fs.fchownSync, fs);
     fs.futimes = nodeCallback(fs.futimesSync, fs);
+    fs.lutimes = nodeCallback(fs.lutimesSync, fs);
     // Deprecated Node API: the callback receives one boolean, not (err, value).
     fs.exists = function (p: any, cb: any): void { g.process.nextTick(function (): void { cb(fs.existsSync(p)); }); };
     fs.read = function (fd: number, buffer: any, offset: any, length: any, position: any, cb: any): void {

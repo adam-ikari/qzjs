@@ -615,6 +615,17 @@ t("fs.chown-own", () => {
     fs.unlinkSync(p);
     return [st.uid === process.getuid(), st.gid === process.getgid(), st.isFile()];
 });
+t("fs.lutimes", () => {
+    const p = "/tmp/qz-parity-lutimes-" + process.pid;
+    const l = p + "-link";
+    fs.writeFileSync(p, "x");
+    fs.symlinkSync(p, l);
+    fs.lutimesSync(l, 1700000002, 1600000002);
+    const linkMt = Math.floor(fs.lstatSync(l).mtimeMs / 1000);
+    const targetMt = Math.floor(fs.statSync(p).mtimeMs / 1000);
+    fs.unlinkSync(l); fs.unlinkSync(p);
+    return [linkMt, targetMt !== 1600000002];
+});
 ta("fs.readv-writev-chmod", () => new Promise((resolve, reject) => {
     const p = "/tmp/qz-parity-vec-" + process.pid;
     fs.writeFileSync(p, "");

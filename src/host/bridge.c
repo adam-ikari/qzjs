@@ -110,6 +110,7 @@ static JSValue js_pal_exec_path(JSContext *ctx, JSValueConst this_val, int argc,
 static JSValue js_pal_kill(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_statfs_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_futimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_fs_lutimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_fstat_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_read_fd_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1958,6 +1959,32 @@ static JSValue js_pal_kill(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     return JS_TRUE;
 }
 
+/* lutimes: set the symlink's own timestamps (utimensat with AT_SYMLINK_NOFOLLOW). */
+static JSValue js_pal_fs_lutimes_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (argc < 3) return JS_ThrowTypeError(ctx, "fsLutimesSync requires path, atime, mtime");
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    if (!bridge_validate_path(rt, path)) {
+        JS_FreeCString(ctx, path);
+        return JS_ThrowTypeError(ctx, "Path traversal detected");
+    }
+    struct timeval tv[2];
+    if (bridge_timeval_pair(ctx, argv[1], argv[2], tv)) { JS_FreeCString(ctx, path); return JS_EXCEPTION; }
+    struct timespec ts[2];
+    for (int i = 0; i < 2; i++) { ts[i].tv_sec = tv[i].tv_sec; ts[i].tv_nsec = tv[i].tv_usec * 1000; }
+    if (utimensat(AT_FDCWD, path, ts, AT_SYMLINK_NOFOLLOW) != 0) {
+        int err = errno;
+        JSValue e = bridge_throw_fs(ctx, err, "lutimes", path);
+        JS_FreeCString(ctx, path);
+        return e;
+    }
+    JS_FreeCString(ctx, path);
+    return JS_UNDEFINED;
+}
+
 /* mode: numbers follow POSIX (F_OK=0, X_OK=1, W_OK=2, R_OK=4), strings are "rwx" combinations. */
 static JSValue js_pal_fs_access_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -3344,6 +3371,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "fsLinkSync", JS_NewCFunction(jsctx, js_pal_fs_link_sync, "fsLinkSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsFchmodSync", JS_NewCFunction(jsctx, js_pal_fs_fchmod_sync, "fsFchmodSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsFutimesSync", JS_NewCFunction(jsctx, js_pal_fs_futimes_sync, "fsFutimesSync", 3));
+    JS_SetPropertyStr(jsctx, pal, "fsLutimesSync", JS_NewCFunction(jsctx, js_pal_fs_lutimes_sync, "fsLutimesSync", 3));
     JS_SetPropertyStr(jsctx, pal, "fsChownSync", JS_NewCFunction(jsctx, js_pal_fs_chown_sync, "fsChownSync", 3));
     JS_SetPropertyStr(jsctx, pal, "fsLchownSync", JS_NewCFunction(jsctx, js_pal_fs_lchown_sync, "fsLchownSync", 3));
     JS_SetPropertyStr(jsctx, pal, "fsFchownSync", JS_NewCFunction(jsctx, js_pal_fs_fchown_sync, "fsFchownSync", 3));
