@@ -2161,8 +2161,10 @@ const cryptoMod: any = {
     subtle: g.crypto.subtle,
     getRandomValues: function (arr: any): any { return g.crypto.getRandomValues(arr); },
     randomUUID: function (): string { return g.crypto.randomUUID(); },
+    Hash: Hash,
     createHash: function (algo: string): any { return new Hash(algo); },
     // HMAC over the same synchronous hashes (WebCrypto's HMAC is async only).
+    Hmac: Hmac,
     createHmac: function (algo: string, key: any): any { return new Hmac(algo, key); },
     randomBytes: function (n: number): any {
         const b = new Uint8Array(n);

@@ -517,6 +517,11 @@ t("events.max-listeners", () => {
 });
 t("crypto.getHashes", () => ["sha256", "sha1", "md5"].map((h) => crypto.getHashes().includes(h)));
 t("crypto.sha256", () => crypto.createHash("sha256").update("abc").digest("hex"));
+t("crypto.classes", () => {
+    const h = crypto.createHash("sha256");
+    const m = crypto.createHmac("sha256", "k");
+    return [typeof crypto.Hash, h instanceof crypto.Hash, typeof crypto.Hmac, m instanceof crypto.Hmac];
+});
 t("crypto.hmac", () => [
     crypto.createHmac("sha256", "key").update("data").digest("hex"),
     crypto.createHmac("sha1", "key").update("data").digest("hex"),
