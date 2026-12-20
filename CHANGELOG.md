@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): `fs.cp` / `cpSync`**. Recursive directory copy was missing (Node requires `recursive: true` for directories and throws `ERR_FS_EISDIR` otherwise). The layer supports `force`, `errorOnExist` (`ERR_FS_CP_EEXIST`), `filter`, `dereference` and `preserveTimestamps`, plus the callback and promise forms. builtin-parity covers the directory error, a recursive copy and the existing-file error.
 - **feat(fs): `statfsSync` and `openAsBlob`**. The PAL exposes `statfs(2)` (type, block size, blocks/free/available, files/free), `qzjs.fs.statfsSync` returns it, and the Node layer adds `fs.statfsSync` / `fs.statfs` plus `fs.openAsBlob` (a Blob over the file bytes). builtin-parity compares the statfs field types and a Blob round-trip.
 - **feat(node-compat): `fs.watch`**. It was a stub returning a fake emitter. It is now a polling FSWatcher: a file emits `"change"`, a directory emits `"rename"` for added/removed entries; `close`, `ref` and `unref` are provided, and `persistent: false` unrefs the timer (watchFile follows the same rule). The selftest watches a directory and waits for a new file.
 - **feat(node-compat): `fs.watchFile` / `fs.unwatchFile`**. They were no-op stubs. watchFile now polls by contract (Node's default interval is 5007ms): it stats the path and calls the listener with `(curr, prev)` when mtime or size changes; there is one watcher per absolute path, and close/unwatchFile stops the interval. The selftest flips a file's size and waits for the callback.

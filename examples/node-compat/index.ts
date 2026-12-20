@@ -2379,6 +2379,36 @@ if (!g.__nodeBuiltins.fs) {
             try { qfs.writeSync(fd, data); } finally { qfs.closeSync(fd); }
             try { qfs.chmodSync(abs(dest), qfs.statSync(abs(src)).mode); } catch (e) {}   // Node copies the mode
         },
+        // Node's cp: recursive directory copy, force/errorOnExist, filter,
+        // dereference and preserveTimestamps (the remaining options keep Node's defaults).
+        cpSync: function (src: any, dest: any, opts: any): void {
+            const o = opts || {};
+            if (o.filter && !o.filter(String(src), String(dest))) return;
+            const st: any = o.dereference ? fs.statSync(src) : fs.lstatSync(src);
+            if (st.isDirectory()) {
+                if (!o.recursive) {
+                    const e: any = new Error("Recursive option not enabled, cannot copy a directory: " + src);
+                    e.code = "ERR_FS_EISDIR";
+                    throw e;
+                }
+                fs.mkdirSync(dest, { recursive: true });
+                for (const n of fs.readdirSync(src)) fs.cpSync(src + "/" + n, dest + "/" + n, o);
+                return;
+            }
+            if (fs.existsSync(dest) && o.force === false) {
+                if (o.errorOnExist) {
+                    const e: any = new Error("ERR_FS_CP_EEXIST: file already exists, cp '" + src + "' -> '" + dest + "'");
+                    e.code = "ERR_FS_CP_EEXIST";
+                    throw e;
+                }
+                return;
+            }
+            fs.copyFileSync(src, dest);
+            if (o.preserveTimestamps) {
+                const s2: any = fs.statSync(src);
+                fs.utimesSync(dest, s2.atimeMs / 1000, s2.mtimeMs / 1000);
+            }
+        },
         mkdtempSync: function (prefix: any): string {
             // Node appends six random characters; pad so a short base36 fraction still yields six.
             const base = String(prefix) + (Math.random().toString(36) + "000000").slice(2, 8);
@@ -2531,6 +2561,7 @@ if (!g.__nodeBuiltins.fs) {
         fchown: async function (fd: any, uid: any, gid: any): Promise<void> { fs.fchownSync(fd, uid, gid); },
         futimes: async function (fd: any, atime: any, mtime: any): Promise<void> { fs.futimesSync(fd, atime, mtime); },
         opendir: async function (p: any, opts: any): Promise<any> { return new Dir(p, opts); },
+        cp: async function (a: any, b: any, opts: any): Promise<void> { fs.cpSync(a, b, opts); },
     };
     // Callback-style API: built on the sync implementation, with the callback on nextTick (Node's async contract).
     function nodeCallback(fn: any, self: any): any {
@@ -2563,6 +2594,7 @@ if (!g.__nodeBuiltins.fs) {
     fs.chmod = nodeCallback(fs.chmodSync, fs);
     fs.realpath = nodeCallback(fs.realpathSync, fs);
     fs.statfs = nodeCallback(fs.statfsSync, fs);
+    fs.cp = nodeCallback(fs.cpSync, fs);
     (fs.realpathSync as any).native = fs.realpathSync;   // Node keeps the libuv-native form as a property
     (fs.realpath as any).native = fs.realpath;
     fs.readlink = nodeCallback(fs.readlinkSync, fs);

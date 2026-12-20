@@ -558,6 +558,21 @@ ta("fs.statfs-openAsBlob", async () => {
     return [typeof st.type, typeof st.bsize, st.bsize > 0, st.blocks > 0, typeof st.ffree,
         text, blob.size, blob.type];
 });
+t("fs.cp", () => {
+    const src = "/tmp/qz-parity-cp-" + process.pid, dst = src + "-dst";
+    fs.mkdirSync(src + "/sub", { recursive: true });
+    fs.writeFileSync(src + "/a.txt", "A");
+    fs.writeFileSync(src + "/sub/b.txt", "B");
+    let dirErr = "";
+    try { fs.cpSync(src, dst); } catch (e) { dirErr = e.code; }
+    fs.cpSync(src, dst, { recursive: true });
+    const got = fs.readdirSync(dst).sort().join(",") + "|" + fs.readFileSync(dst + "/sub/b.txt", "utf8");
+    let existErr = "";
+    try { fs.cpSync(src + "/a.txt", dst + "/a.txt", { force: false, errorOnExist: true }); } catch (e) { existErr = e.code; }
+    fs.rmSync(dst, { recursive: true, force: true });
+    fs.rmSync(src, { recursive: true, force: true });
+    return [dirErr, got, existErr];
+});
 ta("fs.opendir", () => new Promise((resolve, reject) => {
     const d = fs.mkdtempSync("/tmp/qz-parity-dir-");
     fs.writeFileSync(d + "/a.txt", "x");
