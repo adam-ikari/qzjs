@@ -3564,9 +3564,32 @@ if (!g.__nodeBuiltins.http) {
         createServer: function (): any { throw new Error("tls.createServer is not supported (node-compat)"); },
     });
     registerBuiltin("constants", { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2 });
+    // Shell helper shared by execSync and spawnSync (popen in the PAL).
+    function runShellSync(cmd: string, cwd: any): any {
+        const nat: any = g.__native__;
+        if (!nat || typeof nat.execSync !== "function") throw new Error("child_process is not supported (node-compat)");
+        return nat.execSync(cwd !== undefined ? "cd '" + String(cwd).replace(/'/g, "'\\''") + "' && " + cmd : cmd);
+    }
     registerBuiltin("child_process", {
         spawn: function (): any { throw new Error("child_process.spawn is not supported (node-compat)"); },
-        spawnSync: function (): any { throw new Error("child_process.spawnSync is not supported (node-compat)"); },
+        // spawnSync over the shell: argv is quoted, so a normal command behaves
+        // like execvp. input/env are refused; a missing command reports 127 via
+        // the shell (Node would set error.code = ENOENT).
+        spawnSync: function (command: any, args?: any, options?: any): any {
+            if (args && !Array.isArray(args)) { options = args; args = []; }
+            const o = options || {};
+            if (o.input !== undefined) throw new Error("child_process.spawnSync input is not supported (node-compat)");
+            if (o.env !== undefined) throw new Error("child_process.spawnSync env is not supported (node-compat)");
+            const quote = function (x: any): string { return "'" + String(x).replace(/'/g, "'\\''") + "'"; };
+            const cmd = o.shell
+                ? String(command) + (args && args.length ? " " + args.map(String).join(" ") : "")
+                : [command].concat(args || []).map(quote).join(" ");
+            let stdout: any = g.__qzBuffer.alloc(0), stderr: any = g.__qzBuffer.alloc(0), status: any = 0;
+            try { const r: any = runShellSync(cmd, o.cwd); stdout = g.__qzBuffer.from(r.stdout); status = r.status; }
+            catch (e: any) { stdout = e.stdout || stdout; stderr = e.stderr || stderr; status = e.status; }
+            if (o.encoding && o.encoding !== "buffer") { stdout = stdout.toString(o.encoding); stderr = stderr.toString(o.encoding); }
+            return { pid: 0, output: [null, stdout, stderr], stdout: stdout, stderr: stderr, status: status, signal: null, error: status === 127 ? new Error("ENOENT") : null };
+        },
         exec: function (): any { throw new Error("child_process.exec is not supported (node-compat)"); },
         // execSync runs through popen in the PAL. Only the shell command is
         // supported: cwd is applied by the shell, input/env are refused loudly.
@@ -3574,11 +3597,7 @@ if (!g.__nodeBuiltins.http) {
             const o = options || {};
             if (o.input !== undefined) throw new Error("child_process.execSync input is not supported (node-compat)");
             if (o.env !== undefined) throw new Error("child_process.execSync env is not supported (node-compat)");
-            const nat: any = g.__native__;
-            if (!nat || typeof nat.execSync !== "function") throw new Error("child_process.execSync is not supported (node-compat)");
-            let cmd = String(command);
-            if (o.cwd !== undefined) cmd = "cd '" + String(o.cwd).replace(/'/g, "'\\''") + "' && " + cmd;
-            const r: any = nat.execSync(cmd);
+            const r: any = runShellSync(String(command), o.cwd);
             const out: any = o.encoding ? String(r.stdout) : g.__qzBuffer.from(r.stdout);
             if (r.status !== 0) {
                 const e: any = new Error("Command failed: " + command);

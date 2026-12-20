@@ -170,6 +170,14 @@ t("os.host-facts", () => [
     os.availableParallelism() > 0, os.cpus().length > 0,
 ]);
 
+t("child_process.spawnSync", () => {
+    const cp = require("child_process");
+    const a = cp.spawnSync("printf", ["%s-%s", "a", "b"]);
+    const b = cp.spawnSync("echo", ["hi"], { encoding: "utf8" });
+    const c = cp.spawnSync("sh", ["-c", "exit 4"]);
+    return [Buffer.isBuffer(a.stdout), a.stdout.toString(), a.status,
+        b.stdout, b.status, c.status, Buffer.isBuffer(c.stdout)];
+});
 t("child_process.execSync", () => {
     const cp = require("child_process");
     const a = cp.execSync("printf hi");
