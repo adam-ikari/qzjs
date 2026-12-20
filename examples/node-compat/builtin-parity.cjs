@@ -846,6 +846,12 @@ ta("timers.clear-immediate", async () => {
 
 // Streams carry every Next response, so the event order and callback contract
 // are checked differentially, not just "it did not throw".
+t("worker_threads.shape", () => {
+    const wt = require("worker_threads");
+    wt.setEnvironmentData("k", 7);
+    return [typeof wt.BroadcastChannel, typeof wt.markAsUncloneable, typeof wt.markAsUntransferable,
+        wt.getEnvironmentData("k"), typeof wt.SHARE_ENV, typeof wt.locks, typeof wt.resourceLimits];
+});
 t("events.addAbortListener", () => {
     const ac = new AbortController();
     let hits = 0;

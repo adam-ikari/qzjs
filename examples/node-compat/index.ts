@@ -2220,13 +2220,25 @@ registerBuiltin("perf_hooks", {
 // (Next's turbopack runtime only uses it to forward globals from workerData).
 // Without the ability to really start threads, do not pretend:
 // the Worker constructor throws instead of silently starting a fake worker.
+const workerEnv = new Map();
 registerBuiltin("worker_threads", {
     isMainThread: true,
     parentPort: null,
     workerData: undefined,
     threadId: 0,
+    threadName: "",
+    resourceLimits: {},
+    SHARE_ENV: typeof Symbol === "function" ? Symbol.for("nodejs.worker_threads.SHARE_ENV") : "SHARE_ENV",
+    locks: {},
+    BroadcastChannel: g.BroadcastChannel,
     MessageChannel: g.MessageChannel,
     MessagePort: g.MessagePort,
+    // No cross-thread transfer semantics here, so marking is a shape-preserving no-op.
+    markAsUncloneable: function (v: any): any { return v; },
+    markAsUntransferable: function (v: any): any { return v; },
+    isMarkedAsUntransferable: function (): boolean { return false; },
+    setEnvironmentData: function (k: any, v: any): void { workerEnv.set(k, v); },
+    getEnvironmentData: function (k: any): any { return workerEnv.get(k); },
     Worker: function Worker(): never {
         throw new Error("worker_threads.Worker is not supported by the qzjs node-compat layer");
     },
