@@ -77,8 +77,14 @@ function buildQzc(input, wasmName, moduleName, moduleVersion) {
         }
         return `${JSON.stringify(name)}: typeof ${name} === "function" ? ${name} : undefined`;
     });
+    /* When __module_init itself fell back to interp there is no wasm export for
+     * the loader to call, so its statements would never run. Invoke it right
+     * after the interp bindings are installed (it is not also a wasm export). */
+    const interpModuleInit = result.interpJs && interpNames.includes("__module_init")
+        ? `if (globalThis.__qzc_interp.__module_init) globalThis.__qzc_interp.__module_init();\n`
+        : "";
     const interpBoot = result.interpJs
-        ? `globalThis.__qzc_interp = (function () {\n${result.interpJs}\nreturn {${entries.join(",")}};\n})();`
+        ? `globalThis.__qzc_interp = (function () {\n${result.interpJs}\nreturn {${entries.join(",")}};\n})();\n${interpModuleInit}`
         : "";
     const entryInfo = funcs.find(f => f.name === "main");
     const entryBoot = entryInfo && entryInfo.mode === "interp" && result.interpJs

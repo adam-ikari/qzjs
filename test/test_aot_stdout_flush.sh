@@ -38,4 +38,18 @@ if ! printf '%s' "$tout" | grep -q 'interp-timer-done'; then
     echo "FAIL: interp setTimeout/await did not complete: [$tout]"
     exit 1
 fi
+# Module-level async sends __module_init itself to interp; the loader must
+# still invoke it (there is no wasm export to call).
+cat > "$work/modinit.ts" <<'TS'
+(async () => {
+  await 1;
+  console.log("module-init-interp");
+})();
+TS
+"$build/qzc" "$work/modinit.ts" -o "$work/modinit" >/dev/null
+mout=$(cd "$work" && "$build/qzjs" modinit.js)
+if ! printf '%s' "$mout" | grep -q 'module-init-interp'; then
+    echo "FAIL: interp __module_init was not invoked: [$mout]"
+    exit 1
+fi
 echo "PASS: test_aot_stdout_flush"
