@@ -1734,6 +1734,30 @@ assertMod.partialDeepStrictEqual = function (actual: any, expected: any, msg?: a
     if (!partialCmp(actual, expected, [], []))
         throw assertionError(msg || "Expected values to be partially deep-strict-equal", actual, expected, "partialDeepStrictEqual");
 };
+// assert.CallTracker (deprecated in Node, still exported): count wrapper calls
+// and verify exact counts.
+function CallTracker(this: any): void { this._tracked = []; }
+CallTracker.prototype.calls = function (fn: any, exact?: any): any {
+    const entry = { fn: fn, exact: exact === undefined ? 1 : Number(exact), actual: 0, stack: new Error().stack };
+    this._tracked.push(entry);
+    return function (this: any, ...args: any[]): any { entry.actual++; return fn.apply(this, args); };
+};
+CallTracker.prototype.report = function (): any[] {
+    return this._tracked.filter((e: any): boolean => e.actual !== e.exact).map((e: any): any => ({
+        message: "Expected the function to be called " + e.exact + " time(s) but it was called " + e.actual + " time(s).",
+        actual: e.actual, expected: e.exact, operator: e.fn && e.fn.name, stack: e.stack,
+    }));
+};
+CallTracker.prototype.verify = function (): void {
+    const bad = this.report();
+    if (!bad.length) return;
+    const e: any = new Error(bad[0].message);
+    e.name = "AssertionError";
+    e.actual = bad[0].actual; e.expected = bad[0].expected; e.operator = bad[0].operator;
+    throw e;
+};
+CallTracker.prototype.reset = function (): void { this._tracked = []; };
+assertMod.CallTracker = CallTracker;
 assertMod.notDeepStrictEqual = function (a: any, b: any, msg?: any): void {
     if (deepCmp(a, b, true, [], [])) throw assertionError(msg || "Expected values not to be strictly deep-equal", a, b, "notDeepStrictEqual");
 };

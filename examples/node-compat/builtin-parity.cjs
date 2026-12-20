@@ -836,6 +836,21 @@ t("util.parseArgs", () => {
         run({ args: ["pos", "--", "-x"], options: {}, allowPositionals: true }),
     ];
 });
+t("assert.CallTracker", () => {
+    const assert = require("assert");
+    const tracker = new assert.CallTracker();
+    function f() {}
+    const w = tracker.calls(f, 2);
+    w(); w();
+    let ok = "pass";
+    try { tracker.verify(); } catch (e) { ok = e.name; }
+    const t2 = new assert.CallTracker();
+    function h() {}
+    t2.calls(h, 1);
+    let bad = "pass";
+    try { t2.verify(); } catch (e) { bad = e.name; }
+    return [typeof w, ok, bad, t2.report().length, typeof tracker.reset];
+});
 t("assert.partialDeepStrictEqual", () => {
     const assert = require("assert");
     const run = (a, b) => { try { assert.partialDeepStrictEqual(a, b); return "pass"; } catch (e) { return e.name; } };
