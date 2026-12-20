@@ -697,6 +697,28 @@ t("path.format", () => [
     path.format({ base: "a.txt" }), path.format({ dir: "/x/", base: "a" }),
 ]);
 t("qs.encode-decode", () => [qs.encode({ a: 1 }), qs.decode("a=1"), qs.encode === qs.stringify, qs.decode === qs.parse]);
+t("util.parseArgs", () => {
+    const { parseArgs } = require("util");
+    const run = (c) => {
+        try { const r = parseArgs(c); return { values: r.values, positionals: r.positionals }; }
+        catch (e) { return "ERR:" + e.code; }
+    };
+    return [
+        run({ args: ["--foo", "x", "-z", "a", "-abc", "--", "--bar", "-1"], allowPositionals: true,
+              options: { foo: { type: "string" }, bar: { type: "boolean" }, baz: { type: "string", short: "z", multiple: true }, a: { type: "boolean" }, b: { type: "boolean" }, c: { type: "string" } } }),
+        run({ args: ["--foo"], options: { foo: { type: "string" } } }),
+        run({ args: ["--foo=1"], options: { foo: { type: "boolean" } } }),
+        run({ args: ["-x"], options: { foo: { type: "string", short: "x" } } }),
+        run({ args: ["-abc"], options: { a: { type: "boolean" }, b: { type: "boolean" }, c: { type: "boolean" } } }),
+        run({ args: ["-1"], options: {} }),
+        run({ args: ["pos"], options: {}, allowPositionals: false }),
+        run({ args: ["--nope"], options: {} }),
+        run({ args: ["--foo", "--bar"], options: { foo: { type: "string" } } }),
+        run({ args: [], options: { x: { type: "string", default: "d" }, y: { type: "boolean", default: true }, z: { type: "string", multiple: true, default: ["q"] } } }),
+        run({ args: ["-abc"], options: { a: { type: "string" }, b: { type: "boolean" }, c: { type: "boolean" } } }),
+        run({ args: ["pos", "--", "-x"], options: {}, allowPositionals: true }),
+    ];
+});
 t("util.isDeepStrictEqual", () => [
     util.isDeepStrictEqual({ a: [1] }, { a: [1] }),
     util.isDeepStrictEqual({ a: 1 }, { a: "1" }),

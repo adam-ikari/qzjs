@@ -1467,6 +1467,112 @@ const utilMod: any = {
     stripVTControlCharacters: function (s: any): string {
         return String(s).replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\u001b\][^\u0007]*(\u0007|\u001b\\)/g, "");
     },
+    // Node's parseArgs: long/short options, short groups, -- terminator,
+    // strict/allowPositionals, multiple/default values and tokens.
+    parseArgs: function (config: any): any {
+        const cfg = config || {};
+        const args: string[] = (cfg.args || g.process.argv.slice(2)).map(String);
+        const options: any = cfg.options || {};
+        const strict: boolean = cfg.strict !== false;
+        const allowPositionals: boolean = cfg.allowPositionals === undefined ? !strict : !!cfg.allowPositionals;
+        const wantTokens = !!cfg.tokens;
+        const values: any = Object.create(null);
+        const positionals: string[] = [];
+        const tokens: any[] = [];
+        const byShort: any = {};
+        for (const name of Object.keys(options)) if (options[name] && options[name].short) byShort[options[name].short] = name;
+        // A single-character option name is its own short alias.
+        for (const name of Object.keys(options)) if (name.length === 1 && byShort[name] === undefined) byShort[name] = name;
+        const err = function (code: string, msg: string): never {
+            const e: any = new TypeError(msg);
+            e.code = code;
+            throw e;
+        };
+        const setValue = function (name: string, value: any): void {
+            const o = options[name] || {};
+            if (o.multiple) { if (!values[name]) values[name] = []; values[name].push(value); }
+            else values[name] = value;
+        };
+        let afterTerminator = false;
+        for (let i = 0; i < args.length; i++) {
+            const arg = args[i];
+            if (!afterTerminator && arg === "--") {
+                tokens.push({ kind: "option-terminator", index: i });
+                afterTerminator = true;
+                continue;
+            }
+            if (afterTerminator || arg === "-" || arg.charAt(0) !== "-") {
+                if (!allowPositionals) err("ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL", "Unexpected argument '" + arg + "'. This command does not take positional arguments");
+                positionals.push(arg);
+                tokens.push({ kind: "positional", index: i, value: arg });
+                continue;
+            }
+            if (arg.startsWith("--")) {
+                const eq = arg.indexOf("=");
+                const rawName = eq < 0 ? arg.slice(2) : arg.slice(2, eq);
+                const name = rawName;
+                const known = Object.prototype.hasOwnProperty.call(options, name);
+                if (!known) {
+                    if (strict) err("ERR_PARSE_ARGS_UNKNOWN_OPTION", "Unknown option '--" + name + "'");
+                    values[name] = eq < 0 ? true : arg.slice(eq + 1);
+                    tokens.push({ kind: "option", name, rawName: "--" + name, index: i });
+                    continue;
+                }
+                const o = options[name] || {};
+                if (o.type === "boolean") {
+                    if (eq >= 0) err("ERR_PARSE_ARGS_INVALID_OPTION_VALUE", "Option '--" + name + "' does not take an argument");
+                    setValue(name, true);
+                    tokens.push({ kind: "option", name, rawName: "--" + name, index: i });
+                } else {
+                    let value: string;
+                    const inline = eq >= 0;
+                    if (inline) value = arg.slice(eq + 1);
+                    else {
+                        const next = args[i + 1];
+                        if (next === undefined || (next.charAt(0) === "-" && next !== "-"))
+                            err("ERR_PARSE_ARGS_INVALID_OPTION_VALUE", "Option '--" + name + " <value>' argument missing");
+                        value = args[++i];
+                    }
+                    setValue(name, value);
+                    tokens.push({ kind: "option", name, rawName: "--" + name, index: i, value, inlineValue: inline || undefined });
+                }
+                continue;
+            }
+            const group = arg.slice(1);
+            for (let j = 0; j < group.length; j++) {
+                const ch = group.charAt(j);
+                const name = byShort[ch];
+                if (!name) {
+                    if (strict) err("ERR_PARSE_ARGS_UNKNOWN_OPTION", "Unknown option '-" + ch + "'");
+                    continue;
+                }
+                const o = options[name] || {};
+                if (o.type === "boolean") {
+                    setValue(name, true);
+                    tokens.push({ kind: "option", name, rawName: "-" + ch, index: i });
+                    continue;
+                }
+                const rest = group.slice(j + 1);
+                let value: string;
+                if (rest) value = rest;
+                else {
+                    const next = args[i + 1];
+                    if (next === undefined || (next.charAt(0) === "-" && next !== "-"))
+                        err("ERR_PARSE_ARGS_INVALID_OPTION_VALUE", "Option '-" + ch + ", --" + name + " <value>' argument missing");
+                    value = args[++i];
+                }
+                setValue(name, value);
+                tokens.push({ kind: "option", name, rawName: "-" + ch, index: i, value });
+                break;
+            }
+        }
+        for (const name of Object.keys(options)) {
+            const o = options[name];
+            if (o && o.default !== undefined && !Object.prototype.hasOwnProperty.call(values, name))
+                values[name] = Array.isArray(o.default) ? o.default.slice() : o.default;
+        }
+        return wantTokens ? { values, positionals, tokens } : { values, positionals };
+    },
     types: {
         // JS cannot detect a Proxy; it is reported as its target. undici only
         // uses this to skip a fast path, so a false negative stays correct.
