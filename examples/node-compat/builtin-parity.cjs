@@ -846,6 +846,9 @@ ta("timers.clear-immediate", async () => {
 
 // Streams carry every Next response, so the event order and callback contract
 // are checked differentially, not just "it did not throw".
+t("stream.surface", () => ["isDestroyed", "isDisturbed", "isErrored", "isReadable", "isWritable",
+    "addAbortSignal", "destroy", "compose", "setDefaultHighWaterMark", "getDefaultHighWaterMark",
+    "Stream", "pipeline", "finished"].map((k) => k + ":" + typeof stream[k]));
 ta("stream.pipeline-transform", async () => {
     const out = [];
     await new Promise((res, rej) => stream.pipeline(

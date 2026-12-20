@@ -2786,6 +2786,13 @@ if (!g.__nodeBuiltins.stream) {
     streamMod.PassThrough = rs.PassThrough;
     streamMod.pipeline = rs.pipeline;
     streamMod.finished = rs.finished;
+    // The rest of Node's stream surface: readable-stream provides these, so
+    // copy them instead of reimplementing (duplexPair is the one it lacks).
+    for (const key of ["isDestroyed", "isDisturbed", "isErrored", "isReadable", "isWritable",
+                       "addAbortSignal", "destroy", "compose", "setDefaultHighWaterMark",
+                       "getDefaultHighWaterMark", "Stream", "_isUint8Array", "_uint8ArrayToBuffer"]) {
+        if (rs[key] !== undefined && streamMod[key] === undefined) streamMod[key] = rs[key];
+    }
     streamMod.promises = {
         pipeline: function (...args: any[]): any {
             return new Promise(function (res: any, rej: any): void {
