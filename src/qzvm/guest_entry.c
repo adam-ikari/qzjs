@@ -271,6 +271,12 @@ void qz_guest_destroy(uint32_t h);   /* 定义在下方，shim 失败时清理 *
 
 /* performance.now()：单调毫秒。产物里的 performance 是宿主提供的对象，
  * 与 Node 的 globalThis.performance 同形（undici/pi 用它计时）。 */
+static int64_t qz_ret(JSContext *ctx, JSValue r);
+static JSValue qz_tojs(JSContext *ctx, int64_t b);
+static JSValue js_guest_timer_arm(JSContext *ctx, JSValueConst this_val, int argc,
+                                 JSValueConst *argv, int magic);
+static JSValue js_guest_timer_clear(JSContext *ctx, JSValueConst this_val, int argc,
+                                   JSValueConst *argv, int magic);
 static JSValue js_guest_perf_now(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
@@ -452,6 +458,14 @@ uint32_t qz_guest_create(uint32_t cfg_ptr, uint32_t cfg_len)
         JS_NewCFunction2(jctx, js_guest_textencoder_ctor, "TextEncoder", 0, JS_CFUNC_constructor_or_func, 0));
     JS_SetPropertyStr(jctx, g, "TextDecoder",
         JS_NewCFunction2(jctx, js_guest_textdecoder_ctor, "TextDecoder", 0, JS_CFUNC_constructor_or_func, 0));
+    JS_SetPropertyStr(jctx, g, "setTimeout",
+        JS_NewCFunctionMagic(jctx, js_guest_timer_arm, "setTimeout", 2, JS_CFUNC_generic_magic, 0));
+    JS_SetPropertyStr(jctx, g, "setInterval",
+        JS_NewCFunctionMagic(jctx, js_guest_timer_arm, "setInterval", 2, JS_CFUNC_generic_magic, 1));
+    JS_SetPropertyStr(jctx, g, "clearTimeout",
+        JS_NewCFunctionMagic(jctx, js_guest_timer_clear, "clearTimeout", 1, JS_CFUNC_generic_magic, 0));
+    JS_SetPropertyStr(jctx, g, "clearInterval",
+        JS_NewCFunctionMagic(jctx, js_guest_timer_clear, "clearInterval", 1, JS_CFUNC_generic_magic, 1));
     /* 事件桥（内部约定，无 ABI 承诺）：宿主把事件串写进线性内存，按 (ptr,len) 取。 */
     JS_SetPropertyStr(jctx, g, "__qzEventArg",
         JS_NewCFunction(jctx, js_guest_event_arg, "__qzEventArg", 2));
@@ -595,11 +609,8 @@ static int qz_timers_fire(void)
     }
     return fired;
 }
-__attribute__((export_name("timer_set")))
-int64_t qz_guest_timer_set(int64_t cb, int64_t delay_bits, int32_t repeat)
+static int64_t qz_timer_arm_handle(int64_t cb, double delay, int repeat)
 {
-    double delay;
-    memcpy(&delay, &delay_bits, sizeof delay);
     if (!(delay >= 0)) delay = 0;                 /* NaN / 负数 → 0 */
     if (delay > 2147483647.0) delay = 2147483647.0;
     for (int i = 0; i < QZ_TIMER_CAP; i++) {
@@ -616,15 +627,52 @@ int64_t qz_guest_timer_set(int64_t cb, int64_t delay_bits, int32_t repeat)
     }
     return QZ_UNDEF_HANDLE;
 }
-__attribute__((export_name("timer_clear")))
-int64_t qz_guest_timer_clear(int64_t id_bits)
+static void qz_timer_clear_handle(int64_t id_bits)
 {
     double d;
     memcpy(&d, &id_bits, sizeof d);
     int id = (int)d;
     for (int i = 0; i < QZ_TIMER_CAP; i++)
         if (g_timers[i].in_use && g_timers[i].id == id) { g_timers[i].in_use = 0; break; }
+}
+__attribute__((export_name("timer_set")))
+int64_t qz_guest_timer_set(int64_t cb, int64_t delay_bits, int32_t repeat)
+{
+    double delay;
+    memcpy(&delay, &delay_bits, sizeof delay);
+    return qz_timer_arm_handle(cb, delay, repeat);
+}
+__attribute__((export_name("timer_clear")))
+int64_t qz_guest_timer_clear(int64_t id_bits)
+{
+    qz_timer_clear_handle(id_bits);
     return QZ_UNDEF_HANDLE;
+}
+/* JS-global timer functions for interp (async/generator) code: the emitter's
+ * timer lowering only covers wasm-emitted calls, but native JS in the interp
+ * realm calls setTimeout/clearTimeout by name. */
+static JSValue js_guest_timer_arm(JSContext *ctx, JSValueConst this_val, int argc,
+                                 JSValueConst *argv, int magic)
+{
+    (void)this_val;
+    if (argc < 1 || !JS_IsFunction(ctx, argv[0]))
+        return JS_ThrowTypeError(ctx, "timer callback must be a function");
+    double delay = 0;
+    if (argc > 1 && JS_ToFloat64(ctx, &delay, argv[1])) return JS_EXCEPTION;
+    int64_t cb = qz_ret(ctx, JS_DupValue(ctx, argv[0]));
+    return qz_tojs(ctx, qz_timer_arm_handle(cb, delay, magic ? 1 : 0));
+}
+static JSValue js_guest_timer_clear(JSContext *ctx, JSValueConst this_val, int argc,
+                                   JSValueConst *argv, int magic)
+{
+    (void)this_val; (void)magic;
+    if (argc < 1) return JS_UNDEFINED;
+    double d = 0;
+    if (JS_ToFloat64(ctx, &d, argv[0])) return JS_EXCEPTION;
+    int64_t bits;
+    memcpy(&bits, &d, sizeof bits);
+    qz_timer_clear_handle(bits);
+    return JS_UNDEFINED;
 }
 
 /* qz_tick：§5.4/§10.4 tick 拉模型——先拉 host 完成队列并 dispatch resolve，

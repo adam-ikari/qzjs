@@ -23,4 +23,19 @@ if ! printf '%s' "$out" | grep -q 'after-await'; then
     echo "FAIL: post-await console.log missing from captured stdout: [$out]"
     exit 1
 fi
+# Interp (async) code calls setTimeout by name -- the guest must expose the
+# timer functions as real globals, not only as an emitter lowering.
+cat > "$work/timer.ts" <<'TS'
+async function run(): Promise<void> {
+  await new Promise<void>((r) => setTimeout(() => { r(); }, 0));
+  console.log("interp-timer-done");
+}
+run();
+TS
+"$build/qzc" "$work/timer.ts" -o "$work/timer" >/dev/null
+tout=$(cd "$work" && "$build/qzjs" timer.js)
+if ! printf '%s' "$tout" | grep -q 'interp-timer-done'; then
+    echo "FAIL: interp setTimeout/await did not complete: [$tout]"
+    exit 1
+fi
 echo "PASS: test_aot_stdout_flush"

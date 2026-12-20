@@ -1408,7 +1408,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         // 先于 builtin 判定：setTimeout 不在 BUILTIN_GLOBALS 里，但也必须处理被局部遮蔽的情况。
         if ((fn === "setTimeout" || fn === "setInterval" || fn === "setImmediate"
              || fn === "clearTimeout" || fn === "clearInterval" || fn === "clearImmediate")
-            && this._local(fn) === undefined && !this.capMap.has(fn)) {
+            && this._local(fn) === undefined) {   // capMap may hold the global itself (capture analysis lists free names)
             const M2 = this.m;
             if (fn === "clearTimeout" || fn === "clearInterval" || fn === "clearImmediate") {
                 if (e.arguments.length !== 1) throw new Error("[tagged] " + fn + " 需要 1 个实参");
