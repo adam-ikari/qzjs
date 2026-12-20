@@ -299,7 +299,16 @@ if (!g.process) {
             return (g.__native__ && typeof g.__native__.cwd === "function") ? g.__native__.cwd() : "/";
         },
         nextTick: nextTick,
-        exit: function (code: number) { throw new Error("process.exit(" + (code || 0) + ")"); },
+        // process.exit is uncatchable in Node. The runtime has no JS-visible exit, so
+        // throw a marker the qzjs CLI recognizes and turns into the real exit code;
+        // a user try/catch around it could still catch it (known limit).
+        exit: function (code: number): never {
+            const c = code === undefined ? (g.process.exitCode || 0) : Number(code) | 0;
+            g.process.exitCode = c;
+            const err: any = new Error("__QZ_EXIT__" + c + "__");
+            err.code = "QZ_EXIT";
+            throw err;
+        },
     };
 }
 if (!g.process.nextTick) g.process.nextTick = nextTick;

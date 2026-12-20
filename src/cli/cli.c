@@ -207,6 +207,16 @@ static void cli_consume_msg(cli_host_t *h, const char *json, size_t len) {
                                 : strstr(json, "\"v\":");
     if (field && json_unescape(field + 4, h->result, sizeof(h->result)) >= 0) {
         h->exit_code = is_error ? 1 : 0;
+        /* node-compat process.exit has no runtime exit channel: it throws a
+         * marker error, and the CLI turns it into the real exit code without
+         * printing a stack. */
+        if (is_error) {
+            const char *mk = strstr(h->result, "__QZ_EXIT__");
+            if (mk) {
+                h->exit_code = atoi(mk + 11);
+                h->result[0] = '\0';
+            }
+        }
     } else if (is_error) {
         /* e field missing or malformed — surface the raw envelope */
         size_t cap = sizeof(h->result) - 1;

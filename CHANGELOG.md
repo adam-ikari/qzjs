@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): `process.exit` sets the real CLI exit code**. Node's process.exit is uncatchable, but the runtime has no JS-visible exit. The layer now throws a marker error carrying the code, and the qzjs CLI recognizes it, suppresses the stack and exits with that code. `node_compat_exit-check` bundles `process.exit(7)` and asserts exit 7 with no marker in the output. A user try/catch around the call can still catch it (known limit).
 - **fix(node-compat): `fs.globSync` withFileTypes reports the real entry type**. It collapsed every non-directory to `file`; the lstat type now passes through (symlink, fifo, ...), and traversal still only descends into real directories (Node does not follow symlinks by default).
 - **feat(node-compat): `fs.glob` / `fs.globSync`**. A small minimatch-style matcher (`*`, `**`, `?`, `[...]`, `{a,b}`) walks `cwd`; dotfiles only match when the segment starts with `.`; `exclude`, `withFileTypes` and `absolute` follow Node. builtin-parity compares four patterns on a fixture tree.
 - **feat(process): `kill`, `ppid`, `execPath`, `argv0`**. `process.kill` was missing entirely (signal names map to numbers, and an unknown pid keeps Node's `ESRCH` code), and the identity fields were absent. The PAL exposes `kill(2)`, `getppid(2)` and `/proc/self/exe`. builtin-parity signals its own pid with 0, checks that an unknown pid errors `ESRCH`, and compares the identity field types.

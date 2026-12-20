@@ -274,7 +274,7 @@ find_program(QZ_NODE_EXECUTABLE node)
 # add_subdirectory(test) runs before the CLI target is defined, so guard on the
 # option; $<TARGET_FILE:qz_cli> is resolved at generate time, when it exists.
 if(QZ_NODE_EXECUTABLE AND QZ_BUILD_CLI)
-    foreach(node_compat_script builtin-parity selftest)
+    foreach(node_compat_script builtin-parity selftest exit-check)
         add_test(NAME node_compat_${node_compat_script}
           COMMAND ${QZ_NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/examples/node-compat/${node_compat_script}.mjs)
         set_tests_properties(node_compat_${node_compat_script} PROPERTIES
