@@ -117,3 +117,11 @@ TEST_F(MyTest, AsyncTimer) {
     EXPECT_TRUE(host_poll_until_value(h, "globalThis.flag", "fired", &out));
 }
 ```
+
+## 离线配置
+
+全新的构建目录在 configure 时经 WAMR 的 FetchContent 从 GitHub 拉取 `simde`。没有网络时，指向已有的 checkout：
+
+```sh
+cmake -B build_min -DQZ_PROFILE=minimal -DFETCHCONTENT_SOURCE_DIR_SIMDE=/path/to/build/_deps/simde-src
+```

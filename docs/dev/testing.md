@@ -137,3 +137,12 @@ TEST_F(MyTest, AsyncTimer) {
     EXPECT_TRUE(host_poll_until_value(h, "globalThis.flag", "fired", &out));
 }
 ```
+
+## Offline configure
+
+A fresh build directory fetches `simde` (through WAMR's FetchContent) from GitHub at configure
+time. Without network, point it at an existing checkout:
+
+```sh
+cmake -B build_min -DQZ_PROFILE=minimal -DFETCHCONTENT_SOURCE_DIR_SIMDE=/path/to/build/_deps/simde-src
+```
