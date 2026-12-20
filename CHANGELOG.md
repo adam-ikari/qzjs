@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(os): `version`, `devNull` and `constants`**. `os.version()` reads `uname().release` through the PAL, `os.devNull` is `/dev/null`, and `os.constants` carries the common signal, priority and errno tables a Node program branches on. builtin-parity pins the values against Node.
 - **feat(node-compat): `url.URLPattern` and `url.fileURLToPathBuffer`**. The url module did not re-export the URLPattern global and had no Buffer form of fileURLToPath. builtin-parity checks both and the decoded path.
 - **feat(node-compat): `assert.CallTracker`**. The deprecated class was missing: `calls(fn[, exact])` returns a counting wrapper, `report()` / `verify()` expose mismatches as Node-shaped AssertionErrors, and `reset()` clears the tracked list. builtin-parity checks a satisfied and a failing tracker.
 - **feat(node-compat): `assert.partialDeepStrictEqual`**. It was missing. Expected values must be partials of the actual: objects by keys, arrays as an order-preserving subsequence (Node's semantics), Map/Set as entry subsets, everything else strict-deep. builtin-parity compares six pass/throw cases.

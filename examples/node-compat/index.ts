@@ -1934,6 +1934,16 @@ g.os.freemem = function (): number { return _osHas("freemem") ? _osnat.freemem()
 g.os.totalmem = function (): number { return _osHas("totalmem") ? _osnat.totalmem() : 0; };
 g.os.uptime = function (): number { return _osHas("uptime") ? _osnat.uptime() : 0; };
 g.os.machine = function (): string { return _osHas("machine") ? _osnat.machine() : "x86_64"; };
+g.os.version = function (): string { return _osHas("version") ? _osnat.version() : "0.0.0"; };
+g.os.devNull = "/dev/null";
+g.os.constants = g.os.constants || {
+    signals: { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGUSR1: 10, SIGUSR2: 12, SIGPIPE: 13,
+        SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19 },
+    priority: { PRIORITY_LOW: 19, PRIORITY_BELOW_NORMAL: 10, PRIORITY_NORMAL: 0,
+        PRIORITY_ABOVE_NORMAL: -5, PRIORITY_HIGH: -14, PRIORITY_HIGHEST: -20 },
+    errno: { EPERM: 1, ENOENT: 2, ESRCH: 3, EIO: 5, EBADF: 9, EACCES: 13, EEXIST: 17, ENOTDIR: 20,
+        EISDIR: 21, EINVAL: 22, ENOTEMPTY: 39, ETIMEDOUT: 110, ECONNREFUSED: 111 },
+};
 g.os.loadavg = function (): number[] { return _osHas("loadavg") ? _osnat.loadavg() : [0, 0, 0]; };
 
 // crypto: the WebCrypto globals + Node's synchronous helpers.

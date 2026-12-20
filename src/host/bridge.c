@@ -104,6 +104,7 @@ static JSValue js_pal_totalmem(JSContext *ctx, JSValueConst this_val, int argc, 
 static JSValue js_pal_freemem(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_uptime(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_machine(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_version(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_getgid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1895,6 +1896,13 @@ static JSValue js_pal_machine(JSContext *ctx, JSValueConst this_val, int argc, J
     if (uname(&u) != 0) return JS_NewString(ctx, "");
     return JS_NewString(ctx, u.machine);
 }
+static JSValue js_pal_version(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    struct utsname u;
+    if (uname(&u) != 0) return JS_NewString(ctx, "");
+    return JS_NewString(ctx, u.release);
+}
 static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
@@ -3417,6 +3425,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "freemem", JS_NewCFunction(jsctx, js_pal_freemem, "freemem", 0));
     JS_SetPropertyStr(jsctx, pal, "uptime", JS_NewCFunction(jsctx, js_pal_uptime, "uptime", 0));
     JS_SetPropertyStr(jsctx, pal, "machine", JS_NewCFunction(jsctx, js_pal_machine, "machine", 0));
+    JS_SetPropertyStr(jsctx, pal, "version", JS_NewCFunction(jsctx, js_pal_version, "version", 0));
     JS_SetPropertyStr(jsctx, pal, "loadavg", JS_NewCFunction(jsctx, js_pal_loadavg, "loadavg", 0));
     JS_SetPropertyStr(jsctx, pal, "fsChmodSync", JS_NewCFunction(jsctx, js_pal_fs_chmod_sync, "fsChmodSync", 2));
     JS_SetPropertyStr(jsctx, pal, "fsUtimesSync", JS_NewCFunction(jsctx, js_pal_fs_utimes_sync, "fsUtimesSync", 3));

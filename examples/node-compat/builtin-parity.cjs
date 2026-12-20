@@ -166,6 +166,8 @@ t("events.listenerCount", () => {
 });
 
 t("os.shape", () => [os.platform(), os.EOL]);
+t("os.more", () => [os.devNull, typeof os.version(), os.version().length > 0,
+    os.constants.signals.SIGTERM, os.constants.priority.PRIORITY_NORMAL, os.constants.errno.ENOENT]);
 t("os.host-facts", () => [
     typeof os.totalmem(), os.totalmem() > 0,
     typeof os.freemem(), os.freemem() > 0,
