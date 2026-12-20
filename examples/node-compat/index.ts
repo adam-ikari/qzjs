@@ -2629,13 +2629,13 @@ if (!g.__nodeBuiltins.fs) {
             try { names = fs.readdirSync(rel ? cwd + "/" + rel : cwd); } catch (e) { return; }
             for (const n of names) {
                 const r = rel ? rel + "/" + n : n;
-                let isDir = false;
-                try { isDir = qfs.lstatSync(cwd + "/" + r).type === "directory"; } catch (e) {}
+                let type = "other";
+                try { type = qfs.lstatSync(cwd + "/" + r).type; } catch (e) {}
                 if (inc(r) && !(excPats && excPats(r))) {
-                    if (opt.withFileTypes) out.push(dirent(n, isDir ? "directory" : "file"));
+                    if (opt.withFileTypes) out.push(dirent(n, type));
                     else out.push(opt.absolute ? cwd + "/" + r : r);
                 }
-                if (isDir) walk(r);
+                if (type === "directory") walk(r);
             }
         };
         walk("");
