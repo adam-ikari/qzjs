@@ -170,6 +170,16 @@ t("os.host-facts", () => [
     os.availableParallelism() > 0, os.cpus().length > 0,
 ]);
 
+t("child_process.execFileSync", () => {
+    const cp = require("child_process");
+    const a = cp.execFileSync("printf", ["%s", "ok"], { encoding: "utf8" });
+    let err = "";
+    try { cp.execFileSync("sh", ["-c", "exit 5"]); } catch (e) { err = e.status + ":" + Buffer.isBuffer(e.stdout); }
+    return [a, err];
+});
+ta("child_process.exec", () => new Promise((res) => {
+    require("child_process").exec("printf done", (e, stdout) => res([e ? "err" : "ok", String(stdout)]));
+}));
 t("child_process.spawnSync", () => {
     const cp = require("child_process");
     const a = cp.spawnSync("printf", ["%s-%s", "a", "b"]);

@@ -3570,7 +3570,7 @@ if (!g.__nodeBuiltins.http) {
         if (!nat || typeof nat.execSync !== "function") throw new Error("child_process is not supported (node-compat)");
         return nat.execSync(cwd !== undefined ? "cd '" + String(cwd).replace(/'/g, "'\\''") + "' && " + cmd : cmd);
     }
-    registerBuiltin("child_process", {
+    const childProcessMod: any = {
         spawn: function (): any { throw new Error("child_process.spawn is not supported (node-compat)"); },
         // spawnSync over the shell: argv is quoted, so a normal command behaves
         // like execvp. input/env are refused; a missing command reports 127 via
@@ -3590,7 +3590,14 @@ if (!g.__nodeBuiltins.http) {
             if (o.encoding && o.encoding !== "buffer") { stdout = stdout.toString(o.encoding); stderr = stderr.toString(o.encoding); }
             return { pid: 0, output: [null, stdout, stderr], stdout: stdout, stderr: stderr, status: status, signal: null, error: status === 127 ? new Error("ENOENT") : null };
         },
-        exec: function (): any { throw new Error("child_process.exec is not supported (node-compat)"); },
+        exec: function (command: any, options: any, cb: any): any {
+            if (typeof options === "function") { cb = options; options = {}; }
+            g.process.nextTick(function (): void {
+                try { const out = childProcessMod.execSync(command, options); cb(null, out, g.__qzBuffer.alloc(0)); }
+                catch (e: any) { cb(e, e.stdout, e.stderr); }
+            });
+            return { pid: 0 };
+        },
         // execSync runs through popen in the PAL. Only the shell command is
         // supported: cwd is applied by the shell, input/env are refused loudly.
         execSync: function (command: any, options: any): any {
@@ -3608,9 +3615,20 @@ if (!g.__nodeBuiltins.http) {
             return out;
         },
         execFile: function (): any { throw new Error("child_process.execFile is not supported (node-compat)"); },
-        execFileSync: function (): any { throw new Error("child_process.execFileSync is not supported (node-compat)"); },
+        execFileSync: function (file: any, args?: any, options?: any): any {
+            if (args && !Array.isArray(args)) { options = args; args = []; }
+            const r: any = childProcessMod.spawnSync(file, args || [], options || {});
+            if (r.status !== 0) {
+                const e: any = new Error("Command failed: " + file + " " + (args || []).join(" "));
+                e.status = r.status; e.signal = r.signal; e.pid = r.pid;
+                e.stdout = r.stdout; e.stderr = r.stderr;
+                throw e;
+            }
+            return r.stdout;
+        },
         fork: function (): any { throw new Error("child_process.fork is not supported (node-compat)"); },
-    });
+    };
+    registerBuiltin("child_process", childProcessMod);
     // v8's heap statistics deliberately carry no real data; shape only, memory monitors read 0.
     registerBuiltin("v8", {
         getHeapStatistics: function (): any {
