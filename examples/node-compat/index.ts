@@ -2439,8 +2439,32 @@ if (!g.__nodeBuiltins.fs) {
         createWriteStream: function (p: any, opts: any): any { return new fs.WriteStream(p, opts); },
         createReadStream: function (p: any, opts: any): any { return new fs.ReadStream(p, opts); },
         watch: function (): any { return { on: function (): any { return this; }, close: function (): void {} }; },
-        watchFile: function (): any { return { close: function (): void {} }; },
-        unwatchFile: function (): void {},
+        // fs.watchFile is polling by contract (Node's default interval is 5007ms):
+        // stat the path and call the listener when mtime/size changes.
+        watchFile: function (p: any, opts: any, listener: any): any {
+            if (typeof opts === "function") { listener = opts; opts = undefined; }
+            const key = abs(p);
+            if (fileWatchers[key]) return fileWatchers[key];
+            const interval = (opts && opts.interval) || 5007;
+            let prev: any = null;
+            try { prev = fs.statSync(key); } catch (e) {}
+            const timer: any = setInterval(function (): void {
+                let curr: any = null;
+                try { curr = fs.statSync(key); } catch (e) {}
+                if (!curr) return;
+                if (!prev || curr.mtimeMs !== prev.mtimeMs || curr.size !== prev.size) {
+                    const before = prev; prev = curr; listener(curr, before);
+                }
+            }, interval);
+            if (timer && typeof timer.unref === "function") timer.unref();
+            const w = { close: function (): void { clearInterval(timer); delete fileWatchers[key]; } };
+            fileWatchers[key] = w;
+            return w;
+        },
+        unwatchFile: function (p: any, listener?: any): void {
+            const w = fileWatchers[abs(p)];
+            if (w) w.close();
+        },
     };
     fs.promises = {
         readFile: async function (p: any, opts: any): Promise<any> { return fs.readFileSync(p, opts); },
@@ -2564,6 +2588,8 @@ if (!g.__nodeBuiltins.fs) {
             catch (err) { done(err); }
         });
     };
+    // fs.watchFile pollers, keyed by absolute path (one watcher per path, like Node).
+    const fileWatchers: Record<string, any> = {};
     // fs.Dir: directory cursor over readdirSync; entries are Dirents with a
     // lazily resolved type (Node's opendir does the same per entry).
     function Dir(this: any, p: any, opts: any): void {

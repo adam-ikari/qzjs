@@ -131,6 +131,23 @@ async function run() {
         eq("gunzip", (await through(zlib.createGunzip(), gz)).toString(), "hello hello hello");
     });
 
+    // watchFile is polling by contract: a size change fires the listener.
+    checkAsync("fs.watchFile polls changes", async () => {
+        const p = "/tmp/qz-compat-watch-" + String(process.pid);
+        fs.writeFileSync(p, "a");
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("watchFile did not fire")), 2000);
+            fs.watchFile(p, { interval: 20 }, (curr, prev) => {
+                if (curr.size === prev.size) return;
+                clearTimeout(timer);
+                fs.unwatchFile(p);
+                fs.unlinkSync(p);
+                resolve();
+            });
+            setTimeout(() => fs.writeFileSync(p, "ab"), 40);
+        });
+    });
+
     // Async fs callback surface resolves through nextTick.
     checkAsync("fs callback API", async () => {
         const text = await new Promise((resolve, reject) => {

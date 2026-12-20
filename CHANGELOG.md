@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(node-compat): `fs.watchFile` / `fs.unwatchFile`**. They were no-op stubs. watchFile now polls by contract (Node's default interval is 5007ms): it stats the path and calls the listener with `(curr, prev)` when mtime or size changes; there is one watcher per absolute path, and close/unwatchFile stops the interval. The selftest flips a file's size and waits for the callback.
 - **feat(node-compat): `process.exit` sets the real CLI exit code**. Node's process.exit is uncatchable, but the runtime has no JS-visible exit. The layer now throws a marker error carrying the code, and the qzjs CLI recognizes it, suppresses the stack and exits with that code. `node_compat_exit-check` bundles `process.exit(7)` and asserts exit 7 with no marker in the output. A user try/catch around the call can still catch it (known limit).
 - **fix(node-compat): `fs.globSync` withFileTypes reports the real entry type**. It collapsed every non-directory to `file`; the lstat type now passes through (symlink, fifo, ...), and traversal still only descends into real directories (Node does not follow symlinks by default).
 - **feat(node-compat): `fs.glob` / `fs.globSync`**. A small minimatch-style matcher (`*`, `**`, `?`, `[...]`, `{a,b}`) walks `cwd`; dotfiles only match when the segment starts with `.`; `exclude`, `withFileTypes` and `absolute` follow Node. builtin-parity compares four patterns on a fixture tree.
