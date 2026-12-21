@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(process): `resourceUsage`, `memoryUsage.rss`, `availableMemory`, `constrainedMemory`, `getActiveResourcesInfo`**. `resourceUsage()` maps the `getrusage` fields to Node's names (`maxRSS` in KiB), `memoryUsage.rss` is the fast accessor, `availableMemory` uses `os.freemem`, `constrainedMemory` is `undefined` (no cgroup limit is applied) and no async resources are tracked so `getActiveResourcesInfo` is empty. builtin-parity checks the shapes and non-negative values.
 - **feat(process): real `cpuUsage()`**. `process.cpuUsage([prev])` now reports the process's user/system microseconds from `getrusage(2)` (the PAL exposes them), subtracting `prev` when given. builtin-parity checks the shapes and non-negative deltas.
 - **feat(process): real `memoryUsage()`**. The compat layer returned zeros; the PAL now reports the engine's own accounting (`JS_ComputeMemoryUsage`): rss/heapTotal/heapUsed = allocated bytes, external/arrayBuffers 0 (QuickJS has no V8-style heap split). builtin-parity checks the types and a positive heap.
 - **feat(node-compat): `fs.watch` recursive option**. With `recursive: true` the polling watcher snapshots the whole tree and emits `rename` for added/removed entries and `change` for modified files, with paths relative to the watched directory. The selftest creates a nested file and waits for the event.

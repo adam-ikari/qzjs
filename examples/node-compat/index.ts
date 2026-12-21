@@ -2257,6 +2257,14 @@ if (!g.process.hrtime.bigint) {
     g.process.hrtime.bigint = function (): any { return BigInt(Math.round(performance.now() * 1e6)); };
 }
 if (!g.process.uptime) g.process.uptime = function (): number { return g.os && g.os.uptime ? g.os.uptime() : 0; };
+if (!g.process.memoryUsage.rss) g.process.memoryUsage.rss = function (): number { return g.process.memoryUsage().rss; };
+if (!g.process.availableMemory) g.process.availableMemory = function (): number { return g.os && g.os.freemem ? g.os.freemem() : 0; };
+if (!g.process.constrainedMemory) g.process.constrainedMemory = function (): any { return undefined; };   // no cgroup limit is applied
+if (!g.process.getActiveResourcesInfo) g.process.getActiveResourcesInfo = function (): string[] { return []; };
+if (!g.process.resourceUsage) g.process.resourceUsage = function (): any {
+    const nat: any = g.__native__;
+    return (nat && typeof nat.resourceUsage === "function") ? nat.resourceUsage() : {};
+};
 if (!g.process.cpuUsage) g.process.cpuUsage = function (prev?: any): any {
     const nat: any = g.__native__;
     const now: any = (nat && typeof nat.cpuUsage === "function") ? nat.cpuUsage() : { user: 0, system: 0 };

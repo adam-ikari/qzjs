@@ -513,6 +513,14 @@ t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd",
 // both runtimes from the same directory.
 t("process.cwd", () => process.cwd());
 t("process.memoryUsage", () => { const m = process.memoryUsage(); return [typeof m.rss, m.heapUsed > 0, typeof m.external, typeof m.arrayBuffers]; });
+t("process.usage-extra", () => {
+    const r = process.resourceUsage();
+    return [typeof process.memoryUsage.rss, process.memoryUsage.rss() >= 0,
+        typeof process.availableMemory(), process.availableMemory() >= 0,
+        typeof process.getActiveResourcesInfo(), Array.isArray(process.getActiveResourcesInfo()),
+        typeof r.userCPUTime, r.userCPUTime >= 0, typeof r.maxRSS, r.maxRSS >= 0,
+        typeof r.voluntaryContextSwitches];
+});
 t("process.cpuUsage", () => {
     const a = process.cpuUsage();
     let x = 0; for (let i = 0; i < 1000000; i++) x += i;
