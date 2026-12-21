@@ -41,7 +41,6 @@ async function palCall(fn, args) {
 }
 
 async function statEntry(pal, path) {
-  if (typeof pal.fsStat !== 'function') return null;   // old host: unknown type
   try { return JSON.parse(await palCall(pal.fsStat, [path])); }
   catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
 }
@@ -125,17 +124,13 @@ class FileSystemFileHandle extends FileSystemHandle {
         if (closed) throw domError('InvalidStateError', 'writable is closed');
         closed = true;
         var bytes = concat(chunks);
-        if (typeof pal.fsOpenSync === 'function') {
-          var fd = pal.fsOpenSync(path);
-          try {
-            if (bytes.length)
-              pal.fsPwriteSync(fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 0);
-            pal.fsFtruncateSync(fd, bytes.length);
-            pal.fsFsyncSync(fd);
-          } finally { pal.fsCloseSync(fd); }
-        } else {
-          await palCall(pal.fsWrite, [path, new TextDecoder().decode(bytes)]);
-        }
+        var fd = pal.fsOpenSync(path);
+        try {
+          if (bytes.length)
+            pal.fsPwriteSync(fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 0);
+          pal.fsFtruncateSync(fd, bytes.length);
+          pal.fsFsyncSync(fd);
+        } finally { pal.fsCloseSync(fd); }
       }
     };
   }
@@ -145,8 +140,6 @@ class FileSystemFileHandle extends FileSystemHandle {
   async createSyncAccessHandle() {
     this._requireWrite();
     var pal = this._pal;
-    if (typeof pal.fsOpenSync !== 'function')
-      throw domError('NotSupportedError', 'host has no fd-level access: ' + this._path);
     var fd = pal.fsOpenSync(this._path);
     var closed = false;
     function check() { if (closed) throw domError('InvalidStateError', 'access handle is closed'); }
