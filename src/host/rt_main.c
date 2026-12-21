@@ -38,6 +38,33 @@
 
 static uv_pipe_t g_parent_pipe;
 
+/* Parent-death watchdog: a process-lifetime thread, see where it is started. */
+typedef struct { qz_t *rt; int fd; } parent_watch_t;
+static void parent_watch_thread(void *arg)
+{
+    parent_watch_t *pw = (parent_watch_t *)arg;
+    struct pollfd pfd;
+    pfd.fd = pw->fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    for (;;) {
+        int pr = poll(&pfd, 1, 1000);
+        if (pr <= 0) continue;
+        char c;
+        ssize_t n = recv(pw->fd, &c, 1, MSG_PEEK);   /* never consume: the main reader owns the data */
+        if (n > 0) continue;                         /* data pending, not EOF yet */
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+        break;                                      /* EOF or a hard error: the parent is gone */
+    }
+    __atomic_store_n(&pw->rt->shutting_down, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&pw->rt->ctl_interrupt, 1, __ATOMIC_RELEASE);
+    for (int i = 0; i < 30; i++) {                   /* 3s grace for a graceful teardown */
+        struct timespec ts = { 0, 100 * 1000 * 1000 };
+        nanosleep(&ts, NULL);
+    }
+    _exit(0);                                       /* teardown did not finish */
+}
+
 static struct {
     uint8_t *buf;       /* accumulation buffer */
     size_t   cap;
@@ -946,6 +973,22 @@ int rt_main_entry(int argc, char **argv)
     /* M-P4：worker 进程注册同步 storage RPC 实现（pal.storageSync 的传输
      * 半边；主RT/宿主进程不注册，调用即 -1 = 不可达）。 */
     qz_ipc_child_set_storage_sync(child_storage_sync);
+
+    /* ── Parent-death watchdog (orphan suicide) ──
+     * The main thread can be stuck inside JS (an infinite loop) or joining a
+     * busy worker, so the parent-fd EOF callback never runs. A separate thread
+     * peeks the fd: on EOF it sets shutting_down plus ctl_interrupt (the QuickJS
+     * interrupt aborts running JS), then hard-exits if teardown does not finish
+     * within the grace period. */
+    {
+        parent_watch_t *pw = (parent_watch_t *)malloc(sizeof(*pw));
+        if (pw) {
+            pw->rt = rt;
+            pw->fd = parent_fd;
+            uv_thread_t tid;
+            if (uv_thread_create(&tid, parent_watch_thread, pw) != 0) free(pw);
+        }
+    }
 
     /* 主RT 形态：登记宿主通道管道 —— 读管道恒活动（duplex 读回调），wait_idle 的
      * idle 判定须豁免它，否则主RT 永不判 idle（qz_proc_handle_is_pipe）。 */
