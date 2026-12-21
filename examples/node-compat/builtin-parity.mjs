@@ -9,7 +9,7 @@
 // Needs no Next build. A qzjs mock-libuv build is fine: no sockets are opened.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +31,40 @@ const KNOWN = {
 function fail(message) {
     console.error(`builtin-parity: ${message}`);
     process.exit(1);
+}
+
+// A run killed with SIGKILL cannot run finally, and SIGTERM/SIGINT only clean up
+// when handled -- stale qz-builtin-parity-* directories otherwise pile up in
+// /tmp. Names carry the owning pid, so a later run removes those whose process
+// is gone (old pid-less names are removed once they are a day old).
+let cleanupDir = null;
+function cleanup() {
+    if (!cleanupDir) return;
+    try { rmSync(cleanupDir, { recursive: true, force: true }); } catch (e) {}
+    cleanupDir = null;
+}
+process.on("SIGTERM", () => { cleanup(); process.exit(143); });
+process.on("SIGINT", () => { cleanup(); process.exit(130); });
+function cleanStaleParityDirs() {
+    const root = tmpdir();
+    let names = [];
+    try { names = readdirSync(root); } catch (e) { return; }
+    for (const name of names) {
+        const m = /^qz-builtin-parity-(?:(\d+)-)?/.exec(name);
+        if (!m) continue;
+        const dir = join(root, name);
+        const pid = m[1] ? Number(m[1]) : 0;
+        if (pid) {
+            let alive = false;
+            try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === "EPERM"; }
+            if (alive) continue;
+        } else {
+            let age = 0;
+            try { age = Date.now() - statSync(dir).mtimeMs; } catch (e) { continue; }
+            if (age < 86400000) continue;
+        }
+        try { rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+    }
 }
 
 function run(cmd, args, options = {}) {
@@ -62,7 +96,9 @@ async function main() {
     const oracle = await run(process.execPath, [parityEntry]);
     if (oracle.code !== 0) fail(`Node oracle failed (exit ${oracle.code}):\n${oracle.output}`);
 
-    const dir = mkdtempSync(join(tmpdir(), "qz-builtin-parity-"));
+    cleanStaleParityDirs();
+    const dir = mkdtempSync(join(tmpdir(), "qz-builtin-parity-" + process.pid + "-"));
+    cleanupDir = dir;
     const bundlePath = join(dir, "parity.bundle.js");
     try {
         const harness = join(dir, "entry.cjs");
@@ -97,7 +133,7 @@ async function main() {
         const known = want.filter((line) => KNOWN[line.slice(0, line.indexOf("="))]).length;
         console.log(`\nbuiltin-parity: OK (${want.length - known} cases match Node${known ? `, ${known} known difference` : ""})`);
     } finally {
-        rmSync(dir, { recursive: true, force: true });
+        cleanup();
     }
 }
 
