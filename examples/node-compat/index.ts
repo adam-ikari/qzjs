@@ -2242,7 +2242,10 @@ if (!g.process.ppid) g.process.ppid = 0;
 if (!g.process.argv0) g.process.argv0 = "qzjs";
 if (!g.process.execArgv) g.process.execArgv = [];
 if (!g.process.uptime) g.process.uptime = function (): number { return 0; };
-if (!g.process.memoryUsage) g.process.memoryUsage = function (): any { return { rss: 0, heapTotal: 0, heapUsed: 0 }; };
+if (!g.process.memoryUsage) g.process.memoryUsage = function (): any {
+    return (g.__native__ && typeof g.__native__.memoryUsage === "function")
+        ? g.__native__.memoryUsage() : { rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 };
+};
 // Monotonic clock (performance.now is ms, hrtime is ns); Date.now is not monotonic.
 if (!g.process.hrtime) g.process.hrtime = function (prev?: any): any {
     const ns = Math.round(performance.now() * 1e6);

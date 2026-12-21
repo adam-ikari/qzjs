@@ -108,6 +108,7 @@ static JSValue js_pal_version(JSContext *ctx, JSValueConst this_val, int argc, J
 static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_getgid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_memory_usage(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_exec_path(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_kill(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_statfs_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1920,6 +1921,24 @@ static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, J
     return arr;
 }
 
+/* process.memoryUsage(): the engine's own accounting. QuickJS has no V8-style
+ * heap split, so rss/heapTotal/heapUsed all report the allocated bytes. */
+static JSValue js_pal_memory_usage(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (!rt || !rt->jsrt) return JS_NewObject(ctx);
+    JSMemoryUsage mu;
+    JS_ComputeMemoryUsage(rt->jsrt, &mu);
+    JSValue o = JS_NewObject(ctx);
+    if (JS_IsException(o)) return o;
+    JS_SetPropertyStr(ctx, o, "rss", JS_NewInt64(ctx, (int64_t)mu.malloc_size));
+    JS_SetPropertyStr(ctx, o, "heapTotal", JS_NewInt64(ctx, (int64_t)mu.malloc_size));
+    JS_SetPropertyStr(ctx, o, "heapUsed", JS_NewInt64(ctx, (int64_t)mu.malloc_size));
+    JS_SetPropertyStr(ctx, o, "external", JS_NewInt64(ctx, 0));
+    JS_SetPropertyStr(ctx, o, "arrayBuffers", JS_NewInt64(ctx, 0));
+    return o;
+}
 static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
@@ -3421,6 +3440,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "getuid", JS_NewCFunction(jsctx, js_pal_getuid, "getuid", 0));
     JS_SetPropertyStr(jsctx, pal, "getgid", JS_NewCFunction(jsctx, js_pal_getgid, "getgid", 0));
     JS_SetPropertyStr(jsctx, pal, "getppid", JS_NewCFunction(jsctx, js_pal_getppid, "getppid", 0));
+    JS_SetPropertyStr(jsctx, pal, "memoryUsage", JS_NewCFunction(jsctx, js_pal_memory_usage, "memoryUsage", 0));
     JS_SetPropertyStr(jsctx, pal, "execPath", JS_NewCFunction(jsctx, js_pal_exec_path, "execPath", 0));
     JS_SetPropertyStr(jsctx, pal, "kill", JS_NewCFunction(jsctx, js_pal_kill, "kill", 2));
     JS_SetPropertyStr(jsctx, pal, "execSync", JS_NewCFunction(jsctx, js_pal_exec_sync, "execSync", 1));

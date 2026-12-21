@@ -512,6 +512,7 @@ t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd",
 // The compat cwd is seeded from the host's real cwd; the parity driver runs
 // both runtimes from the same directory.
 t("process.cwd", () => process.cwd());
+t("process.memoryUsage", () => { const m = process.memoryUsage(); return [typeof m.rss, m.heapUsed > 0, typeof m.external, typeof m.arrayBuffers]; });
 t("process.time-release", () => {
     const a = process.hrtime();
     const d = process.hrtime(a);

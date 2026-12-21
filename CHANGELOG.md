@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **feat(process): real `memoryUsage()`**. The compat layer returned zeros; the PAL now reports the engine's own accounting (`JS_ComputeMemoryUsage`): rss/heapTotal/heapUsed = allocated bytes, external/arrayBuffers 0 (QuickJS has no V8-style heap split). builtin-parity checks the types and a positive heap.
 - **feat(node-compat): `fs.watch` recursive option**. With `recursive: true` the polling watcher snapshots the whole tree and emits `rename` for added/removed entries and `change` for modified files, with paths relative to the watched directory. The selftest creates a nested file and waits for the event.
 - **refactor(polyfill): remove the remaining pal availability branches**. fetch (the non-streaming fallback), EventSource, the http2 client install, the HTTP server and WS permessage-deflate now call the pal APIs directly; all 115 pal entries are functions in every supported build.
 - **refactor(polyfill): drop the old-host fs fallbacks**. `qzjs.fs` always has the fd surface (`fsOpenSync`, `fsPwriteSync`, ...), so the "old host" branches (textual write fallback, unknown stat type, NotSupportedError for sync access) are gone; the polyfill and qzjs ship from the same tree.
