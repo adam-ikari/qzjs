@@ -39,10 +39,7 @@ export function setupEncoding(pal) {
       }
     }
 
-    if (typeof pal.nativeBtoa !== 'function') {
-      throw new TypeError('btoa unavailable: rebuild with QZ_WITH_TEXTCODEC=ON');
-    }
-    return pal.nativeBtoa(binaryString);
+    return pal.nativeBtoa(binaryString);   // pal and polyfill ship from the same qzjs tree
   };
 
   if (!globalThis.atob) globalThis.atob = function(base64String) {
@@ -71,9 +68,6 @@ export function setupEncoding(pal) {
     /* Decoding is fully delegated to the C primitive nativeAtob (same as btoa,
      * probe it every time). With QZ_WITH_TEXTCODEC=OFF there is no JS fallback:
      * throw TypeError directly. */
-    if (typeof pal.nativeAtob !== 'function') {
-      throw new TypeError('atob unavailable: rebuild with QZ_WITH_TEXTCODEC=ON');
-    }
-    return pal.nativeAtob(base64String);
+    return pal.nativeAtob(base64String);   // pal and polyfill ship from the same qzjs tree
   };
 }

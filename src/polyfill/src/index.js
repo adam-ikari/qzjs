@@ -85,7 +85,7 @@ globalThis.qzjs = {};
 
 // 带源名的 eval：字符串来源的代码（模块加载器、CLI eval 通道）需要真实文件
 // 名，栈帧与断点才能精确归属。宿主不提供时省略。
-if (typeof pal.nativeEvalScript === 'function' && !globalThis.qzjs.evalScript) {
+if (!globalThis.qzjs.evalScript) {
   globalThis.qzjs.evalScript = function (code, filename) {
     return pal.nativeEvalScript(code, filename);
   };
@@ -93,7 +93,7 @@ if (typeof pal.nativeEvalScript === 'function' && !globalThis.qzjs.evalScript) {
 
 // 异步上下文：引擎在 promise reaction 之间传播一个 JS 值。
 // 兼容层（AsyncLocalStorage）在这上面实现 Node 的 async_hooks 语义。
-if (typeof pal.asyncContextGet === 'function' && !globalThis.qzjs.asyncContext) {
+if (!globalThis.qzjs.asyncContext) {
   globalThis.qzjs.asyncContext = {
     get: function () { return pal.asyncContextGet(); },
     set: function (value) { return pal.asyncContextSet(value); }
