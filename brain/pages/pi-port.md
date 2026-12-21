@@ -4,7 +4,7 @@ title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
 category: project
 status: active
 created: "2026-12-19T14:07:04"
-updated: "2026-12-21T09:07:12"
+updated: "2026-12-21T13:03:40"
 ---
 
 <!-- compiled_truth -->
@@ -82,3 +82,9 @@ AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB w
   summary: "方向更正（quadra）：AOT guest 缺 globalThis.qzjs 不是缺口、不能在 guest 内跑 polyfill。边界规则是 wasm 内引擎只给 qzvm，qzjs polyfill 只在 wasm 外的宿主 JS 引擎；因此 pi 入口依赖 polyfill 是边界问题，需设计裁决（把 interp 交给宿主引擎或拒绝此类模块）。此前「下一步在 guest 内运行 polyfill」的结论作废。"
   source: quadra boundary directive 2026-12-20
   affects: [pi-port]
+
+- time: 2026-12-21T13:03:40
+  kind: decision
+  summary: "方向裁定（quadra）：wasm 引擎本身即沙箱，不需要额外隔离；wasm 内的内存信息一律经 qz_host 导入的 qzjs API 获取，不在 wasm 外部探测。现状核查：process.memoryUsage/resourceUsage/cpuUsage 实现在宿主引擎侧的 pal（给 wasm 外的 polyfill 用），没有在 wasm 内探测宿主内存或 wasm 线性内存；AOT interp 若需要内存信息，应新增 qz_host.memory_usage 由 qzjs 实现，而不是外部读取。"
+  source: quadra ruling 2026-12-21
+  affects: [pi-ports]
