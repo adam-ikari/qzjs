@@ -205,6 +205,10 @@ async function run() {
             console.log("FAIL " + t.name + ": " + ((e && e.stack) || e));
         }
     }
+    // The fixture tree under /tmp is this script's own; the outer driver only
+    // removes its bundle dir, so clean it here (killed runs are handled by
+    // tmpdir.mjs's stale sweep on the next run).
+    try { fs.rmSync("/tmp/qz-compat-selftest-" + String(process.pid), { recursive: true, force: true }); } catch (e) {}
     console.log(failures === 0 ? "\nALL PASS" : "\n" + failures + " FAILED");
 }
 

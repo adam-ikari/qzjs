@@ -10,9 +10,9 @@
 // It needs no Next build, so it also works on a mock-libuv qzjs.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { tempDir, cleanTempDir, installCleanup } from "./tmpdir.mjs";
 import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -43,7 +43,8 @@ async function main() {
         console.error(`node-compat-selftest: esbuild not found: ${esbuildBin} (run npm ci --prefix src/polyfill first, or set ESBUILD=...) - skipping`);
         process.exit(77);
     }
-    const dir = mkdtempSync(join(tmpdir(), "qz-compat-selftest-"));
+    installCleanup();
+const dir = tempDir("qz-compat-selftest-");
     const bundlePath = join(dir, "selftest.bundle.js");
     try {
         const bundled = await run(esbuildBin, [entry, "--bundle", "--platform=node", "--format=iife",
@@ -56,7 +57,7 @@ async function main() {
         if (!/ALL PASS/.test(output)) fail("selftest did not report ALL PASS");
         console.log("\nnode-compat-selftest: OK");
     } finally {
-        rmSync(dir, { recursive: true, force: true });
+        cleanTempDir();
     }
 }
 

@@ -5,8 +5,8 @@
 // process.exit(7) and asserts qzjs exits 7 without printing the marker.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { tempDir, cleanTempDir, installCleanup } from "./tmpdir.mjs";
 import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -35,7 +35,8 @@ if (!existsSync(esbuildBin)) {
     console.error(`node-compat-exit: esbuild not found: ${esbuildBin} - skipping`);
     process.exit(77);
 }
-const dir = mkdtempSync(join(tmpdir(), "qz-compat-exit-"));
+installCleanup();
+const dir = tempDir("qz-compat-exit-");
 try {
     const entry = join(dir, "entry.cjs");
     writeFileSync(entry, `require(${JSON.stringify(compatEntry)});\nprocess.exit(7);\n`);
@@ -48,5 +49,5 @@ try {
     if (/__QZ_EXIT__/.test(result.output)) fail(`exit marker leaked to output:\n${result.output}`);
     console.log("node-compat-exit: OK (process.exit(7) -> exit 7, no marker printed)");
 } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanTempDir();
 }
