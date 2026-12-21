@@ -901,7 +901,7 @@ export function setupFetch(pal) {
          * aborted is already set so the fetch promise is not rejected twice). When opId is 0 (the
          * request body is still being serialized and the op is not created yet), whenBodyReady's
          * aborted check skips creation. */
-        if (opId && typeof pal.httpRequestAbort === 'function') {
+        if (opId) {
           try { pal.httpRequestAbort(opId); } catch (e) {}
         }
         reject(reason);
@@ -974,32 +974,6 @@ export function setupFetch(pal) {
     // success, rejects with an error string on failure); it does NOT provide
     // the HTTP status or headers, so the Response is built with status 200
     // and empty headers (the non-streaming PAL contract's limitation).
-    if (typeof pal.httpRequestStream !== 'function') {
-      // The non-streaming PAL API accepts only a string body, so decode the
-      // serialized bytes (lossless round-trip for text bodies).
-      whenBodyReady(function startNonStream(bytes) {
-        if (aborted) { return; }
-        if (swDispatch(bytes, startNonStream)) { return; }
-        cleanupAbort();
-        var bodyStr = bytes ? new TextDecoder().decode(bytes) : null;
-        var p = pal.httpRequest(request.url, request.method, headersJson, bodyStr);
-        Promise.resolve(p).then(function(data) {
-          if (aborted) return;
-          var resBytes = stringToUint8Array(data || '');
-          var res = new Response(resBytes, {
-            status: 200,
-            headers: new Headers()
-          });
-          res._url = request.url;
-          resolve(res);
-        }, function(err) {
-          if (aborted) return;
-          reject(new TypeError('fetch failed: ' + (err || 'unknown error')));
-        });
-      });
-      return;
-    }
-
     // Create a ReadableStream that will receive chunks from PAL callbacks.
     // cancel() fires when the consumer cancels the body (reader.cancel /
     // pipeTo abort): abort the underlying transfer so no more onData arrives
@@ -1010,7 +984,7 @@ export function setupFetch(pal) {
       },
       cancel: function(reason) {
         streamCancelled = true;
-        if (opId && typeof pal.httpRequestAbort === 'function') {
+        if (opId) {
           try { pal.httpRequestAbort(opId); } catch (e) {}
         }
       }

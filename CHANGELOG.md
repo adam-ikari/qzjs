@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **refactor(polyfill): remove the remaining pal availability branches**. fetch (the non-streaming fallback), EventSource, the http2 client install, the HTTP server and WS permessage-deflate now call the pal APIs directly; all 115 pal entries are functions in every supported build.
 - **refactor(polyfill): drop the old-host fs fallbacks**. `qzjs.fs` always has the fd surface (`fsOpenSync`, `fsPwriteSync`, ...), so the "old host" branches (textual write fallback, unknown stat type, NotSupportedError for sync access) are gone; the polyfill and qzjs ship from the same tree.
 - **refactor(polyfill): use the pal API directly**. The polyfill and qzjs ship from the same tree, so the `typeof pal.nativeBtoa/nativeAtob/nativeEvalScript/asyncContextGet === "function"` checks are always true (all 115 pal entries are functions in both the default and the all-features-off builds). The checks are gone; the calls are direct. Also keeps native `atob`/`btoa` when the host already has them (with a regression test).
 - **feat(node-compat): `net.Socket` / `net.Server` classes and autoSelectFamily state**. Socket was a factory returning a plain EventEmitter (so `instanceof` failed) and Server was absent; both are constructors now with the no-op socket methods, and `get/setDefaultAutoSelectFamily` plus the attempt-timeout pair follow Node's validation (a timeout of 1-9 clamps to 10, 0 or negative is out of range). `net.connect` / `createServer` still throw. builtin-parity compares the classes and the getter/setter behavior.

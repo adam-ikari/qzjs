@@ -10,7 +10,6 @@
  */
 
 export function setupHttpServer(pal) {
-  if (typeof pal.tcpListen !== 'function') return;
 
   var WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';  // RFC 6455 §1.3
   var PMD_TAIL = new Uint8Array([0, 0, 0xFF, 0xFF]);  // RFC 7692 §7.2.2 inflate tail
@@ -42,10 +41,6 @@ export function setupHttpServer(pal) {
     var raw = new Uint8Array(key.length + WS_GUID.length);
     for (var i = 0; i < key.length; i++) raw[i] = key.charCodeAt(i);
     for (var i = 0; i < WS_GUID.length; i++) raw[key.length + i] = WS_GUID.charCodeAt(i);
-    if (typeof pal.nativeDigest !== 'function' ||
-        typeof globalThis.btoa !== 'function') {
-      throw new Error('WebSocket accept unavailable: rebuild with QZ_WITH_CRYPTO_EXT=ON and QZ_WITH_TEXTCODEC=ON');
-    }
     var digest = pal.nativeDigest('SHA-1', raw);
     return globalThis.btoa(String.fromCharCode.apply(null, digest));
   }
@@ -572,8 +567,7 @@ export function setupHttpServer(pal) {
             /* permessage-deflate (RFC 7692): echo the extension when the client
              * offers it and the native streaming deflate primitives exist. */
             var reqExt = (req.headers['sec-websocket-extensions'] || '').toLowerCase();
-            var pmd = typeof pal.deflateCreate === 'function' &&
-                      reqExt.indexOf('permessage-deflate') >= 0;
+            var pmd = reqExt.indexOf('permessage-deflate') >= 0;
             if (pmd) respHdrs['Sec-WebSocket-Extensions'] = 'permessage-deflate';
             pal.tcpWrite(conn, buildHTTPResponse(101, 'Switching Protocols', respHdrs, new Uint8Array(0)));
 

@@ -18,7 +18,6 @@
  */
 
 export function setupEventSource(pal) {
-  if (typeof pal.httpRequestStream !== 'function') return;
 
   /* Best-effort origin serialization of an absolute http(s) URL. */
   function computeOrigin(url) {
@@ -198,7 +197,7 @@ export function setupEventSource(pal) {
     _abortRequest() {
       var id = this._opId;
       this._opId = 0;
-      if (id && typeof pal.httpRequestAbort === 'function') {
+      if (id) {
         try { pal.httpRequestAbort(id); } catch (e) { /* connection already gone */ }
       }
     }
