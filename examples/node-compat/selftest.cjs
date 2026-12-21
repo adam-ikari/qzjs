@@ -167,6 +167,26 @@ async function run() {
         });
     });
 
+    // recursive watch polls the whole tree and reports nested paths.
+    checkAsync("fs.watch recursive sees nested file", async () => {
+        const d = "/tmp/qz-compat-watchrec-" + String(process.pid);
+        fs.mkdirSync(d + "/sub", { recursive: true });
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("recursive watch did not fire")), 3000);
+            const w = fs.watch(d, { recursive: true, interval: 50 }, (ev, name) => {
+                if (ev === "rename" && name === "sub/x.txt") {
+                    clearTimeout(timer);
+                    w.close();
+                    fs.unlinkSync(d + "/sub/x.txt");
+                    fs.rmdirSync(d + "/sub");
+                    fs.rmdirSync(d);
+                    resolve();
+                }
+            });
+            setTimeout(() => fs.writeFileSync(d + "/sub/x.txt", "x"), 100);
+        });
+    });
+
     // Async fs callback surface resolves through nextTick.
     checkAsync("fs callback API", async () => {
         const text = await new Promise((resolve, reject) => {

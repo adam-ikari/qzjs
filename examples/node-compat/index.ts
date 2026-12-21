@@ -2747,13 +2747,42 @@ if (!g.__nodeBuiltins.fs) {
         watch: function (p: any, opts: any, listener: any): any {
             if (typeof opts === "function") { listener = opts; opts = undefined; }
             const target = abs(p);
+            const recursive = !!(opts && opts.recursive);
             const emitter: any = new g.EventEmitter();
             let prev: any = null;
             try { prev = fs.statSync(target); } catch (e) {}
             let prevNames: string[] = [];
             if (prev && prev.isDirectory()) { try { prevNames = fs.readdirSync(target); } catch (e) {} }
+            // recursive: relative path -> "d" or "mtime:size"
+            let prevSnap: Record<string, string> = {};
+            const snapshot = function (rel: string, out: Record<string, string>): void {
+                const dir = rel ? target + "/" + rel : target;
+                let names: string[] = [];
+                try { names = fs.readdirSync(dir); } catch (e) { return; }
+                for (const n of names) {
+                    const r = rel ? rel + "/" + n : n;
+                    let st: any = null;
+                    try { st = fs.lstatSync(dir + "/" + n); } catch (e) {}
+                    if (!st) continue;
+                    if (st.isDirectory()) { out[r] = "d"; snapshot(r, out); }
+                    else out[r] = String(st.mtimeMs) + ":" + st.size;
+                }
+            };
+            if (recursive) snapshot("", prevSnap);
             const timer: any = setInterval(function (): void {
                 try {
+                    if (recursive) {
+                        const snap: Record<string, string> = {};
+                        snapshot("", snap);
+                        for (const k of Object.keys(snap)) if (prevSnap[k] === undefined) emitter.emit("change", "rename", k);
+                        for (const k of Object.keys(prevSnap)) if (snap[k] === undefined) emitter.emit("change", "rename", k);
+                        for (const k of Object.keys(snap)) {
+                            if (prevSnap[k] !== undefined && prevSnap[k] !== "d" && snap[k] !== "d" && snap[k] !== prevSnap[k])
+                                emitter.emit("change", "change", k);
+                        }
+                        prevSnap = snap;
+                        return;
+                    }
                     let curr: any = null;
                     try { curr = fs.statSync(target); } catch (e) {}
                     if (!curr) return;
@@ -2767,7 +2796,7 @@ if (!g.__nodeBuiltins.fs) {
                     }
                     prev = curr;
                 } catch (e) { emitter.emit("error", e); }
-            }, (opts && opts.interval) || 200);
+            }, (opts && opts.interval) || (recursive ? 100 : 200));
             if (opts && opts.persistent === false && timer && typeof timer.unref === "function") timer.unref();
             emitter.close = function (): void { clearInterval(timer); };
             emitter.ref = function (): any { return emitter; };
