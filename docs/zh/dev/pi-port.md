@@ -84,7 +84,7 @@ agent 用例跑的是 pi-agent-core 的真实循环 + pi-ai 注册的 faux provi
 | `async function f(){ await Promise.resolve(); console.log("done") }` | 打印 `done` |
 | `async function f(){ await new Promise(r => setTimeout(r, 0)); console.log("done") }` | 打印 `done`（interp 代码也能看到定时器全局） |
 
-Promise 构造、定时器与 await 续体现在在最小程序里都能工作：闭包实参物化为 JS 函数，宿主持有由 `qz_tick`（in-module）或原生事件循环（JS 宿主）驱动的定时器表，interp 代码也能看到定时器全局。pi 入口的 AOT 运行仍然没有输出，剩余阻塞在它自身的流水线里，尚未定位。
+Promise 构造、定时器与 await 续体现在在最小程序里都能工作：闭包实参物化为 JS 函数，宿主持有由 `qz_tick`（in-module）或原生事件循环（JS 宿主）驱动的定时器表，interp 代码也能看到定时器全局。pi 入口的 AOT 运行仍然没有输出，但失败已定位：求值 interp 副本时抛 `TypeError: cannot read property 'fs' of undefined`，因为打包代码读取 `globalThis.qzjs.fs`，而 AOT guest 没有提供 qzjs 的 polyfill 全局（只有 `__native__` / `__qzcReadFileSync`）。下一步是在 guest 内运行 polyfill。
 
 ## qzjs 需要补的能力
 
@@ -97,7 +97,7 @@ Promise 构造、定时器与 await 续体现在在最小程序里都能工作�
 5. **TTY / raw-mode readline** 供交互式 TUI。
 6. **原生 addon 的替代**：剪贴板（可选）、图像处理、FFI。
 7. **HTTP 客户端的地址族回退**（双栈 `localhost`）。
-8. **定位 pi agent 入口在 AOT 下停滞的原因**（最小 async/timer 链已通过）。
+8. **AOT guest 内的 qzjs polyfill 全局**：interp 代码读取 `globalThis.qzjs.fs`，而 guest 只提供 `__native__` / `__qzcReadFileSync`。
 
 ## 复现
 

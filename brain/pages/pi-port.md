@@ -4,7 +4,7 @@ title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
 category: project
 status: active
 created: "2026-12-19T14:07:04"
-updated: "2026-12-20T08:18:22"
+updated: "2026-12-21T08:12:09"
 ---
 
 <!-- compiled_truth -->
@@ -69,4 +69,10 @@ AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB w
   kind: evidence
   summary: "AOT 回调内宿主写更新（2026-12-20）：给 qz.prop_set / qz.object_set 加打印后，setTimeout 回调里的 (Math as any).__x=1 与 (globalThis as any).__t=2 都没有走到这两个原语，而读 Math.floor 与 POJO 字段写正常。说明赋值在发射层被路由到别的路径（疑似按 0x7FF9 内存基址快路径）。下一步：对 p9h 产物 wasm2wat，定位该赋值附近的 call 目标。g_current_rt pin 的试改已回退（未能解释现象）。"
   source: "probes /tmp/opencode/aotprobe p9g/p9h; build 2026-12-20"
+  affects: [pi-port]
+
+- time: 2026-12-21T08:12:09
+  kind: evidence
+  summary: "pi AOT 停滞根因已定位（2026-12-20）：interp 字节码求值失败，错误为 TypeError: cannot read property 'fs' of undefined —— 打包代码读 globalThis.qzjs.fs，而 AOT guest 没有 qzjs polyfill 全局（只有 __native__/__qzcReadFileSync）。不是 wasm 栈问题（加大栈只改变错误形态）；下一步在 guest 内提供/运行 polyfill。"
+  source: "probes examples/pi-port/.build/aot; commit pending"
   affects: [pi-port]

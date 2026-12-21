@@ -111,8 +111,10 @@ Minimal probes pin the cause to the AOT runtime, not to pi:
 Promise construction, timers and the await continuation now work in minimal programs: closure
 arguments are materialized as JS functions, the host owns a timer table driven by `qz_tick`
 (in-module) or the native event loop (JS host), and interp code sees the timer globals. The AOT run
-of the pi entry still prints nothing, so the remaining blocker is somewhere in the entry's own
-pipeline and has not been isolated yet.
+of the pi entry still prints nothing, and the failure is now isolated: evaluating the interp copy
+throws `TypeError: cannot read property 'fs' of undefined` because the bundled code reads
+`globalThis.qzjs.fs`, and the AOT guest does not provide the qzjs polyfill global (it only exposes
+`__native__` / `__qzcReadFileSync`). Running the polyfill inside the guest is the next step.
 
 ## Capabilities qzjs needs
 
@@ -125,7 +127,7 @@ Ordered by what blocks pi the most:
 5. **A TTY / raw-mode readline** for the interactive TUI.
 6. **Native addon alternatives**: clipboard (optional), image processing, FFI.
 7. **Address-family fallback** in the HTTP client (dual-stack `localhost`).
-8. **Isolating why the pi agent entry stalls under AOT** despite the minimal async/timer chains passing.
+8. **The qzjs polyfill global inside the AOT guest**: interp code reads `globalThis.qzjs.fs`, but the guest only provides `__native__` / `__qzcReadFileSync`.
 
 ## Reproduction
 
