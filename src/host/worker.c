@@ -438,6 +438,11 @@ void qz_worker_terminate(qz_t *parent, qz_worker_t *w)
     if (!w->self) return;
     qz_t *self = w->self;
     __atomic_store_n(&self->shutting_down, 1, __ATOMIC_RELEASE);
+    /* A tight JS loop never returns to the worker's uv loop, so shutting_down
+     * alone cannot stop it and the join in teardown would block forever (an
+     * orphaned qzjs-rt then burns a core indefinitely). The runtime interrupt
+     * flag aborts running JS with an uncatchable JS_ThrowInterrupted. */
+    __atomic_store_n(&self->ctl_interrupt, 1, __ATOMIC_RELEASE);
     uv_async_send(&self->wake);          /* wake a blocked worker uv_run */
 }
 

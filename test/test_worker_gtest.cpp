@@ -22,6 +22,25 @@ TEST(worker_, message_roundtrip) {
     host_destroy(h);
 }
 
+// A tight JS loop never returns to the worker's uv loop; terminate() sets the
+// runtime interrupt flag so the engine aborts it and the join in teardown
+// returns (without it, this test hangs forever).
+TEST(worker_, terminate_busy_loop) {
+    HostCtx *h = host_create();
+    ASSERT_NE(nullptr, h);
+
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "globalThis.w = new Worker('file://" TEST_DIR "/worker_busy.js');\n"
+        "w.onmessage = function(e){ postMessage(e.data); };\n"
+        "'started'", &out));
+    ASSERT_TRUE(host_wait_msg(h, &out));
+    EXPECT_NE(std::string::npos, out.find("looping")) << "got: " << out;
+    ASSERT_TRUE(host_eval(h, "w.terminate(); 'ok'", &out));
+    EXPECT_NE(std::string::npos, out.find("ok")) << "got: " << out;
+    host_destroy(h);
+}
+
 // terminate: after the worker exits, the parent runtime can still eval normally (the worker
 // thread is joined during parent teardown).
 TEST(worker_, terminate) {
