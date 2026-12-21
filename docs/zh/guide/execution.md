@@ -69,6 +69,10 @@ globalThis.onmessage = (e) => postMessage("echo: " + e.data.cmd);
 `ISOLATED` 模型下运行于独立子进程（`qzjs-rt` 作为子进程被 spawn）。见
 [多上下文](/zh/guide/multi-context)。
 
+`worker.terminate()` 也能停下卡在不可屈服 JS 循环里的 worker：运行时会置中断标志，
+引擎以不可捕获的方式中止正在运行的脚本，从而能 join worker 线程，而不是让 teardown
+永远阻塞。
+
 ## 4. 扩展全局对象
 
 原生 C 函数通过把扩展编译进 qzjs（编译期 `QZ_EXTENSIONS` 表）暴露给 JS，

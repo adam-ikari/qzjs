@@ -73,6 +73,11 @@ Under `-DQZ_PROCESS_MODEL=THREAD` a worker runs on a parallel thread; under
 the default `ISOLATED` model it runs as a dedicated child process (`qzjs-rt`
 spawned as a child process). See [Multi-Context](/guide/multi-context).
 
+`worker.terminate()` also stops a worker stuck in an unyielding JS loop: the
+runtime sets an interrupt flag that makes the engine abort the running script
+(uncatchable), so the worker thread can be joined instead of blocking teardown
+forever.
+
 ## 4. Extension Globals
 
 Native C functions are exposed to JS by building an extension into qzjs (the
