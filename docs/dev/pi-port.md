@@ -113,8 +113,11 @@ arguments are materialized as JS functions, the host owns a timer table driven b
 (in-module) or the native event loop (JS host), and interp code sees the timer globals. The AOT run
 of the pi entry still prints nothing, and the failure is now isolated: evaluating the interp copy
 throws `TypeError: cannot read property 'fs' of undefined` because the bundled code reads
-`globalThis.qzjs.fs`, and the AOT guest does not provide the qzjs polyfill global (it only exposes
-`__native__` / `__qzcReadFileSync`). Running the polyfill inside the guest is the next step.
+`globalThis.qzjs.fs`. That global belongs to the qzjs polyfill, which by the layering rule is
+provided only by the host JS engine outside wasm; qzvm (the engine inside wasm) does not provide
+it. The pi entry therefore depends on the polyfill from inside the guest, which the boundary does
+not allow us to "fix" by running the polyfill there. Whether AOT should delegate interp code to
+the host engine, or reject modules that need the polyfill, is a design decision.
 
 ## Capabilities qzjs needs
 
@@ -127,7 +130,7 @@ Ordered by what blocks pi the most:
 5. **A TTY / raw-mode readline** for the interactive TUI.
 6. **Native addon alternatives**: clipboard (optional), image processing, FFI.
 7. **Address-family fallback** in the HTTP client (dual-stack `localhost`).
-8. **The qzjs polyfill global inside the AOT guest**: interp code reads `globalThis.qzjs.fs`, but the guest only provides `__native__` / `__qzcReadFileSync`.
+8. **A design decision for interp code that needs the qzjs polyfill** (e.g. `globalThis.qzjs.fs`): the polyfill lives only in the host engine outside wasm, so the guest cannot run it. Delegate interp to the host engine or reject such modules.
 
 ## Reproduction
 

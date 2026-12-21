@@ -273,6 +273,11 @@ endif()
 # Node (the oracle) and on qzjs through the layer, then diffs them. They need Node
 # and esbuild; without esbuild the script exits 77, which ctest reports as skipped.
 find_program(QZ_NODE_EXECUTABLE node)
+if(QZ_NODE_EXECUTABLE)
+    add_test(NAME test_polyfill_native_precedence
+      COMMAND ${QZ_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_polyfill_native_precedence.mjs)
+    set_tests_properties(test_polyfill_native_precedence PROPERTIES LABELS "offline")
+endif()
 # add_subdirectory(test) runs before the CLI target is defined, so guard on the
 # option; $<TARGET_FILE:qz_cli> is resolved at generate time, when it exists.
 if(QZ_NODE_EXECUTABLE AND QZ_BUILD_CLI)

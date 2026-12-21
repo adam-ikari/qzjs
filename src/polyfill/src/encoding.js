@@ -18,7 +18,7 @@ export function setupEncoding(pal) {
     return e;
   }
 
-  globalThis.btoa = function(binaryString) {
+  if (!globalThis.btoa) globalThis.btoa = function(binaryString) {
     if (binaryString === null || binaryString === undefined) {
       throw new TypeError('btoa requires a string argument');
     }
@@ -45,7 +45,7 @@ export function setupEncoding(pal) {
     return pal.nativeBtoa(binaryString);
   };
 
-  globalThis.atob = function(base64String) {
+  if (!globalThis.atob) globalThis.atob = function(base64String) {
     if (base64String === null || base64String === undefined) {
       throw new TypeError('atob requires a string argument');
     }

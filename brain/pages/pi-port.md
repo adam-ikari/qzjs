@@ -4,7 +4,7 @@ title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
 category: project
 status: active
 created: "2026-12-19T14:07:04"
-updated: "2026-12-21T08:12:09"
+updated: "2026-12-21T09:07:12"
 ---
 
 <!-- compiled_truth -->
@@ -75,4 +75,10 @@ AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB w
   kind: evidence
   summary: "pi AOT 停滞根因已定位（2026-12-20）：interp 字节码求值失败，错误为 TypeError: cannot read property 'fs' of undefined —— 打包代码读 globalThis.qzjs.fs，而 AOT guest 没有 qzjs polyfill 全局（只有 __native__/__qzcReadFileSync）。不是 wasm 栈问题（加大栈只改变错误形态）；下一步在 guest 内提供/运行 polyfill。"
   source: "probes examples/pi-port/.build/aot; commit pending"
+  affects: [pi-port]
+
+- time: 2026-12-21T09:07:12
+  kind: reversal
+  summary: "方向更正（quadra）：AOT guest 缺 globalThis.qzjs 不是缺口、不能在 guest 内跑 polyfill。边界规则是 wasm 内引擎只给 qzvm，qzjs polyfill 只在 wasm 外的宿主 JS 引擎；因此 pi 入口依赖 polyfill 是边界问题，需设计裁决（把 interp 交给宿主引擎或拒绝此类模块）。此前「下一步在 guest 内运行 polyfill」的结论作废。"
+  source: quadra boundary directive 2026-12-20
   affects: [pi-port]
