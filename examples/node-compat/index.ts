@@ -2257,6 +2257,12 @@ if (!g.process.hrtime.bigint) {
     g.process.hrtime.bigint = function (): any { return BigInt(Math.round(performance.now() * 1e6)); };
 }
 if (!g.process.uptime) g.process.uptime = function (): number { return g.os && g.os.uptime ? g.os.uptime() : 0; };
+if (!g.process.cpuUsage) g.process.cpuUsage = function (prev?: any): any {
+    const nat: any = g.__native__;
+    const now: any = (nat && typeof nat.cpuUsage === "function") ? nat.cpuUsage() : { user: 0, system: 0 };
+    if (!prev) return now;
+    return { user: now.user - prev.user, system: now.system - prev.system };
+};
 if (!g.process.release) g.process.release = { name: "node", sourceUrl: "", headersUrl: "" };
 if (!g.process.emit) {
     const procEvents: any = {};

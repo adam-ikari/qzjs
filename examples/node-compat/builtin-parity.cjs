@@ -513,6 +513,12 @@ t("process.surface", () => ["emitWarning", "umask", "hrtime", "nextTick", "cwd",
 // both runtimes from the same directory.
 t("process.cwd", () => process.cwd());
 t("process.memoryUsage", () => { const m = process.memoryUsage(); return [typeof m.rss, m.heapUsed > 0, typeof m.external, typeof m.arrayBuffers]; });
+t("process.cpuUsage", () => {
+    const a = process.cpuUsage();
+    let x = 0; for (let i = 0; i < 1000000; i++) x += i;
+    const d = process.cpuUsage(a);
+    return [typeof a.user, a.user >= 0, typeof a.system, d.user >= 0, d.system >= 0];
+});
 t("process.time-release", () => {
     const a = process.hrtime();
     const d = process.hrtime(a);

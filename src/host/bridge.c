@@ -42,6 +42,7 @@
 #include <dirent.h>   /* opendir/readdir/closedir -- synchronous readdir primitive */
 #include <sys/sysinfo.h>  /* os.totalmem/freemem/uptime */
 #include <sys/vfs.h>      /* statfs -- fs.statfsSync */
+#include <sys/resource.h> /* getrusage -- process.cpuUsage */
 #include <signal.h>       /* process.kill */
 #include <sys/wait.h>     /* WEXITSTATUS -- execSync */
 #include <sys/utsname.h>  /* os.machine */
@@ -109,6 +110,7 @@ static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, J
 static JSValue js_pal_getgid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_getppid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_memory_usage(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_cpu_usage(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_exec_path(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_kill(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_fs_statfs_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -1921,6 +1923,21 @@ static JSValue js_pal_loadavg(JSContext *ctx, JSValueConst this_val, int argc, J
     return arr;
 }
 
+/* process.cpuUsage(): the process's consumed CPU time in microseconds. */
+static JSValue js_pal_cpu_usage(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) != 0) return JS_NewObject(ctx);
+    JSValue o = JS_NewObject(ctx);
+    if (JS_IsException(o)) return o;
+    int64_t user = (int64_t)ru.ru_utime.tv_sec * 1000000 + ru.ru_utime.tv_usec;
+    int64_t system = (int64_t)ru.ru_stime.tv_sec * 1000000 + ru.ru_stime.tv_usec;
+    JS_SetPropertyStr(ctx, o, "user", JS_NewInt64(ctx, user));
+    JS_SetPropertyStr(ctx, o, "system", JS_NewInt64(ctx, system));
+    return o;
+}
+
 /* process.memoryUsage(): the engine's own accounting. QuickJS has no V8-style
  * heap split, so rss/heapTotal/heapUsed all report the allocated bytes. */
 static JSValue js_pal_memory_usage(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
@@ -3441,6 +3458,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "getgid", JS_NewCFunction(jsctx, js_pal_getgid, "getgid", 0));
     JS_SetPropertyStr(jsctx, pal, "getppid", JS_NewCFunction(jsctx, js_pal_getppid, "getppid", 0));
     JS_SetPropertyStr(jsctx, pal, "memoryUsage", JS_NewCFunction(jsctx, js_pal_memory_usage, "memoryUsage", 0));
+    JS_SetPropertyStr(jsctx, pal, "cpuUsage", JS_NewCFunction(jsctx, js_pal_cpu_usage, "cpuUsage", 0));
     JS_SetPropertyStr(jsctx, pal, "execPath", JS_NewCFunction(jsctx, js_pal_exec_path, "execPath", 0));
     JS_SetPropertyStr(jsctx, pal, "kill", JS_NewCFunction(jsctx, js_pal_kill, "kill", 2));
     JS_SetPropertyStr(jsctx, pal, "execSync", JS_NewCFunction(jsctx, js_pal_exec_sync, "execSync", 1));
