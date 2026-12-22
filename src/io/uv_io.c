@@ -1544,7 +1544,9 @@ static void uv_io_fs_write_open_cb(uv_fs_t *req)
     uv_fs_req_cleanup(req);
 
     if (result < 0) {
-        op->cb(op->cb_data, QZ_ERR_GENERIC, "cannot open file for writing", 28);
+        int enoent = (int)result == UV_ENOENT;
+        op->cb(op->cb_data, enoent ? QZ_ERR_NOT_FOUND : QZ_ERR_GENERIC,
+               enoent ? "not found" : "cannot open file for writing", enoent ? 9 : 28);
         free(op->buf);
         free(op);
         return;
@@ -1812,8 +1814,10 @@ static void uv_io_fs_list_cb(uv_fs_t *req)
     uv_io_fs_op_t *op = (uv_io_fs_op_t *)req->data;
 
     if (req->result < 0) {
+        int enoent = (int)req->result == UV_ENOENT;
         uv_fs_req_cleanup(req);
-        op->cb(op->cb_data, QZ_ERR_GENERIC, "scandir error", 13);
+        op->cb(op->cb_data, enoent ? QZ_ERR_NOT_FOUND : QZ_ERR_GENERIC,
+               enoent ? "not found" : "scandir error", enoent ? 9 : 13);
         free(op);
         return;
     }

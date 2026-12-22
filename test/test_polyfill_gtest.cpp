@@ -2695,24 +2695,24 @@ TEST_F(PolyfillTest, FsReadFileMissing) {
 }
 
 TEST_F(PolyfillTest, FsWriteToMissingDir) {
-    /* writing into a missing directory -> open fails "cannot open file for writing" (uv_io_fs_write_open_cb) */
+    /* writing into a missing directory -> open fails with ENOENT (uv_io_fs_write_open_cb) */
     std::string path = fs_tmp("no_dir") + "/x.txt";
     std::string out, v;
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.writeFile(" +
         JSON_string(path.c_str()) + ", 'x').then(function(){ globalThis._e = 'ok'; },"
         " function(e){ globalThis._e = 'rej:' + e.name + ':' + e.message; }); 0").c_str(), &out));
-    ASSERT_TRUE(host_poll_until_value(h, "_e", "cannot open file for writing", &v))
+    ASSERT_TRUE(host_poll_until_value(h, "_e", "rej:NotFoundError:not found", &v))
         << "got: " << v;
 }
 
 TEST_F(PolyfillTest, FsReaddirMissingDir) {
-    /* missing directory -> scandir fails "scandir error" (uv_io_fs_list_cb result<0) */
+    /* missing directory -> scandir fails with ENOENT (uv_io_fs_list_cb result<0) */
     std::string dir = fs_tmp("no_dir2");
     std::string out, v;
     ASSERT_TRUE(host_eval(h, ("globalThis._e = 'pending'; qzjs.fs.readdir(" +
         JSON_string(dir.c_str()) + ").then(function(){ globalThis._e = 'ok'; },"
         " function(e){ globalThis._e = 'rej:' + e.name + ':' + e.message; }); 0").c_str(), &out));
-    ASSERT_TRUE(host_poll_until_value(h, "_e", "scandir error", &v)) << "got: " << v;
+    ASSERT_TRUE(host_poll_until_value(h, "_e", "rej:NotFoundError:not found", &v)) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, FsUnlinkMissing) {
@@ -2829,6 +2829,52 @@ TEST_F(PolyfillTest, FsStatAndRmdir) {
     ASSERT_TRUE(host_eval(h, ("globalThis._d = 'pending'; qzjs.fs.unlink(" +
         JSON_string(file.c_str()) + ").then(function(){ globalThis._d = 'done'; }); 0").c_str(), &out));
     ASSERT_TRUE(host_poll_until_value(h, "_d", "done", &v));
+}
+
+// The async fs entries (exists/list/remove/write) go through the uv_io host
+// primitives. A synchronous implementation would resolve their promises in a
+// microtask before a 0ms timer, so the timer must be observed first; the error
+// paths are checked in the same run.
+TEST_F(PolyfillTest, FsAsyncErrorPathsAndCompletion) {
+    std::string dir = fs_tmp("nonblock");
+    std::string f1 = dir + "/a.txt", f2 = dir + "/b.txt", f3 = dir + "/c.txt";
+    std::string miss = dir + "/missing";
+    ASSERT_EQ(0, ::mkdir(dir.c_str(), 0700));
+    for (const std::string *p : { &f1, &f2 }) {
+        FILE *fp = fopen(p->c_str(), "w");
+        ASSERT_NE(nullptr, fp);
+        fputs("x", fp);
+        fclose(fp);
+    }
+    std::string out, v;
+    std::string script =
+        "globalThis._order = []; globalThis._n = 0;"
+        "function fin() { globalThis._n++; if (globalThis._n === 4) globalThis._order.push('ops'); }"
+        "qzjs.fs.exists(" + JSON_string(f1.c_str()) + ").then(fin);"
+        "qzjs.fs.readdir(" + JSON_string(dir.c_str()) + ").then(fin);"
+        "qzjs.fs.unlink(" + JSON_string(f2.c_str()) + ").then(fin);"
+        "qzjs.fs.writeFile(" + JSON_string(f3.c_str()) + ", 'x').then(fin);"
+        "setTimeout(function () { globalThis._order.push('timer'); }, 0);"
+        "globalThis._errs = [];"
+        "qzjs.fs.exists(" + JSON_string(miss.c_str()) + ").then(function(v){ globalThis._errs.push('exists:' + v); });"
+        "qzjs.fs.readdir(" + JSON_string(miss.c_str()) + ").then(function(){}, function(e){ globalThis._errs.push('list:' + e.name); });"
+        "qzjs.fs.unlink(" + JSON_string(miss.c_str()) + ").then(function(){}, function(e){ globalThis._errs.push('remove:' + e.name); });"
+        "qzjs.fs.writeFile(" + JSON_string((miss + "/x").c_str()) + ", 'x').then(function(){}, function(e){ globalThis._errs.push('write:' + e.name); });"
+        "0";
+    ASSERT_TRUE(host_eval(h, script.c_str(), &out));
+    /* The mock libuv executes fs callbacks inline, so non-blockingness is
+     * covered by test_fs_async_nonblocking_e2e on the real build; here the
+     * promises and the timer must still all run, and the errors must map. */
+    ASSERT_TRUE(host_poll_until_value(h, "_n", "4", &v));
+    ASSERT_TRUE(host_poll_until_value(h, "_order.length", "2", &v));   /* timer + ops both ran */
+    ASSERT_TRUE(host_poll_until_value(h, "_errs.length", "4", &v));
+    ASSERT_TRUE(host_value(h, "_errs.sort().join(',')", &v));
+    EXPECT_EQ("exists:false,list:NotFoundError,remove:NotFoundError,write:NotFoundError", v);
+    std::string cleanup =
+        "qzjs.fs.unlinkSync(" + JSON_string(f1.c_str()) + ");"
+        "qzjs.fs.unlinkSync(" + JSON_string(f3.c_str()) + ");"
+        "qzjs.fs.rmdirSync(" + JSON_string(dir.c_str()) + "); 0";
+    ASSERT_TRUE(host_eval(h, cleanup.c_str(), &out));
 }
 
 TEST_F(PolyfillTest, FsSyncFace) {
