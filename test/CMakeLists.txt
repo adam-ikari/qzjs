@@ -282,6 +282,9 @@ endif()
 # option; $<TARGET_FILE:qz_cli> is resolved at generate time, when it exists.
 if(QZ_NODE_EXECUTABLE AND QZ_BUILD_CLI)
     set(_node_compat_env "QZJS=$<TARGET_FILE:qz_cli>")
+    if(NOT QZ_WITH_CRYPTO_EXT OR NOT QZ_WITH_COMPRESS OR NOT QZ_WITH_TEXTCODEC)
+        list(APPEND _node_compat_env "QZ_LEAN=1")
+    endif()
     # external polyfill mode: qzjs loads the polyfill from this file at runtime.
     if(QZ_POLYFILL_MODE STREQUAL "external")
         list(APPEND _node_compat_env

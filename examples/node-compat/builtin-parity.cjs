@@ -17,7 +17,10 @@ const { StringDecoder } = require("string_decoder");
 
 const syncOut = [];
 const asyncCases = [];
+// In a lean build (crypto/compress compiled out) some host-backed cases cannot pass.
+const LEAN = process.env.QZ_LEAN === "1";
 function t(name, fn) {
+    if (LEAN && /^web\.subtle-/.test(name)) { syncOut.push(name + "=SKIP"); return; }
     let value;
     try {
         value = fn();
@@ -26,7 +29,10 @@ function t(name, fn) {
     }
     syncOut.push(name + "=" + JSON.stringify(value));
 }
-function ta(name, fn) { asyncCases.push([name, fn]); }
+function ta(name, fn) {
+    if (LEAN && /^web\.subtle-/.test(name)) { asyncCases.push([name, async () => "SKIP"]); return; }
+    asyncCases.push([name, fn]);
+}
 
 t("path.join", () => path.join("/a", "../b", "./c/"));
 t("path.normalize", () => path.normalize("/a//b/../c"));

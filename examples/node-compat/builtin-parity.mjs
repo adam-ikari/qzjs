@@ -117,6 +117,8 @@ async function main() {
             const other = got.find((l) => l.startsWith(name + "="));
             if (other === line) {
                 console.log(`ok   ${line}`);
+            } else if (other !== undefined && other.endsWith("=SKIP")) {
+                console.log(`skip ${name}: lean build (host feature compiled out)`);
             } else if (KNOWN[name]) {
                 console.log(`known ${name}: ${KNOWN[name]}\n  node: ${line.slice(name.length + 1)}\n  qzjs: ${other === undefined ? "<missing>" : other.slice(name.length + 1)}`);
             } else {

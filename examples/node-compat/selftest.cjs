@@ -114,7 +114,8 @@ async function run() {
     });
 
     // Streaming zlib over the host's CompressionStream / DecompressionStream.
-    checkAsync("zlib gzip round-trip", async () => {
+    if (process.env.QZ_LEAN === "1") console.log("skip zlib gzip round-trip (lean build)");
+    else checkAsync("zlib gzip round-trip", async () => {
         const zlib = require("zlib");
         function through(stream, input) {
             return new Promise((resolve, reject) => {
