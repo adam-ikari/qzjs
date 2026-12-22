@@ -435,6 +435,7 @@ export function setupMessageChannel(pal) {
     });
     for (var i = 0; i < dead.length; i++) {
       var k = dead[i][0], p = dead[i][1], why = dead[i][2];
+      if (p._peerGone) continue;   /* idempotent: repeated death notices have no effect */
       /* Always only set _peerGone (postMessage drops silently), **never**
        * _detached -- the latter makes postMessage throw, while the spec semantics
        * after terminate are silent. */

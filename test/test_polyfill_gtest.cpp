@@ -2474,6 +2474,24 @@ TEST_F(PolyfillTest, MessageChannelMessaging) {
     EXPECT_NE(std::string::npos, v.find("false")) << "got: " << v;
 }
 
+/* Peer endpoint death (cross-process routing failure): __qz_endpoint_dead__
+ * dispatches one "error" on local ports whose peer lived at that endpoint, sets
+ * peerGone so later postMessage is silently dropped, and is idempotent. */
+TEST_F(PolyfillTest, MessagePortPeerEndpointDead) {
+    std::string v;
+    ASSERT_TRUE(host_value(h,
+        "var ch = new MessageChannel();\n"
+        "var ev = [];\n"
+        "ch.port2.addEventListener('error', function(e){ ev.push(e && e.type); });\n"
+        "ch.port2._peerThread = [7];\n"          /* pretend the peer was transferred to endpoint [7] */
+        "__qz_endpoint_dead__([7]);\n"
+        "__qz_endpoint_dead__([7]);\n"           /* idempotent: no second error */
+        "var posted = 'none';\n"
+        "try { ch.port2.postMessage('after'); posted = 'ok'; } catch (e) { posted = 'throw'; }\n"
+        "JSON.stringify([ev, posted, ch.port2._peerGone === true])", &v));
+    EXPECT_NE(std::string::npos, v.find("[[\"error\"],\"ok\",true]")) << "got: " << v;
+}
+
 /* Regression: postMessage's structured clone must happen at call time, not delivery time.
  * Same-thread delivery is a microtask; if the clone were deferred into the microtask, the caller
  * could transfer (detach) the same ArrayBuffer after postMessage returns, and delivery would read the detached buffer, giving the

@@ -3,6 +3,8 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(message-channel): endpoint death is idempotent**. `__qz_endpoint_dead__` dispatched an `error` on a peer port every time the same dead endpoint was reported; it now skips ports already marked `_peerGone`. The new gtest drives the handler directly (one error, later `postMessage` silent) and fails if the dispatch is removed.
+- **test(mp3): cross-process MessagePort crash cleanup in `make verify`**. The e2e (SIGKILL the worker process, peer gets an error, no stale route, fresh port still works) was not part of the local verify loop.
 - **test(fs): async fs stays off the event loop**. The exists/list/remove/write async entries go through the uv_io host primitives; a new real-I/O e2e runs concurrent 16 MiB reads beside a 0ms timer and requires the timer first, then repeats with the sync implementations as the mutation (ops first). It is wired into `make verify`. The mock-libuv gtest covers promise completion and the error paths instead, since its fs callbacks run inline.
 - **fix(io): ENOENT from fs list/write-open maps to NotFoundError**. `uv_io_fs_list_cb` and `uv_io_fs_write_open_cb` reported `QZ_ERR_GENERIC`, so W3C callers saw `UnknownError` for a missing path. They now report `QZ_ERR_NOT_FOUND`, matching stat/unlink.
 - **test(e2e): parent-death watchdog**. The new e2e spins on the RT main thread, kills the CLI parent and requires the RT child to exit; it fails without the watchdog (verified by disabling it: child still alive after 15s). Wired into `make verify`.
