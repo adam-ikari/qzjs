@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-22T18:08:36.598Z._
+_Auto-generated. Last updated 2026-12-22T19:52:12.022Z._
 
 - [a2-worker-robustness](pages/a2-worker-robustness.md) — category: decision | tags: [worker, suspend, transferable, robustness, gtest] | - **范围**：ROADMAP A2「多上下文 / Worker 健壮性」= 软挂起恢复边界、transferable 泄漏、worker 错误事件流全覆盖，交付 gtest + 压力。
 - [agent-notify-protocol](pages/agent-notify-protocol.md) — category: concept | tags: [agent-ops, protocol] | 汇报协议（用户裁决 2026-11-13，绑定 agent-ops）：
@@ -94,6 +94,7 @@ _Auto-generated. Last updated 2026-12-22T18:08:36.598Z._
 - [streams-b3-semantics](pages/streams-b3-semantics.md) — category: decision | tags: [streams, wintertc, ecma-429] | - **背景**：ROADMAP B3（streams 覆盖）对照 WHATWG Streams 语义审计 polyfill/src/streams.js，发现 pipeTo/tee/pipeThrough/releaseLock 四处真实缺口。
 - [streams-throughput-vs-node](pages/streams-throughput-vs-node.md) — category: finding | tags: [streams, web-streams-polyfill, performance, benchmark] | **结论：非 qzjs 自身 bug。
 - [strict-mode-sandbox](pages/strict-mode-sandbox.md) — category: decision | tags: [security, sandbox, P2] | ## 定位裁决
+- [test-file-ctest-audit](pages/test-file-ctest-audit.md) — category: reference | tags: [testing, ctest, audit] | <current best understanding — replace this with the real content>
 - [test262-ctest-fix](pages/test262-ctest-fix.md) — category: decision | tags: [test262, ctest, cmake] | ## 现象
 - [tls-ca-trust-store](pages/tls-ca-trust-store.md) — category: decision | tags: [tls, security, api, mbedtls] | ## 是什么
 - [ts-bytecode-aot-bundle](pages/ts-bytecode-aot-bundle.md) — category: concept | status: draft | tags: [aot, bytecode, ts, experiment] | # 实验方向：TS → 字节码 → AOT wasm + 回落字节码捆绑引擎
