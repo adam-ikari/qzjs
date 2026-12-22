@@ -128,7 +128,10 @@ docs-dev:
 ASAN_FLAGS  = -fsanitize=address -fno-omit-frame-pointer -g
 ASAN_OPTS   = detect_leaks=1:detect_stack_use_after_return=0
 # 精简扩展档：与 ci.yml 的 asan job 保持一致，少编 wasm/tls 换取构建时间
-LEAN_EXT    = -DQZ_WITH_WAMR=OFF -DQZ_WITH_TLS=OFF -DQZ_WITH_CRYPTO_EXT=OFF -DQZ_WITH_COMPRESS=OFF -DQZ_WITH_TEXTCODEC=OFF
+# WAMR stays ON: the AOT engine is required and cannot be disabled (src/qzvm/CMakeLists.txt).
+# SIMDE_SRC lets an offline machine point FetchContent at an existing simde checkout.
+LEAN_EXT    = -DQZ_WITH_TLS=OFF -DQZ_WITH_CRYPTO_EXT=OFF -DQZ_WITH_COMPRESS=OFF -DQZ_WITH_TEXTCODEC=OFF \
+              $(if $(SIMDE_SRC),-DFETCHCONTENT_SOURCE_DIR_SIMDE=$(SIMDE_SRC),)
 
 ## ASan+LSan 测试套件（tests=ON）
 asan:
@@ -142,9 +145,7 @@ asan:
 ## 无网络时 simde 源码指向已有 checkout：make verify-asan SIMDE_SRC=<build>/_deps/simde-src
 verify-asan:
 	$(CMAKE) -B build_asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQZ_BUILD_TESTS=ON \
-	  -DQZ_WITH_WAMR=ON -DQZ_WITH_TLS=OFF -DQZ_WITH_CRYPTO_EXT=OFF \
-	  -DQZ_WITH_COMPRESS=OFF -DQZ_WITH_TEXTCODEC=OFF \
-	  $(if $(SIMDE_SRC),-DFETCHCONTENT_SOURCE_DIR_SIMDE=$(SIMDE_SRC),) \
+	  $(LEAN_EXT) \
 	  -DCMAKE_C_FLAGS="$(ASAN_FLAGS)" -DCMAKE_CXX_FLAGS="$(ASAN_FLAGS)" \
 	  -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address
 	$(CMAKE) --build build_asan --parallel
