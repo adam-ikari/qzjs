@@ -216,6 +216,15 @@
       data = globalThis.__qz_port_frame_body__(data);   /* strip the routing header */
     }
     var o = __qz_deserialize__(data);
+    /* Shutdown drain (M-P4): the parent sends this through the normal message
+     * path, so FIFO guarantees every message queued before it was dispatched.
+     * Reply with the dispatched count; do not deliver it to the user handler. */
+    if (o && typeof o === 'object' && o.__qz_drain__ !== undefined) {
+      pal.postMessage(__qz_serialize__({ __qz_drain_ack__: o.__qz_drain__,
+                                         n: globalThis.__qz_drained__ || 0 }));
+      return;
+    }
+    globalThis.__qz_drained__ = (globalThis.__qz_drained__ || 0) + 1;
     /* SW control messages (parent thread → SW thread), kept out of the user message stream */
     if (o && typeof o === 'object' && o.__qz_sw__ === 'enter') {
       swEnter(o);

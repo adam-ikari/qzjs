@@ -38,6 +38,11 @@
 
 static uv_pipe_t g_parent_pipe;
 
+/* M-P4 shutdown drain: the JS hook runs once per process; a timeout makes the
+ * runtime exit non-zero (visible to the host) after teardown. */
+static int g_drain_hook_done = 0;
+static int g_drain_timed_out = 0;
+
 /* Parent-death watchdog: a process-lifetime thread, see where it is started. */
 typedef struct { qz_t *rt; int fd; } parent_watch_t;
 static void parent_watch_thread(void *arg)
@@ -1076,6 +1081,45 @@ int rt_main_entry(int argc, char **argv)
         if (is_server &&
             __atomic_load_n(&rt->wait_idle, __ATOMIC_ACQUIRE) &&
             qz_loop_idle(rt)) {
+            /* M-P4 worker drain: let the JS worker layer flush queued inbound
+             * messages before teardown terminates the process workers. The
+             * hook returns false while draining (its timeout timer keeps the
+             * loop non-idle); a timeout is reported and makes the exit code
+             * non-zero. */
+            if (!g_drain_hook_done) {
+                int ready = 1;
+                JSContext *dctx = qz_get_active_jsctx(rt);
+                if (dctx) {
+                    JSValue g = JS_GetGlobalObject(dctx);
+                    JSValue fn = JS_GetPropertyStr(dctx, g, "__qz_drain_workers__");
+                    if (JS_IsFunction(dctx, fn)) {
+                        JSValue r = JS_Call(dctx, fn, g, 0, NULL);
+                        if (JS_IsException(r)) {
+                            JSValue ex = JS_GetException(dctx);
+                            JS_FreeValue(dctx, ex);
+                        } else {
+                            ready = JS_ToBool(dctx, r);
+                        }
+                        JS_FreeValue(dctx, r);
+                    }
+                    JS_FreeValue(dctx, fn);
+                    JS_FreeValue(dctx, g);
+                }
+                if (!ready) continue;
+                g_drain_hook_done = 1;
+                if (dctx) {
+                    JSValue g2 = JS_GetGlobalObject(dctx);
+                    JSValue to = JS_GetPropertyStr(dctx, g2, "__qz_drain_timed_out__");
+                    g_drain_timed_out = JS_ToBool(dctx, to);
+                    JS_FreeValue(dctx, to);
+                    JS_FreeValue(dctx, g2);
+                    if (g_drain_timed_out && rt->host_emit) {
+                        /* Visible to the host: an error frame sets its exit code. */
+                        const char *emsg = "{\"type\":\"error\",\"error\":\"worker shutdown drain timed out after 5s\"}";
+                        rt->host_emit(rt, emsg, strlen(emsg));
+                    }
+                }
+            }
             qz_ipc_child_emit_ctl(QZ_IPC_CTL_IDLE_ACK);
             __atomic_store_n(&rt->shutting_down, 1, __ATOMIC_RELEASE);
             break;
@@ -1095,7 +1139,7 @@ int rt_main_entry(int argc, char **argv)
     free(rt);
     free(bytecode);
     free(script);
-    return 0;
+    return g_drain_timed_out ? 1 : 0;
 
 fail:
     free(bytecode);

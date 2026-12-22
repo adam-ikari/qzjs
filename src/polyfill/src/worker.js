@@ -39,6 +39,49 @@
 
 export function setupWorker(pal) {
   var self = globalThis;
+  /* ── Shutdown drain (M-P4) ──
+   * The host's graceful close calls __qz_drain_workers__ from the C idle check.
+   * We send a sentinel through each PROCESS worker's normal message path; the
+   * worker boot replies with the dispatched count once it reaches the sentinel
+   * (FIFO: every earlier message was dispatched). A 5s timer keeps the loop
+   * non-idle while waiting and makes the timeout visible. */
+  var drainState = null;
+  var drainDone = false;
+  function drainAck(id) {
+    if (!drainState) return;
+    drainState.pending.delete(id);
+    if (drainState.pending.size) return;
+    if (drainState.timer !== null) clearTimeout(drainState.timer);
+    drainState = null;
+    drainDone = true;
+  }
+  globalThis.__qz_drain_workers__ = function () {
+    if (drainDone) return true;
+    if (drainState) return !!drainState.done;
+    var procs = [];
+    workers.forEach(function (w) { if (w && w._proc) procs.push(w); });
+    if (!procs.length) { drainDone = true; return true; }
+    var st = { pending: new Set(), done: false, timer: null };
+    drainState = st;
+    st.timer = setTimeout(function () {
+      st.timer = null;
+      st.done = true;
+      globalThis.__qz_drain_timed_out__ = true;
+      st.pending.clear();   /* the runtime reports the timeout (log + exit code) */
+    }, 5000);
+    for (var i = 0; i < procs.length; i++) {
+      var w = procs[i];
+      st.pending.add(w._id);
+      try { w.postMessage({ __qz_drain__: w._id }); }
+      catch (e) { st.pending.delete(w._id); }
+    }
+    if (!st.pending.size) {
+      if (st.timer !== null) clearTimeout(st.timer);
+      drainState = null; drainDone = true;
+      return true;
+    }
+    return false;
+  };
   var workers = new Map();   /* worker id -> Worker instance (THREAD ids 1-16,
                                 PROCESS ids >= 1000; the two backends never collide) */
 
@@ -343,6 +386,7 @@ export function setupWorker(pal) {
       w.dispatchEvent(errEv);
       return;
     }
+    if (d && typeof d === 'object' && d.__qz_drain_ack__ !== undefined) { drainAck(d.__qz_drain_ack__); return; }
     /* Worker message carrying transferred MessagePorts: unpack ports + payload */
     if (d && typeof d === 'object' && d.__qz_ports) {
       var ports = [];
