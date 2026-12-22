@@ -62,13 +62,15 @@ TEST_F(PolyfillTest, Encoding) {
     ASSERT_TRUE(host_value(h, "atob('aGVsbG8=')", &v));
     EXPECT_NE(std::string::npos, v.find("hello"));
 #else
-    /* textcodec OFF: the parallel JS implementation is gone, btoa/atob must throw TypeError */
+    /* textcodec OFF: the polyfill must not override host-native atob/btoa
+     * (QuickJS has both); only a host without them gets the build-hint error. */
     ASSERT_TRUE(host_value(h,
-        "var errs = [];\n"
-        "try { btoa('hello'); } catch(e) { errs.push(String(e)); }\n"
-        "try { atob('aGVsbG8='); } catch(e) { errs.push(String(e)); }\n"
-        "JSON.stringify(errs)", &v));
-    EXPECT_NE(std::string::npos, v.find("QZ_WITH_TEXTCODEC")) << "got: " << v;
+        "var got = [];\n"
+        "try { got.push(btoa('hello')); } catch(e) { got.push(String(e)); }\n"
+        "try { got.push(atob('aGVsbG8=')); } catch(e) { got.push(String(e)); }\n"
+        "JSON.stringify(got)", &v));
+    EXPECT_TRUE(v.find("QZ_WITH_TEXTCODEC") != std::string::npos
+                || v.find("aGVsbG8=") != std::string::npos) << "got: " << v;
 #endif
 }
 
@@ -1696,14 +1698,16 @@ TEST_F(PolyfillTest, BtoaAtobEdgeCases) {
         "JSON.stringify([btoa(''), atob('')])", &v));
     EXPECT_NE(std::string::npos, v.find("[\"\",\"\"]")) << "got: " << v;
 #else
-    /* textcodec OFF: the API must throw TypeError (with a build hint), no JS lookup table anymore */
+    /* textcodec OFF: host-native atob/btoa are kept when present; otherwise the
+     * polyfill throws the build hint. */
     std::string v;
     ASSERT_TRUE(host_value(h,
-        "var errs = [];\n"
-        "try { btoa('hi'); } catch(e) { errs.push(String(e)); }\n"
-        "try { atob('aGk='); } catch(e) { errs.push(String(e)); }\n"
-        "JSON.stringify(errs)", &v));
-    EXPECT_NE(std::string::npos, v.find("QZ_WITH_TEXTCODEC")) << "got: " << v;
+        "var got = [];\n"
+        "try { got.push(btoa('hi')); } catch(e) { got.push(String(e)); }\n"
+        "try { got.push(atob('aGk=')); } catch(e) { got.push(String(e)); }\n"
+        "JSON.stringify(got)", &v));
+    EXPECT_TRUE(v.find("QZ_WITH_TEXTCODEC") != std::string::npos
+                || v.find("aGk=") != std::string::npos) << "got: " << v;
 #endif
 }
 

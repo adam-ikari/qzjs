@@ -3946,7 +3946,8 @@ void uv_io_http_request(qz_t *rt,
 #else
         /* Error out early before doing any network I/O */
         uv_io_http_finalize(op);
-        cb(cb_data, QZ_ERR_NETWORK, "TLS not supported: compile with QZ_WITH_TLS", 45);
+        cb(cb_data, QZ_ERR_NETWORK, "TLS not supported: compile with QZ_WITH_TLS",
+           sizeof("TLS not supported: compile with QZ_WITH_TLS") - 1);
         return;
 #endif
     }
