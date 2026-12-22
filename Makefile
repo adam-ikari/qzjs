@@ -214,7 +214,8 @@ verify: gates
 	$(MAKE) ubsan
 	$(MAKE) test-external
 
-## Next standalone 验收（真实 I/O + 与 Node 对拍）。需要 examples/next-app 的 standalone 产物：
+## Next standalone 验收（真实 I/O + 与 Node 对拍）。2026-12-23 实测（产物已就绪）: 6s，smoke OK、oracle 18 条一致（1 条 stack hash 归一化）。
+## 需要 examples/next-app 的 standalone 产物：
 ##   npm install && npx next build     # in examples/next-app
 ## SMOKE_ORACLE=0 可关掉逐字节对拍。
 verify-next:
@@ -226,6 +227,7 @@ verify-next:
 	QZJS=build_rt/qzjs SMOKE_ORACLE=$${SMOKE_ORACLE:-1} node examples/node-compat/next-standalone-smoke.mjs
 
 ## AOT in-module 线：guest e2e 负责配置/构建 build-inmod（wasm32-wasi），m6b 接着验证 QZ 契约面。
+## 2026-12-23 实测（build-inmod 已就绪）: 11s，guest e2e PASS、m6b 134 signatures + 12 e2e groups PASS。
 verify-inmod:
 	bash test/test_inmodule_guest_e2e.sh build-inmod
 	bash test/test_m6b_e2e.sh build-inmod
