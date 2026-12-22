@@ -188,7 +188,8 @@ verify: gates
 	         test_worker_thread_storage_e2e test_worker_builtins_parity_e2e \
 	         test_seed_determinism_e2e test_mem_limit_e2e \
 	         service_worker_e2e service_worker_sw1_e2e service_worker_sw2_e2e \
-	         service_worker_sw3_e2e service_worker_sw3_update_e2e; do \
+	         service_worker_sw3_e2e service_worker_sw3_update_e2e \
+	         test_parent_death_watchdog_e2e; do \
 	  printf '%-32s ' "$$s"; \
 	  bash test/$$s.sh ./build_rt/qzjs >/dev/null 2>&1 && echo PASS || { echo FAIL; exit 1; }; \
 	done
