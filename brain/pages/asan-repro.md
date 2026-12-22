@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [asan, testing, memory]
 created: "2026-12-22T19:30:46"
-updated: "2026-12-22T22:54:04"
+updated: "2026-12-22T23:42:32"
 ---
 
 <!-- compiled_truth -->
@@ -60,4 +60,10 @@ cd build_asan && ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0 \
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: make verify-fuzz 2026-12-22
+  affects: [asan-repro]
+
+- time: 2026-12-22T23:42:32
+  kind: evidence
+  summary: "2026-12-22 用新 corpus 重跑 verify-asan：44/44 全绿（build_asan，SIMDE_SRC 离线）。corpus 分类（1005 个输入）：52 个能被 JS_ReadObject 完整反序列化，其余在 read-after-end / checksum / version / symbol type 等处失败；挑 1251 字节的完全解析输入入库为 test/fuzz-corpus/seed-read-ok-60786001.bin，覆盖 atom/字符串/opcode 的完整读取路径（版本绑定 QuickJS BC_VERSION，升级后它退化为普通无效输入，无害）。"
+  source: "commit pending; make verify-asan 2026-12-22"
   affects: [asan-repro]
