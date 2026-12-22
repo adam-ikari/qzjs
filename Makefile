@@ -29,7 +29,7 @@ BUILD_TYPE  ?= Release
 QZC_TS_OPT  = $(if $(filter %.ts,$(SRC)),-DQZ_QZC_TS=ON,)
 
 .PHONY: all build build-qzc qzjs run qzc bc example grpc test test-offline test-external test-qzc \
-        docs docs-dev verify verify-next verify-inmod asan asan-rt ubsan gates clean
+        docs docs-dev verify verify-next verify-inmod verify-asan asan asan-rt ubsan gates clean
 
 all: build
 
@@ -134,6 +134,18 @@ LEAN_EXT    = -DQZ_WITH_WAMR=OFF -DQZ_WITH_TLS=OFF -DQZ_WITH_CRYPTO_EXT=OFF -DQZ
 asan:
 	$(CMAKE) -B build_asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQZ_BUILD_TESTS=ON \
 	  $(LEAN_EXT) -DCMAKE_C_FLAGS="$(ASAN_FLAGS)" -DCMAKE_CXX_FLAGS="$(ASAN_FLAGS)" \
+	  -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address
+	$(CMAKE) --build build_asan --parallel
+	cd build_asan && ASAN_OPTIONS=$(ASAN_OPTS) ctest -E test262 --output-on-failure
+
+## ASan 回归（非必填，与 CI asan job 同判据）：沿用 build_asan 跑除 test262 外全套。
+## 无网络时 simde 源码指向已有 checkout：make verify-asan SIMDE_SRC=<build>/_deps/simde-src
+verify-asan:
+	$(CMAKE) -B build_asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQZ_BUILD_TESTS=ON \
+	  -DQZ_WITH_WAMR=ON -DQZ_WITH_TLS=OFF -DQZ_WITH_CRYPTO_EXT=OFF \
+	  -DQZ_WITH_COMPRESS=OFF -DQZ_WITH_TEXTCODEC=OFF \
+	  $(if $(SIMDE_SRC),-DFETCHCONTENT_SOURCE_DIR_SIMDE=$(SIMDE_SRC),) \
+	  -DCMAKE_C_FLAGS="$(ASAN_FLAGS)" -DCMAKE_CXX_FLAGS="$(ASAN_FLAGS)" \
 	  -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address
 	$(CMAKE) --build build_asan --parallel
 	cd build_asan && ASAN_OPTIONS=$(ASAN_OPTS) ctest -E test262 --output-on-failure

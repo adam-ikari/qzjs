@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-22T07:15:49.489Z._
+_Auto-generated. Last updated 2026-12-22T11:30:46.864Z._
 
 - [a2-worker-robustness](pages/a2-worker-robustness.md) — category: decision | tags: [worker, suspend, transferable, robustness, gtest] | - **范围**：ROADMAP A2「多上下文 / Worker 健壮性」= 软挂起恢复边界、transferable 泄漏、worker 错误事件流全覆盖，交付 gtest + 压力。
 - [agent-notify-protocol](pages/agent-notify-protocol.md) — category: concept | tags: [agent-ops, protocol] | 汇报协议（用户裁决 2026-11-13，绑定 agent-ops）：
@@ -26,6 +26,7 @@ _Auto-generated. Last updated 2026-12-22T07:15:49.489Z._
 - [aot-sub1x-root-cause](pages/aot-sub1x-root-cause.md) — category: reference | tags: [aot, performance, analysis, cross-boundary] | ## 结论（2026-11-24 路线更正）
 - [aot-wasm-tagged-backend](pages/aot-wasm-tagged-backend.md) — category: decision | tags: [aot, wasm, emitter, qzvm, perf] | # AOT tagged 后端（emitter.js → wasm）
 - [aot-zod-hotspot-measurement](pages/aot-zod-hotspot-measurement.md) — category: reference | tags: [aot, hotspot, benchmark, zod] | # zod 热点度量（按模块耗时/调用数/占比 top-N + 翻转可行性 + async/generator 标注）
+- [asan-repro](pages/asan-repro.md) — category: reference | tags: [asan, testing, memory] | <current best understanding — replace this with the real content>
 - [ast-fragment-split](pages/ast-fragment-split.md) — category: decision | tags: [aot, ast, interp, decision] | # AST 驱动的 wasm/interp 片段拆分
 - [async-context-propagation](pages/async-context-propagation.md) — category: decision | tags: [quickjs, async_hooks, AsyncLocalStorage, promise, engine] | 需求：Next 的 AsyncLocalStorage 必须在 await 之后看到续体注册时的 store。
 - [bc-reader-hardening](pages/bc-reader-hardening.md) — category: decision | tags: [fuzz, quickjs, bytecode, security] | ## 字节码读取器加固（untrusted stream 防御）
