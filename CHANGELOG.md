@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(qzc): the usage text advertises `-h` / `--help`**. The flags worked but were not documented; `test_qzc_ts_e2e` now runs `--help` and requires the usage to mention it (fails without the line).
 - **build: repair the asan/asan-rt/ubsan targets**. `LEAN_EXT` passed `-DQZ_WITH_WAMR=OFF`, which the current rule ("AOT needs a wasm engine") rejects, so all three targets failed at configure. WAMR stays on; `SIMDE_SRC` now feeds FetchContent for offline machines, and `verify-asan` reuses the same flags. Verified: `make verify-asan SIMDE_SRC=...` -> 44/44.
 - **test(node-compat): skip host-backed cases in lean builds**. With crypto/compress/textcodec compiled out, the subtle-crypto parity cases and the zlib self-test cannot pass. The CMake tests export `QZ_LEAN=1` when one of them is off; parity reports those lines as `=SKIP` (the driver accepts it) and the self-test skips zlib. The ASan suite is then clean: 44/44, no memory errors.
 - **fix(io): the "TLS not supported" error passed a wrong length (global-buffer-overflow)**. Found by the ASan suite: `cb(..., "TLS not supported: compile with QZ_WITH_TLS", 45)` reads two bytes past the 43-byte literal when the bridge builds the JS string. It now uses `sizeof(...) - 1`. The polyfill encoding tests also accept host-native `atob`/`btoa` (the polyfill no longer overrides them when present).

@@ -53,6 +53,7 @@ static void usage(FILE *out) {
         "Without a mode flag, .ts input produces JS+wasm and other input produces bytecode.\n"
         "  --wasm      compile to <out-prefix>.js + <out-prefix>.wasm (any input; JS must be valid TS)\n"
         "  --bytecode  compile to qzjs bytecode for 'qzjs --bytecode <out.bc>' (TS is type-stripped first)\n"
+        "  -h, --help  show this help\n"
         "\n"
         "JS input produces qzjs bytecode for 'qzjs --bytecode <out.bc>'.\n"
         "TS input produces exactly <out-prefix>.js and <out-prefix>.wasm.\n"

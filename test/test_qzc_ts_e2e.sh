@@ -6,6 +6,10 @@ build=${1:-"$root/build-qzc"}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# -h / --help are supported; the usage text must advertise them.
+help_out=$("$build/qzc" --help)
+printf '%s' "$help_out" | grep -q -- "--help"
+
 cat > "$work/main.ts" <<'TS'
 export class Box {
     constructor(public value: number) {}
