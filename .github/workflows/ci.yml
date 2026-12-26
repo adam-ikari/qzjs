@@ -292,8 +292,8 @@ jobs:
         working-directory: build
 
   # ============================================================================
-  # Non-UTF encodings: QZ_WITH_NONUTF_ENCODINGS=ON adds Latin-1/replacement
-  # labels to TextDecoder and rebuilds the polyfill with them enabled.
+  # Non-UTF encodings: explicitly enable the full WHATWG legacy encoding set
+  # (already the default) to keep the ON build path covered in CI.
   # ============================================================================
   nonutf-encodings:
     runs-on: ubuntu-latest
@@ -1224,6 +1224,14 @@ jobs:
           bash test/test_mp3_port_e2e.sh ./build/qzjs
           bash test/test_mp4_storage_crash_e2e.sh ./build/qzjs
           bash test/test_mr2_composition_e2e.sh ./build/qzjs
+          # Graceful worker drain (incl. the self-closed-worker case), orphan
+          # watchdog and non-blocking async fs: local verify already runs these.
+          bash test/test_mp4_drain_e2e.sh ./build/qzjs
+          bash test/test_parent_death_watchdog_e2e.sh ./build/qzjs
+          bash test/test_fs_async_nonblocking_e2e.sh ./build/qzjs
+          # THREAD worker must not mount the process Web Storage proxy (K2:
+          # calloc-zeroed worker config reported PROCESS under ISOLATED).
+          bash test/test_worker_thread_storage_e2e.sh ./build/qzjs
 
       # M-P7：邮箱宿主契约（库零回调；宿主经 qz_recv_message/qz_message_fd 消费）。
       - name: e2e — mailbox host contract (M-P7)

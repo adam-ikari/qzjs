@@ -51,19 +51,21 @@ static wamr_state_t g_wamr_state;   /* process singleton, M-R1 §13.2: see CAS s
  * makes the real init run exactly once per process, and WAMR's
  * wasm_runtime_init_thread_env is a no-op when the thread env exists.
  *
- * Initialize WAMR runtime (once). M-R1 §13.2: 多实例（如并发 worker
- * 线程同时走到这里）必须只让一个线程跑 wasm_runtime_init——WAMR 全局
- * 状态（内存池/函数表）不支持并发 init。CAS 状态机：
- *   0 = 未初始化 → CAS 报主者 → init → 置 1
- *   1 = 已初始化 / 初始化完成 → 直接通过
- *   2 = 初始化进行中（非报主者 spin 等待；报主者失败回滚到 0）
- * 项目严格 -std=c99（无 _Atomic）：uint32_t + __atomic 内建，与
- * bridge.c g_qz_next_port_id 同款。 */
-/* WAMR runtime 一次性初始化。默认走 wasm_runtime_init()；开启源码级调试时
- * 必须走 wasm_runtime_full_init() 并填 ip_addr —— debug-engine 只在
- * full_init 的 init_args.ip_addr 非空时被 wasm_debug_engine_init() 初始化
- * （wasm_runtime_common.c:786），否则后续 wasm_runtime_start_debug_instance*
- * 会因 g_debug_engine==NULL 直接返回 0（日志里表现为「无法启动调试实例」）。*/
+ * Initialize WAMR runtime (once). M-R1 §13.2: with multiple instances (e.g. concurrent worker
+ * threads reaching here at the same time) only one thread may run wasm_runtime_init -- WAMR's
+ * global state (memory pool/function table) does not support concurrent init. CAS state
+ * machine:
+ *   0 = uninitialized → CAS claims ownership → init → set 1
+ *   1 = initialized / init complete → pass through
+ *   2 = init in progress (non-owners spin; an owner that fails rolls back to 0)
+ * The project is strictly -std=c99 (no _Atomic): uint32_t + __atomic builtins, same as
+ * bridge.c's g_qz_next_port_id. */
+/* One-time WAMR runtime init. Default is wasm_runtime_init(); with source-level debugging
+ * enabled it must be wasm_runtime_full_init() with ip_addr filled in -- the debug engine is
+ * only initialized by wasm_debug_engine_init() when full_init's init_args.ip_addr is
+ * non-empty (wasm_runtime_common.c:786); otherwise later wasm_runtime_start_debug_instance*
+ * calls return 0 immediately because g_debug_engine==NULL (visible in logs as "cannot start
+ * debug instance"). */
 static bool wamr_runtime_init_once(void)
 {
 #ifdef QZ_WAMR_DEBUG_INTERP
@@ -82,13 +84,14 @@ static bool wamr_runtime_init_once(void)
 }
 
 #if WASM_ENABLE_MULTI_MODULE != 0
-/* M6b PoC: multi-module reader — 按 import module name 找 libqzvm.wasm。
- * emitter 产物 import "qz" "memory" + "qz" "qz_add" 等 → WAMR instantiate 时
- * 调 reader("qz") → 返回 libqzvm.wasm buffer → 加载注册 → import 链接到
- * libqzvm export（共享 memory + 函数）。路径经 QZ_LIBQZVM_WASM 环境变量
- * （PoC）；未设则当前目录 libqzvm.wasm。
- * uint8/uint32 是 WAMR typedef（platform_common.h:102 = uint8_t）；ext_wamr
- * 未 include 该 header，用 uint8_t/uint32_t（同型）+ cast 注册。 */
+/* M6b PoC: multi-module reader -- finds libqzvm.wasm by import module name.
+ * Emitter output imports "qz" "memory" + "qz" "qz_add" etc. → when WAMR instantiates it
+ * calls reader("qz") → returns the libqzvm.wasm buffer → loaded and registered → the
+ * import links to the libqzvm export (shared memory + functions). The path comes from
+ * the QZ_LIBQZVM_WASM environment variable (PoC); if unset, libqzvm.wasm in the current
+ * directory.
+ * uint8/uint32 are WAMR typedefs (platform_common.h:102 = uint8_t); ext_wamr does not
+ * include that header, so use uint8_t/uint32_t (same type) + cast when registering. */
 static bool
 qz_module_reader(package_type_t module_type, const char *module_name,
                  uint8_t **p_buffer, uint32_t *p_size)
@@ -166,15 +169,16 @@ static int wamr_ensure_runtime(void)
                                         __ATOMIC_ACQUIRE)) {
             if (!wamr_runtime_init_once()) {
                 __atomic_store_n(&g_wamr_state.initialized, 0,
-                                 __ATOMIC_RELEASE);   /* 回滚：后续实例可重试 */
+                                 __ATOMIC_RELEASE);   /* rollback: later instances may retry */
                 return -1;
             }
             /* qz_host natives: always registered — merged single-module wasm
              * imports qz_host regardless of multi-module mode. */
             qz_register_qz_host_natives();
 #if WASM_ENABLE_MULTI_MODULE != 0
-            /* M6b PoC: 注册 multi-module reader，WAMR 按 import module name
-             * 自动加载 submodule（emitter 产物 import "qz" 链接 libqzvm.wasm）。*/
+            /* M6b PoC: register the multi-module reader; WAMR loads submodules
+             * automatically by import module name (emitter output imports "qz" linked
+             * to libqzvm.wasm). */
             wasm_runtime_set_module_reader((module_reader)qz_module_reader,
                                            (module_destroyer)qz_module_destroyer);
 #endif
@@ -182,16 +186,16 @@ static int wamr_ensure_runtime(void)
         } else {
             while (__atomic_load_n(&g_wamr_state.initialized,
                                    __ATOMIC_ACQUIRE) != 1)
-                sched_yield();   /* 并发实例等首次 init 落定 */
+                sched_yield();   /* concurrent instances wait for the first init to settle */
         }
     }
 
-    /* Per-thread signal env: 每个 qzjs 实例跑在自己的 worker 线程上，而
-     * WAMR 的 thread signal env（thread_signal_inited）是线程局部状态，
-     * 仅在首次 runtime init 的线程里被设置。不初始化的话，第二个及以后
-     * 的实例（新线程）调用 wasm 函数会报
-     * "thread signal env not inited"。该调用幂等（thread_signal_inited
-     * 已置位时直接返回成功）。 */
+    /* Per-thread signal env: every qzjs instance runs on its own worker thread, and
+     * WAMR's thread signal env (thread_signal_inited) is thread-local state set only
+     * in the thread that did the first runtime init. Without initializing it, the
+     * second and later instances (new threads) get "thread signal env not inited"
+     * when calling wasm functions. The call is idempotent (returns success directly
+     * when thread_signal_inited is already set). */
     if (!wasm_runtime_init_thread_env()) {
         return -1;
     }
@@ -362,11 +366,12 @@ static void wamr_instance_finalizer(JSRuntime *jsrt, JSValue val)
 static void wamr_global_class_finalizer(JSRuntime *jsrt, JSValue val);
 static void wamr_memory_class_finalizer(JSRuntime *jsrt, JSValue val);
 
-/* gc_mark：向 QuickJS 循环收集器暴露 opaque 内 JSValue 强边（quickjs-ng
- * mark_children 走 class gc_mark）。缺失时 instance↔module、exports.memory
- * 持有者→instance、global→instance、import closure→js_func 等边对 GC 不可见
- * → 引用环不可回收 → JS_FreeRuntime 断言 gc_obj_list 非空（wasm3 后端同款
- * 缺陷已修，见 ext_wasm3.c）。定义在各 wrap 结构之后。 */
+/* gc_mark: expose the strong JSValue edges held inside the opaque to the QuickJS cycle
+ * collector (quickjs-ng mark_children goes through class gc_mark). Without it the edges
+ * instance↔module, exports.memory owner→instance, global→instance, import
+ * closure→js_func etc. are invisible to GC → reference cycles cannot be collected →
+ * JS_FreeRuntime asserts gc_obj_list is non-empty (the same defect was fixed in the
+ * wasm3 backend, see ext_wasm3.c). Defined after each wrap struct. */
 static void wamr_instance_gc_mark(JSRuntime *jsrt, JSValue val, JS_MarkFunc *mark_cb);
 static void wamr_global_class_gc_mark(JSRuntime *jsrt, JSValue val, JS_MarkFunc *mark_cb);
 static void wamr_memory_class_gc_mark(JSRuntime *jsrt, JSValue val, JS_MarkFunc *mark_cb);
@@ -801,9 +806,10 @@ static JSValue wamr_wasm_instantiate(JSContext *ctx, JSValueConst this_val,
 
 /* WebAssembly.compileStreaming / instantiateStreaming
  *
- * v1 语义等价实现：接受 Promise<Response> 或含 arrayBuffer() 方法的对象，
- * 取完整字节后交给 compile / instantiate（不要求真·逐块流式编译）。
- * magic: 0 = compileStreaming, 1 = instantiateStreaming。
+ * v1 semantically equivalent implementation: accepts a Promise<Response> or an object
+ * with an arrayBuffer() method, takes the full bytes and hands them to compile /
+ * instantiate (true chunk-by-chunk streaming compilation is not required).
+ * magic: 0 = compileStreaming, 1 = instantiateStreaming.
  */
 static JSValue wamr_wasm_streaming(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv, int magic)
@@ -813,8 +819,8 @@ static JSValue wamr_wasm_streaming(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowTypeError(ctx,
             "WebAssembly.*Streaming requires at least 1 argument");
     }
-    /* async IIFE：resolve source → arrayBuffer() → compile / instantiate。
-     * options（AOT 旁路 {aot, aotFail}）原样透传给 compile/instantiate。 */
+    /* async IIFE: resolve source → arrayBuffer() → compile / instantiate.
+     * options (AOT bypass {aot, aotFail}) are passed through to compile/instantiate. */
     const char *compile_prog =
         "(async function(src, options) {                                  "
         "  var r = (src && typeof src.then === 'function') ? await src : src;"
@@ -835,7 +841,7 @@ static JSValue wamr_wasm_streaming(JSContext *ctx, JSValueConst this_val,
     JSValue fn = JS_Eval(ctx, prog, strlen(prog), "<wasm-streaming>",
                          JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(fn)) return fn;
-    /* 三个位置参数（src, [imports], [options]）按 argc 透传 */
+    /* Three positional parameters (src, [imports], [options]) passed through by argc */
     JSValue args[3];
     args[0] = argv[0];
     args[1] = (argc >= 2) ? argv[1] : JS_UNDEFINED;
@@ -1203,9 +1209,10 @@ static int wamr_register_module_imports(JSContext *ctx, wamr_module_wrap_t *wrap
         if (!imp.module_name || !imp.name) continue;
         if (imp.kind != WASM_IMPORT_EXPORT_KIND_FUNC) continue; /* instance-time error */
 #if WASM_ENABLE_MULTI_MODULE != 0
-        /* M6b: multi-module 开时，"qz" function import 由 reader 加载
-         * libqzvm.wasm 提供（共享 memory + 内联绑定函数），跳过 native
-         * registration（否则 dispatch 到 JS shim 拦截 multi-module reader）。 */
+        /* M6b: with multi-module on, the "qz" function import is provided by the
+         * reader-loaded libqzvm.wasm (shared memory + inline bound functions), so skip
+         * native registration (otherwise dispatch reaches the JS shim and intercepts
+         * the multi-module reader). */
         if (imp.module_name && strcmp(imp.module_name, "qz") == 0) continue;
 #endif
 
@@ -1347,9 +1354,10 @@ static int wamr_build_instance_imports(JSContext *ctx, wasm_module_t module,
         wasm_runtime_get_import_type(module, i, &imp);
         if (!imp.module_name || !imp.name) continue;
 #if WASM_ENABLE_MULTI_MODULE != 0
-        /* M6b: multi-module 开时，"qz" import（function+memory）在 load 阶段
-         * 经 reader 链接到 libqzvm submodule（共享 memory + 内联绑定函数），
-         * 跳过 JS importObject 查找 + memory import 不支持检查。 */
+        /* M6b: with multi-module on, the "qz" import (function+memory) is linked to
+         * the libqzvm submodule by the reader at load time (shared memory + inline
+         * bound functions), so skip the JS importObject lookup + the unsupported
+         * memory import check. */
         if (strcmp(imp.module_name, "qz") == 0) continue;
 #endif
         /* Only function imports are implemented; memory/global/table imports
@@ -1506,8 +1514,9 @@ static JSValue wamr_call_exported_func(JSContext *ctx, JSValueConst this_val,
                 return JS_ThrowTypeError(ctx, "WebAssembly function: invalid i32 argument %u", j);
             break;
         case WASM_I64:
-            /* 看不到 NaN-box 的宿主直接传 BigInt（qzvm._fromJS 恒返回 BigInt）；
-             * JS_ToInt64 拒收 BigInt，须用 ...Ext 版本。 */
+            /* Hosts that cannot see NaN-boxing pass BigInt directly (qzvm._fromJS
+             * always returns BigInt); JS_ToInt64 rejects BigInt, so use the ...Ext
+             * variants. */
             if (JS_ToInt64Ext(ctx, &wargs[j].of.i64, argv[j]) != 0)
                 return JS_ThrowTypeError(ctx, "WebAssembly function: invalid i64 argument %u", j);
             break;
@@ -1556,8 +1565,9 @@ static JSValue wamr_call_exported_func(JSContext *ctx, JSValueConst this_val,
     if (results[0].kind == WASM_I32)
         return JS_NewInt32(ctx, results[0].of.i32);
     else if (results[0].kind == WASM_I64)
-        /* 必须返回 BigInt：JS_NewInt64 对 >2^31 的值转 float64，
-         * 会毁掉 NaN-box 位型（句柄高 16 位 0x7FF9/0x7FFA 恰在 f64 NaN 区外）。 */
+        /* Must return BigInt: JS_NewInt64 turns values >2^31 into float64,
+         * which would destroy the NaN-box bit pattern (the handle's high 16 bits
+         * 0x7FF9/0x7FFA sit just outside the f64 NaN range). */
         return JS_NewBigInt64(ctx, results[0].of.i64);
     else if (results[0].kind == WASM_F32)
         return JS_NewFloat64(ctx, (double)results[0].of.f32);
@@ -1618,9 +1628,10 @@ static JSValue wamr_instance_constructor(JSContext *ctx, JSValueConst new_target
     }
 
     /* Instantiate.
-     * host_managed_heap_size 是 wasm_runtime_module_malloc 的池（guest 侧 malloc
-     * 走的是它自己线性内存里的 wasi-libc 堆，不是这个）；qzjs 从不调 module_malloc，
-     * 故只需最小值。原 8 MiB 每实例 mprotect 提交，是纯浪费。 */
+     * host_managed_heap_size is the pool for wasm_runtime_module_malloc (guest-side
+     * malloc uses the wasi-libc heap in its own linear memory, not this one); qzjs
+     * never calls module_malloc, so the minimum suffices. The old 8 MiB mprotect-
+     * committed per instance was pure waste. */
     char error_buf[128] = {0};
     wasm_module_inst_t module_inst = wasm_runtime_instantiate(mod_wrap->module,
                                                               64 * 1024,
@@ -1665,12 +1676,13 @@ static JSValue wamr_instance_constructor(JSContext *ctx, JSValueConst new_target
     wasm_runtime_set_custom_data(module_inst, wrap);
 
 #ifdef QZ_WAMR_DEBUG_INTERP
-    /* 源码级调试：把该实例的 cluster 绑定到 WAMR debug-interp（GDB RSP over
-     * TCP）。仅 bytecode 模块可调（AOT 实例在 WAMR 内部直接拒绝并告警）。
-     * 端口由 QZ_WAMR_DEBUG_PORT 决定：0=自动分配，-1=用 RuntimeInitArgs
-     * 全局设置；未设则默认 0（自动）。仅当构建开 QZ_WITH_WAMR_DEBUG_INTERP
-     * 时此块才存在——该函数在 WAMR 内被 (THREAD_MGR && DEBUG_INTERP) 守卫，
-     * 未开调试的构建调用会链接失败。 */
+    /* Source-level debugging: bind this instance's cluster to the WAMR debug-interp
+     * (GDB RSP over TCP). Only callable for bytecode modules (AOT instances are refused
+     * with a warning inside WAMR). The port comes from QZ_WAMR_DEBUG_PORT:
+     * 0=auto-assign, -1=use the RuntimeInitArgs global setting; unset defaults to 0
+     * (auto). This block only exists when the build enables QZ_WITH_WAMR_DEBUG_INTERP --
+     * inside WAMR the function is guarded by (THREAD_MGR && DEBUG_INTERP), so calling it
+     * in a non-debug build would fail to link. */
     {
         const char *port_env = getenv("QZ_WAMR_DEBUG_PORT");
         int32_t dbg_port = port_env ? (int32_t)atoi(port_env) : 0;
@@ -1983,15 +1995,18 @@ static JSValue wamr_global_constructor(JSContext *ctx, JSValueConst new_target,
 }
 
 /* WAMR AOT bypass (Tier 0/1): WebAssembly.compile / instantiate /
- * compileStreaming / instantiateStreaming 接受非标准可选 options 参数
- * {aot: aotBytes, aotFail?: fn}。提供 .aot 字节时 AOT 优先（wasm_runtime_load
- * 按 \0aot 魔数自动分派到 AOT 加载器）；AOT 加载失败（版本/arch/ABI/损坏）
- * 则静默回退解释器路径（fail-open，用可移植 .wasm 字节），并调用 aotFail(e)
- *（若有）暴露失败原因；仅提供 .aot 字节（无 .wasm 保底）时失败照抛 TypeError。
- * 基类 C 入口（compile/instantiate）被捕获复用，非 AOT 调用与既有 promise /
- * instance 语义完全一致。instantiate 的模块参数形式用 buffer-source 判定区分
- * （Module 对象不是 ArrayBuffer/TypedArray；不能靠 instanceof——C 构造器未接
- * .prototype，instanceof 会抛 TypeError）。
+ * compileStreaming / instantiateStreaming accept a non-standard optional options
+ * parameter {aot: aotBytes, aotFail?: fn}. When .aot bytes are provided AOT takes
+ * priority (wasm_runtime_load dispatches to the AOT loader by the \0aot magic);
+ * if AOT loading fails (version/arch/ABI/corruption) it silently falls back to the
+ * interpreter path (fail-open, using the portable .wasm bytes) and calls aotFail(e)
+ * (if given) to expose the reason; if only .aot bytes are provided (no .wasm
+ * fallback) the failure still throws a TypeError.
+ * The base C entry points (compile/instantiate) are captured and reused, so non-AOT
+ * calls keep the existing promise / instance semantics exactly. instantiate's
+ * module-argument form is told apart by buffer-source detection (a Module object is
+ * not an ArrayBuffer/TypedArray; instanceof cannot be used -- the C constructors
+ * expose no .prototype, so instanceof would throw a TypeError).
  */
 static const char k_wamr_aot_shim[] =
     "(function(wasm){"
@@ -2095,9 +2110,10 @@ static int wamr_ext_init(qz_ext_t *ext, qz_t *rt)
     /* Register WebAssembly on global */
     JS_SetPropertyStr(ctx, global, "WebAssembly", wasm_obj);
 
-    /* AOT bypass shim (Tier 0/1)：给 WebAssembly.compile / instantiate 装
-     * JS wrapper，接受可选 {aot, aotFail} options（AOT 优先 + fail-open 回退），
-     * 基类 C 入口被捕获复用。streaming 两条 C 入口已在 shim 里透传 options。 */
+    /* AOT bypass shim (Tier 0/1): install JS wrappers on WebAssembly.compile /
+     * instantiate that accept optional {aot, aotFail} options (AOT priority +
+     * fail-open fallback), reusing the captured base C entry points. The two C
+     * streaming entry points already pass options through from the shim. */
     {
         JSValue shim = JS_Eval(ctx, k_wamr_aot_shim, strlen(k_wamr_aot_shim),
                                "<wasm-aot-shim>", JS_EVAL_TYPE_GLOBAL);
@@ -2118,20 +2134,23 @@ static void wamr_ext_destroy(qz_ext_t *ext, qz_t *rt)
 {
     (void)ext;
     (void)rt;
-    /* 卸载本线程安装的 WAMR signal 环境（SIGSEGV/SIGBUS handler、栈 guard
-     * pages、sigaltstack）。WAMR 的 guard pages 与 signal handler 都是进程
-     * 级副作用：不清理的话，下一个实例（新 worker 线程）在 os_thread_signal_init
-     * 里 touch_pages 会撞上遗留的 PROT_NONE 页而 SIGSEGV。销毁发生在 worker
-     * 线程内（qz_thread_teardown → qz_ctx_destroy），与本线程的
-     * wasm_runtime_init_thread_env 对称。 */
+    /* Uninstall the WAMR signal env installed by this thread (SIGSEGV/SIGBUS
+     * handlers, stack guard pages, sigaltstack). WAMR's guard pages and signal
+     * handlers are process-level side effects: if not cleaned up, the next instance
+     * (a new worker thread) would hit leftover PROT_NONE pages in
+     * os_thread_signal_init's touch_pages and SIGSEGV. Destruction happens inside the
+     * worker thread (qz_thread_teardown → qz_ctx_destroy), symmetric with this
+     * thread's wasm_runtime_init_thread_env. */
     wasm_runtime_destroy_thread_env();
-    /* 注意：绝不在此清空 wamr_*_class_id。qzjs teardown 顺序是
-     * ctx_destroy（含本 destroy）→ JS_FreeRuntime，而 JS_FreeRuntime 内部
-     * 的 JS_RunGC 依赖 finalizer/gc_mark 用 class_id 经 JS_GetOpaque 取 wrap；
-     * 清零后 finalizer 的 JS_GetOpaque 返回 NULL 直接 return →
-     * instance wrap 的 module_obj 引用永不释放 → gc_obj_list 断言非空。
-     * 每个 runtime 是全新 qz_t（calloc，字段天然 0），JS_NewClassID 在
-     * register_classes 里重新分配，无需手动重置。（wasm3 后端同款注释。） */
+    /* Note: never clear wamr_*_class_id here. qzjs teardown order is
+     * ctx_destroy (including this destroy) → JS_FreeRuntime, and JS_FreeRuntime's
+     * internal JS_RunGC relies on finalizers/gc_mark fetching the wrap via
+     * JS_GetOpaque with the class_id; after clearing, the finalizer's JS_GetOpaque
+     * returns NULL and returns early → the instance wrap's module_obj reference is
+     * never released → gc_obj_list assertion fires. Each runtime is a fresh qz_t
+     * (calloc, fields naturally 0), and JS_NewClassID reallocates in
+     * register_classes, so no manual reset is needed. (Same comment as the wasm3
+     * backend.) */
 }
 
 static int wamr_ext_suspend(qz_ext_t *ext, qz_t *rt)

@@ -5,6 +5,7 @@
 // The C layer answers "registered" (verified:true) for everything; only the
 // presentation layer knows whether a breakpoint can ever fire.
 import { EventEmitter } from 'node:events';
+import { runtimeExecutable } from './lib/runtime.mjs';
 import { writeFileSync, existsSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { QzjsDebugSession } from '../out/adapter/qzjsDebugSession.js';
@@ -27,9 +28,7 @@ const cfg = {
   request: 'launch',
   name: 'verified',
   program: SRC,
-  runtimeExecutable:
-    process.env.QZJS_RUNTIME ||
-    fileURLToPath(new URL('../../../build_dbg/qzjs', import.meta.url)),
+  runtimeExecutable,
   runtimeArgs: [],
   env: {},
 };

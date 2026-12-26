@@ -1,11 +1,12 @@
-/* qzjs example: websocket — WebSocket echo 服务器
+/* qzjs example: websocket — WebSocket echo server
  *
- * 演示 serve() 的 ws 路由：/echo 升级为 WebSocket，onmessage 回显。
- * 纯 JS 应用层实现 WebSocket 协议（qzjs 只提供监听 + 升级 + 收发帧）。
+ * Demonstrates serve()'s ws routes: /echo upgrades to WebSocket, onmessage echoes.
+ * The WebSocket protocol is implemented in the pure-JS application layer (qzjs only
+ * provides listen + upgrade + frame send/receive).
  *
- * 运行（起服务器）：
+ * Run (starts the server):
  *   ./build/qzjs examples/websocket/websocket.js
- * 另开终端用 node 客户端连：
+ * In another terminal, connect with the node client:
  *   node -e 'const W=require("ws");const w=new W("ws://127.0.0.1:19000/echo");w.on("open",()=>w.send("hello"));w.on("message",d=>{console.log("echo:",d.toString());process.exit(0)})'
  */
 const PORT = 19000;
@@ -16,14 +17,14 @@ serve({
     '/echo': (conn) => {
       conn.onopen = () => console.log('client connected /echo');
       conn.onmessage = (ev) => {
-        // text 帧数据是字符串；binary 帧是 Uint8Array
+        // text frame data is a string; binary frames are Uint8Array
         const text = typeof ev.data === 'string' ? ev.data : 'binary(' + ev.data.byteLength + 'b)';
-        console.log('  收到:', text);
+        console.log('  received:', text);
         conn.send('echo: ' + text);
       };
       conn.onclose = () => console.log('client disconnected');
       conn.onerror = (e) => console.log('ws error');
     },
   },
-}, (req) => 'HTTP 请求命中非 ws 路径');
+}, (req) => 'HTTP request hit a non-ws path');
 console.log('WebSocket echo server @ ws://127.0.0.1:' + PORT + '/echo');

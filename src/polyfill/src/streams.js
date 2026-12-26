@@ -1,24 +1,27 @@
 /**
  * qzjs polyfill: Streams API
  *
- * 三大流类全套（ReadableStream / WritableStream / TransformStream 及其
- * 控制器、Reader / Writer、两个 QueuingStrategy）委托
- * web-streams-polyfill@4.3.0（https://github.com/MattiasBuelens/web-streams-polyfill，
- * MIT，零依赖）。走 ponyfill 入口（主入口导出即纯工厂、无 globalThis 副作用），
- * 保住 qzjs 的 lazy 加载语义。
+ * Full set of the three stream classes (ReadableStream / WritableStream /
+ * TransformStream and their controllers, Reader / Writer, two QueuingStrategy)
+ * delegated to web-streams-polyfill@4.3.0
+ * (https://github.com/MattiasBuelens/web-streams-polyfill, MIT, zero
+ * dependencies). Uses the ponyfill entry (the main entry exports pure factories
+ * with no globalThis side effects), preserving qzjs's lazy loading semantics.
  *
- * 保留自研（wsp 不含）：
- *   - CompressionStream / DecompressionStream：委托 pal.nativeCompress /
- *     pal.nativeDecompress（C 扩展 miniz）
- *   - TextEncoderStream / TextDecoderStream：Encoding 规范，非 streams 规范
+ * Kept in-house (wsp doesn't provide):
+ *   - CompressionStream / DecompressionStream: delegate to pal.nativeCompress /
+ *     pal.nativeDecompress (C extension miniz)
+ *   - TextEncoderStream / TextDecoderStream: Encoding spec, not the streams spec
  *
- * 依赖：EventTarget（AbortSignal）——背压、pipeTo({signal}) 中止、tee、BYOB
- * 全按 WHATWG 规范由 wsp 提供（自研为简化实现，含已知排队/背压边界缺口）。
+ * Dependencies: EventTarget (AbortSignal) -- backpressure, pipeTo({signal})
+ * abort, tee, BYOB are all provided by wsp per the WHATWG spec (the in-house
+ * version was a simplified implementation with known queueing/backpressure
+ * edge-case gaps).
  *
- * 行为差异（自研 → wsp）：
- *   - 排队/背压、BYOB、tee、cancel/abort 语义补全为规范行为
- *   - 控制器经 start(c) 捕获供 shim 使用（不再直取流内部字段）
- *   - 体积（minified）：18.2KB → 62.1KB（+43.9KB）
+ * Behavioral differences (in-house -> wsp):
+ *   - Queueing/backpressure, BYOB, tee, cancel/abort semantics completed to spec
+ *   - Controller captured via start(c) for the shim (no longer reads stream internals)
+ *   - Size (minified): 18.2KB -> 62.1KB (+43.9KB)
  */
 
 import {
@@ -46,8 +49,9 @@ export function setupStreams(pal) {
   // pal.nativeDecompress (registered by the compress extension).
   // If the extension is not loaded, these classes throw.
   //
-  // 两 class 共享同一骨架（DRY）：write 攒 chunk，close 一次 native 调用，
-  // 结果 enqueue 进 readable 后关闭。控制器经 start(c) 捕获，不依赖流内部字段。
+  // Both classes share one skeleton (DRY): write accumulates chunks, close makes
+  // one native call, the result is enqueued into readable and then closed. The
+  // controller is captured via start(c), not read from stream internals.
   // ================================================================
 
   function makeNativeStream(name, nativeFn, missingMsg) {
@@ -118,13 +122,13 @@ export function setupStreams(pal) {
   // ================================================================
   // TextEncoderStream / TextDecoderStream
   //
-  // 基于自有 TextEncoder/TextDecoder（text-encoding.js），读写侧用 wsp 流。
+  // Built on the native TextEncoder/TextDecoder; the read/write sides use wsp streams.
   // ================================================================
 
   class TextEncoderStream {
     constructor() {
-      this.encoding = 'utf-8';
-
+      var encoder = new TextEncoder();
+      var pending = '';
       var self = this;
       var readableController;
       self._readable = new ReadableStream({
@@ -133,33 +137,42 @@ export function setupStreams(pal) {
 
       self._writable = new WritableStream({
         write: function (chunk) {
-          if (typeof chunk === 'string') {
-            readableController.enqueue(new TextEncoder().encode(chunk));
-          } else {
-            readableController.enqueue(chunk);
+          /* DOMString 转换（ToString；Symbol 抛 TypeError）*/
+          var s = pending + ('' + chunk);
+          pending = '';
+          if (s.length > 0) {
+            var last = s.charCodeAt(s.length - 1);
+            if (last >= 0xD800 && last <= 0xDBFF) {
+              pending = s.slice(-1);
+              s = s.slice(0, -1);
+            }
           }
+          if (s)
+            readableController.enqueue(encoder.encode(s));
           return Promise.resolve();
         },
         close: function () {
+          if (pending) {
+            readableController.enqueue(encoder.encode(pending));
+            pending = '';
+          }
           readableController.close();
           return Promise.resolve();
         }
       });
     }
 
+    get encoding() { return 'utf-8'; }
     get readable() { return this._readable; }
     get writable() { return this._writable; }
   }
 
   class TextDecoderStream {
     constructor(label, options) {
-      label = label || 'utf-8';
-      options = options || {};
-      this.encoding = label.toLowerCase();
-      this.fatal = options.fatal || false;
-      this.ignoreBOM = options.ignoreBOM || false;
-
-      var decoder = new TextDecoder(label, { fatal: this.fatal, ignoreBOM: this.ignoreBOM });
+      /* 让原生 TextDecoder 做 WebIDL 转换、标签校验（未知/replacement → RangeError）
+       * 与 options 校验；属性读取器直接复用它的规范化结果。 */
+      var decoder = new TextDecoder(label, options);
+      this._decoder = decoder;
       var self = this;
       var readableController;
       self._readable = new ReadableStream({
@@ -172,7 +185,7 @@ export function setupStreams(pal) {
           try {
             decoded = decoder.decode(chunk, { stream: true });
           } catch (e) {
-            /* fatal 解码错误：error readable（规范 TextDecoderStream） */
+            /* fatal decode error: error the readable (per the TextDecoderStream spec) */
             try { readableController.error(e); } catch (x) {}
             throw e;
           }
@@ -198,6 +211,9 @@ export function setupStreams(pal) {
       });
     }
 
+    get encoding() { return this._decoder.encoding; }
+    get fatal() { return this._decoder.fatal; }
+    get ignoreBOM() { return this._decoder.ignoreBOM; }
     get readable() { return this._readable; }
     get writable() { return this._writable; }
   }

@@ -83,7 +83,7 @@ const BUILTIN_FNS = {
 // 内建构造器（new X(...) / X(...)）：宿主直接调用（返回宿主对象句柄 0x7FFD）。
 const BUILTIN_CTORS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError",
   "EvalError", "URIError", "Map", "Set", "WeakMap", "WeakSet", "Date", "Array", "Object", "RegExp", "Promise", "Proxy",
-  "Uint8Array", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "ArrayBuffer", "DataView", "URL", "URLSearchParams", "File", "Blob"]);
+  "Uint8Array", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "ArrayBuffer", "DataView", "URL", "URLSearchParams", "File", "Blob", "TextEncoder", "TextDecoder"]);
 // ES 规范「无 [[Call]]」的内建构造器：普通调用必须 TypeError（Map()/Set()/WeakMap()/Proxy），
 // 与 V8/规范一致。其余（Date/RegExp/Array/TypedArray/Error 族…）无 new 也可调用。
 const BUILTIN_REQUIRE_NEW = new Set(["Map", "Set", "WeakMap", "WeakSet", "Proxy"]);
@@ -104,7 +104,7 @@ const _dvw = new DataView(_ab);
 function _writeF64(n, le) { _dvw.setFloat64(0, n, le); return _dvw.getBigInt64(0, le); }
 function _readF64(b, le) { _dvw.setBigInt64(0, b, le); return _dvw.getFloat64(0, le); }
 // UTF-8 字节 → 字符串（wasm 字符串句柄低 32 位 = offset，字节在 offset+4 起；u8 = 线性内存视图）。
-// QuickJS 无原生 TextDecoder（qzjs 的 TextDecoder 是 JS polyfill，反而更慢），故两条路径：
+// 不依赖宿主是否提供 TextDecoder（standalone JS host 可能没有，guest 有 C 原生实现但批量解码更快），故两条路径：
 //   ① ASCII 快路径（绝大多数场景）：Uint32Array 批量测高位（4 字节/次），命中则直接
 //      String.fromCharCode.apply(null, u8.subarray(...))——免 JS 逐字节解码。1MB ≈ 27ms。
 //   ② 非 ASCII：逐字节解 UTF-8 → UTF-16 code unit 到定长缓冲，每 65535（apply 参数上限）
@@ -157,6 +157,8 @@ function _utf8(u8, s, e) {
 
 function makeQzvm(strings, opts) {
   const handles = [undefined, null];      // index 0=undefined、1=null（固定槽，供 wasm 内 null 字面量用 0x7FF9|1）；其余从 2 起
+  const timers = new Map();              // timer id → {h: 原生句柄, repeat}
+  let nextTimerId = 1;
 
   const numToBits = (n) => _writeF64(n, true);
   const bitsToNum = (b) => _readF64(BigInt.asIntN(64, b), true);
@@ -514,13 +516,17 @@ function makeQzvm(strings, opts) {
   };
   // 闭包调用：handle → 堆对象 [funcidx:i32][nCaps:i32][cell×N i64]。
   // blk = off+8（cell 起点），按 lamMeta[funcidx]={name,n} 调 wasm 导出 __lam_N。
-  const closureCall = (handle, a0, a1, a2, a3, ovfArr, recv) => {
+  const closureCall = (handle, a0, a1, a2, a3, ovfArr, recv, argc) => {
     if ((BigInt.asUintN(64, handle) >> 48n) === HOST_HI) {         // 宿主函数句柄（顶层函数作值/回调）→ 直接调用
       const hf = handles[idxOf(handle)];
       if (typeof hf !== "function") throw new Error("closure_call: 非函数值");
       const selfArg = (recv === undefined || recv === TAG) ? undefined : toJS(recv);   // thisArg（map/filter 第 2 实参、.call 的 receiver）→ JS this
       const exA = (ovfArr === undefined || ovfArr === TAG) ? [] : (toJS(ovfArr) || []);   // 溢出实参（ovf[0] = 实参 3，已在 a3）
-      return ret(hf.apply(selfArg, [a0, a1, a2, a3].filter(givenSlot).map(toJS).concat(exA.slice(1))));   // 只传真传了的实参
+      // argc = 实参个数（0 = 旧约定）：显式 undefined/null 也要传；缺省槽必须省略（arguments.length）。
+      const fixed = argc >= 0 ? [a0, a1, a2, a3].slice(0, Math.min(argc, 4)).map(toJS)
+                             : [a0, a1, a2, a3].filter(givenSlot).map(toJS);
+      const rest = argc >= 0 ? (argc > 4 ? exA.slice(1) : []) : exA.slice(1);
+      return ret(hf.apply(selfArg, fixed.concat(rest)));
     }
     const off = Number(BigInt.asUintN(64, handle) & 0xffff_ffffn);
     const funcidx = new DataView(mem.buffer).getUint32(off, true);   // 免 4 对齐（bump 偏移可非 4 倍数）
@@ -644,11 +650,17 @@ function makeQzvm(strings, opts) {
   // 数组方法（recv=0x7FFB 原生数组）。回调（map/filter/reduce/…）为闭包句柄，
   // 经 closure_call(handle, v, i, arr) 调用 wasm 侧箭头函数。
   // 4 参槽中未传的实参由 emitter 填 undefined 句柄（0x7FF9|0）；变参方法（concat）据此过滤。
+  // An absent slot is filled with the undefined handle (0x7FF9|0) by the emitter.
+  // null (0x7FF9|1) is a real argument and must never be filtered out.
   const givenSlot = (x) => {
     if (x === undefined) return false;
     const u = BigInt.asUintN(64, x);
-    return !(u >> 48n === TAG_HI && (u & 0xffff_ffffn) <= 1n);
+    return !(u >> 48n === TAG_HI && (u & 0xffff_ffffn) === 0n);
   };
+  // ToIntegerOrInfinity for index conversion: undefined/NaN become 0, everything
+  // else is truncated. A bare Math.trunc leaves NaN in place, making every
+  // at/with/toSpliced lookup miss.
+  const toIntOrInf = (x) => { const n = Number(x); return n !== n ? 0 : Math.trunc(n); };
   // 数组迭代器（values/keys/entries）：惰性读 wasm 内存 → 迭代期间的 push/length 变化可见（JS 迭代的是活数组）
   // —— 类名作值：clsId → 缓存 JS 构造器（prototype 链 + 静态方法（含 @@hasInstance））——
   const classObjs = new Map();             // clsId → JS 构造器对象
@@ -836,13 +848,14 @@ function makeQzvm(strings, opts) {
   // WAMR AOT 容忍该错配，故只有 pure-wasm 路径崩。此处统一归一为 TAG（= undefined 的句柄表示）。
   const callM = (fn, args) => { const r = fn(...args); return r === undefined ? TAG : r; };
   // 类方法派发（method_call 的实例/宿主承载共用）：fn = wasm 方法导出，m = classMeta 方法元，recv/args 为 tagged。
-  const dispatchMethCls = (fn, m, recv, a0, a1, a2, a3, ovf) => {
+  const dispatchMethCls = (fn, m, recv, a0, a1, a2, a3, ovf, argc) => {
     const R = callM;   // void 方法（i64 签名缺失）在 pure-wasm 下返回 undefined → 归一为 TAG
     const ex = (ovf === undefined || ovf === TAG) ? [] : (toJS(ovf) || []);
     const flat = [a0, a1, a2, a3].concat(ex.slice(1).map(bitsOf));   // 统一为 tagged（ex 元素是 JS 值）
     if (m.rest) {
       const nFix = m.synthThis ? Math.max(0, (m.n || 2) - 2) : ((m.n || 1) - 1);
-      const tail = flat.slice(nFix).filter(givenSlot);
+      // 前 4 槽按 argc 判存在（0 = 旧约定），溢出段恒存在。
+      const tail = flat.slice(nFix).filter((x, i) => nFix + i >= 4 || (argc >= 0 ? nFix + i < argc : givenSlot(x)));
       const head = flat.slice(0, nFix);
       const out2 = [recv].concat(head, [arrWriteback(tail.map(toJS))]);
       while (out2.length < 5) out2.push(TAG);
@@ -924,25 +937,28 @@ function makeQzvm(strings, opts) {
       dv.setBigInt64(dataOff + i * 8, i < m ? items[i] : TAG, true);
     return recv;
   };
-  const doArrMethod = (recv, mid, a0, a1, a2, a3, ex) => {   // ex = 溢出实参（ovf[1..]，ovf[0] 已在 a3）
-    const extra = (first) => [a0, a1, a2, a3].slice(first).filter(givenSlot).map(toJS);
+  const doArrMethod = (recv, mid, a0, a1, a2, a3, ex, argc) => {   // ex = 溢出实参（ovf[1..]，ovf[0] 已在 a3）；argc = 实参个数（0 = 旧约定）
+    const slots = [a0, a1, a2, a3];
+    const given = (i) => argc >= 0 ? i < argc : givenSlot(slots[i]);   // 显式 undefined/null 算已传
+    const extra = (first) => slots.slice(first).filter((x, i) => given(first + i)).map(toJS);
     const name = strings[mid];
     const arr = () => arrRead(recv);
-    const cbv = (h, v, i, acc) => toJS(closureCall(h, bitsOf(v), box(i), acc === undefined ? recv : acc, TAG, undefined, givenSlot(a1) ? a1 : undefined));   // thisArg（map/filter…第 2 实参）→ 闭包 receiver（合成方法 lambda 的 this）
+    const cbv = (h, v, i, acc) => toJS(closureCall(h, bitsOf(v), box(i), acc === undefined ? recv : acc, TAG, undefined, given(1) ? a1 : undefined, argc));   // thisArg（map/filter…第 2 实参）→ 闭包 receiver（合成方法 lambda 的 this）
     let r;
     switch (name) {
-      case "indexOf":     r = givenSlot(a1) ? arr().indexOf(toJS(a0), toJS(a1)) : arr().indexOf(toJS(a0)); break;   // 未传 fromIndex 必须**省略实参**（传 undefined 语义不同）
-      case "lastIndexOf": r = givenSlot(a1) ? arr().lastIndexOf(toJS(a0), toJS(a1)) : arr().lastIndexOf(toJS(a0)); break;
-      case "includes":    r = givenSlot(a1) ? arr().includes(toJS(a0), toJS(a1)) : arr().includes(toJS(a0)); break;   // SameValueZero；不跳洞；支持 fromIndex
+      case "indexOf":     r = given(1) ? arr().indexOf(toJS(a0), toJS(a1)) : arr().indexOf(toJS(a0)); break;   // 未传 fromIndex 必须**省略实参**（传 undefined 语义不同）
+      case "lastIndexOf": r = given(1) ? arr().lastIndexOf(toJS(a0), toJS(a1)) : arr().lastIndexOf(toJS(a0)); break;
+      case "includes":    r = given(1) ? arr().includes(toJS(a0), toJS(a1)) : arr().includes(toJS(a0)); break;   // SameValueZero；不跳洞；支持 fromIndex
       case "findLast":    { const a2 = arr(); const v = toJS(a0); r = a2.slice().reverse().find((x, i) => !!toJS(closureCall(a0, bitsOf(x), box(a2.length - 1 - i), TAG))); break; }
       case "findLastIndex": { const a2 = arr(); let idx = -1; for (let i = a2.length - 1; i >= 0; i--) { if (toJS(closureCall(a0, bitsOf(a2[i]), box(i), TAG))) { idx = i; break; } } r = idx; break; }
-      case "slice":       r = arr().slice(toJS(a0), givenSlot(a1) ? toJS(a1) : undefined); break;
+      case "slice":       r = arr().slice(toJS(a0), given(1) ? toJS(a1) : undefined); break;
       case "concat":      r = arr().concat(...extra(0)); break;
       case "join":        r = arr().map(x => x === undefined || x === null ? "" : String(x)).join(toJS(a0) === undefined ? "," : String(toJS(a0))); break;
       case "reverse":     r = arrSetInPlace(recv, arr().reverse()); return recv;
       case "shift":       { const a = arr(); r = a.length ? a.shift() : undefined; arrSetInPlace(recv, a); return ret(r); }
-      case "unshift":     { const a = arr(); a.unshift(toJS(a0)); arrSetInPlace(recv, a); return box(a.length); }
-      case "push":        { const a = arr(); a.push(...[a0, a1, a2, a3].filter(givenSlot).map(toJS).concat(ex || [])); arrSetInPlace(recv, a); return box(a.length); }   // 展开/动态路径的 push（快路径见发射器）
+      // unshift 同 push：a1..a3/溢出槽都必须插入（JS 语义插入全部实参），只插 a0 会静默丢参
+      case "unshift":     { const a = arr(); a.unshift(...slots.filter((x, i) => given(i)).map(toJS).concat(ex || [])); arrSetInPlace(recv, a); return box(a.length); }
+      case "push":        { const a = arr(); a.push(...slots.filter((x, i) => given(i)).map(toJS).concat(ex || [])); arrSetInPlace(recv, a); return box(a.length); }   // 展开/动态路径的 push（快路径见发射器）
       case "map":         r = arr().map((v, i) => cbv(a0, v, i)); break;
       case "filter":      r = arr().filter((v, i) => !!cbv(a0, v, i)); break;
       case "reduce$i":    { const a = arr();   // 调用点确认「提供了初值」（即便值为 undefined）：空数组 → undefined 而非抛
@@ -950,8 +966,8 @@ function makeQzvm(strings, opts) {
                             r = a.reduce((acc, v, i) => rc(acc, v, i), toJS(a1)); break; }
       case "reduce":      { const a = arr();
                             const rc = (acc, v, i) => toJS(closureCall(a0, bitsOf(acc), bitsOf(v), box(i)));
-                            if (a.length === 0 && toJS(a1) === undefined) { throwValue(new TypeError("Reduce of empty array with no initial value")); return TAG; }
-                            r = toJS(a1) !== undefined ? a.reduce((acc, v, i) => rc(acc, v, i), toJS(a1))
+                            if (a.length === 0 && !given(1)) { throwValue(new TypeError("Reduce of empty array with no initial value")); return TAG; }
+                            r = given(1) ? a.reduce((acc, v, i) => rc(acc, v, i), toJS(a1))
                                                  : a.reduce((acc, v, i) => rc(acc, v, i)); break; }
       case "forEach":     arr().forEach((v, i) => cbv(a0, v, i)); r = undefined; break;
       case "find":        r = arr().find((v, i) => !!cbv(a0, v, i)); break;
@@ -959,7 +975,7 @@ function makeQzvm(strings, opts) {
       case "some":        r = arr().some((v, i) => !!cbv(a0, v, i)); break;
       case "every":       r = arr().every((v, i) => !!cbv(a0, v, i)); break;
       case "sort":        return sortArrBits(recv, a0, false);   // 稳定归并自实现（勿交宿主 sort，见 sortArrBits）
-      case "splice":      { const a = arr(); const del = a.splice(toJS(a0), toJS(a1) === undefined ? a.length : toJS(a1)); arrSetInPlace(recv, a); r = del; break; }
+      case "splice":      { const a = arr(); const del = a.splice(toJS(a0), given(1) ? toJS(a1) : a.length, ...[a2, a3].filter((x, i) => given(i + 2)).map(toJS).concat(ex || [])); arrSetInPlace(recv, a); r = del; break; }
       case "flat":         r = arr().flat(toJS(a0) === undefined ? 1 : toJS(a0)); break;
       case "flatMap":      r = arr().flatMap((v, i) => cbv(a0, v, i)); break;   // cbv 已返回 JS 值，勿再 toJS
       case "reduceRight$i": { const a = arr().slice();   // 同上（显式 undefined 初值）
@@ -967,27 +983,38 @@ function makeQzvm(strings, opts) {
                             r = a.reduceRight((acc, v, i) => rc(acc, v, i), toJS(a1)); break; }
       case "reduceRight":  { const a2 = arr();
                              const rc2 = (acc, v, i) => toJS(closureCall(a0, bitsOf(acc), bitsOf(v), box(i)));
-                             r = toJS(a1) !== undefined ? a2.reduceRight((acc, v, i) => rc2(acc, v, i), toJS(a1))
+                             r = given(1) ? a2.reduceRight((acc, v, i) => rc2(acc, v, i), toJS(a1))
                                                          : a2.reduceRight((acc, v, i) => rc2(acc, v, i)); break; }
-      case "at":           { const a2 = arr(); const idx0 = toJS(a0); const i = Math.trunc(idx0 === undefined ? 0 : Number(idx0)); r = a2[i < 0 ? a2.length + i : i]; break; }
+      case "at":           { const a2 = arr(); const i = toIntOrInf(toJS(a0)); r = a2[i < 0 ? a2.length + i : i]; break; }
       case "toReversed":   r = arr().slice().reverse(); break;
-      case "toSpliced":   { const src = arr(); const st2 = toJS(a0);                     // 原数组不变（返回新数组）
-                            const items = [a2, a3].slice(0, 2).filter(givenSlot).map(toJS);
-                            r = src.slice(); r.splice(st2, givenSlot(a1) ? toJS(a1) : src.length - (st2 < 0 ? Math.max(0, src.length + st2) : Math.min(st2, src.length)), ...items); break; }
-      case "with":         r = toJS(a0) < 0 ? arr().slice(0, arr().length + toJS(a0)).concat([toJS(a1)], arr().slice(arr().length + toJS(a0) + 1)) : arr().slice(0, toJS(a0)).concat([toJS(a1)], arr().slice(toJS(a0) + 1)); break;
+      // toSpliced/with：start/index 先 ToIntegerOrInfinity 再按负索引加 length，且结果索引必须落在
+      // [0,length]（with 为 [0,length)），否则 RangeError。此前不校验：越界静默成 no-op 或夹到端点；
+      // 缺索引 toJS(undefined)=undefined 落 NaN → slice 得空数组。
+      case "toSpliced":   { const src = arr(); const stRaw = toIntOrInf(toJS(a0));   // 原数组不变（返回新数组）
+                            const st2 = stRaw < 0 ? Math.max(src.length + stRaw, 0) : Math.min(stRaw, src.length);
+                            const items = [a2, a3].filter((x, i) => given(i + 2)).map(toJS).concat(ex || []);
+                            // 规范：start 未传 → skipCount 视为 0；start 已传而 skipCount 未传 → 删到末尾。
+                            const del = !given(0) ? 0 : given(1) ? Math.max(toIntOrInf(toJS(a1)), 0) : src.length - st2;
+                            r = src.slice(); r.splice(st2, del, ...items); break; }
+      case "with":         { const wSrc = arr(); const iRaw = toIntOrInf(toJS(a0));
+                            const wi = iRaw < 0 ? wSrc.length + iRaw : iRaw;
+                            if (!(wi >= 0 && wi < wSrc.length)) throw new RangeError("Invalid index : " + iRaw);
+                            r = wSrc.slice(); r[wi] = toJS(a1); break; }
       case "entries":      return liveIter(recv, "entries");   // 惰性读内存：迭代期间的 push/length 变化可见（JS 迭代活数组）
       case "keys":         return liveIter(recv, "keys");
       case "values":       return liveIter(recv, "values");
       case "copyWithin":   { const a3 = arr(); a3.copyWithin(toJS(a0), a1 === undefined ? 0 : toJS(a1), a2 === undefined ? a3.length : toJS(a2)); arrSetInPlace(recv, a3); return recv; }
       case "toString":     r = arr().map(x => x === undefined || x === null ? "" : String(x)).join(","); break;
       case "toSorted":     return sortArrBits(recv, a0, true);   // 同上；原数组不动
-      case "fill":        { const a = arr(); const st = givenSlot(a1) ? toJS(a1) : 0, en = givenSlot(a2) ? toJS(a2) : a.length; a.fill(toJS(a0), st, en); arrSetInPlace(recv, a); return recv; }
+      case "fill":        { const a = arr(); const st = given(1) ? toJS(a1) : 0, en = given(2) ? toJS(a2) : a.length; a.fill(toJS(a0), st, en); arrSetInPlace(recv, a); return recv; }
       default: throw new Error("method_call: 数组无方法 " + name);
     }
     return ret(r);
   };
-  const doStrMethod = (recv, mid, a0, a1, a2, a3) => {
-    const extra = () => [a0, a1, a2, a3].filter(givenSlot).map(toJS);
+  const doStrMethod = (recv, mid, a0, a1, a2, a3, argc) => {
+    const slots = [a0, a1, a2, a3];
+    const given = (i) => argc >= 0 ? i < argc : givenSlot(slots[i]);   // 显式 undefined/null 算已传
+    const extra = () => slots.filter((x, i) => given(i)).map(toJS);
     const s = toJS(recv);
     const arg = (x) => toJS(x);
     const name = strings[mid];
@@ -1014,32 +1041,25 @@ function makeQzvm(strings, opts) {
                              r = s.replaceAll(pat instanceof RegExp ? pat : String(pat), typeof rep2 === "function" ? wrapCb(rep2) : String(rep2)); break; }
       case "search":       r = s.search(toJS(a0)); break;
       case "match":        { const x = s.match(toJS(a0)); r = x === null ? null : x; break; }
-      case "at":           { const i = Math.trunc(arg(a0)); r = i < 0 ? s[s.length + i] : s[i]; break; }
       case "trim":         r = s.trim(); break;
       case "trimStart":    r = s.trimStart(); break;
       case "trimEnd":      r = s.trimEnd(); break;
       case "repeat":       r = s.repeat(arg(a0)); break;
-      case "startsWith":   r = givenSlot(a1) ? s.startsWith(String(arg(a0)), Number(arg(a1))) : s.startsWith(String(arg(a0))); break;   // 第 2 实参 = fromIndex
-      case "endsWith":     r = givenSlot(a1) ? s.endsWith(String(arg(a0)), Number(arg(a1))) : s.endsWith(String(arg(a0))); break;   // 第 2 实参 = endPosition
-      case "includes":     r = givenSlot(a1) ? s.includes(String(arg(a0)), Number(arg(a1))) : s.includes(String(arg(a0))); break;   // 第 2 实参 = fromIndex（与数组 includes 一致）
+      case "startsWith":   r = given(1) ? s.startsWith(String(arg(a0)), Number(arg(a1))) : s.startsWith(String(arg(a0))); break;   // 第 2 实参 = fromIndex
+      case "endsWith":     r = given(1) ? s.endsWith(String(arg(a0)), Number(arg(a1))) : s.endsWith(String(arg(a0))); break;   // 第 2 实参 = endPosition
+      case "includes":     r = given(1) ? s.includes(String(arg(a0)), Number(arg(a1))) : s.includes(String(arg(a0))); break;   // 第 2 实参 = fromIndex（与数组 includes 一致）
       case "padStart":     r = s.padStart(arg(a0), arg(a1)); break;
       case "padEnd":       r = s.padEnd(arg(a0), arg(a1)); break;
       case "replace":      { const pat = toJS(a0);   // 正则模式原样传（String() 会毁掉 RegExp / 回调函数）
                              const rep2 = toJS(a1);
                              r = s.replace(pat instanceof RegExp ? pat : String(pat), typeof rep2 === "function" ? wrapCb(rep2) : String(rep2)); break; }
       case "split":        { const sep = toJS(a0);
-                             const lim = givenSlot(a1) ? toJS(a1) : undefined;
+                             const lim = given(1) ? toJS(a1) : undefined;
                              r = s.split(sep instanceof RegExp ? sep : String(sep), lim); break; }
       case "concat":       r = s.concat(...extra().map(String)); break;
-      case "at":           { const idx1 = arg(a0); const i = Math.trunc(idx1 === undefined ? 0 : Number(idx1)); r = s[i < 0 ? s.length + i : i]; break; }
-      case "localeCompare": r = s.localeCompare(String(arg(a0))); break;
-      case "normalize":    r = arg(a0) === undefined ? s.normalize() : s.normalize(String(arg(a0))); break;
+      case "at":           { const i = toIntOrInf(arg(a0)); r = s[i < 0 ? s.length + i : i]; break; }
       case "codePointAt":  r = s.codePointAt(arg(a0)); break;
-      case "match":        r = s.match(toJS(a0)); break;
-      case "search":       r = s.search(toJS(a0)); break;
-      case "matchAll":     r = Array.from(s.matchAll(toJS(a0))); break;
-      case "replaceAll":   r = s.replaceAll(toJS(a0), String(arg(a1))); break;
-      case "charAt":       r = s.charAt(arg(a0)); break;
+      case "matchAll":     r = s.matchAll(toJS(a0)); break;   // 规范返回迭代器（不是数组）：保留 next()/done/value 协议
       default: throw new Error("未知字符串方法: " + name);
     }
     // 字符串 → 写回 wasm 堆（[len][utf8]），返回 0x7FFA 句柄（与热路径内存布局一致）；
@@ -1192,6 +1212,23 @@ function makeQzvm(strings, opts) {
       }
       throw new Error("call_value: 被调值不是函数");
     },
+    // 定时器：wasm 侧只持 id；回调是闭包/宿主函数句柄，经 closureCall 分派。
+    timer_set: (cb, delay, repeat) => {
+      const id = nextTimerId++;
+      const ms = Math.max(0, Number(toJS(delay)));
+      const fire = () => {
+        try { closureCall(cb, TAG, TAG, TAG, TAG, undefined, TAG); }
+        catch (e) { throwValue(e); }
+      };
+      const h = repeat ? setInterval(fire, ms) : setTimeout(fire, ms);
+      timers.set(id, { h, repeat: !!repeat });
+      return box(id);
+    },
+    timer_clear: (id) => {
+      const key = Number(toJS(id)), t = timers.get(key);
+      if (t) { if (t.repeat) clearInterval(t.h); else clearTimeout(t.h); timers.delete(key); }
+      return TAG;
+    },
     // 未声明标识符读：查运行期全局（console/URL/process…）；不在 → ReferenceError（可 catch，同 JS）。
     // 此前静默 undefined（zod 断栈顾虑）——违背「静默错值 > loud」裁决；发射本身不再中断。
     ref_get: (id) => {
@@ -1217,6 +1254,7 @@ function makeQzvm(strings, opts) {
     pow:  (a, b) => (isBigH(a) || isBigH(b)) ? ret(toJS(a) ** toJS(b)) : box(Math.pow(toJS(a), toJS(b))),   // 2n**10n = bigint（精确）；数字走 Math.pow
     math_pow: (a, b) => Math.pow(a, b),
     math_rem: (a, b) => a % b,
+    to_i32: (x) => x | 0,   // JS ToInt32: wrap modulo 2^32, NaN/Infinity -> 0
     // nullish = 0x7FF9|0（undefined）或 0x7FF9|1（null）——按 tag 判定，不经 toJS（无需字段表/物化）。
     is_nullish: (a) => { const u = BigInt.asUintN(64, a); if ((u >> 48n) !== TAG_HI) return 0; const idx = Number(u & MASK32); return (idx === 0 || idx === 1) ? 1 : 0; },
     // instanceof：obj 须为类实例句柄（专用 tag 0x7FFE|off，[off]=clsId）；沿「实例类 → 父链」查目标 clsId。
@@ -2225,10 +2263,13 @@ function makeQzvm(strings, opts) {
       }
       let fn = BUILTIN_FNS[name] || (BUILTIN_CTORS.has(name) ? globalThis[name] : undefined);
       if (fn === undefined && typeof globalThis[name] === "function") fn = globalThis[name];   // 内建全局函数作调用（Symbol/BigInt/Reflect/…）
+      let recv;                                                             // 点号成员的接收者（静态方法要求 this = 父对象）
       if (fn === undefined && name.indexOf(".") > 0) {                       // 点号成员（Symbol.for / Reflect.has / Number.isInteger…）
+        const segs = name.split(".");
         let cur = globalThis;
-        for (const seg of name.split(".")) { cur = cur == null ? undefined : cur[seg]; if (cur === undefined) break; }
-        fn = cur;
+        for (let i = 0; i < segs.length - 1; i++) { cur = cur == null ? undefined : cur[segs[i]]; }
+        recv = cur;
+        fn = cur == null ? undefined : cur[segs[segs.length - 1]];
       }
       let arity = 0;                                  // 表项 [fn, arity] = 固定元数（调用点按此裁剪实参）
       if (Array.isArray(fn)) { arity = fn[1]; fn = fn[0]; }
@@ -2243,7 +2284,7 @@ function makeQzvm(strings, opts) {
       }
       // 普通调用按各自 [[Call]]：Date(x) 产字符串；Error/RegExp/Array 的 [[Call]] 等价 construct。
       // 结果经 ret → 对象落宿主句柄表（两档同形，方法/属性走真 JS 对象路径）。
-      return ret(fn.apply(null, args));
+      return ret(fn.apply(recv, args));
       } catch (e) {
         const msg = e && e.message ? String(e.message) : "";
         if (!(e instanceof Error) || /^(qz\.|builtin_spread|未定义)/.test(msg)) throw e;
@@ -2264,7 +2305,16 @@ function makeQzvm(strings, opts) {
     ge:   (a, b) => bool(toJS(a) >= toJS(b)),
     // == / === 对「对象类句柄」（POJO 0x7FF9|off≥8、实例 0x7FFE、宿主 0x7FFD）按 (tag|off) 身份比较
     // （物化对象每次新建，不能靠引用相等）；其余按 toJS 值比较（宽松 == 另走 qz.eq）。
-    seq:  (a, b) => { const ua = BigInt.asUintN(64, a), ub = BigInt.asUintN(64, b); const oa = isObjHandle(ua), ob = isObjHandle(ub); return oa || ob ? bool(oa && ob && ua === ub) : bool(toJS(a) === toJS(b)); },
+    seq:  (a, b) => {
+      const ua = BigInt.asUintN(64, a), ub = BigInt.asUintN(64, b);
+      const oa = isObjHandle(ua), ob = isObjHandle(ub);
+      if (oa && ob && (ua >> 48n) === HOST_HI && (ub >> 48n) === HOST_HI) {
+          // 宿主承载值：同一 JS 值（如 Symbol.for 的结果）可能每次拿到不同句柄，
+          // 按底层值的严格相等比较（对象/symbol 身份、字符串内容）。
+          return bool(toJS(a) === toJS(b));
+      }
+      return oa || ob ? bool(oa && ob && ua === ub) : bool(toJS(a) === toJS(b));
+  },
     sne:  (a, b) => { const ua = BigInt.asUintN(64, a), ub = BigInt.asUintN(64, b); const oa = isObjHandle(ua), ob = isObjHandle(ub); return oa || ob ? bool(!(oa && ob && ua === ub)) : bool(toJS(a) !== toJS(b)); },
     // 宽松相等 == / 不等 !=：JS 强制转换（ToPrimitive/ToNumber；1=="1"=true、null==undefined=true）
     eq:   (a, b) => { const ua = BigInt.asUintN(64, a), ub = BigInt.asUintN(64, b); const oa = isObjHandle(ua), ob = isObjHandle(ub); return bool(oa && ob ? ua === ub : toJS(a) == toJS(b)); },   // 两个对象 → 身份；其余走 JS 宽松相等（含对象↔原始值强转）
@@ -2294,13 +2344,17 @@ function makeQzvm(strings, opts) {
     // 通用方法调用：字符串 → doStrMethod；数组(0x7FFB) → doArrMethod；类实例（内存 [0]=__cls id）
     // → 沿继承链查 classMeta[clsId].methods[name] 调 wasm 导出方法（self=recv, a0..a3）。
     method_call: (recv, mid, a0, a1, a2, a3, ovf) => {
+      // mid 高 8 位 = 实参个数 + 1（≤4；0 = 旧约定无计数，-1 表示未知）；低 24 位 = 字符串 id。
+      const enc = (mid >>> 24) & 0xff;
+      const argc = enc ? enc - 1 : -1;
+      mid = mid & 0xffffff;
       if (BigInt.asUintN(64, recv) >> 48n === BOOL_HI) {   // 布尔装箱：toString/valueOf（数字分支按 f64 位解析会得 NaN）
         const bv = (BigInt(recv) & 1n) === 1n;
         if (strings[mid] === "toString" || strings[mid] === "valueOf") return ret(bv.toString());
       }
       try {
-      if (isStrH(recv)) return doStrMethod(recv, mid, a0, a1, a2, a3);
-      if (isArrH(recv)) return doArrMethod(recv, mid, a0, a1, a2, a3, (ovf === undefined || ovf === TAG) ? [] : (toJS(ovf) || []).slice(1));
+      if (isStrH(recv)) return doStrMethod(recv, mid, a0, a1, a2, a3, argc);
+      if (isArrH(recv)) return doArrMethod(recv, mid, a0, a1, a2, a3, (ovf === undefined || ovf === TAG) ? [] : (toJS(ovf) || []).slice(1), argc);
       const name = strings[mid];
       if (isBigH(recv)) {                                    // BigInt：toString([radix]) / valueOf；其余 → TypeError（JS）
         const bv = handles[idxOf(recv)];
@@ -2444,18 +2498,32 @@ function makeQzvm(strings, opts) {
           if (fe && mem && new DataView(mem.buffer).getInt32(off + 4, true) >= fe[1] + 8) {
             const fv = new DataView(mem.buffer).getBigInt64(off + fe[1], true);
             const fh = BigInt.asUintN(64, fv) >> 48n;
-            if (fh === CLO_HI) return closureCall(fv, a0, a1, a2, a3, ovf, recv);   // 方法位置的闭包值：receiver = recv，ovf 透传（rest/>4 形参）
+            if (fh === CLO_HI) return closureCall(fv, a0, a1, a2, a3, ovf, recv, argc);   // 方法位置的闭包值：receiver = recv，ovf 透传（rest/>4 形参）
             if (fh === HOST_HI) {
               const f = handles[idxOf(fv)];
               if (typeof f === "function") {
                 const exA = (ovf === undefined || ovf === TAG) ? [] : (toJS(ovf) || []);
-                const as3 = [a0, a1, a2, a3].map(toJS);
-                while (as3.length && as3[as3.length - 1] === undefined) as3.pop();   // 未传实参必须省略
+                const as3 = argc >= 0 ? [a0, a1, a2, a3].slice(0, Math.min(argc, 4)).map(toJS)
+                                     : [a0, a1, a2, a3].map(toJS);
+                if (argc < 0) while (as3.length && as3[as3.length - 1] === undefined) as3.pop();   // 未传实参必须省略
                 return ret(f.apply(toJS(recv), as3.concat(exA.slice(1))));
               }
             }
           }
         }
+      }
+      // 宿主对象（0x7FFD，如 matchAll 的迭代器）：按 JS 属性查方法并调用。
+      // 缺省实参仍以尾部 undefined 表示（无实参个数信息），与字段分支同一约定。
+      if (hiR === HOST_HI) {
+        const ho = handles[off];
+        const hf2 = ho == null ? undefined : ho[name];
+        if (typeof hf2 === "function") {
+          const as3 = [a0, a1, a2, a3].map(toJS);
+          while (as3.length && as3[as3.length - 1] === undefined) as3.pop();
+          const exA = (ovf === undefined || ovf === TAG) ? [] : (toJS(ovf) || []);
+          return ret(hf2.apply(ho, as3.concat(exA.slice(1))));
+        }
+        throw new Error("method_call: 宿主对象无方法 " + name);
       }
       // 仅类实例(0x7FFE)走类方法派发：POJO(0x7FF9) 的 clsId 恒为 0，会撞第一个类的 id
       if ((BigInt.asUintN(64, recv) >> 48n) !== INST_HI) throw new Error("method_call: 无方法 " + name);
@@ -2463,7 +2531,7 @@ function makeQzvm(strings, opts) {
       let c = classMeta && classMeta[clsId];
       while (c) {
         const m = own(c.methods, name);
-        if (m) { const fn = exportsRef[m.name]; return dispatchMethCls(fn, m, recv, a0, a1, a2, a3, ovf); }
+        if (m) { const fn = exportsRef[m.name]; return dispatchMethCls(fn, m, recv, a0, a1, a2, a3, ovf, argc); }
         c = chainNext(c);
       }
       throw new Error("method_call: 类 " + clsId + " 无方法 " + name);
@@ -2941,7 +3009,8 @@ function makeQzvm(strings, opts) {
     const a0 = a.length > 0 ? a[0] : TAG, a1 = a.length > 1 ? a[1] : TAG, a2 = a.length > 2 ? a[2] : TAG, a3 = a.length > 3 ? a[3] : TAG;
     const ovfA = a.length > 3 ? arrWriteback(a.slice(3).map(toJS)) : TAG;   // ovf[0] = 实参 3（已在 a3）
     if (exportsRef && exportsRef.qzs_setargs) exportsRef.qzs_setargs(arr);   // 被调类方法用 arguments 时读 __args（arr 即全量实参数组句柄；非 arguments 方法不读，无副作用）
-    return api.method_call(recv, mid, a0, a1, a2, a3, ovfA);
+    // 实参个数已知（全量数组），编码进 mid：缺省槽与显式 undefined/null 由此区分。
+    return api.method_call(recv, mid | ((Math.min(a.length, 4) + 1) << 24), a0, a1, a2, a3, ovfA);
   };
   return api;
 }

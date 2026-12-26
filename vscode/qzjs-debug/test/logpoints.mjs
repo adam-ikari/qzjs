@@ -7,6 +7,7 @@
 // Interpolation runs through the same evaluate path as watch, so `locals.*`
 // refers to the paused frame's locals.
 import { EventEmitter } from 'node:events';
+import { runtimeExecutable } from './lib/runtime.mjs';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { QzjsDebugSession } from '../out/adapter/qzjsDebugSession.js';
@@ -28,9 +29,7 @@ const cfg = {
   request: 'launch',
   name: 'logpoints',
   program: SRC,
-  runtimeExecutable:
-    process.env.QZJS_RUNTIME ||
-    fileURLToPath(new URL('../../../build_dbg/qzjs', import.meta.url)),
+  runtimeExecutable,
   runtimeArgs: [],
   env: {},
 };

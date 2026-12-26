@@ -1,13 +1,13 @@
 #!/bin/bash
-# 嵌套 spawn e2e（§1.1 树形拓扑 / §8.2 path 链路由 / CTL-1 path 扩展）。
+# Nested spawn e2e (§1.1 tree topology / §8.2 path-chain routing / CTL-1 path extension).
 #
-# 覆盖：
-#   1. worker 进程内 new Worker → 孙 worker 进程：三级进程树（PID 证据，
-#      父子关系 host→主RT→worker→孙）+ postMessage 往返（能力打通 N-P1）。
-#   2. §8.2 port path 路由：port 经 worker 再转移给孙，main↔孙 跨两级往返
-#      （中继节点按路由表「改指转发」，payload 不解码）。
-#   3. CTL 到孙：--target-path <k1,k2> 的命令在孙 runtime 上执行（用「孙设的
-#      全局在主RT / worker 都不可见」证明驻留点），回执沿树回程配对。
+# Covers:
+#   1. new Worker inside a worker process -> grandchild worker process: a three-level process tree (PID evidence,
+#      parent-child chain host->main RT->worker->grandchild) + postMessage round trips (capability plumbing N-P1).
+#   2. §8.2 port path routing: the port is transferred through the worker to the grandchild, main<->grandchild round trips across two levels
+#      (the relay node "retargets and forwards" per the routing table without decoding the payload).
+#   3. CTL to the grandchild: commands with --target-path <k1,k2> execute on the grandchild runtime (proved by "a global set in
+#      the grandchild is invisible in the main RT / worker"), and replies are paired on the way back up the tree.
 #
 # Usage: bash test/test_nested_e2e.sh [path-to-qzjs] [path-to-qzjs-ctl]
 set -u
@@ -23,11 +23,11 @@ done
 
 FIX="$(mktemp -d)"
 QPID=""
-# 所有 setsid 起的 qzjs 宿主进程登记到此（各即进程组号）：cleanup 组杀只碰
-# 本测试的组，不再用 pkill -f 全机匹配（避免误杀并行 e2e / 无关 qzjs-rt）。
-# qzjs 子进程（mainRT/worker/孙）不自行 setsid，留在宿主组内，组杀全覆盖。
-# 注意：数组名不可用 GROUPS —— 那是 bash 特殊变量（当前用户组列表），赋值/追加
-# 会失败，在 set -u 下让 mark_group 中止函数、连带 start_tree 提前退出。
+# All qzjs host processes started with setsid are registered here (each is a process group id): cleanup group-kills only
+# this test's groups, no more machine-wide pkill -f matching (avoid killing parallel e2e / unrelated qzjs-rt).
+# The qzjs children (mainRT/worker/grandchild) do not setsid themselves and stay in the host's group, fully covered by the group kill.
+# Note: the array name GROUPS is unavailable -- it is a bash special variable (the current user's group list), and assigning/appending
+# to it fails, which under set -u aborts mark_group and makes start_tree exit early.
 HOST_PIDS=()
 mark_group() { [ -n "$1" ] && HOST_PIDS+=("$1"); }
 cleanup() {
@@ -40,9 +40,9 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $1"; [ -n "${2:-}" ] && { echo "--- got:"; printf '%s\n' "$2"; }; exit 1; }
 
-# fixture 里的 worker URL 是仓内绝对路径（历史写法，与 mp1/mp4 fixture 同风格）
-# —— 全部副本统一重写到 $FIX（fixture 之间的相互引用也须落在同一目录，否则
-# CI checkout 下 worker 会去读本地开发路径）。
+# The worker URLs in the fixtures are absolute in-repo paths (a legacy style, same as the mp1/mp4 fixtures)
+# -- all copies are rewritten uniformly to $FIX (cross-references between fixtures must also land in the same dir, otherwise
+# under a CI checkout the worker would read local dev paths).
 NESTED_FIXTURES="main-nested.js main-nested-port.js main-nested-storage.js \
 main-nested-cascade.js worker_spawn_child.js worker_grand_echo.js \
 worker_port_relay.js worker_grand_port_echo.js worker_spawn_child_storage.js \
@@ -50,21 +50,21 @@ worker_grand_storage.js worker_spawn_child_hold.js"
 for f in $NESTED_FIXTURES; do
   sed "s#file:///home/gem/project/qzjs/test/nested-e2e#file://$FIX#g" "$FIXI/$f" > "$FIX/$f"
 done
-# 自检：副本里不得再残留开发机绝对路径（CI checkout 下会变成致命误路由）。
+# Self-check: no developer-machine absolute paths may remain in the copies (they become fatal misroutes under a CI checkout).
 if grep -l "file:///home/gem/project/qzjs" "$FIX"/*.js > /dev/null 2>&1; then
-  fail "fixture 重写不完整（仍有开发机绝对路径）" \
+  fail "fixture rewrite incomplete (developer-machine absolute paths remain)" \
        "$(grep -l 'file:///home/gem/project/qzjs' "$FIX"/*.js)"
 fi
 
 export QZ_WORKER_BACKEND=process
 rm -f /tmp/qzjs-rt-script-*
 
-# ── 1: 孙 worker 进程能力 + 三级 PID + 往返 ──
+# -- 1: grandchild worker process capability + three-level PIDs + round trip --
 OUT="$(timeout 30 "$AM" "$FIX/main-nested.js" 2>&1)" || fail "1 nested run rc" "$OUT"
 EXP=$'nested:child-grand:ping\nDONE'
 [ "$OUT" = "$EXP" ] || fail "1 nested spawn round-trip" "$OUT"
 
-# PID 证据：跑一个 spawn 孙但不退出的脚本，检查三级父子链。
+# PID evidence: run a script that spawns a grandchild but does not exit, and check the three-level parent-child chain.
 setsid "$AM" "$FIX/main-nested-cascade.js" > "$FIX/hold.out" 2>&1 &
 HPID=$!
 mark_group "$HPID"
@@ -81,7 +81,7 @@ GRAND="$(pgrep -P "$WORKER" 2>/dev/null | head -1)"
 kill -TERM "$HPID" 2>/dev/null
 sleep 0.5
 
-# ── 2: §8.2 port path 路由（跨两级经 LCA + 改指转发）──
+# -- 2: §8.2 port path routing (across two levels via the LCA + retarget forwarding) --
 OUT="$(timeout 30 "$AM" "$FIX/main-nested-port.js" 2>&1)" || fail "2 nested port rc" "$OUT"
 EXP2=$'G2M:echo:hello\nDONE'
 [ "$OUT" = "$EXP2" ] || fail "2 nested MessagePort two-level round-trip" "$OUT"
@@ -99,9 +99,9 @@ for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.1; done
 [ -S "$SOCK" ] || fail "3 endpoint socket not created" "$(cat "$FIX/q.out")"
 ctl() { timeout 10 "$QZCTL" --pipe "$SOCK" "$@"; }
 
-# 孙的 path = [主RT 给 worker 的槽位, worker 给孙的槽位] = 1001,1001（见 worker.js procWorkerSeq）。
-# grandchild 异步注册到 control-plane；CI 资源紧张时 spawn 慢，eval 太早
-# 会 NOT_FOUND。轮询直到 grandchild 可达或超时。
+# The grandchild's path = [slot the main RT gave the worker, slot the worker gave the grandchild] = 1001,1001 (see procWorkerSeq in worker.js).
+# The grandchild registers with the control plane asynchronously; spawn is slow when CI is loaded, and evaluating too early
+# yields NOT_FOUND. Poll until the grandchild is reachable or it times out.
 for _ in $(seq 1 30); do
   OUT="$(ctl --correl n-set --target-path 1001,1001 eval "(function(){ globalThis.__GRAND__=42; return 'set-ok'; })()")" \
     && break
@@ -121,8 +121,8 @@ echo "$OUT" | grep -q '"result":"worker:undefined"' || fail "3 marker absent on 
 OUT="$(ctl --target-path 1001,1001 metrics)" || fail "3 grandchild metrics rc" "$OUT"
 echo "$OUT" | grep -q '"worker_count":0' || fail "3 grandchild metrics (leaf)" "$OUT"
 
-# 组杀整棵树（QPID 即组号），再用组内 pgrep 等级联退出完成——不再全机
-# pgrep -f 匹配（会误命中并行 e2e / 无关 qzjs-rt 造成假失败或误判）。
+# Group-kill the whole tree (QPID is the group id), then wait for the chain exits with in-group pgrep -- no more machine-wide
+# pgrep -f matching (which mis-hits parallel e2e / unrelated qzjs-rt and causes false failures or misjudgements).
 QGID="$QPID"
 kill -TERM -- -"$QGID" 2>/dev/null
 for _ in $(seq 1 60); do
@@ -134,13 +134,13 @@ if pgrep -g "$QGID" -f "qzjs-rt" > /dev/null 2>&1; then
 fi
 QPID=""
 
-# ── 4: §10.2 STORAGE 嵌套（孙的 localStorage 经子中继到主RT 所有者）──
+# -- 4: §10.2 nested STORAGE (the grandchild's localStorage relays through the child to the main RT owner) --
 OUT="$(timeout 30 "$AM" "$FIX/main-nested-storage.js" 2>&1)" || fail "4 nested storage rc" "$OUT"
 printf '%s\n' "$OUT" | grep -q "grand:g-get=gv1" || fail "4 grandchild reads owner-set value" "$OUT"
 printf '%s\n' "$OUT" | grep -q "main-sees-gkey:gval" || fail "4 owner sees grandchild write" "$OUT"
 printf '%s\n' "$OUT" | grep -q "NESTED-STORAGE-DONE" || fail "4 nested storage completion" "$OUT"
-# ── 5: 死亡级联（§9.4 两级）──
-# 起一棵 host→主RT→worker→孙 的树并回传三级 PID（全局 PID_* / 输出文件）。
+# -- 5: death cascade (§9.4, two levels) --
+# Start a host->main RT->worker->grandchild tree and report the three PIDs back (global PID_* / output files).
 start_tree() {
   TREE_OUT="$FIX/tree.out"
   : > "$TREE_OUT"
@@ -157,7 +157,7 @@ start_tree() {
 }
 zombies() { ps -eo pgid=,stat=,comm= 2>/dev/null | awk -v g="$TREE_HOST" '$1==g && $3=="qzjs-rt" && $2 ~ /Z/' | wc -l; }
 
-# 5a：kill 孙 → 子（worker）收尸，主RT/worker 存活，零 zombie。
+# 5a: kill the grandchild -> the child (worker) reaps it, main RT/worker stay alive, zero zombies.
 start_tree
 kill -9 "$PID_GRAND" 2>/dev/null
 for _ in $(seq 1 60); do kill -0 "$PID_GRAND" 2>/dev/null || break; sleep 0.1; done
@@ -166,7 +166,7 @@ kill -0 "$PID_WORKER" 2>/dev/null || fail "5a worker died when grandchild was ki
 kill -0 "$PID_MAINRT" 2>/dev/null || fail "5a mainRT died when grandchild was killed"
 [ "$(zombies)" = "0" ] || fail "5a zombies after grandchild reap: $(zombies)"
 
-# 5b（新树）：kill worker → 孙按 §9.4 孤儿自杀 + 主RT 感知 error 且自身存活。
+# 5b (new tree): kill the worker -> the grandchild kills itself as an orphan per §9.4 + the main RT sees an error and stays alive.
 KGID="$TREE_HOST"; kill -TERM "$KGID" 2>/dev/null
 for _ in $(seq 1 60); do pgrep -g "$KGID" -f qzjs-rt >/dev/null 2>&1 || break; sleep 0.1; done
 start_tree
@@ -177,7 +177,7 @@ kill -0 "$PID_MAINRT" 2>/dev/null || fail "5b mainRT died when worker was killed
 for _ in $(seq 1 60); do grep -q "MAINRT-ONERROR:" "$TREE_OUT" 2>/dev/null && break; sleep 0.1; done
 grep -q "MAINRT-ONERROR:" "$TREE_OUT" || fail "5b mainRT onerror on worker death (§9.3)" "$(cat "$TREE_OUT")"
 
-# 5c（新树）：kill 宿主 → 主RT + worker + 孙 全链退出（§9.4）。
+# 5c (new tree): kill the host -> main RT + worker + grandchild all exit down the chain (§9.4).
 KGID="$TREE_HOST"; kill -TERM "$KGID" 2>/dev/null
 for _ in $(seq 1 60); do pgrep -g "$KGID" -f qzjs-rt >/dev/null 2>&1 || break; sleep 0.1; done
 start_tree
@@ -188,4 +188,4 @@ if pgrep -g "$KGID" -f qzjs-rt > /dev/null 2>&1; then
 fi
 [ "$(zombies)" = "0" ] || fail "5c zombies after host kill: $(zombies)"
 
-echo "PASS: 嵌套 spawn e2e — 三级进程树 (PID 证据) / worker↔孙 postMessage / §8.2 port path 跨两级经 LCA / CTL --target-path 到孙 + 回执配对 / §10.2 STORAGE 孙→主RT 中继 / §9.4 两级死亡级联（收尸/孤儿自杀/连锁）无 zombie 无残留"
+echo "PASS: nested spawn e2e -- three-level process tree (PID evidence) / worker<->grandchild postMessage / §8.2 port path across two levels via the LCA / CTL --target-path to the grandchild + receipt pairing / §10.2 STORAGE grandchild->main RT relay / §9.4 two-level death cascade (reap/orphan suicide/chain) no zombie no leftovers"

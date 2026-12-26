@@ -5,15 +5,23 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-12-11T13:43:34"
+updated: "2026-12-23T16:35:13"
 ---
 
 <!-- compiled_truth -->
+## 第一要求：完全兼容 TS 代码（2026-12-23 用户裁决）
+
+- AOT 的第一要求是**完全兼容 TS 代码**：合法 TypeScript（类型剥离后的 JS 语义）在 AOT 下必须与解释器可观察行为一致；语法/语义覆盖不得因性能、体积、覆盖率或工期而裁剪。
+- 兼容性是第一道阻塞闸门；G1–G5 的性能/体积/启动目标是兼容性成立之后的第二层优化，不得反向限制兼容范围。
+- async/await、Promise、定时器、异步续体、TextEncoder/performance、模块级初始化等支持补齐属于必要工作，不是范围外扩张。语义可由 wasm 或透明 interp fallback 交付，但所有合法 TS 写法都必须能正确运行（不得因未覆盖而拒绝或静默错值）。
+- 此裁决取代 2026-11-13「G1 不达标就收缩为热点计算模块专用、含挂起语义永久留 interp、不再尝试覆盖」的收缩条款；2026-11-21 的「100% 兼容是硬约束」仍成立并升级为第一优先级。
+- Node 兼容层是另一条独立能力线，不纳入「TS 语言兼容」的范围判定。
+
 ## 验收口径 G1–G5（2026-11-13 主 agent 定）
 
 AOT 不是产品，qzos 上的 JS 应用才是。目标不是覆盖率，是**让设备上一个真实 JS 应用跑得够快、够稳、够小**。
 
-### G1 热点加速（唯一主指标）
+### G1 热点加速（兼容性通过后的主性能指标）
 - 无挂起语义的热点计算路径，在 C1 Slim 真机上相对 interp 路径 **≥ 3×（p50）**。
 - 依据：numWork 类纯计算已达 28.3×；3× 是对真实混合负载的保守下限，不是天花板。
 
@@ -34,7 +42,7 @@ AOT 不是产品，qzos 上的 JS 应用才是。目标不是覆盖率，是**�
 
 ## 决策原则
 1. **先做 P2（M4 单模块合并）的可行性评估**，再做更多模块翻转——跨界成本是天花板，翻再多模块也绕不过去。
-2. 若 P2 评估后 G1 仍达不到，AOT 定位收缩为「热点计算模块专用」，含挂起语义的代码**永久留 interp**，不再尝试覆盖。
+2. （已被 2026-12-23「完全兼容 TS 代码是第一要求」取代）不得因性能收缩 TS 语义覆盖；性能不足只决定哪些模块翻 wasm，其余透明回退 interp，但合法 TS 必须行为正确。
 3. **覆盖率只作诊断指标**，不再作为工作目标写进任何计划。
 
 ## 交付物
@@ -119,7 +127,7 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
 ## 性能测量口径约束（用户指令 2026-11-25）
 本机不做 AOT 性能测试（12 核长期满载，wall-clock 不可复现）。性能结论只用已记录基线文档或真机 WAMR/C1 Slim 数据；本会话本机数字仅历史参考，不进验收。
 
-## 当前验收结论（2026-11-25，host 基线）
+## 历史性能验收结论（2026-11-25，host 基线；其中「收缩」表述已被 2026-12-23 第一要求取代）
 - G1 达标：computeWork 6.43–6.49×（M6b 合并单模块，node V8 JIT，非真机）。
 - G5 达标：host Release 冷启动 min5/median6/max11ms ≤ 80ms；真机未测。
 - G2 按 2026-11-13 决策原则 #2 不适用：AOT 已收缩为热点计算专用，tagged 负载（jsonWork 0.22× / validationWork 0.23×）留 interp，未翻转故不触发回退。
@@ -848,4 +856,40 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
   kind: evidence
   summary: "多文件内联重命名冲突（真实 Next 风格工程暴露）：两个同名文件（app/x/route.ts、app/y/route.ts）的同名导出经 __m_<stem>_<name> 重命名后撞成同一个 wasm 导出名，wasm-merge 报 duplicate export name。修复：重命名时对新名去重（冲突追加 _）。回归：test_qzc_ts_e2e 增加两个 route.ts 各导出 GET 的用例。"
   source: "2026-12-11 examples/next-style-site qzc 编译"
+  affects: [aot-roadmap]
+
+- time: 2026-12-18T16:50:11
+  kind: reversal
+  summary: "num 档位运算越界 trap 已修（2026-12-18）：brain 2026-11-25 记录的『emitBitI32 对 >>> 0 用 i32.trunc_f64_s 直接 trap』确诊并修复。排查中发现更大的测试盲区：audit_diff.js 对所有参数一律 _fromJS 成 tagged i64 位型（BigInt），num 模式导出收到 BigInt 在调用边界就抛 'Cannot convert a BigInt value to a number'，因此带参数的 num 函数从未真正被差分审计过。修法：audit_diff 对 num 函数直接传 JS number；emitBitI32 与一元 ~ 改为先调宿主 qz.to_i32（JS host x|0；C guest fmod(trunc(x),2^32)）再做 i32 运算，与 JS ToInt32/ToUint32 一致（mod 2^32、NaN/Inf→0）。新增 10 个 corpus47 边界用例（2^31、-2^31-1、2^32、NaN、Inf、-1e300、小数、移位、~）。验证：test_aot ALL PASS；corpus47 audit_diff 179/179、glue 179/179；test_m6b_e2e 全组 PASS。"
+  source: "commit fix(aot): num-mode bitwise ops wrap like ToInt32/ToUint32"
+  affects: [aot-roadmap]
+
+- time: 2026-12-19T14:38:50
+  kind: note
+  summary: "长期跟踪（pi 移植实测）：① Promise 未支持——new Promise 被 emitter 明确拒绝（内建类 Promise 未实现），而 Promise.resolve(1) 能编译却在模块初始化失败 TypeError: not an object；② setTimeout 等 timer 宿主函数在编译期即报未定义函数。结论：AOT 目前不能运行异步入口。复现与上下文见 docs/dev/pi-port.md 与 brain pi-port。"
+  source: pi port 2026-12-19
+  affects: [aot-roadmap, pi-port]
+
+- time: 2026-12-19T15:28:45
+  kind: evidence
+  summary: "跟踪项 ① 部分修复：Promise.resolve(1) 现在可用（宿主对 A.b 静态方法传父对象作为 receiver；JS 与 C 两档都改，commit 0499ce30）。仍缺：new Promise 被 emitter 明确拒绝，以及 promise 回调/await 在 AOT 中的推进；跟踪项 ②（timer 宿主函数）未变。"
+  source: AOT probe 2026-12-19
+  affects: [aot-roadmap]
+
+- time: 2026-12-19T16:20:02
+  kind: evidence
+  summary: "AOT symbol 身份已修：句柄表项（JS 宿主 0x7FFD；C 宿主 0x7FFD 与 0x7FF9 的 idx<POJO 区间）的 === 改为按底层值严格相等，Symbol.for 两次调用相等、Symbol() 不等；mix.ts 的 symEq 由 in-module e2e 覆盖（98bdbf96）。"
+  source: AOT probe 2026-12-19
+  affects: [aot-roadmap]
+
+- time: 2026-12-23T16:35:13
+  kind: reversal
+  summary: "用户 2026-12-23 裁决：AOT 的第一要求是完全兼容 TS 代码。正确性/完整兼容性是第一阻塞闸门，G1–G5 性能/体积/启动目标降为第二层；不得以性能或“热点计算专用”收缩 TS 语义覆盖。async/Promise/定时器/await 续体等补齐为必要工作，撤回此前将其视为范围扩张的判断。"
+  source: "用户 2026-12-23 对话"
+  affects: [aot-roadmap, pi-port]
+
+- time: 2026-12-23T16:35:13
+  kind: decision
+  summary: "重写：AOT 第一要求改为完全兼容 TS 代码；G1–G5 仅作兼容性之后的性能目标；撤回热点计算专用收缩条款"
+  source: "用户 2026-12-23 裁决"
   affects: [aot-roadmap]

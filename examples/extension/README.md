@@ -1,10 +1,10 @@
 # Extension example
 
-把自定义 C 扩展编译进 qzjs，向 JS 暴露原生全局函数 `greet(name)`。
+Compile a custom C extension into qzjs and expose a native global function `greet(name)` to JS.
 
-## 构建（扩展必须编译进 qzjs 库，不是独立可执行）
+## Building (the extension must be compiled into the qzjs library, not a standalone executable)
 
-在仓库根执行：
+Run from the repository root:
 
 ```bash
 cmake -B build_ext \
@@ -15,12 +15,12 @@ cmake -B build_ext \
 cmake --build build_ext --parallel
 ```
 
-- `QZ_EXTRA_SOURCES`：把 `extension.c` 加进 `qzjs` 库的编译
-- `QZ_EXTRA_HEADERS`：把 `greet_ext.h` 预包含进 qzjs 库编译——`context.c`
-  展开 `QZ_EXTENSIONS` 表时需要看到 `extern qz_ext_t greet_ext` 声明
-- `QZ_EXTENSIONS`：把 `greet_ext`（`qz_ext_t`）加进编译期扩展表
+- `QZ_EXTRA_SOURCES`: adds `extension.c` to the compilation of the `qzjs` library
+- `QZ_EXTRA_HEADERS`: pre-includes `greet_ext.h` into the qzjs library compilation — when
+  `context.c` expands the `QZ_EXTENSIONS` table it needs to see the `extern qz_ext_t greet_ext` declaration
+- `QZ_EXTENSIONS`: adds `greet_ext` (`qz_ext_t`) to the compile-time extension table
 
-## 运行
+## Running
 
 ```bash
 ./build_ext/qzjs -e 'console.log(greet("qzjs")); console.log(greet(42))'
@@ -28,13 +28,13 @@ cmake --build build_ext --parallel
 # Hello, 42!
 ```
 
-`-e` 求值后丢弃表达式的值，所以要看到输出必须自己 `console.log`。
+`-e` discards the expression value after evaluation, so you must call `console.log` yourself to see output.
 
-## 要点
+## Key points
 
-- `qz_ext_t` 的 `init` 钩子在上下文创建时（`qz_create` 内）运行，此时
-  `qz_get_active_jsctx(rt)` 返回活动的 `JSContext*`（内部辅助，声明于
-  `src/base/qz_rt.h`，仅编译进 qzjs 的扩展可用）。
-- 用 QuickJS API（`JS_NewCFunction`/`JS_SetPropertyStr`）注册全局。
-- 扩展随 qzjs 库一起编译，`init`/`destroy`/`suspend`/`resume` 钩子对应
-  上下文生命周期（见 [Extensions 指南](/guide/extensions)）。
+- The `init` hook of `qz_ext_t` runs when the context is created (inside `qz_create`); at that point
+  `qz_get_active_jsctx(rt)` returns the active `JSContext*` (an internal helper declared in
+  `src/base/qz_rt.h`, available only to extensions compiled into qzjs).
+- Register the global with the QuickJS API (`JS_NewCFunction`/`JS_SetPropertyStr`).
+- The extension is compiled together with the qzjs library; the `init`/`destroy`/`suspend`/`resume` hooks correspond to
+  the context lifecycle (see the [Extensions guide](/guide/extensions)).

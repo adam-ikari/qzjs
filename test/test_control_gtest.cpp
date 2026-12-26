@@ -1,6 +1,6 @@
-// test_control_gtest.cpp — CTL-0 控制面进程内基线测试
-// 验证 qz_control / qz_control_dispatch 的核心契约：
-// eval/inspect/metrics 操作、异常处理、OFF 档拒绝、未知 op、超时回收。
+// test_control_gtest.cpp -- CTL-0 control-plane in-process baseline test
+// Verifies the core contracts of qz_control / qz_control_dispatch:
+// eval/inspect/metrics ops, exception handling, OFF-mode rejection, unknown op, timeout reclamation.
 #include "test_host.h"
 
 #include <atomic>
@@ -10,8 +10,8 @@
 #include <cstdlib>   /* atoll */
 #include <unistd.h>
 
-// 启用控制面的 host 工厂（control_plane=IN_PROC）。
-// 与 host_create 相同，但 cfg.control_plane = QZ_CONTROL_IN_PROC。
+// Host factory with the control plane enabled (control_plane=IN_PROC).
+// Same as host_create, but cfg.control_plane = QZ_CONTROL_IN_PROC.
 static HostCtx *host_create_ctl() {
     auto *h = new HostCtx();
     qz_config_t cfg;
@@ -23,7 +23,7 @@ static HostCtx *host_create_ctl() {
     return h;
 }
 
-// 带自定义 initial_script 的 control 档运行时（interrupt 效果那组要忙等脚本）
+// Control-mode runtime with a custom initial_script (the interrupt-effect group needs a busy-wait script)
 static HostCtx *host_create_ctl_with_script(const char *script) {
     auto *h = new HostCtx();
     qz_config_t cfg;
@@ -35,7 +35,7 @@ static HostCtx *host_create_ctl_with_script(const char *script) {
     return h;
 }
 
-// 1. eval 成功 → ok:true + result
+// 1. eval succeeds -> ok:true + result
 TEST(control_, eval_ok) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
@@ -47,7 +47,7 @@ TEST(control_, eval_ok) {
     host_destroy(h);
 }
 
-// 2. eval 异常 → ok:false + code:JS_EXCEPTION + error 含异常文本
+// 2. eval throws -> ok:false + code:JS_EXCEPTION + error contains the exception text
 TEST(control_, eval_exception) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
@@ -60,7 +60,7 @@ TEST(control_, eval_exception) {
     host_destroy(h);
 }
 
-// 3. inspect 成功 → ok:true + json 字段（JSON 序列化结果）
+// 3. inspect succeeds -> ok:true + json field (the JSON-serialized result)
 TEST(control_, inspect_ok) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
@@ -74,7 +74,7 @@ TEST(control_, inspect_ok) {
     host_destroy(h);
 }
 
-// 4. metrics 成功 → ok:true + 运行时统计字段
+// 4. metrics succeeds -> ok:true + runtime statistics fields
 TEST(control_, metrics_ok) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
@@ -88,15 +88,15 @@ TEST(control_, metrics_ok) {
     host_destroy(h);
 }
 
-// 5. OFF 档：qz_control 恒返回 -1（不入队、无回执）
+// 5. OFF mode: qz_control always returns -1 (not queued, no receipt)
 TEST(control_, off_rejected) {
-    HostCtx *h = host_create();   // 默认 control_plane=OFF
+    HostCtx *h = host_create();   // default control_plane=OFF
     ASSERT_NE(nullptr, h);
     EXPECT_EQ(-1, host_control(h, R"({"op":"metrics","correl":"c5"})"));
     host_destroy(h);
 }
 
-// 6. 未知 op → ok:false + code:UNKNOWN_CMD
+// 6. unknown op -> ok:false + code:UNKNOWN_CMD
 TEST(control_, unknown_op) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
@@ -108,16 +108,16 @@ TEST(control_, unknown_op) {
     host_destroy(h);
 }
 
-// 6b. 保留命名空间拒收：顶层带数字 "qzjs" 的用户命令在入口就被拒（-1），
-// 不入队。没有这道守卫时它会被 rt_main 判成系统级 CONTROL 就地消费——
-// 命令静默消失，没有回执、没有错误，调用方永远等不到 correl。
+// 6b. reserved-namespace rejection: a user command whose top-level "qzjs" is numeric is rejected at entry (-1),
+// never queued. Without this guard rt_main would treat it as a system-level CONTROL and consume it in place --
+// the command silently disappears, with no receipt and no error, so the caller waits for a correl forever.
 TEST(control_, reserved_qzjs_namespace_rejected) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
     EXPECT_EQ(-1, host_control(h, R"({"op":"eval","correl":"c6b","qzjs":1,"code":"1+1"})"));
     EXPECT_EQ(-1, host_control(h, R"({"op":"eval","correl":"c6c","qzjs":1})"));
-    // 拒收 = 未入队 ⇒ 没有回执可等；且不影响后续正常命令（同 correl 也安全，
-    // 因为 ctl_unregister 在 push 失败路径上已清干净）。
+    // rejection = not queued => no receipt to wait for; and it does not affect later normal commands (the same correl is fine too,
+    // since ctl_unregister already cleaned up on the push-failure path).
     EXPECT_EQ(0, host_control(h, ctl_eval_json("c6d", "6*7")));
     std::string out;
     ASSERT_TRUE(host_wait_ctl(h, "c6d", &out)) << out;
@@ -125,8 +125,8 @@ TEST(control_, reserved_qzjs_namespace_rejected) {
     host_destroy(h);
 }
 
-// 6c. qzjs 键非数字时不属保留命名空间，仍按用户命令受理（判据是「数字」，
-// 不是「有这个键」——否则正常命令里带个字符串字段就被误拒）。
+// 6c. a non-numeric qzjs key is not the reserved namespace and is still accepted as a user command (the criterion is "numeric",
+// not "the key exists" -- otherwise a normal command carrying a string field would be wrongly rejected).
 TEST(control_, non_numeric_qzjs_key_still_accepted) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
@@ -139,17 +139,17 @@ TEST(control_, non_numeric_qzjs_key_still_accepted) {
     host_destroy(h);
 }
 
-// 6d. correl 必填：回执异步入邮箱，唯一配对依据是 correl。缺 correl 时若照收，
-// 会往宿主邮箱投一条 correl="" 的回执——对不上是哪条命令、也没法丢弃，只能
-// 等超时回收。入口拒收（-1）而不是产出配不上的输出。
+// 6d. correl is required: receipts land in the mailbox asynchronously and correl is the only way to pair them. If accepted without correl,
+// a correl="" receipt would be posted to the host mailbox -- unattributable to any command and impossible to discard, only
+// waiting for timeout. So reject at entry (-1) instead of producing unpairable output.
 TEST(control_, missing_correl_rejected) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
     EXPECT_EQ(-1, host_control(h, R"({"op":"metrics"})"));
     EXPECT_EQ(-1, host_control(h, R"({"op":"metrics","correl":""})"));
-    EXPECT_EQ(-1, host_control(h, R"({"op":"metrics","correl":123})"));  // 非字符串
-    // 拒收不得留下「邮箱里多出一条 correl="" 回执」这类残渣：后续正常命令的
-    // 配对与内容必须不受影响。
+    EXPECT_EQ(-1, host_control(h, R"({"op":"metrics","correl":123})"));  // not a string
+    // rejection must not leave residue such as "an extra correl="" receipt in the mailbox": later normal commands'
+    // pairing and content must be unaffected.
     EXPECT_EQ(0, host_control(h, ctl_eval_json("c6f", "1+1")));
     std::string out;
     ASSERT_TRUE(host_wait_ctl(h, "c6f", &out)) << out;
@@ -158,29 +158,29 @@ TEST(control_, missing_correl_rejected) {
     host_destroy(h);
 }
 
-// 6e. **内部**返回码与判据顺序也必须被锁住，否则「两处必须同步」只是一句注释。
+// 6e. the **internal** return codes and the criterion order must also be pinned, otherwise "the two places must agree" is just a comment.
 //
-// 公共 qz_control 把非 0 一律归一化成 -1（那是公共契约，按 == -1 判断的宿主不能
-// 突然看到 -2/-3），所以两种拒收的区别在公共面上看不见。端点却要靠这个区别回不同
-// 的帧，于是它只能活在内部——而内部此前没有任何断言，全仓 grep 不到一处。
-// 早先两个入口的判据**顺序还相反**：同一份字节（既没 correl 又用了保留键）在 sink
-// 被报成「保留命名空间」、在端点被报成「缺 correl」。
+// The public qz_control normalizes any non-zero to -1 (that is the public contract, hosts comparing == -1 must not
+// suddenly see -2/-3), so the difference between the two rejections is invisible publicly. The endpoint however must reply with different
+// frames based on that difference, so it can only live internally -- and internally there were no assertions at all before, not a single
+// grep hit in the whole repo. Earlier the two entries even checked in **opposite order**: the same bytes (no correl and a reserved key) were
+// reported as "reserved namespace" at the sink and "missing correl" at the endpoint.
 static const char kBothOffenses[] =
     R"({"op":"eval","qzjs":1,"script":"1+1"})";
 
 TEST(control_, internal_codes_distinguish_rejections) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
-    // 内部 sink：两种拒收必须给出**不同**的码，端点据此回不同的帧。
-    // 长度一律用 strlen，**不要手写字面量**：写错了就是一次读越界，而 ASAN 报的是
-    // "global-buffer-overflow in __interceptor_memcpy"——离「长度算错」很远。第一版
-    // 这里就把 16 字符的 {"op":"metrics"} 写成了 20，被 ASAN 当场抓住。这与本轮修的
-    // qz_post_message 长度字面量 26（应 29）是同一类。
+    // internal sink: the two rejections must give **different** codes, the endpoint replies differently based on them.
+    // Always use strlen for lengths, **never hand-written literals**: a wrong one is an out-of-bounds read, and ASAN reports
+    // "global-buffer-overflow in __interceptor_memcpy" -- far from "length miscalculated". The first version here
+    // wrote the 16-character {"op":"metrics"} as 20 and was caught immediately by ASAN. Same class as this round's fixed
+    // qz_post_message length literal 26 (should be 29).
     static const char kNoCorrel[] = R"({"op":"metrics"})";
     static const char kReserved[] = R"({"op":"eval","correl":"z1","qzjs":1})";
     EXPECT_EQ(-2, qz_control_sink(h->rt, kNoCorrel, strlen(kNoCorrel), NULL));
     EXPECT_EQ(-3, qz_control_sink(h->rt, kReserved, strlen(kReserved), NULL));
-    // 公共面：两种拒收都是 -1（公共契约不许外泄内部码）。
+    // public surface: both rejections are -1 (the public contract must not leak internal codes).
     EXPECT_EQ(-1, host_control(h, R"({"op":"metrics"})"));
     host_destroy(h);
 }
@@ -189,47 +189,47 @@ TEST(control_, both_entries_agree_on_verdict_order) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
     const size_t n = strlen(kBothOffenses);
-    // 端点入口头一句就要求 control_plane == QZ_CONTROL_LOCAL，而这个 harness 建的是
-    // IN_PROC 档，不改的话它会先返回 -1、根本走不到判据，比出来的只是「档位不对」。
-    // 这里只需要函数通过那道门（不需要真的 listen），所以直接改字段即可。
+    // The endpoint entry requires control_plane == QZ_CONTROL_LOCAL up front, and this harness creates an
+    // IN_PROC one; without changing it, it would return -1 before reaching the criteria, and what we compared would just be "wrong mode".
+    // Here the function only needs to pass that gate (no real listen), so just change the field.
     h->rt->config.control_plane = QZ_CONTROL_LOCAL;
-    // 同一份字节，两个入口必须给出同一个码。判据共用（ctl_check_accept）之后
-    // 这条恒成立；它是「顺序也必须共用」的回归锁——早先两个入口顺序相反，
-    // 这份字节会得到 -3 与 -2 两个不同的答案。
+    // Same bytes, both entries must give the same code. Once the criteria are shared (ctl_check_accept) this
+    // always holds; it is the regression lock for "order must be shared too" -- earlier the two entries differed in order and
+    // these bytes got two different answers, -3 and -2.
     EXPECT_EQ(qz_control_sink(h->rt, kBothOffenses, n, NULL),
               qz_control_endpoint_cmd(h->rt, kBothOffenses, n, NULL, NULL));
-    // 公共面同样只给 -1。
+    // the public surface likewise only gives -1.
     EXPECT_EQ(-1, host_control(h, kBothOffenses));
     host_destroy(h);
 }
 
-// 6f. interrupt 不带 correl：**必须不产任何回执**，一个都不能。
+// 6f. interrupt without correl: **must produce no receipt**, not a single one.
 //
-// 「correl 必填」这道守卫存在的全部理由就是：缺 correl 时若照收，会往宿主邮箱投一条
-// correl="" 的回执——对不上是哪条命令、也没法丢弃，只能等超时回收。
+// The entire reason the "correl required" guard exists: if accepted without correl, a correl="" receipt is posted to the host
+// mailbox -- unattributable to any command and impossible to discard, only waiting for timeout.
 //
-// interrupt 是唯一不依赖回执配对的命令（效果 = 原子标志，投递即生效），所以守卫对它
-// 豁免。但**豁免不等于放行到底**：早先我只把守卫挪到标志置位之后，interrupt 于是继续
-// 往下走到 qz_ctl_register(rt, NULL, …)（登记一个 strdup("") 的空键条目）并入队；
-// dispatch 的 interrupt 分支里 ctl_claim(rt, NULL) 第一行就是 `if (!correl) return 1`
-// （压根不查表），照样产出一条 correl="" 的回执。守卫被绕过的同时，守卫要防的东西
-// 原样回来了。正确形态是「置位之后立刻收手」：不登记、不入队、不产回执。
+// interrupt is the only command that does not rely on receipt pairing (its effect is an atomic flag, effective on delivery), so the guard
+// exempts it. But **exemption is not a free pass to the end**: earlier I only moved the guard after the flag was set, so interrupt went
+// on down to qz_ctl_register(rt, NULL, ...) (registering an empty strdup("") key entry) and got queued; in dispatch's interrupt
+// branch ctl_claim(rt, NULL) starts with `if (!correl) return 1` (never looks at the table) and still produces a correl="" receipt.
+// So while the guard was bypassed, exactly what it protects came back. The correct shape is "stop right after setting the flag":
+// no registration, no queueing, no receipt.
 //
-// 这条断言只能走**公共 qz_control**（= sink 入口）：端点那条路经 ctl_local_command，
-// 它一直是对的，所以 test/probe_ctl_reject_frames.c 第 4 项抓不到这个回归（实测：撤掉
-// 修复，探针全绿）。而且必须用原始 qz_recv_message 排干——host_wait_ctl 那个 eval
-// 配对 shim 会先把 correl="" 的孤儿丢掉。负控实测：撤掉修复后本测试报 orphan=true。
+// This assertion can only go through **public qz_control** (= the sink entry): the endpoint path goes through ctl_local_command,
+// which was always correct, so item 4 of test/probe_ctl_reject_frames.c could not catch this regression (measured: with the
+// fix removed the probe is all green). It must also drain via raw qz_recv_message -- the host_wait_ctl eval
+// pairing shim discards correl="" orphans first. Negative control measured: with the fix removed this test reports orphan=true.
 TEST(control_, interrupt_without_correl_emits_no_orphan_receipt) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
 
     static const char kInt[] = R"({"op":"interrupt"})";
-    // 不得被拒（那是对公共 API 的静默破坏：interrupt 恰恰最不该被 correl 缺失拖住）。
+    // must not be rejected (that would silently break the public API: interrupt is exactly what should not be held up by a missing correl).
     EXPECT_EQ(0, host_control(h, kInt));
 
-    // 必须用**原始排干**看邮箱，不能用 host_wait_ctl：那个 shim 带 eval 配对语义，
-    // 只放行匹配所等 correl 的帧，correl="" 的孤儿在到达断言前就被它丢掉了。
-    // 踩过这个坑——第一版断言写在 host_wait_ctl 的结果里，负控（撤掉修复）下它照样绿。
+    // Must inspect the mailbox with a **raw drain**, not host_wait_ctl: that shim carries eval-pairing semantics and
+    // lets through only frames matching the waited correl, discarding correl="" orphans before they reach the assertion.
+    // I fell into this trap -- the first version asserted on host_wait_ctl's result, and under the negative control (fix removed) it was green anyway.
     bool orphan = false;
     for (int round = 0; round < 4 && !orphan; round++) {
         char *json = nullptr;
@@ -241,10 +241,10 @@ TEST(control_, interrupt_without_correl_emits_no_orphan_receipt) {
         if (f.find("\"correl\":\"\"") != std::string::npos) orphan = true;
     }
     EXPECT_FALSE(orphan)
-        << "interrupt 无 correl 产出了 correl=\"\" 的孤儿回执"
-           "（对不上是哪条命令、丢不掉，只能等超时回收）";
+        << "interrupt without correl produced an orphan correl=\"\" receipt "
+           "(unattributable to any command, impossible to discard, only waiting for timeout)";
 
-    // 顺带确认运行时没被 interrupt 搞坏：正常命令照常回执。
+    // Also confirm interrupt did not break the runtime: normal commands still get receipts.
     EXPECT_EQ(0, host_control(h, ctl_eval_json("k1", "1+1")));
     std::string out;
     ASSERT_TRUE(host_wait_ctl(h, "k1", &out)) << out;
@@ -263,36 +263,36 @@ static void nap_ms(int ms) {
     nanosleep(&ts, nullptr);
 }
 
-// 6g. 单消费者契约是**承重墙**，必须有运行时判据。
+// 6g. the single-consumer contract is a **load-bearing wall** and must have a runtime criterion.
 //
-// qz_out_pop 的 head 是**非原子**读写的，注释写着「consumer owns head, so no
-// lock is needed」——这在单消费者前提下成立。两个线程并发弹出时：两者读到同一
-// 个 head、各自 free(head) 同一个节点（double free），并各自返回同一个 next
-// → 同一条消息投递两次、另一条静默丢失。而头注释里早就把这条危险写清楚了，
-// 库却**没有任何东西会拦住违反它的人**——静默的内存破坏。
+// qz_out_pop's head is read/written **non-atomically**, and the comment says "consumer owns head, so no
+// lock is needed" -- true under the single-consumer premise. With two threads popping concurrently: both read the same
+// head, each frees the same node (double free), and each returns the same next
+// -> one message delivered twice, another silently lost. The header comment has long spelled out this danger,
+// yet nothing in the library stops anyone from violating it -- silent memory corruption.
 //
-// 判据刻意做成 per-call（进抢出放）而不是永久归属：契约的措辞是「**同一时刻**
-// 只允许一个线程」，永久归属会把「A 排干完、顺序交给 B」也判成违规。所以这条
-// 同时锁两半：并发时必须被拒绝，**顺序移交必须仍然可用**。
+// The criterion is deliberately per-call (acquire on entry, release on exit) rather than permanent ownership: the contract says "**at most
+// one thread at a time**", and permanent ownership would flag "A drained, then hands over to B" as a violation too. So
+// this locks both halves: concurrent use must be rejected, **sequential handoff must still work**.
 TEST(control_, mailbox_single_consumer_is_enforced) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
-    // 先把启动期可能产生的帧排干净，保证下面那个阻塞调用真的会阻塞。
+    // Drain any frames produced during startup first, so the blocking call below really blocks.
     host_fill(h, 300);
 
-    // 线程 A 持锁阻塞（邮箱空 + 长 timeout）。
+    // Thread A holds the lock blocked (empty mailbox + long timeout).
     std::atomic<bool> a_in{false};
     std::thread a([&] {
         a_in.store(true, std::memory_order_release);
         char *j = nullptr;
         size_t l = 0;
-        qz_recv_message(h->rt, &j, &l, 5000);   // 会阻塞 5s
+        qz_recv_message(h->rt, &j, &l, 5000);   // blocks for 5s
         if (j) qz_free_message(j);
     });
     for (int i = 0; i < 200 && !a_in.load(std::memory_order_acquire); i++)
         nap_ms(10);
 
-    // B 在 A 阻塞期间调用：必须拿到 -1，而不是并发弹队列。
+    // B calls while A is blocked: must get -1 rather than popping the queue concurrently.
     bool refused = false;
     for (int i = 0; i < 200 && !refused; i++) {
         char *j = nullptr;
@@ -303,55 +303,55 @@ TEST(control_, mailbox_single_consumer_is_enforced) {
         if (!refused) nap_ms(10);
     }
     EXPECT_TRUE(refused)
-        << "已有线程在消费时，第二个线程的 qz_recv_message 必须被拒绝（-1）；"
-           "放行就是并发弹一个 lock-free MPSC 队列 → double free";
+        << "second thread's qz_recv_message must be rejected while one is consuming (-1); "
+           "allowing it means concurrently popping a lock-free MPSC queue -> double free";
 
     a.join();
 
-    // 顺序移交仍然合法：A 退出后 B 一定能拿到「正常结果」（邮箱空 → 1 超时，
-    // 而不是 -1）。这条锁住 per-call 而非永久归属那个选择。
+    // Sequential handoff stays legal: after A exits, B must get a "normal result" (empty mailbox -> 1 timeout,
+    // not -1). This locks the per-call choice rather than permanent ownership.
     {
         char *j = nullptr;
         size_t l = 0;
         int r = qz_recv_message(h->rt, &j, &l, 0);
         if (j) qz_free_message(j);
-        EXPECT_GE(r, 0) << "A 退出后消费权应已交还（顺序移交必须可用）: r=" << r;
+        EXPECT_GE(r, 0) << "A should have handed the consumption right back after exiting (sequential handoff must work): r=" << r;
     }
     host_destroy(h);
 }
 
-// 6h. interrupt 的**效果**（而不只是它的回执）。
+// 6h. the **effect** of interrupt (not just its receipt).
 //
-// 此前唯一的 interrupt 覆盖是 test_ctl_e2e.sh 那条「回执里有没有
-// `"interrupted":true`」——而那张回执是 dispatch 路径**无条件**产出的，与引擎有没有
-// 真的被打断毫无关系。也就是说：中断处理器从没装上、或者标志读错、或者 JS 侧根本
-// 没检查它，现有全部测试照样绿。而 §3.9「投递即生效」的实质正是引擎指令边界上的
-// 那个处理器把长任务掐掉。
+// Previously the only interrupt coverage was test_ctl_e2e.sh checking whether the receipt contains
+// `"interrupted":true` -- but that receipt is produced **unconditionally** by the dispatch path, regardless of whether the engine was
+// actually interrupted. In other words: if the interrupt handler were never installed, or the flag misread, or the JS side never
+// checked it, all existing tests would still pass. Yet the substance of §3.9 "effective on delivery" is exactly the
+// handler at the engine's instruction boundary cutting a long task short.
 //
-// 判据用**对照组**，否则「没收到 done」什么都不能证明（可能脚本自己报错了）：
-//   · 对照组：不发 interrupt → 忙等 3s 的脚本**必须**跑完并回 done（证明脚本本身能跑完）
-//   · 实验组：发 interrupt  → 同样的脚本在 1.5s 内**不该**出现 done（证明被打断）
-// 忙等而不是 sleep：sleep 会主动让出，标志只在指令边界被检查，测不到那件事。
+// The criterion uses a **control group**, otherwise "no done received" proves nothing (the script may have errored):
+// - control group: no interrupt -> the busy-wait 3s script **must** finish and return done (proving the script itself can finish)
+// - experiment group: send interrupt -> the same script must **not** show done within 1.5s (proving it was interrupted)
+// Busy-wait rather than sleep: sleep yields voluntarily, and the flag is checked only at instruction boundaries, so it would not test that.
 //
-// interrupt 走**不带 correl** 的路径，因为本轮刚把这条改成「照收 + 不登记不���队」，
-// 它必须仍然生效——这正是最容易被「顺手加个 correl 守卫」改坏的地方。
+// interrupt goes through the **no-correl** path, since this round just changed it to "accept + no registration, no queueing",
+// and it must still work -- exactly what is easiest to break with an "innocent correl guard".
 static const char kBusyScript[] =
     "onmessage = function (e) {\n"
     "  var t = Date.now(), x = 0;\n"
-    "  while (Date.now() - t < 3000) { x++; }\n"     /* 忙等 3s，不释放 */
+    "  while (Date.now() - t < 3000) { x++; }\n"     /* busy-wait 3s, no yielding */
     "  postMessage('done:' + x);\n"
     "};\n";
 
-/* 长度一律 strlen：手写字面量已经栽过一次（把 8 字符的 {"go":1} 写成 9，多读一个字节
- * 让 JSON 非法、消息根本没被处理，对照组于是假红）。 */
+/* Always strlen for lengths: hand-written literals have already bitten once (the 8-character {"go":1} written as 9 read one byte too many,
+ * * made the JSON invalid and the message never processed, so the control group failed falsely). */
 static void post_go(qz_t *rt) {
     static const char kGo[] = "{\"go\":1}";
     qz_post_message(rt, kGo, strlen(kGo));
 }
 
-/* 只等，不发。**发与等必须分开**：第一版把它们合在一个 helper 里，而实验组需要在
- * 发完、等 interrupt 送达之后再开始等——于是实验组把消息发了两次，第二次在标志被
- * 消费之后跑满 3s 正常产出 done，测试误报「interrupt 没打断」。 */
+/* Wait only, do not send. **Sending and waiting must be separate**: the first version merged them into one helper, but the experiment group needs to start waiting
+ * * after sending and after the interrupt is delivered -- so it sent the message twice, and the second one ran the full 3s after the flag was
+ * * consumed and produced done normally, so the test falsely reported "interrupt did not interrupt". */
 static bool wait_done(qz_t *rt, int budget_ms) {
     int64_t deadline = now_ms() + budget_ms;
     for (;;) {
@@ -367,86 +367,86 @@ static bool wait_done(qz_t *rt, int budget_ms) {
     return false;
 }
 
-// 这条曾因一个**真实缺陷**长期 DISABLED_。缺陷已修，测试转正为常规门禁。
+// This was long DISABLED_ due to a **real defect**. The defect is fixed, so the test is promoted to a regular gate.
 //
-// 【缺陷本身】打断正在执行的脚本会让运行时残留一个 JS 对象，销毁时命中
+// [The defect] Interrupting a running script left a JS object behind in the runtime, and at destroy time it hit
 //     quickjs.c: JS_FreeRuntime: Assertion `list_empty(&rt->gc_obj_list)' failed
-// 断言在 Debug 下 abort；NDEBUG 下断言被编掉，那批对象的内存**静默泄漏**
-// （valgrind 实测 ~158KB/次，THREAD 模型反复 create/destroy 必然累积）。
-// 所以不是「只在测试里出现」的问题。
+// an assert and aborted in Debug; with NDEBUG the assert is compiled out and that batch of objects **silently leaks**
+// (valgrind measured ~158KB per occurrence, and repeated create/destroy under the THREAD model inevitably accumulates).
+// So it was not "only a test problem".
 //
-// 【根因——归属在本仓库，不在 vendored quickjs-ng】
-// 打断必然抛 uncatchable InternalError。本仓库 `qz_js_call_cleanup()` 等 5 处
-// 写成 `JS_GetException(ctx);` —— **丢掉了返回值**。JS_GetException 是**转移**
-// 语义（把 current_exception 的所有权交给调用方并清空槽），丢弃返回值等于
-// 丢掉一次引用的所有权：那个 Error 对象 refcount 永远回不到 0，而它经
-// error backtrace 撑住整棵解释器栈帧图，于是 `gc_obj_list` 永远非空。
-// 修法是补上 `JS_FreeValue(ctx, JS_GetException(ctx));`（bridge.c ×3、worker.c ×2）。
+// [Root cause -- it is in this repo, not in vendored quickjs-ng]
+// Interrupting necessarily throws an uncatchable InternalError. Five places in this repo, `qz_js_call_cleanup()` among them,
+// wrote `JS_GetException(ctx);` -- **discarding the return value**. JS_GetException has **transfer** semantics
+// (it hands ownership of current_exception to the caller and clears the slot), so discarding the return value discards
+// ownership of one reference: that Error object's refcount never reaches 0, and through the
+// error backtrace it keeps the whole interpreter frame graph alive, so `gc_obj_list` is never empty.
+// The fix is to add `JS_FreeValue(ctx, JS_GetException(ctx));` (bridge.c x3, worker.c x2).
 //
-// 【归属被推翻的过程，留在注释里免得重蹈】
-// 最初判断根因是「引擎在打断路径上有引用转移不对称」，为此加过
-// deps/quickjs-ng-teardown-sweep.patch（teardown 时强清 gc_obj_list）。那个 patch
-// 确实让泄漏归零（valgrind 0 bytes），但它是**兜底不是根治**：把「销毁期还有
-// 存活对象」压下去，没解释「它们为何被引用」。撤掉它之后仅靠上述 5 行修复，
-// Debug 断言通过 + valgrind 0 bytes —— sweep patch 因此被整个删除。
-// 教训：Debug 断言触发时，先怀疑「谁的引用没释放」，别急着改引擎。
+// [How the attribution was overturned, kept here so it is not repeated]
+// The first judgement was that the engine had asymmetric reference transfer on the interrupt path, so
+// deps/quickjs-ng-teardown-sweep.patch was added (force-clearing gc_obj_list at teardown). That patch
+// did make the leak zero (valgrind 0 bytes), but it was **a fallback, not a cure**: it suppressed "live objects
+// at destroy time" without explaining "why they were referenced". With it removed and only the 5-line fix above,
+// Debug asserts pass + valgrind 0 bytes -- so the sweep patch was deleted entirely.
+// Lesson: when a Debug assert fires, suspect "whose reference was not released" first, do not rush to change the engine.
 //
-// 最小复现（不依赖本 gtest）：建一个 onmessage 里 `while (Date.now()-t<3000){x++;}`
-// 的运行时 → postMessage → 150ms 后发 `{"op":"interrupt"}`（不带 correl）→
-// 等邮箱排干 → qz_destroy，修前就在此断言。对照：不发 interrupt 时同一脚本销毁干净。
+// Minimal repro (independent of this gtest): create a runtime whose onmessage runs `while (Date.now()-t<3000){x++;}`
+// -> postMessage -> after 150ms send `{"op":"interrupt"}` (without correl) ->
+// wait for the mailbox to drain -> qz_destroy, and it asserts right there before the fix. Contrast: without interrupt the same script destroys cleanly.
 TEST(control_, interrupt_actually_aborts_running_script) {
-    /* 预算必须**大于**脚本的自然耗时（3s 忙等），否则「没收到 done」既可能是被打断、
-     * 也可能只是还没跑完——第一版把实验组预算设成 1500ms < 3000ms，负控（摘掉中断
-     * 处理器）因此照样绿。同一个预算、两个相反的结论，没有刀锋时刻。 */
+    /* The budget must be **greater** than the script's natural duration (3s busy-wait), otherwise "no done received" could mean it was interrupted
+     * * or that it simply had not finished -- the first version set the experiment budget to 1500ms < 3000ms, so the negative control (interrupt handler
+     * * removed) was green anyway. Same budget, two opposite conclusions, no knife-edge. */
     const int kBudget = 5000;
-    // 对照组：没有 interrupt，同一预算内脚本**必须**跑完 —— 它同时钉住了「自然耗时
-    // 落在预算之内」这件事，实验组的「始终不出现 done」才有意义。
+    // Control group: no interrupt, the script **must** finish within the same budget -- this also pins that the natural duration
+    // is within the budget, so the experiment group's "done never appears" is meaningful.
     {
         HostCtx *h = host_create_ctl_with_script(kBusyScript);
         ASSERT_NE(nullptr, h);
         post_go(h->rt);
         EXPECT_TRUE(wait_done(h->rt, kBudget))
-            << "对照组：3s 忙等脚本在同一预算内没跑完 —— 实验组判据失去意义"
-               "（要么脚本坏了，要么预算不够）";
+            << "control group: the 3s busy-wait script did not finish within the same budget -- the experiment group's criterion is meaningless "
+               "(either the script is broken or the budget is too small)";
         host_destroy(h);
     }
-    // 实验组：发 interrupt（不带 correl），同一预算内 done **始终**不出现
+    // Experiment group: send interrupt (without correl), done **never** appears within the same budget
     {
         HostCtx *h = host_create_ctl_with_script(kBusyScript);
         ASSERT_NE(nullptr, h);
         post_go(h->rt);
-        nap_ms(150);                      /* 让 JS 线程真的进循环 */
+        nap_ms(150);                      /* let the JS thread really enter the loop */
         static const char kInt[] = R"({"op":"interrupt"})";
-        EXPECT_EQ(0, host_control(h, kInt)) << "不带 correl 的 interrupt 不得被拒";
+        EXPECT_EQ(0, host_control(h, kInt)) << "interrupt without correl must not be rejected";
         EXPECT_FALSE(wait_done(h->rt, kBudget))
-            << "interrupt 没有打断忙等脚本：引擎指令边界上的中断处理器没起作用"
-               "（回执仍然会照发，所以只查回执是查不出来的；而且预算已大于脚本的"
-               "自然耗时，所以「没出现 done」只能是被打断）";
-        /* 打断之后运行时还要能用：interrupt 是「暂停」不是「弄坏」 */
+            << "interrupt did not interrupt the busy-wait script: the interrupt handler at the engine's instruction boundary had no effect "
+               "(the receipt is still sent anyway, so checking only the receipt cannot detect this; and the budget already exceeds the script's "
+               "natural duration, so \"done never appeared\" can only mean it was interrupted)";
+        /* after interrupting, the runtime must still be usable: interrupt pauses, it does not break */
         EXPECT_EQ(0, host_control(h, ctl_eval_json("k2", "6*7")))
-            << "interrupt 之后运行时不可用了";
+            << "the runtime is unusable after interrupt";
         std::string out;
         if (host_wait_ctl(h, "k2", &out))
             EXPECT_NE(std::string::npos, out.find("\"result\":42")) << out;
         else
-            ADD_FAILURE() << "interrupt 之后正常命令没有回执: " << out;
+            ADD_FAILURE() << "no receipt for a normal command after interrupt: " << out;
         host_destroy(h);
     }
 }
 
-// 打断后的**销毁期泄漏**在 Release 下不会被任何断言看见（NDEBUG 把
-// gc_obj_list 断言编掉），所以必须有一个 NDEBUG 也能跑的判据。
+// The **destroy-time leak** after an interrupt is invisible to any assertion in Release (NDEBUG compiles out
+// the gc_obj_list assert), so there must be a criterion that also runs with NDEBUG.
 //
-// 判据选进程 RSS 而非 metrics 的 heap_bytes：泄漏发生在 qz_destroy **之后**，
-// 那时 JSRuntime 已经不存在，heap_bytes（JS_ComputeMemoryUsage 挂在 rt 上）
-// 量不到它。实测 heap_bytes 在有无修复时完全相同（5329 字节，一字不差）——
-// 指标测的是「rt 活着时谁占了多少」，不是「destroy 之后漏了多少」。
+// The criterion uses process RSS rather than metrics' heap_bytes: the leak happens **after** qz_destroy,
+// when the JSRuntime no longer exists, and heap_bytes (JS_ComputeMemoryUsage hangs off rt)
+// cannot measure it. Measured: heap_bytes is identical with and without the fix (5329 bytes, exactly) --
+// the metric measures "who holds how much while rt is alive", not "how much leaked after destroy".
 //
-// 判据形状：同进程内反复 create → 打断 → destroy，看 RSS 是否单调累积。
-// 这正是 THREAD 模型的真实场景（同进程反复起停），也是本条修复的目标形态。
-// 实测每轮泄漏约 160 KB 且完全线性（无修复：cycle1 7576 → cycle7 8552 KB），
-// 修复后 8 轮恒定 6452 KB 零增长。阈值取 128 KB：远低于一轮的 160 KB，
-// 又留得住 allocator 抖动。
+// Criterion shape: repeatedly create -> interrupt -> destroy in one process, and watch whether RSS accumulates monotonically.
+// This is exactly the real THREAD-model scenario (repeated start/stop in one process) and the target shape of this fix.
+// Measured leak ~160 KB per cycle and fully linear (without the fix: cycle1 7576 -> cycle7 8552 KB),
+// constant 6452 KB with zero growth over 8 cycles after the fix. The threshold is 128 KB: well below one cycle's 160 KB,
+// while absorbing allocator jitter.
 #ifdef NDEBUG
 static long rss_kb() {
     FILE *f = fopen("/proc/self/statm", "r");
@@ -458,54 +458,57 @@ static long rss_kb() {
 }
 #endif
 
-// Debug 构建跳过：那里 gc_obj_list 断言直接 abort 掉（比 RSS 灵敏得多，也
-// 不用受 allocator 抖动干扰）。实测 Debug 下 RSS 每轮涨约 6.5 MB 而 Release
-// 下零增长——Debug 的 arena/page 保留策略与 Release 完全不同，同一个阈值在两边
-// 含义相反，跨构建复用只会让这条门禁在 Debug 侧恒红、失去意义。
-// 本条只为 Release 补盲：NDEBUG 把断言编掉后，那批残留对象曾经静默泄漏。
+// Skipped in Debug builds: there the gc_obj_list assert aborts directly (far more sensitive than RSS, and
+// without allocator jitter). Measured: RSS grows ~6.5 MB per cycle in Debug but zero in Release --
+// Debug's arena/page retention policy is entirely different from Release, and the same threshold means opposite things on the two
+// sides, so reusing it across builds would only make this gate permanently red on Debug and pointless.
+// This one is only to fill the Release blind spot: with NDEBUG the assert is compiled out and that batch of leftover objects leaked silently.
 #ifdef NDEBUG
 TEST(control_, interrupt_then_destroy_does_not_accumulate_across_cycles) {
-    // 读 RSS 的前提。缺 /proc/self/statm 的平台（如 macOS）跳过而不是假红——
-    // 本条判据依赖 Linux 的进程内存视图，在别的平台没有等价物。
+    // prerequisite for reading RSS. Platforms without /proc/self/statm (e.g. macOS) skip rather than fail falsely --
+    // this criterion relies on Linux's process memory view and has no equivalent elsewhere.
     if (rss_kb() < 0) {
-        GTEST_SKIP() << "/proc/self/statm 不可用，本判据只覆盖 Linux";
+        GTEST_SKIP() << "/proc/self/statm unavailable, this criterion only covers Linux";
     }
 
     const int kCycles = 8;
-    const long kBudgetKb = 128;   /* 约一轮泄漏量（160KB）的 80% */
-    long baseline = 0;
+    /* Measured one-time allocator/arena step: 136-140 KB (samples below), flat afterwards;
+     * a real leak adds ~160 KB every cycle. 192 KB absorbs the step and is crossed by a
+     * leak within two cycles, so the four-cycle window still catches it. */
+    const long kBudgetKb = 192;
+    long samples[kCycles];
 
     for (int i = 0; i < kCycles; i++) {
         HostCtx *h = host_create_ctl_with_script(kBusyScript);
-        ASSERT_NE(nullptr, h) << "第 " << i << " 轮建运行时失败";
+        ASSERT_NE(nullptr, h) << "failed to create the runtime in cycle " << i;
         post_go(h->rt);
-        nap_ms(150);                        /* 让 JS 线程真的进忙等 */
+        nap_ms(150);                        /* let the JS thread really enter the busy-wait */
         EXPECT_EQ(0, host_control(h, R"({"op":"interrupt"})"));
         nap_ms(120);
-        host_destroy(h);                    /* 泄漏就发生在这里之后 */
-
-        long now = rss_kb();
-        // 前两轮只建基线不判定：第 0 轮含一次性开销（polyfill 字节码首次
-        // 反序列化、arena 建池、gtest 自身首次触页），量到的是这些而不是泄漏。
-        // 第 1 轮起 RSS 已进入稳态，从第 2 轮开始判定。
-        if (i < 2) { if (i == 1) baseline = now; continue; }
-        EXPECT_LE(now - baseline, kBudgetKb)
-            << "第 " << i << " 轮打断+销毁后 RSS 比基线高 " << (now - baseline)
-            << " KB（预算 " << kBudgetKb << " KB）——销毁期在累积泄漏。"
-               "无修复时每轮约涨 160 KB 且线性增长；这条门禁就是拦它。";
+        host_destroy(h);                    /* the leak happens after this */
+        samples[i] = rss_kb();
     }
+    // One-shot warmup (arena pools, allocator state shared with the rest of the test binary) can
+    // step RSS by roughly one leak's worth; a real leak keeps growing. Compare four cycles apart:
+    // a leak adds ~640 KB there, while any single warmup step is absorbed.
+    long delta = samples[kCycles - 1] - samples[3];
+    EXPECT_LE(delta, kBudgetKb)
+        << "RSS grew " << delta << " KB between cycle 3 and cycle 7 (budget " << kBudgetKb
+        << " KB) -- accumulating leak at destroy time. Without the fix it grows ~160 KB per cycle, "
+           "linearly. Samples: " << samples[0] << " " << samples[1] << " " << samples[2] << " "
+        << samples[3] << " " << samples[4] << " " << samples[5] << " " << samples[6] << " " << samples[7] << " KB";
 }
 #else
 TEST(control_, interrupt_then_destroy_does_not_accumulate_across_cycles) {
-    GTEST_SKIP() << "Debug 构建由 gc_obj_list 断言覆盖，RSS 判据只用于 Release";
+    GTEST_SKIP() << "Debug builds are covered by the gc_obj_list assert, the RSS criterion is Release-only";
 }
 #endif
 
-// 7. 超时：阻塞 JS 线程使后续控制命令过期 → code:TIMEOUT
-// 先发普通 eval（post_message）阻塞 JS 线程 ~50-200ms（不走 host_eval 以免
-// 等待响应）；紧接着发控制命令 timeout_ms=1。msgq 是 FIFO，控制命令排在
-// 阻塞 eval 之后；eval 执行期间控制命令条目过期，dispatch 时 ctl_claim
-// 发现 deadline < now → 作废 + TIMEOUT 回执。
+// 7. timeout: blocking the JS thread makes later control commands expire -> code:TIMEOUT
+// First send a plain eval (post_message) blocking the JS thread ~50-200ms (not host_eval, to avoid
+// waiting for the response); then immediately send a control command with timeout_ms=1. msgq is FIFO, so the control command queues
+// behind the blocking eval; while eval runs, the control entry expires, and at dispatch ctl_claim
+// finds deadline < now -> invalidated + TIMEOUT receipt.
 TEST(control_, timeout) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
@@ -520,10 +523,10 @@ TEST(control_, timeout) {
     host_destroy(h);
 }
 
-// 8. gc op：造引用环（无外部引用 → 只能 mark-sweep 回收）→ "gc" 回执报回收量，
-//    heap 回落。守「确定性 GC 的显式驱动点确实回收环」这条核心行为：
-//    默认档隐式阈值 GC 已关（JS_SetGCThreshold((size_t)-1)），若 "gc" 没接上
-//    JS_RunGC，这里 heap 不会回落 → 环永久泄漏。
+// 8. gc op: build a reference cycle (no external refs -> only mark-sweep can reclaim it) -> the "gc" receipt reports the reclaimed amount,
+// heap falls back. Guards the core behavior "the explicit drive point of deterministic GC really reclaims cycles":
+// with implicit threshold GC off by default (JS_SetGCThreshold((size_t)-1)), if "gc" were not wired to
+// JS_RunGC, heap would not fall here -> the cycle leaks forever.
 TEST(control_, gc_reclaims_cycle_heap) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
@@ -541,14 +544,14 @@ TEST(control_, gc_reclaims_cycle_heap) {
     long long base = heap_of("g-base");
     ASSERT_GT(base, 0);
 
-    // 3000 个自引用环：each ~ Array(256)，逃出作用域后无外部引用。
+    // 3000 self-referencing cycles: each ~ Array(256), no external refs once they leave scope.
     ASSERT_EQ(0, host_control(h, ctl_eval_json(
         "g-mk", "for(let i=0;i<3000;i++){const o={buf:new Array(256).fill(1)};o.self=o;};1")));
     std::string out;
     ASSERT_TRUE(host_wait_ctl(h, "g-mk", &out)) << out;
 
     long long after_alloc = heap_of("g-alloc");
-    EXPECT_GT(after_alloc, base + (1 << 20)) << "环应显著抬高堆；实测差值过小 = 脚本没造出环";
+    EXPECT_GT(after_alloc, base + (1 << 20)) << "cycles should raise the heap significantly; a too-small measured difference = the script did not create cycles";
 
     ASSERT_EQ(0, host_control(h, R"({"op":"gc","correl":"g-run"})"));
     ASSERT_TRUE(host_wait_ctl(h, "g-run", &out)) << out;
@@ -559,21 +562,21 @@ TEST(control_, gc_reclaims_cycle_heap) {
     EXPECT_GT(reclaimed, (1 << 20)) << out;
 
     long long after_gc = heap_of("g-after");
-    // 回落到基线量级（留 2MB 余量吸收引擎内部缓存/碎片）。
-    EXPECT_LT(after_gc, base + (2 << 20)) << "gc 后堆应回落到基线附近；未回落 = 环没被回收";
+    // back to baseline order (2MB slack absorbs engine-internal caches/fragmentation).
+    EXPECT_LT(after_gc, base + (2 << 20)) << "gc should drop the heap back near baseline; not dropping = the cycles were not reclaimed";
     host_destroy(h);
 }
 
-/* GC 计数（约束③ ⑤）：gc_runs 只计**显式**驱动点（qz_gc_drive 是唯一入口），
- * 所以「驱动 N 次 → N」是跨进程确认通道（宿主驱动 vs RT 实际执行），**不是**
- * 隐式 GC 的检测器——引擎自发的 GC 不经此处。暂停时长是 wall-clock 诊断量，
- * 只断言内部一致（单次后 total == last、两次后 total ≥ last），不断言绝对值
- * （机器相关，也不可能逐位复现）。 */
+/* GC counters (constraints 3 5): gc_runs counts only **explicit** drive points (qz_gc_drive is the only entry),
+ * * so "drive N times -> N" is a cross-process confirmation channel (host drive vs actual RT execution), **not** a
+ * * detector of implicit GC -- the engine's own GC does not pass through here. Pause duration is a wall-clock diagnostic,
+ * * asserted only for internal consistency (total == last after one, total >= last after two), never an absolute value
+ * * (machine-dependent, impossible to reproduce bit for bit anyway). */
 TEST(control_, gc_counters_track_explicit_drives) {
     HostCtx *h = host_create_ctl();
     ASSERT_NE(nullptr, h);
 
-    /* 从 metrics 回执里取一个整数计数（同一来源 rt->gc_*，无副作用）。 */
+    /* read an integer counter from a metrics receipt (same source rt->gc_*, no side effects). */
     auto metric = [&](const char *correl, const char *key) -> long long {
         EXPECT_EQ(0, host_control(h, std::string("{\"op\":\"metrics\",\"correl\":\"") +
                                       correl + "\"}"));
@@ -584,7 +587,7 @@ TEST(control_, gc_counters_track_explicit_drives) {
         if (p == std::string::npos) return -1;
         return atoll(out.c_str() + p + k.size());
     };
-    /* 控制面 gc op 的回执（会**真的**跑一次回收并记账）。 */
+    /* receipt of the control-plane gc op (it **really** runs a collection and accounts for it). */
     auto gc_op = [&](const char *correl, const char *key) -> long long {
         EXPECT_EQ(0, host_control(h, std::string("{\"op\":\"gc\",\"correl\":\"") + correl + "\"}"));
         std::string out;
@@ -595,47 +598,47 @@ TEST(control_, gc_counters_track_explicit_drives) {
         return atoll(out.c_str() + p + k.size());
     };
 
-    EXPECT_EQ(0, metric("c0", "gc_runs")) << "刚建好的 runtime 不该有过显式 GC";
+    EXPECT_EQ(0, metric("c0", "gc_runs")) << "a freshly created runtime should have no explicit GC";
 
-    /* 造环把堆抬高（同 gc_reclaims_cycle_heap），但不驱动回收。这里断言的是
-     * 「不过账」：gc_runs 只记我们自己驱动的那几次，堆自己涨不会动它。
-     * （**不是**「引擎没偷偷 GC」的证据——隐式 GC 根本不经过 qz_gc_drive，
-     * 计数看不到它。要检那个得加引擎 hook。） */
+    /* create cycles to raise the heap (same as gc_reclaims_cycle_heap) but without driving collection. This asserts
+     * * "no accounting": gc_runs counts only the drives we did ourselves, and the heap growing does not move it.
+     * * (**Not** evidence that "the engine did not GC secretly" -- implicit GC never goes through qz_gc_drive,
+     * * the counter cannot see it. Detecting that would need an engine hook.) */
     std::string out;
     ASSERT_EQ(0, host_control(h, ctl_eval_json(
         "c-mk", "for(let i=0;i<3000;i++){const o={buf:new Array(256).fill(1)};o.self=o;};1")));
     ASSERT_TRUE(host_wait_ctl(h, "c-mk", &out)) << out;
-    EXPECT_EQ(0, metric("c1", "gc_runs")) << "没驱动过就不该有计数";
+    EXPECT_EQ(0, metric("c1", "gc_runs")) << "no count without a drive";
 
     long long runs1 = gc_op("c-gc1", "gc_runs");
-    EXPECT_EQ(1, runs1) << "跑一次 gc op 应记 1 次";
+    EXPECT_EQ(1, runs1) << "one gc op run should count 1";
     long long last1 = metric("c2", "gc_last_us");
     long long total1 = metric("c3", "gc_total_us");
     EXPECT_GE(last1, 0);
-    EXPECT_EQ(last1, total1) << "只跑过一次 → 累计 == 最近一次";
+    EXPECT_EQ(last1, total1) << "ran only once -> total == last";
 
     EXPECT_EQ(2, gc_op("c-gc2", "gc_runs"));
-    EXPECT_EQ(2, metric("c4", "gc_runs")) << "metrics 与 gc 回执须同源";
+    EXPECT_EQ(2, metric("c4", "gc_runs")) << "metrics and gc receipts must share the same source";
     EXPECT_GE(metric("c5", "gc_total_us"), metric("c6", "gc_last_us"))
-        << "两次之后累计应 ≥ 最近一次";
+        << "after two runs the total should be >= the last";
 
-    /* qz_gc()（公共 C API）走的是**另一条**驱动路径：msgq GC_RUN → wake
-     * 安全点 → qz_gc_drive。它与控制命令共用同一条入站 FIFO，所以后面那条
-     * metrics 命令必定在它之后被处理。三处调用点都得过账，漏一个计数就偏小。 */
+    /* qz_gc() (the public C API) goes through a **different** drive path: msgq GC_RUN -> wake
+     * * safety point -> qz_gc_drive. It shares the same inbound FIFO as control commands, so the
+     * * metrics command after it is necessarily processed after it. All three call sites must account, a missed one makes the count too small. */
     ASSERT_EQ(0, qz_gc(h->rt));
-    EXPECT_EQ(3, metric("c7", "gc_runs")) << "qz_gc() 也该计入（另一条驱动路径）";
+    EXPECT_EQ(3, metric("c7", "gc_runs")) << "qz_gc() should count too (another drive path)";
 
     host_destroy(h);
 }
 
-/* ---- op:"context"：宿主可寻址的 per-document realm ----
+/* ---- op:"context": host-addressable per-document realm ----
  *
- * 背景见 brain document-global-environment：浏览器语义是「一个文档 = 一个
- * 全新全局环境」。qzjs 既有模型是「宿主只见主 context」，子 context 只能由
- * JS 侧 qzContext.spawn 建、建完 active 切回主，宿主无法持续把 eval 指向它。
- * op:"context" 补的就是这个入口。 */
+ * * Background in brain document-global-environment: browser semantics are "one document = one
+ * * brand-new global environment". qzjs's existing model is "the host only sees the main context", and sub-contexts can only be created
+ * * by JS-side qzContext.spawn, with active switching back to main afterwards, so the host cannot keep pointing eval at them.
+ * * op:"context" fills exactly that gap. */
 
-// 从回执里取 id（够用即可：回执是 `{"ctl":true,...,"id":N}`）。
+// Extract id from the receipt (good enough: the receipt is `{"ctl":true,...,"id":N}`).
 static int receipt_id(const std::string &r) {
     size_t p = r.find("\"id\":");
     if (p == std::string::npos) return -1;
@@ -657,14 +660,14 @@ TEST(control_, context_new_is_addressable_and_isolated) {
     ASSERT_TRUE(host_wait_ctl(h, "cn1", &out)) << out;
     ASSERT_NE(std::string::npos, out.find("\"ok\":true")) << out;
     int id = receipt_id(out);
-    ASSERT_GE(id, 1) << out;   // 主 context 占 0
+    ASSERT_GE(id, 1) << out;   // the main context occupies 0
 
-    /* new **不改变 active**：宿主仍「只见主」，不带 ctx_id 的命令继续落主。 */
+    /* new does **not change active**: the host still "sees only main", commands without ctx_id keep landing in main. */
     ASSERT_EQ(0, host_control(h, R"({"op":"context","correl":"ca1","action":"active"})"));
     ASSERT_TRUE(host_wait_ctl(h, "ca1", &out)) << out;
     EXPECT_EQ(0, receipt_id(out)) << out;
 
-    /* 子 realm 的全局不泄漏到主。 */
+    /* the sub-realm's globals do not leak into main. */
     ASSERT_EQ(0, host_control(h, ctx_eval_cmd("ce1", id,
         "globalThis.__only_child = 7; 1")));
     ASSERT_TRUE(host_wait_ctl(h, "ce1", &out)) << out;
@@ -673,13 +676,13 @@ TEST(control_, context_new_is_addressable_and_isolated) {
     ASSERT_TRUE(host_value(h, "typeof globalThis.__only_child", &out));
     EXPECT_EQ("undefined", out) << out;
 
-    /* 带 ctx_id 才看得见子 realm 自己的全局。 */
+    /* with ctx_id you see the sub-realm's own globals. */
     ASSERT_EQ(0, host_control(h, ctx_eval_cmd("ce2", id,
         "String(globalThis.__only_child)")));
     ASSERT_TRUE(host_wait_ctl(h, "ce2", &out)) << out;
     EXPECT_NE(std::string::npos, out.find("\"result\":\"7\"")) << out;
 
-    /* destroy 后该 id 不再可寻址；主 context 始终可用。 */
+    /* after destroy the id is no longer addressable; the main context is always usable. */
     std::string dcmd = "{\"op\":\"context\",\"correl\":\"cd1\",\"action\":\"destroy\",\"id\":" +
                        std::to_string(id) + "}";
     ASSERT_EQ(0, host_control(h, dcmd));
@@ -695,8 +698,8 @@ TEST(control_, context_new_is_addressable_and_isolated) {
     host_destroy(h);
 }
 
-/* per_context_bytecode：宿主的 initial_bytecode 是否也在**非主** context 里
- * 跑一遍。两条测试互为对照 —— 只跑一条「有」证明不了开关有区分力。 */
+/* per_context_bytecode: whether the host's initial_bytecode also runs in **non-main** contexts.
+ * * The two tests contrast each other -- running only the "yes" one cannot prove the switch discriminates. */
 static HostCtx *host_create_ctl_bc(const uint8_t *bc, size_t bc_len,
                                    int per_context) {
     auto *h = new HostCtx();

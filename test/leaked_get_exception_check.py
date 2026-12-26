@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""JS_GetException 返回值丢弃门。
+"""Gate against dropping the JS_GetException return value.
 
-`JS_GetException(ctx)` 是**转移**语义：把 current_exception 的所有权交给调用方
-并清空槽。丢弃返回值 = 丢掉一次引用的所有权。曾被丢弃的那个 InternalError 对象
-refcount 永远回不到 0，经 error backtrace 撑住整棵解释器栈帧图，gc_obj_list 因此
-永远非空——Debug 下命中 `list_empty(&rt->gc_obj_list)` 断言 abort，NDEBUG 下断言
-被编掉、内存静默泄漏（实测 ~158KB/次 interrupt+destroy，THREAD 模型反复起停累积）。
+`JS_GetException(ctx)` has **transfer** semantics: it hands ownership of
+current_exception to the caller and clears the slot. Dropping the return value
+= losing ownership of one reference. The dropped InternalError object's
+refcount could never reach 0; via the error backtrace it kept the whole
+interpreter frame graph alive, so gc_obj_list was never empty - under Debug
+this hits the `list_empty(&rt->gc_obj_list)` assertion and aborts, under
+NDEBUG the assertion is compiled out and memory leaks silently (measured
+~158KB per interrupt+destroy, accumulating as the THREAD model repeatedly
+starts and stops).
 
-这种泄漏运行时测试抓不到（teardown 才显现），只能静态挡。门只认两种合法写法：
-  ① 赋值给变量：    `JSValue exc = JS_GetException(ctx);`            （后续须配对 free，那由人保证）
-  ② 直接包入 free： `JS_FreeValue(ctx, JS_GetException(ctx));`
-其余任何把 `JS_GetException(...)` 当语句（返回值未接收）的写法都判红。
+Runtime tests cannot catch this leak (it shows only at teardown), so it must
+be blocked statically. The gate accepts only two legal forms:
+  (1) assign to a variable: `JSValue exc = JS_GetException(ctx);`   (a matching free must follow, guaranteed by a human)
+  (2) wrap directly in free: `JS_FreeValue(ctx, JS_GetException(ctx));`
+Any other use of `JS_GetException(...)` as a statement (return value not
+received) is flagged red.
 
-退出码 0 全对，1 有丢弃。
+Exit code 0 = all good, 1 = something dropped.
 """
 import os
 import re
@@ -25,10 +31,10 @@ SRCS = [
     if f.endswith((".c", ".h"))
 ]
 
-# 合法：赋值（= 在前）或被 JS_FreeValue 包入。注释行（// 或 /* 开头）整行跳过。
+# Legal: assignment (= before) or wrapped in JS_FreeValue. Comment lines (starting with // or /*) are skipped entirely.
 LEGAL = re.compile(
-    r"(=\s*JS_GetException\b"            # ① 赋值
-    r"|JS_FreeValue\s*\([^)]*\bJS_GetException\b"  # ② 直接 free
+    r"(=\s*JS_GetException\b"            # (1) assignment
+    r"|JS_FreeValue\s*\([^)]*\bJS_GetException\b"  # (2) direct free
     r")"
 )
 GETEXC = re.compile(r"\bJS_GetException\b")
@@ -36,7 +42,7 @@ COMMENT = re.compile(r"^\s*(//|/\*|\*)")
 
 
 def strip_inline_comment(line: str) -> str:
-    """剥掉行内 //... 尾巴（/* */ 跨行少见，本仓库 JS_GetException 行都不跨）。"""
+    """Strip the inline //... tail (multi-line /* */ is rare; no JS_GetException line in this repo spans lines)."""
     idx = line.find("//")
     return line[:idx] if idx >= 0 else line
 
@@ -57,13 +63,13 @@ def main() -> int:
 
     if bad:
         sys.stderr.write(
-            "JS_GetException 返回值被丢弃（转移语义，丢一次引用所有权）：\n"
+            "JS_GetException return value dropped (transfer semantics, loses one reference ownership):\n"
         )
         for b in bad:
             sys.stderr.write(f"  {b}\n")
         sys.stderr.write(
-            "改法：JS_FreeValue(ctx, JS_GetException(ctx));\n"
-            "或赋值后配对 free：JSValue exc = JS_GetException(ctx); ... JS_FreeValue(ctx, exc);\n"
+            "Fix: JS_FreeValue(ctx, JS_GetException(ctx));\n"
+            "or assign then free in pairs: JSValue exc = JS_GetException(ctx); ... JS_FreeValue(ctx, exc);\n"
         )
         return 1
     return 0

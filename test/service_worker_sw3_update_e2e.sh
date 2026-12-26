@@ -1,11 +1,11 @@
 #!/bin/bash
-# SW-3 更新机制回归 e2e — 评审探针固化的两个场景：
-# ①revert-during-install（C1）：A active → 装 Bslow（慢 install）→ 回滚 A 字节
-#   → update() skip resolve、在途 B 被取消、controller 仍 A、B 不激活
-# ②overlapping-activation（C2）：A→B（activate 门控）→C，B 激活中途被 supersede
-#   → 无孤儿中间 worker（A、B 均 redundant）、最终 controller 是最后版本 C
-# 脚本副本在 /tmp（mktemp）并以参数传给 main-sw3u.js（I3）——工作树零污染。
-# 期望输出逐行匹配。用法: bash test/service_worker_sw3_update_e2e.sh <path-to-qzjs>
+# SW-3 update-mechanism regression e2e -- two scenarios pinned by review probes:
+# (1) revert-during-install (C1): A active -> install Bslow (slow install) -> roll back to A's bytes
+#   -> update() resolves as skipped, the in-flight B is cancelled, controller stays A, B never activates
+# (2) overlapping-activation (C2): A->B (activate gated)->C, B is superseded mid-activation
+#   -> no orphan intermediate worker (both A and B are redundant), and the final controller is the last version C
+# The script copy lives in /tmp (mktemp) and is passed to main-sw3u.js as an argument (I3) -- zero pollution of the working tree.
+# Expected output is matched line by line. Usage: bash test/service_worker_sw3_update_e2e.sh <path-to-qzjs>
 set -u
 AM="${1:-./build_grpc2/qzjs}"
 DIR="$(cd "$(dirname "$0")/sw-e2e" && pwd)"

@@ -1,6 +1,6 @@
-// 差分审计语料（第七批）：迭代协议 / 语言边界 / 描述符 / 数字字符串深水区 / 控制流收尾。
+// Differential audit corpus (batch 7): iteration protocol / language edges / descriptors / numeric string deep water / control flow wrap-up.
 module.exports = [
-  // ---------- 迭代协议 ----------
+  // ---------- iteration protocol ----------
   { name: "iter-custom-symbol", fn: "f", ts: `export function f(): any {
   const obj: any = {
     from: 1, to: 3,
@@ -47,7 +47,7 @@ module.exports = [
   { name: "async-function", fn: "f", ts: `export async function f(): Promise<any> {
   return 1;
 }` },
-  // ---------- BigInt / 数字边界 ----------
+  // ---------- BigInt / number edges ----------
   { name: "bigint-basic", fn: "f", ts: `export function f(): any {
   const a = 10n;
   const b = 3n;
@@ -86,7 +86,7 @@ module.exports = [
   out.push(undefined > 0 ? 1 : 0);
   return out.join("|");
 }` },
-  // ---------- 描述符 / 对象内省 ----------
+  // ---------- descriptors / object introspection ----------
   { name: "obj-descriptor", fn: "f", ts: `export function f(): any {
   const o: any = {};
   Object.defineProperty(o, "hidden", { value: 1, enumerable: false, writable: false });
@@ -119,7 +119,7 @@ export function f(): any {
   for (const k in pojo) pk.push(k);
   return keys.sort().join(",") + "|" + pk.sort().join(",");
 }` },
-  // ---------- JSON 深水 ----------
+  // ---------- JSON deep water ----------
   { name: "json-replacer", fn: "f", ts: `export function f(): any {
   const o: any = { a: 1, b: 2 };
   const s = JSON.stringify(o, ["a"]);
@@ -146,7 +146,7 @@ export function f(): any {
   const o: any = { t: t, n: 1 };
   return JSON.stringify(t) + "|" + JSON.stringify(arr) + "|" + JSON.stringify(o);
 }` },
-  // ---------- 控制流 / 其他 ----------
+  // ---------- control flow / other ----------
   { name: "switch-scoped-blocks", fn: "f", ts: `export function f(x: any): any {
   let out = "";
   switch (x) {
@@ -167,8 +167,8 @@ export function f(): any {
 }` },
   { name: "deep-recursion", fn: "f", ts: `export function f(): any {
   function go(n: any): any { return n === 0 ? 0 : 1 + go(n - 1); }
-  return go(250);   // 宿主↔wasm 闭包递归每层耗 JS 栈 ~300 层上限（500 需 node --stack-size）
-}`, envdiff: "250 层 wasm↔宿主闭包递归在 quickjs-ng 栈上限内不可达（node/V8 可）；容量差异，非语义差异" },
+  return go(250);   // each level of host<->wasm closure recursion costs ~300 JS stack frames of the limit (500 needs node --stack-size)
+}`, envdiff: "250 levels of wasm<->host closure recursion is unreachable within quickjs-ng's stack limit (node/V8 can do it); a capacity difference, not a semantic one" },
   { name: "many-locals", fn: "f", ts: `export function f(): any {
   let a1 = 1, a2 = 2, a3 = 3, a4 = 4, a5 = 5, a6 = 6, a7 = 7, a8 = 8, a9 = 9, a10 = 10;
   let b1 = 11, b2 = 12, b3 = 13, b4 = 14, b5 = 15, b6 = 16, b7 = 17, b8 = 18, b9 = 19, b10 = 20;

@@ -1,4 +1,4 @@
-// 差分审计语料（第十七批）：数组全方法矩阵 / 字符串全方法矩阵 / 冻结·密封交互 / 错误形态 / WeakMap·WeakSet / 私有字段继承遮蔽 / 日期时区无关量。
+// Differential audit corpus (batch 17): full array method matrix / full string method matrix / freeze·seal interactions / error shapes / WeakMap·WeakSet / private field inheritance shadowing / timezone-independent date quantities.
 module.exports = [
   { name: "array-method-matrix", fn: "f", ts: `export function f(): any {
   const a: any = [1, 2, 3, 4, 5];
@@ -96,7 +96,7 @@ export function f(): any {
   out.push(d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
   out.push(d.getUTCDay());
   out.push(d.toISOString());
-  out.push(Date.UTC(2024, 0, 15, 12), Date.UTC(2024, 5, 1));   // 内建 ABI 4 槽：>4 实参为 loud（见 ASSESSMENT）
+  out.push(Date.UTC(2024, 0, 15, 12), Date.UTC(2024, 5, 1));   // builtin ABI has 4 slots: more than 4 arguments is loud (see ASSESSMENT)
   out.push(new Date(Date.UTC(2024, 0, 15)).toISOString());
   return out.join("|");
 }` },

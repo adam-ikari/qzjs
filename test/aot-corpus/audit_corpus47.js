@@ -217,4 +217,18 @@ export function f(): any { const Base = mk(); class K extends Base {} return new
   { name: "shadow-instanceof-map-rhs", fn: "f", args: [], ts: "export function f(): any { try { return ({} as any) instanceof (new Map() as any); } catch (e: any) { return 'T:' + (e as any).message; } }" },
   { name: "shadow-instanceof-undefined-rhs", fn: "f", args: [], ts: "export function f(): any { try { return ({} as any) instanceof (undefined as any); } catch (e: any) { return 'T:' + (e as any).message; } }" },
   { name: "shadow-instanceof-instance-rhs", fn: "f", args: [], ts: "class C { v: any = 1; } export function f(): any { try { return ({} as any) instanceof (new C() as any); } catch (e: any) { return 'T:' + (e as any).message; } }" },
+
+  // num 档位运算边界：JS 用 ToInt32/ToUint32（mod 2^32 环绕、NaN/Inf→0），
+  // 而 wasm i32.trunc_f64_s 在 i32 范围外 trap。audit_diff 之前对 num 函数传的是
+  // tagged i64 位型（BigInt），这些用例根本跑不到 wasm，故此批同时钉住调用约定。
+  { name: "bit-or-2p31", fn: "f", args: [2147483648], ts: "export function f(x: number): number { return x | 0; }" },
+  { name: "bit-or-neg2p31m1", fn: "f", args: [-2147483649], ts: "export function f(x: number): number { return x | 0; }" },
+  { name: "bit-or-2p32", fn: "f", args: [4294967296], ts: "export function f(x: number): number { return x | 0; }" },
+  { name: "bit-ushr-2p32p5", fn: "f", args: [4294967301], ts: "export function f(x: number): number { return x >>> 0; }" },
+  { name: "bit-or-nan", fn: "f", args: [NaN], ts: "export function f(x: number): number { return x | 0; }" },
+  { name: "bit-ushr-inf", fn: "f", args: [Infinity], ts: "export function f(x: number): number { return x >>> 0; }" },
+  { name: "bit-xor-neg-huge", fn: "f", args: [-1e300], ts: "export function f(x: number): number { return x ^ 5; }" },
+  { name: "bit-shl-huge", fn: "f", args: [1e10, 3], ts: "export function f(x: number, y: number): number { return x << y; }" },
+  { name: "bit-not-huge", fn: "f", args: [1e10], ts: "export function f(x: number): number { return ~x; }" },
+  { name: "bit-and-frac", fn: "f", args: [3.9, -2.7], ts: "export function f(x: number, y: number): number { return x & y; }" },
 ];

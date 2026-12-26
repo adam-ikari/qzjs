@@ -15,18 +15,46 @@ module.exports = String.raw`(async function () {
         return decoder.decode(bytes.subarray(0, end));
     }
 
-    function writeEvent(ptr, max, event) {
-        const data = event.data || new Uint8Array();
-        const count = Math.min(data.length, Math.max(0, max - 12));
-        const view = new DataView(memory.buffer);
-        view.setInt32(ptr, event.id, true);
-        view.setInt32(ptr + 4, event.status, true);
-        view.setInt32(ptr + 8, count, true);
-        new Uint8Array(memory.buffer, ptr + 12, count).set(data.subarray(0, count));
-        return 12 + count;
-    }
+    // sqlite bridge: handle -> host qzjs native connection (internal convention, no ABI promise).
+    const sqliteDbs = new Map();
+    let nextSqliteDb = 1;
 
     const qzHost = {
+        sqlite_open(ptr, len) {
+            const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+            const db = globalThis.sqlite.open(path);
+            const handle = nextSqliteDb++;
+            sqliteDbs.set(handle, db);
+            return handle;
+        },
+        sqlite_call(db, op, sqlPtr, sqlLen, paramsPtr, paramsLen, outPtr, outCap) {
+            const sql = decoder.decode(new Uint8Array(memory.buffer, sqlPtr, sqlLen));
+            const params = paramsLen > 0
+                ? JSON.parse(decoder.decode(new Uint8Array(memory.buffer, paramsPtr, paramsLen)))
+                : [];
+            let payload;
+            try {
+                const conn = sqliteDbs.get(db);
+                if (!conn) throw new Error("sqlite: unknown database handle " + db);
+                if (op === 0) { conn.exec(sql); payload = { ok: true, value: null }; }
+                else if (op === 1) payload = { ok: true, value: conn.run(sql, params) };
+                else if (op === 2) { const row = conn.get(sql, params); payload = { ok: true, value: row === undefined ? null : row }; }
+                else if (op === 3) payload = { ok: true, value: conn.all(sql, params) };
+                else throw new Error("sqlite: unknown op " + op);
+            } catch (e) {
+                payload = { ok: false, error: String((e && e.message) || e) };
+            }
+            const text = utf8.encode(JSON.stringify(payload));
+            if (text.length > outCap) return -text.length;
+            new Uint8Array(memory.buffer, outPtr, text.length).set(text);
+            return text.length;
+        },
+        sqlite_close(db) {
+            const conn = sqliteDbs.get(db);
+            if (!conn) return;
+            sqliteDbs.delete(db);
+            try { conn.close(); } catch (_) { /* an already-closed handle does not error again */ }
+        },
         fs_read(ptr, len) {
             const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
             const id = nextOp++;
@@ -54,8 +82,25 @@ module.exports = String.raw`(async function () {
             return 0;
         },
         drain(ptr, max) {
-            const event = completed.shift();
-            return event ? writeEvent(ptr, max, event) : 0;
+            // One chunk per call: the guest pulls into a 512-byte buffer, so a
+            // larger read is split. A negative length marks a continuation
+            // chunk; the guest reassembles by op id and the last chunk carries
+            // the real length.
+            const event = completed[0];
+            if (!event) return 0;
+            const data = event.data || new Uint8Array();
+            const offset = event.offset || 0;
+            const count = Math.min(data.length - offset, Math.max(0, max - 12));
+            const more = offset + count < data.length;
+            if (more && count === 0) return 0;
+            const view = new DataView(memory.buffer);
+            view.setInt32(ptr, event.id, true);
+            view.setInt32(ptr + 4, event.status, true);
+            view.setInt32(ptr + 8, more ? -count : count, true);
+            new Uint8Array(memory.buffer, ptr + 12, count).set(data.subarray(offset, offset + count));
+            if (more) event.offset = offset + count;
+            else completed.shift();
+            return 12 + count;
         },
         clock_time_get(_clock, _precision, ptr) {
             new DataView(memory.buffer).setBigUint64(ptr, BigInt(Date.now()) * 1000000n, true);
@@ -132,7 +177,7 @@ module.exports = String.raw`(async function () {
     const bytes = new Uint8Array(await globalThis.qzjs.fs.readFileBinary(wasmName));
     const aotName = String(wasmName).replace(/\.wasm$/, ".aot");
     let aotBytes = null;
-    try { aotBytes = await globalThis.qzjs.fs.readFileBinary(aotName); } catch (_) { /* 无 sibling AOT：纯 wasm 路径 */ }
+    try { aotBytes = await globalThis.qzjs.fs.readFileBinary(aotName); } catch (_) { /* no sibling AOT: pure wasm path */ }
     const parsed = readMeta(bytes);
     const meta = parsed.meta;
     if (meta.format !== "qzc.meta" || meta.version !== 1) throw new Error("unsupported qzc.meta version");
@@ -173,14 +218,17 @@ module.exports = String.raw`(async function () {
     const rt = ex.qz_create(0, 0);
     if (!rt) throw new Error("qz_create failed");
 
+    // JS number -> wasm-side tagged value: the i64 is the float64 bit pattern (JS_NAN_BOXING), not the integer itself.
+    const numBits = new Float64Array(1), numInt = new BigInt64Array(numBits.buffer);
+    function fromJSNumber(n) { numBits[0] = n; return numInt[0]; }
+
     function alloc(size) {
         const ptr = ex.alloc(size);
         if (!ptr) throw new Error("guest allocation failed");
         return ptr;
     }
 
-    function setStrings(names) {
-        if (!names || !names.length) return;
+    function writeStrings(names) {
         const blobs = names.map(name => utf8.encode(name));
         const table = 4 + blobs.length * 8;
         const base = alloc(table + blobs.reduce((n, b) => n + b.length, 0) + 16);
@@ -194,6 +242,34 @@ module.exports = String.raw`(async function () {
             cur += blob.length;
         });
         ex.__set_strtab(base);
+        return base;
+    }
+
+    function setStrings(names) {
+        if (!names || !names.length) return;
+        writeStrings(names);
+    }
+
+    function errorText(handle) {
+        try {
+            const u = BigInt.asUintN(64, BigInt(handle));
+            if (Number(u >> 48n) === 0x7FFA) return readGuestString(handle);
+            if (Number(u >> 48n) === 0x7FFD || Number(u >> 48n) === 0x7FF9) {
+                // Host-carried object (e.g. a thrown Error): the guest's ToString gives "Error: ...".
+                const text = ex.to_string(handle);
+                if (Number(BigInt.asUintN(64, BigInt(text)) >> 48n) === 0x7FFA) return readGuestString(text);
+            }
+            return "handle 0x" + u.toString(16);
+        } catch (e) { return String(e); }
+    }
+
+    // String handle returned by the guest: 0x7FFA|off, memory [len:u32][utf8]
+    function readGuestString(handle) {
+        const u = BigInt.asUintN(64, BigInt(handle));
+        const off = Number(u & 0xFFFFFFFFn);
+        const view = new DataView(memory.buffer);
+        const len = view.getUint32(off, true);
+        return decoder.decode(new Uint8Array(memory.buffer, off + 4, len));
     }
 
     function setFields(fields) {
@@ -347,18 +423,75 @@ module.exports = String.raw`(async function () {
                 throw new Error("module initialization failed");
         }
         if (ex.__bump_reset) ex.__bump_reset();
-        const entryMeta = (meta.funcs || []).find(f => f.name === meta.entry);
-        if (!entryMeta) throw new Error("entry metadata is missing");
-        if (entryMeta.mode === "interp") {
+        // entry is optional: a module without main only initializes; the host calls the exported handlers for events.
+        const entryMeta = meta.entry ? (meta.funcs || []).find(f => f.name === meta.entry) : null;
+        if (meta.entry && !entryMeta) throw new Error("entry metadata is missing");
+        if (entryMeta && entryMeta.mode === "interp") {
             if (!meta.entryBc) throw new Error("qzc.meta has an interp entry but no entryBc");
             evalGuestBytecode(meta.entryBc);
-        } else ex[meta.entry]();
-        // 入口未捕获的错误落在 guest 的 __err 里：不查就会“什么都没发生”地正常退出。
-        if (typeof ex.__take_err === "function" && BigInt(ex.__take_err()) !== 0n)
-            throw new Error("entry execution failed");
+        } else if (entryMeta) ex[meta.entry]();
+        // An uncaught error from the entry lands in the guest's __err: unchecked, it exits normally as if nothing happened.
+        if (typeof ex.__take_err === "function") {
+            const err = BigInt(ex.__take_err());
+            if (err !== 0n) throw new Error("entry execution failed: " + errorText(err));
+        }
 
+        // The host owns HTTP: per request, write the event string into guest linear memory,
+        // call the wasm-exported dispatch(ptr, len), then turn the returned JSON into qzjs's response shape. AOT and wasm share the same path.
+        const serveFn = typeof serve === "function" ? serve : null;
+        /* Request-boundary snapshot: dispatch is request-scoped; the arena and handle table roll back after each request.
+         * Guest state that survives across requests must be allocated before the snapshot (module initialization) or live in host handles. */
+        const handleMark = typeof ex.save_handles === "function" ? ex.save_handles() : null;
+        const arenaMark = typeof ex.__bump_mark === "function" ? ex.__bump_mark() : null;
+        if (serveFn && typeof ex.dispatch === "function") {
+            const port = Number((globalThis.env && globalThis.env.PORT) || 18080);
+            serveFn({ port: port }, (req) => {
+                /* Always roll back at request end (success, throw, or failed response JSON parse alike): if the error path
+                 * did not roll back, the handle table and bump arena would grow net per request until heap exhaustion. */
+                let ptr = 0, out = null;
+                try {
+                    const event = utf8.encode(JSON.stringify({
+                        method: req.method, pathname: req.pathname, search: req.search,
+                        headers: req.headers || {},
+                    }));
+                    ptr = ex.malloc ? ex.malloc(event.length + 1) : alloc(event.length + 1);
+                    new Uint8Array(memory.buffer, ptr, event.length).set(event);
+                    out = ex.dispatch(fromJSNumber(ptr), fromJSNumber(event.length));
+                    if (typeof ex.__take_err === "function") {
+                        const err = BigInt(ex.__take_err());
+                        if (err !== 0n) throw new Error("dispatch: " + errorText(err));
+                    }
+                    const raw = readGuestString(out);
+                    let res;
+                    try { res = JSON.parse(raw); }
+                    catch (e) { res = { status: 200, headers: { "Content-Type": "text/plain" }, body: raw }; }
+                    return { status: res.status || 200, headers: res.headers || {}, _body: res.body || "" };
+                } catch (e) {
+                    console.error("qzc dispatch error: " + e);
+                    return { status: 500, headers: { "Content-Type": "text/plain" }, _body: "dispatch error: " + e };
+                } finally {
+                    // Free this request's temporary guest allocations, then roll the arena/handle table back to the snapshot
+                    try {
+                        if (out !== null) {
+                            const u = BigInt.asUintN(64, BigInt(out));
+                            if (ex.free && Number(u >> 48n) === 0x7FFA) ex.free(Number(u & 0xFFFFFFFFn));
+                        }
+                        if (ptr && ex.free) ex.free(ptr);
+                        if (handleMark !== null) ex.restore_handles(handleMark);
+                        if (arenaMark !== null) ex.__bump_unwind(arenaMark);
+                    } catch (cleanupError) {
+                        console.error("qzc dispatch cleanup error: " + cleanupError);
+                    }
+                }
+            });
+            console.log("serving on " + port);
+        }
+
+        // In serve mode the tick loop stays resident: HTTP requests can return to the guest at any time,
+        // and destroying the runtime would set g_current_rt to NULL and silently degrade every qz.* primitive to 0. One-shot scripts still exit on the quiet count.
+        const serving = !!(serveFn && typeof ex.dispatch === "function");
         let quiet = 0;
-        while (quiet < 4) {
+        while (serving || quiet < 4) {
             const work = ex.qz_tick(rt);
             quiet = work > 0 ? 0 : quiet + 1;
             await new Promise(resolve => setTimeout(resolve, 0));

@@ -104,8 +104,9 @@ export function setupFetch(pal) {
     return str;
   }
 
-  /* WHATWG method：合法 HTTP token，规范化（大写）。与 /^[A-Z]+$/ 相比接受
-   * 完整 token 字符集（如 'PATCH'、'MKCOL'），并拒绝空串/含空格等非法值。 */
+  /* WHATWG method: a valid HTTP token, normalized (uppercase). Compared with
+   * /^[A-Z]+$/ this accepts the full token character set (e.g. 'PATCH', 'MKCOL'),
+   * and rejects invalid values such as the empty string or strings with spaces. */
   function normalizeMethod(method) {
     var m = String(method);
     if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(m)) {
@@ -114,8 +115,8 @@ export function setupFetch(pal) {
     return m.toUpperCase();
   }
 
-  /* Response 构造的 status 校验：整数且在 200-599（WHATWG Response 构造器）。
-   * Response.error()/opaqueredirect 走内部路径绕开（status 0）。 */
+  /* Status validation for the Response constructor: an integer in 200-599 (WHATWG Response constructor).
+   * Response.error()/opaqueredirect go through an internal path that bypasses this (status 0). */
   function validateStatus(status) {
     if (!Number.isInteger(status) || status < 200 || status > 599) {
       throw new RangeError('Invalid status code: ' + status);
@@ -123,7 +124,7 @@ export function setupFetch(pal) {
     return status;
   }
 
-  /* 构造规范化后的 URL href；非法 URL 抛 TypeError（WHATWG fetch 要求绝对 URL）。 */
+  /* Build the normalized URL href; an invalid URL throws TypeError (WHATWG fetch requires an absolute URL). */
   function normalizeUrl(url) {
     return new URL(String(url)).href;
   }
@@ -186,6 +187,9 @@ export function setupFetch(pal) {
 
   function Headers(init) {
     this._map = new Map();
+    // The spec keeps set-cookie entries separately: get() returns them joined,
+    // getSetCookie() and iteration return each one.
+    this._setCookie = [];
 
     if (init === null) {
       throw new TypeError('Headers init must not be null');
@@ -195,6 +199,7 @@ export function setupFetch(pal) {
         init._map.forEach(function(value, key) {
           this._map.set(key, value);
         }.bind(this));
+        this._setCookie = init._setCookie.slice();
       } else if (typeof init === 'object') {
         if (Symbol && Symbol.iterator && init[Symbol.iterator]) {
           // Iterable of [name, value] pairs
@@ -221,12 +226,15 @@ export function setupFetch(pal) {
 
   Headers.prototype.get = function(name) {
     var value = this._map.get(normalizeName(name));
-    /* 命中但值为空串时返回 ''，未命中才返回 null */
+    /* A hit with an empty-string value returns '', only a miss returns null */
     return value === undefined ? null : value;
   };
 
   Headers.prototype.set = function(name, value) {
-    this._map.set(normalizeName(name), normalizeValue(value));
+    var key = normalizeName(name);
+    var val = normalizeValue(value);
+    if (key === 'set-cookie') this._setCookie = [val];
+    this._map.set(key, val);
   };
 
   Headers.prototype.has = function(name) {
@@ -234,40 +242,61 @@ export function setupFetch(pal) {
   };
 
   Headers.prototype.delete = function(name) {
-    this._map.delete(normalizeName(name));
+    var key = normalizeName(name);
+    if (key === 'set-cookie') this._setCookie = [];
+    this._map.delete(key);
   };
 
   Headers.prototype.append = function(name, value) {
     var key = normalizeName(name);
+    var val = normalizeValue(value);
     var existing = this._map.get(key);
+    if (key === 'set-cookie') this._setCookie.push(val);
     if (existing) {
-      this._map.set(key, existing + ', ' + normalizeValue(value));
+      this._map.set(key, existing + ', ' + val);
     } else {
-      this._map.set(key, normalizeValue(value));
+      this._map.set(key, val);
     }
   };
 
-  Headers.prototype.forEach = function(callback, thisArg) {
+  Headers.prototype.getSetCookie = function() {
+    return this._setCookie.slice();
+  };
+
+  // Iteration yields one pair per set-cookie value (Node and the spec do),
+  // while _map keeps the combined value for get().
+  Headers.prototype._pairs = function() {
+    var pairs = [];
     this._map.forEach(function(value, key) {
-      callback.call(thisArg, value, key, this);
-    }.bind(this));
+      if (key === 'set-cookie' && this._setCookie.length) {
+        for (var i = 0; i < this._setCookie.length; i++) pairs.push([key, this._setCookie[i]]);
+      } else {
+        pairs.push([key, value]);
+      }
+    }, this);
+    return pairs;
+  };
+
+  Headers.prototype.forEach = function(callback, thisArg) {
+    var pairs = this._pairs();
+    for (var i = 0; i < pairs.length; i++) callback.call(thisArg, pairs[i][1], pairs[i][0], this);
   };
 
   Headers.prototype.entries = function() {
-    return this._map.entries();
+    return this._pairs()[Symbol.iterator]();
   };
 
   Headers.prototype.keys = function() {
-    return this._map.keys();
+    return this._pairs().map(function(p) { return p[0]; })[Symbol.iterator]();
   };
 
   Headers.prototype.values = function() {
-    return this._map.values();
+    return this._pairs().map(function(p) { return p[1]; })[Symbol.iterator]();
   };
 
   if (Symbol) {
     Headers.prototype[Symbol.iterator] = function() {
-      return this._map.entries();
+      return this.entries();
     };
   }
 
@@ -283,8 +312,8 @@ export function setupFetch(pal) {
     if (body === null || body === undefined) {
       return '';
     }
-    /* 字节 body（SW 回话重建的 Response / 非流式网络回退）按 UTF-8 解码，
-     * 而非 String(Uint8Array) 的逗号字节列表 */
+    /* Byte bodies (the Response rebuilt from an SW reply / non-streaming network fallback) are
+     * decoded as UTF-8, not as String(Uint8Array)'s comma-separated byte list */
     if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
       return new TextDecoder().decode(body);
     }
@@ -378,12 +407,133 @@ export function setupFetch(pal) {
     return new Request(this);
   };
 
-  Request.prototype.text = function() {
+  // Read any stream-like body to bytes: a ReadableStream (getReader) or a
+  // generic async iterable (a Node Readable passed through the compat layer).
+  function readBodyStream(body) {
+    if (typeof body.getReader === 'function') {
+      var reader = body.getReader();
+      return pumpReader(reader);
+    }
+    var it = body[Symbol.asyncIterator]();
+    return pumpIterator(it);
+  }
+  function pumpReader(reader) {
+    var chunks = [];
+    function pump() {
+      return reader.read().then(function(result) {
+        if (result.done) return concatChunks(chunks);
+        chunks.push(toBodyBytes(result.value));
+        return pump();
+      });
+    }
+    return pump();
+  }
+  function pumpIterator(it) {
+    var chunks = [];
+    function pump() {
+      return it.next().then(function(result) {
+        if (result.done) return concatChunks(chunks);
+        chunks.push(toBodyBytes(result.value));
+        return pump();
+      });
+    }
+    return pump();
+  }
+  function toBodyBytes(chunk) {
+    if (typeof chunk === 'string') return new TextEncoder().encode(chunk);
+    if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
+    return chunk;
+  }
+
+  // ── Body.formData() ────────────────────────────────────────────────────
+  // urlencoded is a URLSearchParams round-trip; multipart is parsed on the
+  // latin1 view of the bytes (one char per byte), so binary parts survive,
+  // and each field is decoded as UTF-8 afterwards.
+  function latin1FromBytes(bytes) {
+    var s = '';
+    for (var i = 0; i < bytes.length; i += 8192) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return s;
+  }
+  function bytesFromLatin1(s) {
+    var out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
+    return out;
+  }
+  function parseFormData(bytes, contentType) {
+    var raw = String(contentType || '');
+    var ct = raw.toLowerCase();
+    if (!globalThis.FormData) throw new TypeError('FormData is not available');
+    var fd = new globalThis.FormData();
+    if (ct.indexOf('application/x-www-form-urlencoded') >= 0) {
+      new URLSearchParams(new TextDecoder().decode(bytes)).forEach(function (value, key) {
+        fd.append(key, value);
+      });
+      return fd;
+    }
+    // The boundary value is case-sensitive: read it from the raw header, not the
+    // lowercased copy (a body delimited by --B does not match boundary=b).
+    var boundaryMatch = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(raw);
+    if (ct.indexOf('multipart/form-data') < 0 || !boundaryMatch) {
+      throw new TypeError('Could not parse content as FormData');
+    }
+    var boundary = '--' + (boundaryMatch[1] || boundaryMatch[2]).trim();
+    // Split on delimiter lines ("CRLF--boundary"), not the bare boundary: a
+    // part body may contain the boundary text as long as it is not a
+    // delimiter. The leading CRLF makes the first delimiter well formed.
+    var parts = ('\r\n' + latin1FromBytes(bytes)).split('\r\n' + boundary);
+    for (var i = 1; i < parts.length; i++) {
+      var part = parts[i];
+      if (part.slice(0, 2) === '--') break; // closing boundary
+      if (part.slice(0, 2) !== '\r\n') continue; // transport padding is not expected
+      part = part.slice(2);
+      var sep = part.indexOf('\r\n\r\n');
+      if (sep < 0) continue;
+      var head = part.slice(0, sep);
+      var body = part.slice(sep + 4); // the CRLF before the next delimiter was the delimiter's
+      var nameMatch = /name="([^"]*)"/i.exec(head);
+      if (!nameMatch) continue;
+      var data = bytesFromLatin1(body);
+      var fileMatch = /filename="([^"]*)"/i.exec(head);
+      if (fileMatch) {
+        fd.append(nameMatch[1], new Blob([data]), fileMatch[1]);
+      } else {
+        fd.append(nameMatch[1], new TextDecoder().decode(data));
+      }
+    }
+    return fd;
+  }
+  function concatChunks(chunks) {
+    var total = 0;
+    for (var i = 0; i < chunks.length; i++) total += chunks[i].length;
+    var out = new Uint8Array(total);
+    var off = 0;
+    for (var i = 0; i < chunks.length; i++) { out.set(chunks[i], off); off += chunks[i].length; }
+    return out;
+  }
+
+  Request.prototype._consumeBytes = function() {
     if (this._bodyUsed) {
-      throw new TypeError('Body has already been used');
+      return Promise.reject(new TypeError('Body has already been used'));
     }
     this._bodyUsed = true;
-    return Promise.resolve(consumeBody(this._body));
+    var body = this._body;
+    if (body && typeof body.getReader === 'function') return readBodyStream(body);
+    if (body && typeof body[Symbol.asyncIterator] === 'function') return readBodyStream(body);
+    if (typeof body === 'string' || body === null || body === undefined) {
+      return Promise.resolve(new TextEncoder().encode(body || ''));
+    }
+    if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
+      return Promise.resolve(toBodyBytes(body));
+    }
+    return Promise.resolve(new TextEncoder().encode(String(body)));
+  };
+
+  Request.prototype.text = function() {
+    return this._consumeBytes().then(function(bytes) {
+      return new TextDecoder().decode(bytes);
+    });
   };
 
   Request.prototype.json = function() {
@@ -393,15 +543,22 @@ export function setupFetch(pal) {
   };
 
   Request.prototype.arrayBuffer = function() {
-    return this.text().then(function(text) {
-      var u8 = stringToUint8Array(text);
-      return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    return this._consumeBytes().then(function(bytes) {
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     });
   };
 
   Request.prototype.blob = function() {
+    var self = this;
     return this.arrayBuffer().then(function(buf) {
-      return new Blob([buf]);
+      return new Blob([buf], { type: (self.headers && self.headers.get('content-type')) || '' });
+    });
+  };
+
+  Request.prototype.formData = function() {
+    var self = this;
+    return this._consumeBytes().then(function(bytes) {
+      return parseFormData(bytes, self.headers && self.headers.get ? self.headers.get('content-type') : '');
     });
   };
 
@@ -427,7 +584,7 @@ export function setupFetch(pal) {
 
     var status = init.status !== undefined ? Number(init.status) : 200;
     this._status = validateStatus(status);
-    /* statusText 默认空串；STATUS_TEXTS 仅由内部 fetch 路径显式提供 */
+    /* statusText defaults to the empty string; STATUS_TEXTS is only supplied explicitly by the internal fetch path */
     this._statusText = init.statusText !== undefined ? String(init.statusText) : '';
     this._headers = new Headers(init.headers);
     this._bodyUsed = false;
@@ -465,9 +622,18 @@ export function setupFetch(pal) {
     get: function() {
       if (this._bodyStream) return this._bodyStream;
       if (this._body == null) return null;
-      // Create a ReadableStream from the body string for non-streaming responses
-      var bodyStr = consumeBody(this._body);
-      var arr = stringToUint8Array(bodyStr);
+      // Create a ReadableStream for non-streaming responses. Byte bodies are
+      // enqueued as-is: consumeBody + stringToUint8Array would UTF-8 decode
+      // and re-encode them, turning invalid sequences into U+FFFD and growing
+      // a binary payload.
+      var arr;
+      if (this._body instanceof Uint8Array) {
+        arr = this._body;
+      } else if (this._body instanceof ArrayBuffer) {
+        arr = new Uint8Array(this._body);
+      } else {
+        arr = stringToUint8Array(consumeBody(this._body));
+      }
       return makeReadableStream({
         start: function(controller) {
           controller.enqueue(arr);
@@ -498,9 +664,10 @@ export function setupFetch(pal) {
       throw new TypeError('Cannot clone a Response whose body has been used');
     }
     if (this._bodyStream) {
-      /* WHATWG：流式 clone = tee。原流被 tee 锁定 reader 后不能再 getReader，
-       * 必须整体替换为分支流；本对象与 clone 各持一个分支（SW-2 cache.put
-       * 依赖此语义：put 存副本，调用方继续用原 response）。 */
+      /* WHATWG: a streaming clone = tee. Once the original stream is locked to a reader by tee it
+       * can no longer getReader, so it must be replaced wholesale by the branch streams; this object
+       * and the clone each hold one branch (SW-2 cache.put relies on this: put stores a copy and the
+       * caller keeps using the original response). */
       var branches = this._bodyStream.tee();
       this._bodyStream = branches[0];
       var cloned = new Response(branches[1], {
@@ -599,19 +766,32 @@ export function setupFetch(pal) {
       });
     }
 
-    return Promise.resolve(stringToUint8Array(consumeBody(self._body)));
+    var body = self._body;
+    if (body instanceof Uint8Array) {
+      return Promise.resolve(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength));
+    }
+    if (body instanceof ArrayBuffer) return Promise.resolve(body);
+    return Promise.resolve(stringToUint8Array(consumeBody(body)));
   };
 
   Response.prototype.blob = function() {
+    var self = this;
     return this.arrayBuffer().then(function(buf) {
-      return new Blob([buf]);
+      return new Blob([buf], { type: (self.headers && self.headers.get('content-type')) || '' });
+    });
+  };
+
+  Response.prototype.formData = function() {
+    var self = this;
+    return this.arrayBuffer().then(function(buf) {
+      return parseFormData(new Uint8Array(buf), self.headers && self.headers.get ? self.headers.get('content-type') : '');
     });
   };
 
   // Static methods
 
   Response.error = function() {
-    /* status 0 是内部错误响应的合法值，绕开构造器 200-599 校验 */
+    /* status 0 is valid for the internal error response, bypassing the constructor's 200-599 check */
     var response = new Response(null, { statusText: '' });
     response._status = 0;
     response._type = 'error';
@@ -696,14 +876,15 @@ export function setupFetch(pal) {
     var streamController = null;
     var abandoned = false;   /* this hop's stream was abandoned due to a redirect */
     var streamCancelled = false; /* consumer cancelled the response body stream */
-    /* 本跳底层传输的 abort 句柄：pal.httpRequestStream 返回的 op id。
-     * 信号 abort / body cancel 时调 pal.httpRequestAbort(opId) 真正中止
-     * libuv 连接（关闭 socket、触发 on_end），而非只丢弃回调。0 = 无 op。 */
+    /* Abort handle for this hop's underlying transport: the op id returned by pal.httpRequestStream.
+     * On signal abort / body cancel, pal.httpRequestAbort(opId) really aborts the libuv connection
+     * (closes the socket, triggers on_end) instead of just dropping the callbacks. 0 = no op. */
     var opId = 0;
 
-    var resolved = false;    /* fetch promise 已 settle(防 onEnd 重复 reject) */
-    /* 首跳请求体的已序列化字节。307/308 重定向需重发 body，但流式 body 已被
-     * serializeBody 读走，不能复用原 Request._body，只能用这份字节。 */
+    var resolved = false;    /* fetch promise already settled (prevents onEnd from rejecting twice) */
+    /* The first hop's serialized request body. 307/308 redirects must resend the body, but a
+     * streaming body has already been read by serializeBody, so the original Request._body cannot
+     * be reused -- only these bytes can. */
     var sentBodyBytes = null;
     var sentBodyReady = false;
     if (request.signal) {
@@ -716,10 +897,11 @@ export function setupFetch(pal) {
         if (streamController) {
           try { streamController.error(reason); } catch (e) {}
         }
-        /* 连接级中止：让 C 层关闭底层 socket（on_end 触发，aborted 已置位
-         * 故 fetch promise 不会重复 reject）。opId 为 0（请求体还在序列化、
-         * op 未创建）时由 whenBodyReady 的 aborted 检查跳过创建。 */
-        if (opId && typeof pal.httpRequestAbort === 'function') {
+        /* Connection-level abort: let the C layer close the underlying socket (on_end fires, and
+         * aborted is already set so the fetch promise is not rejected twice). When opId is 0 (the
+         * request body is still being serialized and the op is not created yet), whenBodyReady's
+         * aborted check skips creation. */
+        if (opId) {
           try { pal.httpRequestAbort(opId); } catch (e) {}
         }
         reject(reason);
@@ -752,17 +934,18 @@ export function setupFetch(pal) {
       }
     }
 
-    /* SW-1：Service Worker fetch 拦截。存在 activated 控制器时把请求交给
-     * service-worker.js 的 __qz_sw_intercept__（request + 已序列化 body）。
-     * 返回 true = SW 接管本请求；超时 / SW 回退时由其调用 onFallback(bytes)
-     * 续走网络路径（bytes 复用，避免二次消费流式 body）。SW 明确回退后
-     * swBypassed 置位，同一请求不再重复派发（防 SW-网络-SW 死循环）。
-     * abort：SW 接管后由信号监听器把 AbortError 交给 reject（正常网络路径
-     * 同样如此），settle 后 settleHook 移除监听器。 */
+    /* SW-1: Service Worker fetch interception. When an activated controller exists, hand the
+     * request to service-worker.js's __qz_sw_intercept__ (request + serialized body).
+     * Returns true = the SW took over this request; on timeout / SW fallback it calls
+     * onFallback(bytes) to continue on the network path (bytes are reused, avoiding a second
+     * consumption of a streaming body). Once the SW explicitly falls back, swBypassed is set so
+     * the same request is never dispatched again (prevents an SW-network-SW loop).
+     * abort: once the SW takes over, the signal listener rejects with AbortError (exactly as on
+     * the normal network path), and the settle hook removes the listener after settling. */
     var swBypassed = false;
     function swDispatch(bytes, onFallback) {
       if (swBypassed) return false;
-      if (globalThis.__qz_sw_mode__) return false; /* SW 线程内不递归拦截 */
+      if (globalThis.__qz_sw_mode__) return false; /* no recursive interception inside the SW thread */
       var svc = globalThis.navigator && globalThis.navigator.serviceWorker;
       if (!svc || typeof svc.__qz_sw_intercept__ !== 'function') return false;
       var settleHook = null;
@@ -791,32 +974,6 @@ export function setupFetch(pal) {
     // success, rejects with an error string on failure); it does NOT provide
     // the HTTP status or headers, so the Response is built with status 200
     // and empty headers (the non-streaming PAL contract's limitation).
-    if (typeof pal.httpRequestStream !== 'function') {
-      // The non-streaming PAL API accepts only a string body, so decode the
-      // serialized bytes (lossless round-trip for text bodies).
-      whenBodyReady(function startNonStream(bytes) {
-        if (aborted) { return; }
-        if (swDispatch(bytes, startNonStream)) { return; }
-        cleanupAbort();
-        var bodyStr = bytes ? new TextDecoder().decode(bytes) : null;
-        var p = pal.httpRequest(request.url, request.method, headersJson, bodyStr);
-        Promise.resolve(p).then(function(data) {
-          if (aborted) return;
-          var resBytes = stringToUint8Array(data || '');
-          var res = new Response(resBytes, {
-            status: 200,
-            headers: new Headers()
-          });
-          res._url = request.url;
-          resolve(res);
-        }, function(err) {
-          if (aborted) return;
-          reject(new TypeError('fetch failed: ' + (err || 'unknown error')));
-        });
-      });
-      return;
-    }
-
     // Create a ReadableStream that will receive chunks from PAL callbacks.
     // cancel() fires when the consumer cancels the body (reader.cancel /
     // pipeTo abort): abort the underlying transfer so no more onData arrives
@@ -827,7 +984,7 @@ export function setupFetch(pal) {
       },
       cancel: function(reason) {
         streamCancelled = true;
-        if (opId && typeof pal.httpRequestAbort === 'function') {
+        if (opId) {
           try { pal.httpRequestAbort(opId); } catch (e) {}
         }
       }
@@ -887,8 +1044,8 @@ export function setupFetch(pal) {
             mode: request.mode,
             credentials: request.credentials
           };
-          /* 301/302 (POST→GET) 和 303 丢弃 body；307/308 保留 method+body。
-           * 307/308 重发已序列化字节（流式 body 首跳已读走）。 */
+          /* 301/302 (POST→GET) and 303 drop the body; 307/308 keep method+body.
+           * 307/308 resend the serialized bytes (a streaming body was already read by the first hop). */
           if (status === 303 ||
               (status === 301 && request.method === 'POST') ||
               (status === 302 && request.method === 'POST')) {
@@ -913,7 +1070,7 @@ export function setupFetch(pal) {
         url: request.url
       });
 
-      resolved = true;       /* 之后 onEnd 的 EOF 只 close 流,不再 reject */
+      resolved = true;       /* later EOF from onEnd only closes the stream, never rejects */
       resolve(resp);
     }
 
@@ -929,8 +1086,8 @@ export function setupFetch(pal) {
         // String fallback
         arr = stringToUint8Array(String(chunk));
       }
-      /* 全局 ReadableStream 的 controller.enqueue 在流被 cancel/close/error
-       * 后会抛 TypeError；body 被消费端放弃后不应让桥接回调崩掉。 */
+      /* The global ReadableStream's controller.enqueue throws TypeError once the stream has been
+       * cancelled/closed/errored; a body abandoned by the consumer must not crash the bridge callback. */
       try { streamController.enqueue(arr); } catch (e) {}
     }
 
@@ -940,21 +1097,21 @@ export function setupFetch(pal) {
 
       if (aborted || abandoned || streamCancelled) return;
 
-      /* 网络错误(连接/握手/TLS 失败/代理拒绝)且 fetch promise 尚未 settle:
-       * 必须 reject，否则 fetch 永远 pending。errorStatus 语义：
-       *   0      — 正常完成；
-       *   < 0    — qzjs 错误码（网络/TLS/无效参数…）；
-       *   > 0    — 代理拒绝时透传的 HTTP 状态（407/403，来自 CONNECT 失败）。 */
+      /* Network error (connect/handshake/TLS failure/proxy refusal) and the fetch promise has not
+       * settled yet: must reject, otherwise fetch stays pending forever. errorStatus semantics:
+       *   0      -- normal completion;
+       *   < 0    -- qzjs error code (network/TLS/invalid argument...);
+       *   > 0    -- HTTP status passed through when a proxy refuses (407/403, from a CONNECT failure). */
       if (errorStatus !== 0 && !resolved) {
         if (errorStatus > 0) {
           reject(new TypeError('fetch failed: proxy error HTTP ' + errorStatus));
         } else if (errorStatus === -6) {
-          /* QZ_ERR_INVALID_ARG：多为无效/不支持的代理 URL（含 https:// 代理） */
+          /* QZ_ERR_INVALID_ARG: usually an invalid/unsupported proxy URL (including https:// proxies) */
           reject(new TypeError('fetch failed: invalid proxy URL'));
         } else {
-          /* errorMsg 是 C 层传来的具体原因（"TLS certificate verification
-           * failed" / "DNS resolution failed" / mbedtls_strerror 文本…）。
-           * 只报 errorStatus 会把完全不同的失败压成同一个 -5，无法诊断。 */
+          /* errorMsg is the specific reason from the C layer ("TLS certificate verification
+           * failed" / "DNS resolution failed" / mbedtls_strerror text...).
+           * Reporting only errorStatus would squash completely different failures into the same -5, undiagnosable. */
           reject(new TypeError('fetch failed: network error ' + errorStatus +
             (errorMsg ? ' (' + errorMsg + ')' : '')));
         }
@@ -970,13 +1127,13 @@ export function setupFetch(pal) {
       }
     }
 
-    // Call PAL streaming HTTP once the request body is ready. SW 回退时用
-    // 同一份已序列化 body bytes 重进网络路径（流式 body 已消费，不可重读）。
+    // Call PAL streaming HTTP once the request body is ready. On SW fallback the
+    // same serialized body bytes re-enter the network path (a streaming body is consumed and cannot be re-read).
     whenBodyReady(function startNetwork(bytes) {
       if (aborted) return;
       if (swDispatch(bytes, startNetwork)) return;
-      /* 返回值 = 底层传输的 op id（C 层 uv_io_http_request_stream）。0 = 同步
-       * 失败（op 未创建）。信号 abort / body cancel 用它精确定位并关闭连接。 */
+      /* Return value = op id of the underlying transport (C layer uv_io_http_request_stream). 0 =
+       * synchronous failure (op not created). Signal abort / body cancel use it to locate and close the connection precisely. */
       opId = pal.httpRequestStream(request.url, request.method, headersJson, bytes, onHeaders, onData, onEnd) || 0;
     });
   }

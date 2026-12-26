@@ -41,6 +41,11 @@ extern "C" {
 #define UV_ENOENT    (-2)
 #define UV_ECANCELED (-125)
 #define UV_EINVAL    (-22)
+/* fs error codes used by uv_io.c (unix libuv maps to -errno). */
+#define UV_EEXIST    (-17)
+#define UV_EACCES    (-13)
+#define UV_EPERM     (-1)
+#define UV_ENOTEMPTY (-39)
 
 struct uv_loop_s;
 struct uv_handle_s;
@@ -149,6 +154,7 @@ typedef struct uv_fs_s {
     char **dent_names;     /* scandir: collected entry names */
     int dent_count;
     int dent_idx;
+    struct stat statbuf;   /* stat: filled by uv_fs_stat (real libuv field) */
 } uv_fs_t;
 
 /* Canned HTTP response, pre-registered via mock_tcp_respond BEFORE the test
@@ -172,9 +178,10 @@ struct uv_loop_s {
     uint64_t now_ms;
     int stopping;
     int active_handle_count;
-    /* 活跃 request 计数（对齐真实 libuv 的 uv_loop_t.active_reqs，union 结构）。
-     * mock 的 fs/tcp 请求同步完成，故 uv_loop_init 的 memset 后恒为 0；仅需
-     * 该字段与真实 libuv 对齐，供 qz_loop_idle 编译并保持一致语义。 */
+    /* Active request count (mirrors real libuv's uv_loop_t.active_reqs union).
+     * The mock's fs/tcp requests complete synchronously, so it stays 0 after
+     * uv_loop_init's memset; the field only needs to match real libuv so that
+     * qz_loop_idle compiles and keeps identical semantics. */
     union { void *unused[2]; unsigned int count; } active_reqs;
     /* test-only: every byte handed to uv_write (HTTP request / CONNECT /
      * TLS records), NUL-terminated for convenience. Accumulated across
@@ -276,6 +283,8 @@ int uv_fs_write(uv_loop_t *loop, uv_fs_t *req, uv_file file,
                 const uv_buf_t bufs[], unsigned int nbufs, int64_t offs, uv_fs_cb cb);
 int uv_fs_close(uv_loop_t *loop, uv_fs_t *req, uv_file file, uv_fs_cb cb);
 int uv_fs_stat(uv_loop_t *loop, uv_fs_t *req, const char *path, uv_fs_cb cb);
+int uv_fs_mkdir(uv_loop_t *loop, uv_fs_t *req, const char *path, int mode, uv_fs_cb cb);
+int uv_fs_rmdir(uv_loop_t *loop, uv_fs_t *req, const char *path, uv_fs_cb cb);
 int uv_fs_unlink(uv_loop_t *loop, uv_fs_t *req, const char *path, uv_fs_cb cb);
 int uv_fs_scandir(uv_loop_t *loop, uv_fs_t *req, const char *path, int flags, uv_fs_cb cb);
 int uv_fs_scandir_next(uv_fs_t *req, uv_dirent_t *ent);

@@ -1,7 +1,7 @@
-// classMeta → guest 内存序列化（供 C 侧 __set_clsmeta 读）。
-// 格式见 src/qzvm/guest_entry.c qz_clsmeta 注释：
-//   [count:i32][clsId0_itemOff:i32]×count  索引表
-//   项数据紧密排列：
+// classMeta -> guest memory serialization (for C-side __set_clsmeta to read).
+// Format documented in the qz_clsmeta comment in src/qzvm/guest_entry.c:
+//   [count:i32][clsId0_itemOff:i32] x count  index table
+//   item data packed back to back:
 //     [clsId:i32][parent:i32(-1)][instSize:i32][ctorSlot:i32(-1)]
 //     [nMethods:i32][nStatics:i32][nAccessors:i32][nStaticAccessors:i32][nStaticFields:i32]
 //     methods          × nMethods        : [nameStrId:i32][slot:i32][n:i32][rest:i8][pad×3]
@@ -9,18 +9,19 @@
 //     accessors        × nAccessors      : [nameStrId:i32][getSlot:i32][setSlot:i32]
 //     staticAccessors  × nStaticAccessors: [nameStrId:i32][getSlot:i32][setSlot:i32]
 //     staticFields     × nStaticFields   : [nameStrId:i32]   (declared names; values live in the statics table)
-// nameStrId 必须与 emitter 的 strings 表对齐（emitter 已为每个方法名分配 strId）。
+// nameStrId must align with the emitter's strings table (the emitter already assigns a strId per method name).
 export function serializeClassMeta(L, mem, classMeta) {
   if (!classMeta || !classMeta.length) return 0;
-  // 第一遍：算每项字节数
+  // first pass: compute bytes per item
   const items = classMeta.map(c => {
     const methods = Object.values(c.methods);
     const statics = Object.values(c.staticMethods);
     const accessors = Object.entries(c.getters).map(([name, g]) => ({
       nameStrId: g.nameStrId, getSlot: g.slot, setSlot: (c.setters[name] || {}).slot ?? -1
     }));
-    // 静态访问器（static get/set）此前不入表：类值（工厂类表达式）的 `C.gs` 在
-    // in-module 档无从解析。取 get/set 键并集——只有 setter 的访问器同样合法。
+    // Static accessors (static get/set) were not in the table before: `C.gs` on a class value
+    // (factory class expression) could not be resolved on the in-module tier. Take the union of get/set
+    // keys - an accessor with only a setter is equally valid.
     const saNames = [...new Set([...Object.keys(c.staticGetters || {}), ...Object.keys(c.staticSetters || {})])];
     const staticAccessors = saNames.map(name => ({
       nameStrId: (c.staticGetters[name] || c.staticSetters[name]).nameStrId,
@@ -48,8 +49,8 @@ export function serializeClassMeta(L, mem, classMeta) {
     const c = it.c;
     v.setUint32(cur, c.id, true);
     v.setInt32(cur + 4, c.parent == null ? -1 : c.parent, true);
-    // offset 8 = 实例字节数（C 侧 new_dynamic 据此分配内存并按内联布局写头）。
-    // 原为「类名 strId」占位，从未使用——C 侧不需要类名（资质由 clsId 定位）。
+    // offset 8 = instance byte size (C-side new_dynamic allocates from it and writes the header in inline layout).
+    // was a "class name strId" placeholder, never used - the C side does not need the class name (identity is located by clsId).
     v.setInt32(cur + 8, c.size || 0, true);
     v.setInt32(cur + 12, c.ctorSlot == null ? -1 : c.ctorSlot, true);
     v.setUint32(cur + 16, it.methods.length, true);
@@ -93,9 +94,9 @@ export function serializeClassMeta(L, mem, classMeta) {
   return base;
 }
 
-// 全局字段表序列化：emitter 的 fieldMap 是全局的（偏移恒为 (idx+1)*8），
-// 故只需按索引顺序注入名字，C 侧即可定位任意类实例的字段。
-// 布局：[count:i32][strOff:i32][len:i32]×count，字符串本体紧随其后。
+// Global field table serialization: the emitter's fieldMap is global (offset is always (idx+1)*8),
+// so injecting names in index order is enough for the C side to locate fields of any class instance.
+// Layout: [count:i32][strOff:i32][len:i32] x count, with the string bodies right after.
 export function serializeFields(L, mem, fields) {
   if (!fields || !fields.length) return 0;
   const blob = fields.map(n => Buffer.from(n, 'utf8'));
@@ -115,8 +116,8 @@ export function serializeFields(L, mem, fields) {
   return base;
 }
 
-// lambda synthThis 表：告知 C 侧哪些蹦床表槽收 receiver（`this` 形参）。
-// 布局：[slotBase:i32][count:i32] 后跟 count 个 (slot:i32, synth:i32)。
+// lambda synthThis table: tells the C side which trampoline table slots receive a receiver (`this` param).
+// Layout: [slotBase:i32][count:i32] followed by count (slot:i32, synth:i32) pairs.
 export function serializeLamSynth(L, mem, lamMeta, trampSlots) {
   if (!lamMeta || !trampSlots) return 0;
   const rows = [];

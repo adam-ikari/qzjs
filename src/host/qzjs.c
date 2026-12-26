@@ -1,20 +1,22 @@
 /*
- * qzjs Core Runtime (执行模型 A)
+ * qzjs Core Runtime (execution model A)
  *
- * 宿主侧生命周期：qz_create（阻塞到内部线程/宿主侧线程 ready）/ qz_destroy
- * （请求主执行体退出 → join）/ qz_post_message（线程安全入站）/
- * qz_recv_message + qz_message_fd（出站邮箱消费）/ qz_free。
- * 主权原则（M-P7）：库不调用任何宿主代码——出站消息入 per-rt FIFO 邮箱，
- * 宿主自选线程与时机消费。
+ * Host-side lifecycle: qz_create (blocks until the internal thread / host-side
+ * thread is ready) / qz_destroy (ask the main execution body to exit → join) /
+ * qz_post_message (thread-safe inbound) / qz_recv_message + qz_message_fd
+ * (outbound mailbox consumption) / qz_free.
+ * Sovereignty principle (M-P7): the library calls no host code -- outbound
+ * messages go into a per-rt FIFO mailbox, and the host picks the thread and timing
+ * to consume them.
  *
- * qzjs 线程侧内部函数（thread.c 调用）：qz_runtime_init 建 JSRuntime + 主
- * context（含 polyfill 注入 / 扩展 init / DAP attach）；qz_eval_internal 在
- * 活动 context 上 eval；qz_thread_teardown 回收（排空 jobs → 销毁 contexts
- * → JS_FreeRuntime → 关闭 loop）。
+ * qzjs-thread-side internal functions (called by thread.c): qz_runtime_init builds
+ * the JSRuntime + main context (polyfill injection / extension init / DAP attach);
+ * qz_eval_internal evals on the active context; qz_thread_teardown reclaims
+ * (drain jobs → destroy contexts → JS_FreeRuntime → close the loop).
  */
 
 #include "base/qz_rt.h"
-#include "ipc/ipc_process.h"   /* QZ_IPC_CTL_GC_MSG：ISOLATED 下 qz_gc 的跨进程形式 */
+#include "ipc/ipc_process.h"   /* QZ_IPC_CTL_GC_MSG: the cross-process form of qz_gc under ISOLATED */
 #include <sched.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,12 +28,15 @@
 #include <sys/eventfd.h>
 #endif
 
-/* mailbox 唤醒 fd = eventfd(0, EFD_NONBLOCK|EFD_CLOEXEC)（Linux-only，CI
- * 平台即 Linux）。创建失败/非 Linux → 返回 -1，宿主退化为纯轮询语义（recv
- * 的 `out_efd < 0` 分支已存在，CLI/示例均处理 fd<0）。这里绝不回退 pipe：
- * pipe 读写端不同号，msgq.c 对 out_efd 的 write 是对读端写、根本不生效，
- * 宿主拿到的是一个永远不会可读的「唤醒 fd」——按三步协议 poll 就死等且无
- * 任何诊断。返回 -1 是降级但正确，假 fd 是挂死（§5.3 不静默降级）。 */
+/* Mailbox wakeup fd = eventfd(0, EFD_NONBLOCK|EFD_CLOEXEC) (Linux-only, and
+ * CI's platform is Linux). Creation failure / non-Linux → return -1, and the host
+ * degrades to pure polling semantics (recv's `out_efd < 0` branch already exists,
+ * and the CLI/examples all handle fd<0). Never fall back to a pipe here: pipe
+ * read and write ends have different numbers, so msgq.c's write to out_efd writes
+ * to the read end and does nothing at all, leaving the host with a "wakeup fd"
+ * that is never readable -- polling per the three-step protocol would hang
+ * forever with no diagnostic. Returning -1 degrades but stays correct; a fake fd
+ * hangs (§5.3 no silent degradation). */
 #ifdef __linux__
 #define QZ_HAS_EVENTFD 1
 #endif
@@ -54,10 +59,10 @@ static int qz_efd_create(void)
 #endif
 
 /* ================================================================
- * 宿主侧 API
+ * Host-side API
  * ================================================================ */
 
-/* 读整个文件到 malloc 缓冲区（NUL 结尾）。失败返回 NULL。 */
+/* Read a whole file into a malloc'd buffer (NUL-terminated). Returns NULL on failure. */
 static char *qz_read_file(const char *path, size_t *out_len)
 {
     FILE *f = fopen(path, "rb");
@@ -75,16 +80,19 @@ static char *qz_read_file(const char *path, size_t *out_len)
     return buf;
 }
 
-/* 邮箱回收：排干未消费节点 + 关闭唤醒 fd（幂等，双角色路径共用）。 */
+/* Mailbox reclamation: drain unconsumed nodes + close the wakeup fd (idempotent,
+ * shared by both role paths). */
 void qz_mailbox_teardown(qz_t *rt)
 {
     qz_msg_t *m;
     while ((m = qz_out_pop(rt)) != NULL) {}
     if (rt->mq_out.head != &rt->mq_out.stub) qz_msg_free(rt->mq_out.head);
-    /* 回到 init 后的初始态（head=tail=stub 且 stub.q.next=NULL）——排干循环
-     * 只把 head 推到了尾节点，stub.q.next 仍指向链上第一个节点，而它早在
-     * 第二次 pop 时就被 free 了。不重置就是悬垂指针，二次 teardown 或任何
-     * 复检都会踩已释放内存。幂等靠状态复位，不靠调用次数门控。 */
+    /* Return to the post-init state (head=tail=stub and stub.q.next=NULL) -- the
+     * drain loop only advanced head to the tail node while stub.q.next still points
+     * at the chain's first node, which was freed on the second pop already. Without
+     * this reset it is a dangling pointer, and a second teardown or any recheck
+     * would touch freed memory. Idempotence comes from resetting state, not from
+     * counting calls. */
     qz_out_mq_init(rt);
     if (rt->out_efd >= 0) { close(rt->out_efd); rt->out_efd = -1; }
 }
@@ -104,16 +112,19 @@ void qz_config_init(qz_config_t *cfg)
 
 qz_t *qz_create(const qz_config_t *config)
 {
-    /* 禁用 libuv 的 io_uring：部分内核（如 PVE 6.17）在 io_uring_setup 后
-     * 会破坏 futex/pthread_cond 唤醒，导致宿主线程的 cond_wait 永不返回。
-     * 不覆盖宿主显式设置的 UV_USE_IO_URING。 */
+    /* Disable libuv's io_uring: some kernels (e.g. PVE 6.17) break futex/
+     * pthread_cond wakeups after io_uring_setup, so a host thread's cond_wait
+     * never returns. Does not override a UV_USE_IO_URING the host set explicitly. */
     setenv("UV_USE_IO_URING", "0", 0);
     if (!config) { fprintf(stderr, "qzjs: qz_create: config is NULL\n"); return NULL; }
-    /* ABI 门控：qz_config_t 按值传递，整块拷贝进 rt->config。宿主若用不同版本
-     * 的头文件编译（本结构体无这些头字段、或多出更新版本的尾字段），库里按
-     * 库侧 sizeof 读到的可能是越界的垃圾——本轮追加 strict_mode 等字段时正是
-     * 这个风险面。头文件与库必须同版本，否则显式失败而不是静默内存不安全。
-     * 诊断写 stderr：宿主拿不到库返回的错误码，这里是唯一的诊断出口。 */
+    /* ABI gate: qz_config_t is passed by value and copied wholesale into
+     * rt->config. If the host was compiled against a different header version (this
+     * struct lacking those leading fields, or carrying newer trailing fields), the
+     * library reading with its own sizeof may see out-of-bounds garbage -- exactly
+     * the risk when strict_mode and friends were appended. Header and library must
+     * match; otherwise fail explicitly rather than be silently memory-unsafe.
+     * The diagnostic goes to stderr: the host cannot see the library's error code,
+     * so this is the only diagnostic outlet. */
     if (config->abi_version != QZ_ABI_VERSION ||
         config->struct_size != sizeof(qz_config_t)) {
         fprintf(stderr,
@@ -128,9 +139,10 @@ qz_t *qz_create(const qz_config_t *config)
     if (!rt) { fprintf(stderr, "qzjs: qz_create: out of memory allocating runtime\n"); return NULL; }
     rt->magic = QZ_MAGIC;
     rt->config = *config;
-    /* 初始化：initial_script / initial_script_path 二选一（path 优先）；
-     * initial_bytecode 独立叠加——运行顺序为先脚本（宿主 bootstrap 等）后
-     * 字节码。全部拷入 malloc 缓冲（destroy 释放），宿主缓冲可提前释放。 */
+    /* Init: initial_script / initial_script_path are either-or (path wins);
+     * initial_bytecode stacks on top independently -- the order is script first
+     * (host bootstrap etc.), then bytecode. All are copied into malloc'd buffers
+     * (freed by destroy), so the host may free its buffers early. */
     if (config->initial_script_path) {
         rt->config.initial_script = qz_read_file(config->initial_script_path, NULL);
         if (!rt->config.initial_script) {
@@ -143,9 +155,10 @@ qz_t *qz_create(const qz_config_t *config)
         rt->config.initial_script = strdup(config->initial_script);
     }
     if (config->initial_bytecode) {
-        /* 指针一旦设置即归 rt 所有（拷贝），len==0 也不例外——否则
-         * rt->config.initial_bytecode 悬挂在宿主缓冲上，destroy 的 free
-         * 会 double-free（实测空文件 → glibc abort）。 */
+        /* Once set, the pointer belongs to rt (copied), even when len==0 --
+         * otherwise rt->config.initial_bytecode dangles on the host buffer and
+         * destroy's free double-frees (observed with an empty file → glibc
+         * abort). */
         size_t n = config->initial_bytecode_len;
         uint8_t *bc = (uint8_t *)malloc(n ? n : 1);
         if (!bc) {
@@ -158,8 +171,9 @@ qz_t *qz_create(const qz_config_t *config)
         rt->config.initial_bytecode = bc;
         rt->config.initial_bytecode_len = n;
     }
-    /* strict mode 深拷贝：sandbox_root strdup，env_allowlist 数组+各元素 strdup。
-     * 失败走 OOM 清理（与 initial_* 同模式：free 已分配，返 NULL）。 */
+    /* strict mode deep copy: sandbox_root is strdup'd, env_allowlist is an array
+     * plus a strdup per element. Failure goes through OOM cleanup (same pattern as
+     * initial_*: free what was allocated, return NULL). */
     if (config->strict_mode) {
         if (config->sandbox_root && config->sandbox_root[0]) {
             rt->strict_root = strdup(config->sandbox_root);
@@ -199,19 +213,22 @@ qz_t *qz_create(const qz_config_t *config)
     /* lock-free MPSC queue: head == tail == sentinel (calloc zeroed stub's q.next) */
     rt->msg_head = &rt->msg_stub;
     rt->msg_tail = &rt->msg_stub;
-    /* M-P7 邮箱：出站 FIFO + eventfd 唤醒计数。先于 qz_host_start 建好
-     * （pre-ready 帧重放即在 create 返回前入箱）。创建失败非致命：
-     * out_efd = -1 → 宿主只有轮询语义（fd 等待不可用）。 */
+    /* M-P7 mailbox: outbound FIFO + eventfd wakeup counter. Set up before
+     * qz_host_start (pre-ready frame replay enqueues before create returns).
+     * Creation failure is non-fatal: out_efd = -1 → the host gets polling
+     * semantics only (fd waiting unavailable). */
     qz_out_mq_init(rt);
     rt->out_efd = qz_efd_create();
-    /* CTL-0：控制面回执表锁（生产者登记，qzjs 线程消费）。 */
+    /* CTL-0: control-plane receipt table lock (producers register, the qzjs thread consumes). */
     uv_mutex_init(&rt->ctl_lock);
 
 #ifdef QZ_HOST_SPLIT
-    /* ── ISOLATED（M-P2/M-P7）：宿主↔主RT 进程分离 + 库自管宿主侧线程 ──
-     * spawn 主RT 进程 + 握手 + 阻塞 raw-fd 等 CONTROL{ready} + pre-ready 帧
-     * 入箱 + 起宿主侧线程；失败显式返回 NULL，不降级到线程后端（§5.3）。
-     * C API 签名不变：宿主见到的仍是一个 qz_t。 */
+    /* ── ISOLATED (M-P2/M-P7): host↔main RT process split + library-managed
+     * host-side thread ──
+     * spawn the main RT process + handshake + blocking raw-fd wait for
+     * CONTROL{ready} + pre-ready frames into the mailbox + start the host-side
+     * thread; on failure return NULL explicitly, no fallback to the thread backend
+     * (§5.3). The C API signature is unchanged: the host still sees one qz_t. */
     if (qz_host_start(rt) != 0) {
         qz_mailbox_teardown(rt);
         free((void *)rt->config.initial_script);
@@ -245,43 +262,48 @@ qz_t *qz_create(const qz_config_t *config)
 int qz_post_message(qz_t *rt, const char *json, size_t len)
 {
 #ifdef QZ_HOST_SPLIT
-    /* 入队即返回（与线程后端同语义）；宿主侧线程装信封写通道。 */
+    /* Return once enqueued (same semantics as the thread backend); the host-side
+     * thread wraps it in an envelope and writes the channel. */
     return qz_host_post(rt, json, len);
 #else
     if (!rt || rt->magic != QZ_MAGIC || !json) return -1;
-    /* 唤醒与容器解耦（M-P7）：push 不再自带 async，入站调用点显式发。 */
+    /* Wakeup decoupled from the container (M-P7): push no longer sends the async itself,
+     * inbound call sites do it explicitly. */
     int rc = qz_msg_push(rt, json, len, QZ_MSG_SRC_HOST, 0);
     if (rc == 0) uv_async_send(&rt->wake);
     return rc;
 #endif
 }
 
-/* 运行时 CA 信任库 —— 见 qzjs.h 的契约注释。
+/* Runtime CA trust store -- see the contract comment in qzjs.h.
  *
- * 定义刻意留在 QZ_WITH_TLS 条件编译之外：公共头无条件声明了它，
- * test/api_surface_check.py 要求两个编译模型（isolated / thread）的
- * 静态库里都真有这个符号。若只在 TLS 分支里定义，QZ_WITH_TLS=OFF 的
- * 构建会编译通过、链接才炸 —— 正是那道门要抓的缺陷类别。
- * 无 TLS 构建下本函数照常存 PEM，只是没有消费点。 */
+ * The definition is deliberately kept outside QZ_WITH_TLS conditional
+ * compilation: the public header declares it unconditionally, and
+ * test/api_surface_check.py requires the symbol to really exist in the static
+ * libraries of both compile models (isolated / thread). Defined only in the TLS
+ * branch, a QZ_WITH_TLS=OFF build would compile and then blow up at link time --
+ * exactly the defect class that gate catches.
+ * In non-TLS builds this function still stores the PEM, there is just no consumer. */
 int qz_add_ca_pem(qz_t *rt, const char *pem)
 {
     if (!rt || rt->magic != QZ_MAGIC || !pem || !*pem) return -1;
 
     size_t n = strlen(pem);
-    /* 追加后需要：原内容 + pem + '\n' 分隔符 + NUL（mbedtls 要 NUL 终止） */
+    /* After appending we need: existing content + pem + '\n' separator + NUL
+     * (mbedtls wants NUL termination) */
     size_t need = rt->ca_pem_len + n + 2;
     if (need > rt->ca_pem_cap) {
         size_t cap = rt->ca_pem_cap ? rt->ca_pem_cap : 1024;
         while (cap < need) cap *= 2;
         char *nb = (char *)realloc(rt->ca_pem, cap);
-        if (!nb) return -1;          /* OOM：原缓冲完好，未改动 */
+        if (!nb) return -1;          /* OOM: the original buffer is intact, untouched */
         rt->ca_pem = nb;
         rt->ca_pem_cap = cap;
     }
     memcpy(rt->ca_pem + rt->ca_pem_len, pem, n);
     rt->ca_pem_len += n;
-    rt->ca_pem[rt->ca_pem_len++] = '\n';   /* 分隔相邻两张证书 */
-    rt->ca_pem[rt->ca_pem_len] = '\0';      /* mbedtls_x509_crt_parse 要 NUL */
+    rt->ca_pem[rt->ca_pem_len++] = '\n';   /* separates adjacent certificates */
+    rt->ca_pem[rt->ca_pem_len] = '\0';      /* mbedtls_x509_crt_parse wants NUL */
     return 0;
 }
 
@@ -307,7 +329,7 @@ void qz_wait_idle(qz_t *rt)
 void qz_destroy(qz_t *rt)
 {
 #ifdef QZ_HOST_SPLIT
-    qz_host_destroy(rt);   /* 唤醒宿主侧线程自收主RT → join → 释放（含邮箱回收） */
+    qz_host_destroy(rt);   /* wake the host-side thread to reap the main RT itself → join → release (incl. mailbox reclamation) */
     return;
 #else
     if (!rt) return;
@@ -317,9 +339,9 @@ void qz_destroy(qz_t *rt)
     /* wait_idle already joined the (exited) thread — re-joining is UB. The
      * thread is gone at that point, so nothing to wait for. */
     if (!__atomic_load_n(&rt->thread_joined, __ATOMIC_ACQUIRE))
-        uv_thread_join(&rt->thread);   /* 等线程 teardown 完成 */
+        uv_thread_join(&rt->thread);   /* wait for the thread's teardown to finish */
     __atomic_store_n(&rt->thread_joined, 1, __ATOMIC_RELEASE);
-    qz_mailbox_teardown(rt);           /* join 后无并发生产者，排干安全 */
+    qz_mailbox_teardown(rt);           /* after join there are no concurrent producers, draining is safe */
     free((void *)rt->config.initial_script);
     free((void *)rt->config.initial_bytecode);
     free(rt->strict_root);
@@ -332,7 +354,7 @@ void qz_destroy(qz_t *rt)
 }
 
 /* ================================================================
- * Mailbox 消费 API（M-P7）——见 qzjs.h 消费协议注释
+ * Mailbox consumption API (M-P7) -- see the consumption protocol comment in qzjs.h
  * ================================================================ */
 
 static int qz_recv_message_inner(qz_t *rt, char **json, size_t *len,
@@ -342,9 +364,11 @@ static int qz_recv_message_inner(qz_t *rt, char **json, size_t *len,
     for (;;) {
         qz_msg_t *m = qz_out_pop(rt);
         if (m) {
-            /* MPSC 语义：pop 返回的节点已成为新 head（生产者可能已把链尾
-             * 接在它后面），绝不能在这里 free——下一次 pop 释放旧 head。
-             * 摘出独立 malloc 块移交宿主（qz_free_message 释放）。 */
+            /* MPSC semantics: the node pop returns has become the new head (a
+             * producer may already have linked the chain tail behind it), so it
+             * must never be freed here -- the next pop frees the old head.
+             * Detach an independent malloc block and hand it to the host (freed
+             * by qz_free_message). */
             char *copy = (char *)malloc(m->len + 1);
             if (copy) {
                 memcpy(copy, m->data, m->len + 1);
@@ -353,47 +377,52 @@ static int qz_recv_message_inner(qz_t *rt, char **json, size_t *len,
             }
             return copy ? 0 : -1;
         }
-        if (timeout_ms == 0) return 1;   /* 纯轮询 */
-        if (rt->out_efd < 0) return 1;   /* 无 fd（非 Linux/创建失败）：不阻塞 */
+        if (timeout_ms == 0) return 1;   /* pure polling */
+        if (rt->out_efd < 0) return 1;   /* no fd (non-Linux / creation failed): never block */
         struct pollfd pfd = { .fd = rt->out_efd, .events = POLLIN };
         int wait = timeout_ms > 0
                        ? (int)(deadline - qz_now_ms())
-                       : -1;              /* -1 = 无限等待 */
+                       : -1;              /* -1 = wait forever */
         /* Only an exhausted positive budget needs a final short poll.  A
          * negative value here means the deadline has passed; passing it to
          * poll() would wait forever (poll treats -1 as unlimited). */
         if (timeout_ms > 0 && wait <= 0) wait = 1;
         int rc = poll(&pfd, 1, wait);
         if (rc > 0) {
-            /* 清 eventfd 计数（非阻塞读到 EAGAIN；eventfd 单次 8B 即清空）。 */
+            /* Clear the eventfd counter (non-blocking read until EAGAIN; one
+             * 8-byte read empties an eventfd). */
             uint64_t drain;
             while (read(rt->out_efd, &drain, sizeof drain) == (ssize_t)sizeof drain) {}
             if (pfd.revents & (POLLERR | POLLNVAL)) return -1;
-            continue;                      /* 复核邮箱：可能已又被 pop 空 */
+            continue;                      /* recheck the mailbox: it may have been popped empty again */
         }
-        if (rc == 0) return 1;             /* 超时 */
+        if (rc == 0) return 1;             /* timeout */
         if (errno == EINTR) {
             if (timeout_ms > 0 && qz_now_ms() >= deadline) return 1;
-            continue;                      /* 重算 deadline 续睡 */
+            continue;                      /* recompute the deadline and keep waiting */
         }
         return -1;
     }
 }
 
-/* 单消费者守卫。出站队列是 lock-free MPSC，而 qz_out_pop 的 head 是**非原子**
- * 读写的——它成立的前提就是「只有一个消费者拥有 head」。两个线程并发弹出时，
- * 两者会读到同一个 head、各自 free(head) 同一个节点（double free），并各自
- * 返回同一个 next（同一条消息投递两次、另一条静默丢失）。
+/* Single-consumer guard. The outbound queue is lock-free MPSC, but qz_out_pop
+ * reads and writes head **non-atomically** -- it is valid only under the premise
+ * "exactly one consumer owns head". With two threads popping concurrently, both
+ * read the same head, each frees that same node (double free), and each returns
+ * the same next pointer (one message delivered twice, another silently lost).
  *
- * 原来这份契约只写在头注释里，违反它没有任何东西会变红——静默的内存破坏。
- * §5.3 要求失败可诊断，所以这里加一个 per-rt 的原子标记把它变成可诊断的 -1。
+ * This contract used to live only in a header comment, and violating it turned
+ * nothing red -- silent memory corruption. §5.3 demands diagnosable failure, so
+ * this per-rt atomic flag turns it into a diagnosable -1.
  *
- * per-call（进抢出放）而不是永久归属，理由是契约的措辞是「**同一时刻**只允许
- * 一个线程」：永久归属会把「A 排干完、顺序交给 B」这种合法交接也判成违规。
- * 一次 CAS 不是锁，不违反无锁这条。
+ * It is per-call (claimed on entry, released on exit) rather than permanent
+ * ownership, because the contract says "only one thread **at a time**":
+ * permanent ownership would also flag a legal hand-off like "A drains, then
+ * hands over to B". One CAS is not a lock and does not violate lock-freedom.
  *
- * 阻塞等待期间标记是持有的——这正是「单一消费者」该有的样子：另一个线程这时
- * 调用的结果是 -1 而不是并发弹队列。 */
+ * The flag is held while blocking and waiting -- which is what "single consumer"
+ * should look like: another thread calling then gets -1 instead of popping the
+ * queue concurrently. */
 int qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms)
 {
     if (!rt || rt->magic != QZ_MAGIC || !json) return -1;
@@ -425,8 +454,9 @@ int qz_message_fd(qz_t *rt)
     return rt->out_efd;
 }
 
-/* 跨模型 liveness 入口（声明在 qzjs.h，两种模型都在）。THREAD 分支恒报
- * 「不可测」而不是谎报 0——见 qzjs.h 里 QZ_PING_UNAVAILABLE 的说明。 */
+/* Cross-model liveness entry (declared in qzjs.h, present in both models). The
+ * THREAD branch always reports "not measurable" rather than lying with 0 -- see
+ * the QZ_PING_UNAVAILABLE note in qzjs.h. */
 #ifndef QZ_HOST_SPLIT
 int qz_ping_if_available(qz_t *rt, int32_t timeout_ms)
 {
@@ -446,30 +476,36 @@ int qz_ping_path_if_available(qz_t *rt, const int32_t *path, int path_len,
 }
 #endif
 
-/* ── 显式 GC 驱动（qzjs.h 声明）──
+/* ── Explicit GC drive (declared in qzjs.h) ──
  *
- * 语义：把「跑一次 mark-sweep」入队到主执行体的事件循环安全点，返回 0 =
- * **已入队**（不是已回收——异步）。两条路径按进程模型分叉：
+ * Semantics: enqueue "run one mark-sweep" to a safepoint of the main execution
+ * body's event loop; returns 0 = **enqueued** (not collected -- it is async). Two
+ * paths split by process model:
  *
- *   ISOLATED（QZ_HOST_SPLIT）：宿主进程没有 JSRuntime（JS 在主RT 进程），
- *   走通道发系统 CONTROL {"qzjs":1,"gc":1}——与 ping 同族，但**不经控制面
- *   路由**（qz_control_route 受 control_plane 档位门控，OFF 档会静默丢弃；
- *   GC 驱动是内存管理，与「暴露不暴露控制面」正交）。主RT 读回调把它转成
- *   msgq flags=GC_RUN，wake 分割点就地 JS_RunGC。
+ *   ISOLATED (QZ_HOST_SPLIT): the host process has no JSRuntime (JS lives in the
+ *   main RT process), so a system CONTROL {"qzjs":1,"gc":1} goes over the channel --
+ *   same family as ping, but **not through control-plane routing**
+ *   (qz_control_route is gated by the control_plane setting, and OFF would drop it
+ *   silently; GC driving is memory management, orthogonal to "whether the control
+ *   plane is exposed"). The main RT's read callback turns it into msgq
+ *   flags=GC_RUN, and JS_RunGC runs in place at the wake fork point.
  *
- *   THREAD：同进程，直接 qz_msg_push + uv_async_send 唤醒 qzjs 线程。
+ *   THREAD: same process, so qz_msg_push + uv_async_send to wake the qzjs thread.
  *
- * 不阻塞等回收完成：回收在事件循环上发生，调用方要观测结果用控制面
- * "gc" op（回执带 heap_bytes）。这与 qz_ping 的阻塞等待刻意不同——ping
- * 测的是 loop 健康度（必须等），gc 只需要「已排入确定点」。
+ * It does not block for collection to finish: collection happens on the event
+ * loop, and callers that want the outcome use the control-plane "gc" op (whose
+ * receipt carries heap_bytes). This deliberately differs from qz_ping's blocking
+ * wait -- ping measures loop health (it must wait), gc only needs "queued to a
+ * definite point".
  */
 int qz_gc(qz_t *rt)
 {
     if (!rt || rt->magic != QZ_MAGIC) return -1;
     if (__atomic_load_n(&rt->shutting_down, __ATOMIC_ACQUIRE)) return -1;
 #ifdef QZ_HOST_SPLIT
-    /* 宿主侧：只有到主RT 的通道。未启动（qz_create 尚未完成）时 proc 为
-     * NULL——显式失败而非静默丢弃（§5.3）。 */
+    /* Host side: only the channel to the main RT. proc is NULL before startup
+     * (qz_create not yet finished) -- fail explicitly instead of dropping silently
+     * (§5.3). */
     if (!rt->proc || rt->proc->state != QZ_PROC_RUN) return -1;
     if (qz_proc_post(rt->proc, QZ_IPC_HOST_ID, QZ_IPC_MAIN_ID,
                        IPC_ENV_KIND_CONTROL, 0,
@@ -478,7 +514,7 @@ int qz_gc(qz_t *rt)
         return -1;
     return 0;
 #else
-    /* THREAD：本进程即执行体，入队 + 唤醒。 */
+    /* THREAD: this process is the execution body, enqueue + wake. */
     if (qz_msg_push(rt, QZ_IPC_CTL_GC_MSG, sizeof QZ_IPC_CTL_GC_MSG - 1,
                       QZ_MSG_SRC_HOST, QZ_MSG_FLAG_GC_RUN) != 0)
         return -1;
@@ -487,10 +523,11 @@ int qz_gc(qz_t *rt)
 #endif
 }
 
-/* 显式 GC 驱动点的唯一实现（qz_rt.h 声明，约束③ ⑤）。
- * 所有会就地跑 JS_RunGC 的宿主侧位置都走这里——记账与回收同处一地，计数才
- * 不会有洞（新增一个漏接此处的 JS_RunGC 调用点 = 计数偏小，而且没有任何东西
- * 会变红）。耗时用 uv_hrtime（单调，ns 精度）→ 微秒。 */
+/* The single implementation of explicit GC drive points (declared in qz_rt.h,
+ * constraints ③ ⑤). Every host-side place that runs JS_RunGC in place goes through
+ * here -- accounting and collection in one place keeps the count hole-free (a new
+ * JS_RunGC call site that misses this = an undercount, and nothing turns red).
+ * Timing uses uv_hrtime (monotonic, ns precision) → microseconds. */
 void qz_gc_drive(qz_t *rt)
 {
     if (!rt || !rt->jsrt) return;
@@ -505,29 +542,41 @@ void qz_gc_drive(qz_t *rt)
 void  qz_free(void *ptr) {
     if (!ptr) return;
     qz_t *rt = (qz_t *)ptr;
-    /* 双角色：qz_wait_idle 收束后的 rt 走完整回收——邮箱排干 + 唤醒 fd 关闭
-     * + config 缓冲；其余（qz_compile 等产出的裸 malloc 块）直接 free。
-     * blob 无 magic，绝不 deref config。 */
+    /* Dual role: an rt settled by qz_wait_idle gets full reclamation -- mailbox
+     * drained + wakeup fd closed + config buffers; anything else (bare malloc
+     * blocks like qz_compile's output) is just freed.
+     * A blob has no magic, so never dereference config on it. */
     if (rt->magic == QZ_MAGIC) {
         if (!__atomic_load_n(&rt->thread_joined, __ATOMIC_ACQUIRE)) {
-            /* 是 rt 但线程没被 join 过。直接 free 等于把仍在跑的线程脚下的结构体
-             * 抽走（UAF），比泄漏严重得多，故**什么都不碰**，只把话说清楚。
+            /* It is an rt, but its thread was never joined. Freeing it directly
+             * pulls the struct out from under a still-running thread (UAF), far
+             * worse than a leak, so **touch nothing** and just say so clearly.
              *
-             * 这里曾经「先做能做的部分」——排干邮箱 + 关掉 eventfd——理由是怕白扔
-             * 一个宿主 fd 槽位和整箱消息。**那是错的，两部分都不安全**：
-             *   · qz_mailbox_teardown 的契约是「join 后调用」（qz_destroy 的调用点
-             *     注释也写着「join 后无并发生产者，排干安全」），而本分支存在的全部
-             *     前提就是线程从未 join。它做的 qz_out_pop 会与生产者的
-             *     __atomic_exchange_n(&tail) + store_n(&prev->q.next) 并发：pop 到
-             *     NULL 之后还会 free(prev)，生产者手里那个 prev 就成了已释放内存，
-             *     而那条消息同时**静默丢失**——恰好是「不静默降级」最该避免的结果。
-             *   · 关 out_efd 更糟：生产者的 qz_out_link 里 write(rt->out_efd, …)。
-             *     关掉之后要么吃 EBADF，要么在 fd 号被宿主复用的情况下，**把 8 字节
-             *     写进宿主的不相关文件描述符**。那是库伸手损坏宿主拥有的东西，比泄漏
-             *     坏得多，也直接违反「宿主形态不是 qzjs 能干涉的」。
-             * 无法从 magic 之外的字段证明线程真的退出了（shutting_down 置位早于线程
-             * return），所以「线程可能还在跑」必须当成默认假设。要真正回收，宿主得
-             * 走 qz_destroy（它会 join）或先 qz_wait_idle。 */
+             * This used to "do the parts that can be done" -- drain the mailbox
+             * and close the eventfd -- out of reluctance to waste a host fd slot
+             * and a full box of messages. **That was wrong; both parts are
+             * unsafe**:
+             *   · qz_mailbox_teardown's contract is "call after join" (the
+             *     qz_destroy call-site comment also says "after join there are
+             *     no concurrent producers, draining is safe"), while the whole
+             *     premise of this branch is that the thread was never joined. Its
+             *     qz_out_pop would race the producer's
+             *     __atomic_exchange_n(&tail) + store_n(&prev->q.next): after pop
+             *     returns NULL it still frees prev, so the producer's prev becomes
+             *     freed memory, and that message is **silently lost** at the same
+             *     time -- exactly what "no silent degradation" most needs to avoid.
+             *   · Closing out_efd is worse: the producer does write(rt->out_efd, …)
+             *     in qz_out_link. After closing, it either hits EBADF or, when the
+             *     fd number has been reused by the host, **writes 8 bytes into an
+             *     unrelated host file descriptor**. That is the library reaching in
+             *     and corrupting something the host owns -- far worse than a leak,
+             *     and a direct violation of "the host's shape is not qzjs's to
+             *     meddle with".
+             * Nothing outside magic can prove the thread really exited
+             * (shutting_down is set before the thread returns), so "the thread
+             * may still be running" must be the default assumption. To really
+             * reclaim, the host must go through qz_destroy (which joins) or call
+             * qz_wait_idle first. */
             fprintf(stderr,
                     "qz_free: runtime's thread was never joined — the runtime, its "
                     "mailbox and its wake fd are all left untouched (freeing them "
@@ -544,7 +593,7 @@ void  qz_free(void *ptr) {
     free(ptr);
 }
 /* ================================================================
- * qz_compile — 宿主侧字节码编译（独立，无需运行时实例）
+ * qz_compile -- host-side bytecode compilation (standalone, no runtime instance needed)
  * ================================================================ */
 
 int qz_runtime_init(qz_t *rt)
@@ -553,38 +602,55 @@ int qz_runtime_init(qz_t *rt)
     rt->jsrt = JS_NewRuntime();
     if (!rt->jsrt) return -1;
 #ifdef QZ_SANITIZE_BUILD
-    /* sanitizer（ASan/UBSan）插桩使每个 JS 帧的 C 栈开销放大 2-5 倍：
-     * QuickJS 默认 1MB JS 栈预算（JS_DEFAULT_STACK_SIZE）在宿主调用链
-     * 较深时误报 "stack overflow"（fetch/streams 同步链实测触发）。将预算
-     * 放大到 qzjs 线程默认栈的一半（8MB/2），普通构建不受影响（该宏仅
-     * sanitizer 构建注入，见 CMakeLists sanitizer 检测）。 */
+    /* sanitizer (ASan/UBSan) instrumentation inflates the C stack cost of every
+     * JS frame 2-5x: QuickJS's default 1MB JS stack budget (JS_DEFAULT_STACK_SIZE)
+     * falsely reports "stack overflow" with a deep host call chain (observed on the
+     * synchronous fetch/streams chain). Enlarge the budget to half the qzjs
+     * thread's default stack (8MB/2); normal builds are unaffected (the macro is
+     * only injected in sanitizer builds, see CMakeLists sanitizer detection). */
     JS_SetMaxStackSize(rt->jsrt, 4 * 1024 * 1024);
+#elif defined(QZ_JS_STACK_SIZE)
+    /* Explicitly configured JS stack budget (CMake -DQZ_JS_STACK_SIZE=...). Only
+     * relaxes the engine's check limit, reserves no memory; the caller is
+     * responsible for keeping it well below the thread stack. */
+    JS_SetMaxStackSize(rt->jsrt, (size_t)QZ_JS_STACK_SIZE);
 #endif
-    /* CTL-0 §3.9：安装 runtime 级中断处理器——只读 ctl_interrupt 原子标志。 */
+    /* CTL-0 §3.9: install the runtime-level interrupt handler -- it only reads the
+     * ctl_interrupt atomic flag. */
     JS_SetInterruptHandler(rt->jsrt, qz_ctl_interrupt_handler, rt);
 
-    /* 确定性内存（brain/pages/qzvm-qzjs-layering.md 约束③）：引擎默认自动
-     * GC（quickjs 初值 256KB，触发点随机落在任意分配路径）使**环回收时机
-     * 不确定**——同一脚本两次运行的堆峰值/回收次数可能不同，破坏「输出与
-     * 内存行为逐位可复现」。默认（gc_threshold == 0）关掉隐式阈值 GC：回收
-     * 只发生在确定点（qz_gc() 宿主驱动 / 控制面 "gc" op）。gc_threshold > 0
-     * 是显式选择安全网（长跑、宿主不驱动回收）——代价即回收时机不确定。
-     * 注意：JS_SetGCThreshold((size_t)-1) 之后仍可由宿主 qz_gc() /
-     * 控制面 "gc" 显式回收，二者都直接调 JS_RunGC，不经阈值。 */
+    /* Deterministic memory (brain/pages/qzvm-qzjs-layering.md constraint ③):
+     * the engine's automatic GC (quickjs initial threshold 256KB, firing at
+     * random points on any allocation path) makes **cycle collection timing
+     * nondeterministic** -- two runs of the same script can differ in heap peak /
+     * collection count, breaking "output and memory behavior are bit-reproducible".
+     * By default (gc_threshold == 0) implicit threshold GC is disabled: collection
+     * only happens at definite points (qz_gc() driven by the host / the
+     * control-plane "gc" op). gc_threshold > 0 explicitly opts into the safety net
+     * (long runs, host not driving collection) -- at the cost of nondeterministic
+     * collection timing.
+     * Note: after JS_SetGCThreshold((size_t)-1) the host can still collect
+     * explicitly via qz_gc() / the control-plane "gc" op; both call JS_RunGC
+     * directly and bypass the threshold. */
     JS_SetGCThreshold(rt->jsrt, rt->config.gc_threshold ? rt->config.gc_threshold
                                                         : (size_t)-1);
 
-    /* 确定性随机（约束③）：random_seed != 0 时 runtime 的全部 context 以它作
-     * 初始 random_state（引擎 patch 的 JS_SetRandomSeed）→ Math.random() 与
-     * Map/Set 迭代序逐次可复现。必须在任何 context 创建**之前**生效
-     * （JS_NewContextRaw 由 random_state 派生 hash_seed）。0 = 沿用时钟播种。 */
+    /* Deterministic randomness (constraint ③): with random_seed != 0 all of the
+     * runtime's contexts use it as the initial random_state (the engine patch's
+     * JS_SetRandomSeed) → Math.random() and Map/Set iteration order are
+     * reproducible run to run. It must take effect **before** any context is
+     * created (JS_NewContextRaw derives hash_seed from random_state).
+     * 0 = keep clock seeding. */
     JS_SetRandomSeed(rt->jsrt, rt->config.random_seed);
 
-    /* 堆硬上限（约束③）：memory_limit != 0 时透传引擎的 JS_SetMemoryLimit
-     * ——分配使堆超过该值时引擎让分配失败 → JS 层 InternalError: out of memory
-     * （可 try/catch），与 gc_threshold 的「惰性触发点」正交。0 = 不限（引擎缺省）。
-     * 相对引擎的堆账（malloc 用量 + MALLOC_OVERHEAD），非 RSS；检查点在
-     * rt->malloc_state（非 per-context），首次分配前设置即可。 */
+    /* Hard heap cap (constraint ③): with memory_limit != 0, pass it to the
+     * engine's JS_SetMemoryLimit -- when an allocation pushes the heap past it the
+     * engine makes the allocation fail → JS gets InternalError: out of memory
+     * (catchable), orthogonal to gc_threshold's "lazy trigger point".
+     * 0 = unlimited (engine default).
+     * It is the engine's heap accounting (malloc usage + MALLOC_OVERHEAD), not RSS;
+     * the checkpoint lives in rt->malloc_state (not per-context), so setting it
+     * before the first allocation is enough. */
     if (rt->config.memory_limit)
         JS_SetMemoryLimit(rt->jsrt, rt->config.memory_limit);
 
@@ -595,7 +661,8 @@ int qz_runtime_init(qz_t *rt)
     rt->active_ctx_id = -1;
     for (int i = 0; i < QZ_MAX_CONTEXTS; i++) rt->contexts[i] = NULL;
 
-    /* Create initial context: 内核建 realm + 宿主接线（polyfill / ext init） */
+    /* Create initial context: the kernel builds the realm + host wiring
+     * (polyfill / ext init) */
     qz_ctx_t *ctx = qz_ctx_create_host(rt, &rt->config);
     if (!ctx) {
         JS_FreeRuntime(rt->jsrt);
@@ -610,12 +677,15 @@ int qz_runtime_init(qz_t *rt)
      * initialize/setBreakpoints/configurationDone exchange, so breakpoints
      * are armed before the host's first message.
      *
-     * 作用域语义（A4 多上下文断点）：DAP 走 stdio 单通道，一个进程只有一份
-     * stdin/stdout，无法同时服务两个 runtime 的协议会话。因此 worker 运行时
-     * （rt->worker_self != NULL，独立线程 + 独立 JSRuntime）不 auto-attach——
-     * 否则它会与父 runtime 竞争读同一 stdin（父的 configure/on_stopped 循环
-     * 会吞掉 worker 的协议消息 → 死锁/错乱）。结果：断点只作用于 attach 的
-     * 那个 runtime 的 source 文件执行；父 runtime 设的断点不影响 worker。 */
+     * Scope semantics (A4 multi-context breakpoints): DAP uses the single
+     * stdio channel, and a process has only one stdin/stdout, so it cannot
+     * serve protocol sessions for two runtimes at once. Hence a worker runtime
+     * (rt->worker_self != NULL, its own thread + its own JSRuntime) does not
+     * auto-attach -- otherwise it would race the parent runtime reading the
+     * same stdin (the parent's configure/on_stopped loop would swallow the
+     * worker's protocol messages → deadlock/garbling). Result: breakpoints
+     * only affect source execution in the runtime that attached; breakpoints
+     * set in the parent runtime do not affect the worker. */
     {
         int enable = 0;
         if (rt->worker_self == NULL) {
@@ -634,13 +704,14 @@ int qz_runtime_init(qz_t *rt)
             if (rc == 0) {
                 qz_dap_configure(rt);  /* blocks until configurationDone */
             } else if (rc == -2) {
-                /* M-R1 §13.2：stdio 已被同进程另一 runtime 认领。显式失败
-                 * （qz_create 返回 NULL），不静默降级成无调试器运行——
-                 * 与开放点 #2 的「不静默降级」裁决一致。 */
+                /* M-R1 §13.2: stdio was already claimed by another runtime in
+                 * this process. Fail explicitly (qz_create returns NULL) rather
+                 * than silently degrading to running without a debugger -- in
+                 * line with the "no silent degradation" ruling of open point #2. */
                 rt->ready_err = -2;
             }
-            /* rc == -1（qz_debug_attach 失败等其他错误）：维持旧行为，
-             * 运行时继续无调试器运行。 */
+            /* rc == -1 (qz_debug_attach failed or other error): keep the old
+             * behavior, the runtime continues without a debugger. */
         }
     }
 #endif
@@ -660,22 +731,27 @@ static void qz_close_walk_cb(uv_handle_t *h, void *arg)
 
 void qz_thread_teardown(qz_t *rt)
 {
-    /* -1) 关闭本地控制端点（CTL-2 §2.3）：断开外部控制器连接（同时清理其
-     * 名下未完成回执条目），unlink 端点文件。uv_close 的回收由下文步骤 2.5
-     * 的 uv_run 处理；端点不持有 JSRuntime/context 状态，先关最安全。 */
+    /* -1) Close the local control endpoint (CTL-2 §2.3): disconnect external
+     * controller connections (also clearing their outstanding receipt entries),
+     * unlink the endpoint file. uv_close reclamation is handled by the uv_run in
+     * step 2.5 below; the endpoint holds no JSRuntime/context state, so closing
+     * it first is safest. */
     qz_ctl_endpoint_close(rt);
 
-    /* 0) 先终止所有 worker（Task 4）。必须在排空队列/JSRuntime 之前：worker
-     * 线程可能仍向本队列推消息（join 期间 msg_mutex 必须存活），且 JSRuntime
-     * 释放后 worker 自己的 teardown 不再需要父侧任何状态。join 在本线程做，
-     * 随后 free 结构。 */
+    /* 0) Terminate all workers first (Task 4). This must happen before
+     * draining queues / freeing the JSRuntime: worker threads may still push
+     * messages into this queue (msg_mutex must stay alive during join), and
+     * after the JSRuntime is freed a worker's own teardown no longer needs any
+     * parent-side state. The join happens on this thread, then the struct is
+     * freed. */
     for (int i = 0; i < QZ_MAX_WORKERS; i++) {
         qz_worker_t *w = rt->workers[i];
         if (w) {
             qz_worker_terminate(rt, w);
-            /* 线程后端：join 已请求退出的 worker 线程（进程 worker 由 JS 层
-             * processTerminate 管理——C 层 qz_worker_t 仅服务线程后端，
-             * spawn 分层化 Phase C）。 */
+            /* Thread backend: join the worker thread that was asked to exit
+             * (process workers are managed by the JS layer's processTerminate --
+             * the C-level qz_worker_t serves only the thread backend, spawn
+             * layering Phase C). */
             if (w->self)
                 uv_thread_join(&w->thread);
             rt->workers[i] = NULL;
@@ -684,11 +760,13 @@ void qz_thread_teardown(qz_t *rt)
     }
 
 #ifndef QZ_USE_MOCK_LIBUV
-    /* 0.5) 终止残留的 pal.processSpawn 句柄（spawn 分层化, Phase B）：JS
-     *      未显式 processTerminate 的句柄在此收尾——3-tier 杀掉子进程 + 释放
-     *      proc 结构。onmsg 是 JS 回调函数引用：必须在此 JS_FreeValue（本步
-     *      在 contexts 销毁 / JS_FreeRuntime 之前，h->ctx->jsctx 有效），否则
-     *      残留引用使 JS_FreeRuntime 的 gc_obj_list 断言失败。 */
+    /* 0.5) Terminate leftover pal.processSpawn handles (spawn layering, Phase B):
+     *      handles the JS side never explicitly processTerminate'd are finalized
+     *      here -- 3-tier kill of the child process + release of the proc struct.
+     *      onmsg is a JS callback function reference: it must be JS_FreeValue'd
+     *      here (this step runs before contexts are destroyed / JS_FreeRuntime,
+     *      so h->ctx->jsctx is valid), otherwise the leftover reference makes
+     *      JS_FreeRuntime's gc_obj_list assertion fail. */
     for (int i = 0; i < QZ_MAX_PROC_HANDLES; i++) {
         qz_proc_handle_t *h = &rt->proc_handles[i];
         if (h->live && h->proc) {
@@ -710,59 +788,66 @@ void qz_thread_teardown(qz_t *rt)
     if (rt->msg_head != &rt->msg_stub) qz_msg_free(rt->msg_head);
     rt->msg_head = &rt->msg_stub;
 
-    /* 1.5) abort in-flight HTTP op（流式与非流式）。uv_io_http_abort 会
-     * 同步触发消费者回调（流式走 on_end / JS_Call，bridge_stream_on_end
-     * 释放 bs；非流式走 op->cb，bridge_io_done 释放 cb_data）并关闭
-     * tcp/timer 句柄；必须赶在销毁 contexts / 释放 JSRuntime 之前，否则
-     * 回调访问已释放的 ctx。abort 排的 JS job 由步骤 2 的循环消化。
+    /* 1.5) abort in-flight HTTP ops (streaming and non-streaming).
+     * uv_io_http_abort synchronously triggers consumer callbacks (streaming
+     * goes through on_end / JS_Call, bridge_stream_on_end frees bs;
+     * non-streaming goes through op->cb, bridge_io_done frees cb_data) and
+     * closes the tcp/timer handles; this must happen before contexts are
+     * destroyed / the JSRuntime is freed, otherwise callbacks touch freed ctx.
+     * The JS jobs abort queues are digested by the loop in step 2.
      *
-     * 这里**不能**用 `if (rt->active_stream)` 当守卫。active_stream 是单槽：
-     * 多个 op 并发时只有最后一个持有者，B 先完成时 cleanup 会把它清零，
-     * 而此时 A 仍在途 —— 守卫为假、abort 不被调用、A 的回调永不触发，
-     * 正是 ab55d71e 要修的那条泄漏链。权威的「有没有在途」指示器是
-     * rt->http_ops 链表头；uv_io_http_abort 遍历它，空链表天然是 no-op，
-     * 所以这里不需要任何守卫。 */
+     * `if (rt->active_stream)` must **not** be used as a guard here.
+     * active_stream is a single slot: with several ops in flight only the last
+     * holder is stored, and when B finishes first cleanup zeroes it while A is
+     * still in flight -- the guard is false, abort is never called, A's
+     * callback never fires: exactly the leak chain ab55d71e fixed. The
+     * authoritative "anything in flight" indicator is the rt->http_ops list
+     * head; uv_io_http_abort walks it, an empty list is naturally a no-op, so
+     * no guard is needed here. */
     uv_io_http_abort(rt);
 
-    /* 2) 排空 pending JS jobs BEFORE freeing contexts/runtime，否则
-     * JS_FreeRuntime 会在非空 gc_obj_list 上断言（Promise 反应引用着
-     * 尚未执行的闭包/值）。 */
+    /* 2) Drain pending JS jobs BEFORE freeing contexts/runtime, otherwise
+     * JS_FreeRuntime asserts on a non-empty gc_obj_list (Promise reactions
+     * reference closures/values not yet executed). */
     if (rt->jsrt) {
         qz_tick(rt);
     }
-    /* 2.5) 排空 libuv 已排队但未处理的 request 完成（work_done）。
-     * 必须在销毁 contexts / 释放 JSRuntime 之前：完成回调（bridge_io_done）
-     * 会 JS_Call resolve，需要活着的 ctx 与 jsrt。wait_idle 路径由
-     * qz_loop_idle 的 active_reqs 检查保证 teardown 时无残留；此处兜底
-     * 强制 shutdown（qz_destroy）的瞬时窗口。限轮防止在途慢请求
-     * 导致 busy-spin（UV_RUN_NOWAIT 的返回值是 loop-alive，不是"处理数"）。 */
+    /* 2.5) Drain libuv request completions queued but not yet processed
+     * (work_done). This must happen before contexts are destroyed / the
+     * JSRuntime is freed: completion callbacks (bridge_io_done) JS_Call
+     * resolve, needing a live ctx and jsrt. The wait_idle path is guaranteed
+     * clean at teardown by qz_loop_idle's active_reqs check; this covers the
+     * transient window of a forced shutdown (qz_destroy). Rounds are capped to
+     * prevent in-flight slow requests from busy-spinning (UV_RUN_NOWAIT's
+     * return value is loop-alive, not "processed count"). */
     for (int i = 0; i < 16; i++) {
         if (uv_run(&rt->loop, UV_RUN_NOWAIT) == 0) break;
         if (rt->jsrt) qz_tick(rt);
     }
 
-    /* 3) DAP detach 必须先于 contexts/JSRuntime 释放：qz_debug_detach 会调
-     * JS_SetDebuggerHandler(jsrt, NULL)（在已释放的 runtime 上写即 UAF），
-     * 并释放缓存的 paused-frame 快照（JS_FreeCallFrames 需要活的 ctx）。 */
+    /* 3) DAP detach must precede contexts/JSRuntime release: qz_debug_detach
+     * calls JS_SetDebuggerHandler(jsrt, NULL) (writing on a freed runtime is a
+     * UAF), and frees the cached paused-frame snapshot (JS_FreeCallFrames
+     * needs a live ctx). */
 #ifdef QZ_DEBUG_SUPPORT
     if (rt->dbg_session) {
         qz_dap_detach(rt);
         rt->dbg_session = NULL;
     }
 #endif
-    /* CTL-0：回收未完成回执条目 + 销毁 ctl_lock。必须在 loop 关闭前：
-     * 条目/锁不依赖 loop/JSRuntime。 */
+    /* CTL-0: reclaim outstanding receipt entries + destroy ctl_lock. Must be
+     * before the loop is closed: entries/lock do not depend on loop/JSRuntime. */
     qz_ctl_teardown(rt);
 
-    /* 4) 销毁所有 contexts（宿主接线：扩展 destroy + 资源清理） */
+    /* 4) Destroy all contexts (host wiring: extension destroy + resource cleanup) */
     for (int i = 0; i < QZ_MAX_CONTEXTS; i++) {
         if (rt->contexts[i]) qz_ctx_destroy_host(rt, rt->contexts[i]);
     }
 
-    /* 5) 释放 JSRuntime（gc_obj_list 已空） */
+    /* 5) Free the JSRuntime (gc_obj_list is now empty) */
     if (rt->jsrt) JS_FreeRuntime(rt->jsrt);
 
-    /* 6) 释放 uv_io in-memory storage（key/value 均为堆分配） */
+    /* 6) Free uv_io in-memory storage (both key and value are heap-allocated) */
     for (int i = 0; i < rt->store_count; i++) {
         free(rt->store[i].key);
         free(rt->store[i].value);
@@ -771,32 +856,36 @@ void qz_thread_teardown(qz_t *rt)
     rt->store = NULL;
     rt->store_count = 0;
 
-    /* 6.5) 释放 Proxy-Authorization 缓存（uv_io_http_apply_proxy 分配）。
-     * 所有 in-flight op 已在上文步骤 1.5 中止清理，无 op 再借用该指针。 */
+    /* 6.5) Free the Proxy-Authorization cache (allocated by
+     * uv_io_http_apply_proxy). All in-flight ops were aborted in step 1.5
+     * above, so no op borrows the pointer anymore. */
     free(rt->proxy_auth_url);
     free(rt->proxy_auth_value);
     rt->proxy_auth_url = NULL;
     rt->proxy_auth_value = NULL;
 
-    /* 6.6) 释放运行时 CA 信任库（qz_add_ca_pem 分配）。同 proxy_auth：
-     * in-flight op 已在步骤 1.5 中止，不存在仍借用该缓冲的握手。 */
+    /* 6.6) Free the runtime CA trust store (allocated by qz_add_ca_pem). Same as
+     * proxy_auth: in-flight ops were aborted in step 1.5, no handshake still
+     * borrows the buffer. */
     free(rt->ca_pem);
     rt->ca_pem = NULL;
     rt->ca_pem_len = 0;
     rt->ca_pem_cap = 0;
 
-    /* 6.7) 释放 polyfill 字节码缓存（qz_ctx_wire_up 惰性加载，各 context
-     * 共享同一份）。C mode 无堆分配（unload 是 no-op）；A/B/D 释放堆缓冲。 */
+    /* 6.7) Free the polyfill bytecode cache (lazily loaded by qz_ctx_wire_up,
+     * shared by all contexts). Mode C has no heap allocation (unload is a
+     * no-op); A/B/D free the heap buffer. */
     qz_polyfill_unload(rt->polyfill_owner);
     rt->polyfill_owner = NULL;
     rt->polyfill = NULL;
     rt->polyfill_len = 0;
 
-    /* 7) 关闭 loop：close 全部 handle → 处理 close 回调 → loop_close
-     *（libuv 里 stop 过但仍 open 的 handle 也会让 uv_loop_close EBUSY，
-     * 所以必须 walk-close 而非只关 wake）。 */
+    /* 7) Close the loop: close all handles → process close callbacks → loop_close
+     * (in libuv a handle that was stopped but is still open also makes
+     * uv_loop_close EBUSY, so walk-close is required, not just closing wake). */
     uv_walk(&rt->loop, qz_close_walk_cb, NULL);
     uv_run(&rt->loop, UV_RUN_NOWAIT);
     qz_close_loop(&rt->loop);
-    /* close-failed: 仍 free rt（uv_loop_t 按值内嵌其中）——见 qz_close_loop 的取舍说明。 */
+    /* close-failed: still free rt (uv_loop_t is embedded in it by value) -- see the
+     * trade-off note in qz_close_loop. */
 }

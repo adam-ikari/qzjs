@@ -15,7 +15,7 @@ flowchart TB
     subgraph B["WinterTC 运行时"]
         direction LR
         C["fetch<br/>console<br/>URL<br/>qzjs.fs"]
-        D["crypto<br/>timers<br/>Blob<br/>qzjs.store"]
+        D["crypto<br/>timers<br/>Blob<br/>qzjs.storage"]
         E["streams<br/>TextEncoder<br/>EventTarget<br/>navigator"]
     end
     B --> G["运行时自有的 libuv 循环<br/>（ISOLATED: qzjs-rt 进程 · THREAD: 内部 qzjs 线程）"]
@@ -81,7 +81,7 @@ qzjs 目标是 [WinterTC](https://wintercg.org/) 兼容性 — 与 Cloudflare Wo
 
 以下浏览器 API 被明确排除：
 
-- **DOM**：`document`、`window`、`HTMLElement`、全局对象上的 `addEventListener`
+- **DOM**：`document`、`window`、`HTMLElement`
 - **CSS**：`CSSStyleSheet`、`getComputedStyle`、CSSOM
 - **布局**：`requestAnimationFrame`、`IntersectionObserver`、`ResizeObserver`
 - **媒体**：`WebRTC`、`AudioContext`
@@ -109,7 +109,7 @@ let url = new URL('https://example.com/path?key=value');
 console.log(url.searchParams.get('key')); // "value"
 
 // 文件系统（平台扩展）
-let content = await qzjs.fs.read('/app/config.json');
+let content = await qzjs.fs.readFile('/app/config.json');
 
 // 存储（平台扩展）
 await qzjs.storage.set('session_token', 'abc123');

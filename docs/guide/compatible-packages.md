@@ -42,6 +42,28 @@ echo "import pkg from 'nanoid'; globalThis.nanoid = pkg;" | \
 
 Then run the IIFE bundle as an `initial_script` or `new Worker(url)` script.
 
+## Selection Criteria
+
+- Pure JavaScript (no `node-gyp`, no C++ addons)
+- No Node.js built-in modules (`fs`, `path`, `http`, `net`, `process`, `Buffer`)
+- No browser-only APIs (`document`, `window`, `localStorage`, `WebSocket`)
+- ES2023 syntax (`??=`, `#private`, `BigInt`, optional chaining)
+
+## Incompatible
+
+These common packages do not work in qzjs:
+
+| Package | Reason |
+|----|----|
+| `express`, `koa`, `fastify` | need the Node.js `http` module |
+| `react`, `vue`, `angular` | need a DOM/browser environment |
+| `mongoose`, `pg`, `mysql2`, `redis` | need native C++ modules or TCP |
+| `ws`, `socket.io` | need TCP or WebSocket |
+| `fs-extra`, `glob`, `chokidar` | need the `fs` module |
+| `axios` | uses `XMLHttpRequest` or the `http` module |
+| `node-fetch` | uses the Node.js `http` module internally |
+| `puppeteer`, `playwright` | browser automation |
+
 ## Checking Compatibility
 
 `test/compat_check.py` combines a **static source scan** with a **real qzjs

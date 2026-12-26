@@ -1,5 +1,5 @@
-// 差分审计语料（第三十三批）：Object/Array 组合方法、defineProperty、sort 稳定性、String 方法、JSON、标签循环、
-// try/finally、switch、解构、Map/Set、数值与位运算、Math、freeze、私有字段、Symbol、可选链/逻辑赋值、Array.from、闭包循环变量。
+// Differential audit corpus (batch 33): combined Object/Array methods, defineProperty, sort stability, String methods, JSON, labeled loops,
+// try/finally, switch, destructuring, Map/Set, numeric and bitwise ops, Math, freeze, private fields, Symbol, optional chaining/logical assignment, Array.from, closure loop variables.
 module.exports = [
   { name: "object-entries-fromentries", fn: "f", ts: `export function f(): any {
   const out: any = [];
@@ -130,7 +130,7 @@ export function f(): any {
   out.push(3.7 | 0, -3.7 | 0, (1.005).toFixed(2), (1234.5678).toFixed(2));
   out.push(Number.MAX_SAFE_INTEGER > 0, Math.trunc(4.9), Math.sign(-3), Math.cbrt(27));
   return out.join("|");
-}`, envdiff: "Math.cbrt 精度是实现相关（ECMA 允许近似）：qzjs/quickjs-ng 给 3.0000000000000004，V8 oracle 给 3" },
+}`, envdiff: "Math.cbrt precision is implementation-defined (ECMA allows approximation): qzjs/quickjs-ng gives 3.0000000000000004, the V8 oracle gives 3" },
   { name: "math-rounding", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push(Math.round(2.5), Math.round(-2.5), Math.floor(-2.5), Math.ceil(-2.5), Math.trunc(-2.5));

@@ -1,18 +1,18 @@
-# websocket — WebSocket echo 服务器
+# websocket — WebSocket echo server
 
-演示 `serve()` 的 `ws` 路由：`/echo` 升级为 WebSocket，`onmessage` 回显。
-WebSocket 协议在纯 JS 应用层实现——qzjs 只提供监听 + 升级 + 收发帧原语。
+Demonstrates `serve()`'s `ws` routes: `/echo` upgrades to WebSocket and `onmessage` echoes.
+The WebSocket protocol is implemented in the pure-JS application layer — qzjs only provides listen + upgrade + frame send/receive primitives.
 
-## 运行
+## Running
 
 ```bash
 ./build/qzjs examples/websocket/websocket.js
 ```
 
-服务器监听 `ws://127.0.0.1:19000/echo`。另开终端用任意客户端连：
+The server listens on `ws://127.0.0.1:19000/echo`. In another terminal, connect with any client:
 
 ```bash
-# 需要 ws 包（npm i ws）
+# needs the ws package (npm i ws)
 node -e '
 const W = require("ws");
 const w = new W("ws://127.0.0.1:19000/echo");
@@ -21,29 +21,29 @@ w.on("message", d => { console.log("echo:", d.toString()); process.exit(0); });
 '
 ```
 
-## 期望输出
+## Expected output
 
-服务器：
+Server:
 
 ```
 WebSocket echo server @ ws://127.0.0.1:19000/echo
 client connected /echo
-  收到: hello
+  received: hello
 client disconnected
 ```
 
-客户端：`echo: echo: hello`
+Client: `echo: echo: hello`
 
-## 要点
+## Key points
 
-- `serve({port, ws: {'/echo': handler}}, httpHandler)`：`ws` 路由按路径匹配，
-  命中即升级；未命中 ws 的 HTTP 请求落到第二个参数 `httpHandler`。
-- `conn.onopen` / `onmessage` / `onclose` / `onerror` 四事件。
-- text 帧 `ev.data` 是字符串，binary 帧是 `Uint8Array`——示例按类型分支。
-- 端口硬编码在文件顶部 `const PORT = 19000`。
-- 协议能力不止 echo：分片、子协议协商、permessage-deflate 均已实现。
+- `serve({port, ws: {'/echo': handler}}, httpHandler)`: `ws` routes match by path and upgrade on a hit;
+  HTTP requests that don't match a ws route fall through to the second argument `httpHandler`.
+- Four events: `conn.onopen` / `onmessage` / `onclose` / `onerror`.
+- For text frames `ev.data` is a string, for binary frames a `Uint8Array` — the example branches on the type.
+- The port is hardcoded at the top of the file: `const PORT = 19000`.
+- The protocol capabilities go beyond echo: fragmentation, subprotocol negotiation, and permessage-deflate are all implemented.
 
-## 相关文档
+## Related docs
 
 - [JS API: WebSocket](/js-api/websocket)
-- [JS API: serve](/js-api/serve) — HTTP / WS / gRPC 服务端
+- [JS API: serve](/js-api/serve) — HTTP / WS / gRPC server

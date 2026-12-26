@@ -47,6 +47,12 @@ function makeHost(memoryRef) {
             return 0;
         },
         fd_close() { return 0; },
+        // The kernel wasm's fixed qz_host import set includes sqlite; the encoder itself should
+        // never use a database, so fail loudly if it is actually called rather than silently
+        // returning wrong data.
+        sqlite_open() { throw new Error("sqlite is not available in the qzc encoder kernel"); },
+        sqlite_call() { throw new Error("sqlite is not available in the qzc encoder kernel"); },
+        sqlite_close() { throw new Error("sqlite is not available in the qzc encoder kernel"); },
         fd_write(fd, iovs, count, written) {
             const view = new DataView(mem().buffer);
             let size = 0;

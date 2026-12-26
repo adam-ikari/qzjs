@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-11T05:43:34.822Z._
+_Auto-generated. Last updated 2026-12-24T04:54:39.425Z._
 
 - [a2-worker-robustness](pages/a2-worker-robustness.md) — category: decision | tags: [worker, suspend, transferable, robustness, gtest] | - **范围**：ROADMAP A2「多上下文 / Worker 健壮性」= 软挂起恢复边界、transferable 泄漏、worker 错误事件流全覆盖，交付 gtest + 压力。
 - [agent-notify-protocol](pages/agent-notify-protocol.md) — category: concept | tags: [agent-ops, protocol] | 汇报协议（用户裁决 2026-11-13，绑定 agent-ops）：
@@ -19,13 +19,16 @@ _Auto-generated. Last updated 2026-12-11T05:43:34.822Z._
 - [aot-perf-memory-baseline](pages/aot-perf-memory-baseline.md) — category: reference | tags: [aot, performance, memory, baseline, ci] | ## 结论
 - [aot-performance-model](pages/aot-performance-model.md) — category: decision | tags: [decision, aot, performance, f64, wasm, numeric] | ## 结论
 - [aot-readiness](pages/aot-readiness.md) — category: decision | tags: [aot, readiness, wamr] | ## 当前状态（2026-11-16 重测）
-- [aot-roadmap](pages/aot-roadmap.md) — category: reference | tags: [aot, roadmap, emitter, reference] | ## 验收口径 G1–G5（2026-11-13 主 agent 定）
+- [aot-roadmap](pages/aot-roadmap.md) — category: reference | tags: [aot, roadmap, emitter, reference] | ## 第一要求：完全兼容 TS 代码（2026-12-23 用户裁决）
+- [aot-runtime-vs-compile-errors](pages/aot-runtime-vs-compile-errors.md) — category: decision | tags: [aot, errors, fail-open, policy] | AOT 编译期只报静态可判的错误：语法、类型、静态可见的非法构造。
 - [aot-shared-state-clash-design](pages/aot-shared-state-clash-design.md) — category: decision | tags: [aot, interp, clash, design] | ## 问题
 - [aot-sort-deterministic-merge](pages/aot-sort-deterministic-merge.md) — category: decision | tags: [aot, sort, audit] | ## 结论
 - [aot-sub1x-root-cause](pages/aot-sub1x-root-cause.md) — category: reference | tags: [aot, performance, analysis, cross-boundary] | ## 结论（2026-11-24 路线更正）
 - [aot-wasm-tagged-backend](pages/aot-wasm-tagged-backend.md) — category: decision | tags: [aot, wasm, emitter, qzvm, perf] | # AOT tagged 后端（emitter.js → wasm）
 - [aot-zod-hotspot-measurement](pages/aot-zod-hotspot-measurement.md) — category: reference | tags: [aot, hotspot, benchmark, zod] | # zod 热点度量（按模块耗时/调用数/占比 top-N + 翻转可行性 + async/generator 标注）
+- [asan-repro](pages/asan-repro.md) — category: reference | tags: [asan, testing, memory] | # ASan 套件本地复跑清单
 - [ast-fragment-split](pages/ast-fragment-split.md) — category: decision | tags: [aot, ast, interp, decision] | # AST 驱动的 wasm/interp 片段拆分
+- [async-context-propagation](pages/async-context-propagation.md) — category: decision | tags: [quickjs, async_hooks, AsyncLocalStorage, promise, engine] | 需求：Next 的 AsyncLocalStorage 必须在 await 之后看到续体注册时的 store。
 - [bc-reader-hardening](pages/bc-reader-hardening.md) — category: decision | tags: [fuzz, quickjs, bytecode, security] | ## 字节码读取器加固（untrusted stream 防御）
 - [branch-management](pages/branch-management.md) — category: decision | tags: [git, workflow, branch, protection] | ## 分支命名（7 前缀）
 - [brand-display-name](pages/brand-display-name.md) — category: decision | tags: [brand, docs] | Qz.js 品牌显示名 = **Qz.js**（内部标识 qzjs）。
@@ -36,6 +39,7 @@ _Auto-generated. Last updated 2026-12-11T05:43:34.822Z._
 - [code-quality-requirements](pages/code-quality-requirements.md) — category: decision | tags: [code-quality, readability, dry, review] | ## 代码质量硬性要求（项目级，用户 2026-09-13 追加，对全部产出生效）
 - [commit-workflow](pages/commit-workflow.md) — category: decision | tags: [git, workflow, commit] | ## 规则
 - [console-output-routing](pages/console-output-routing.md) — category: decision | tags: [console, cli, behavior] | ## compiled_truth
+- [consolidation-mode](pages/consolidation-mode.md) — category: decision | tags: [roadmap, process, quality] | <current best understanding — replace this with the real content>
 - [cross-process-config-audit](pages/cross-process-config-audit.md) — category: decision | tags: [audit, cross-process, ipc, methodology] | ## 背景
 - [crypto-subtle-gtest](pages/crypto-subtle-gtest.md) — category: decision | tags: [crypto, gtest, webcrypto] | ## 决策
 - [crypto-subtle-wrapkey](pages/crypto-subtle-wrapkey.md) — category: decision | tags: [crypto, webcrypto, wrapkey] | - **背景**：crypto.subtle 此前缺 `wrapKey`/`unwrapKey`（WebCrypto 标准方法）。
@@ -52,6 +56,7 @@ _Auto-generated. Last updated 2026-12-11T05:43:34.822Z._
 - [fetch-proxy-support](pages/fetch-proxy-support.md) — category: decision | tags: [fetch, proxy, connect, tls, uv_io] | - **背景**：B2「fetch 完善」剩余项「代理」—— 出站 fetch 需要能走公司/环境 HTTP 代理。
 - [fetch-request-body-bytes](pages/fetch-request-body-bytes.md) — category: decision | tags: [fetch, wintertc, http, polyfill] | - **背景**：`fetch(url, {body})` 请求体此前在 JS 层被 `String()` 强转，二进制（Uint8Array/ArrayBuffer）与流式 body（ReadableStream）语义丢失；C 桥接层 `http_request_stream`
 - [full-project-review-2026-09](pages/full-project-review-2026-09.md) — category: project | tags: [review, quality, security, ci, docs] | 六维全量评审（2026-09-23，静态核查 + 关键项亲自复现验证）。
+- [gates-baseline](pages/gates-baseline.md) — category: reference | tags: [gates, static-check, baseline] | # make gates 基线
 - [hit-conditional-breakpoints](pages/hit-conditional-breakpoints.md) — category: decision | tags: [dap, debugger, breakpoints] | ## 现状（已实现，合入 d0a94fed）
 - [host-bytecode-api](pages/host-bytecode-api.md) — category: decision | tags: [bytecode, host-api, compatibility] | ## 结论
 - [httpserver-perf-baseline](pages/httpserver-perf-baseline.md) — category: decision | tags: [httpserver, perf, serve] | M2-D3 连接生命周期完成：
@@ -65,16 +70,21 @@ _Auto-generated. Last updated 2026-12-11T05:43:34.822Z._
 - [interrupt-teardown-leak](pages/interrupt-teardown-leak.md) — category: project | status: archived | tags: [quickjs-ng, ctl, interrupt, teardown, leak] | ## 结论（2026-10-03 根因定案并根治：qzjs 侧漏释放 JS_GetException 的返回值）
 - [libuv-io-uring-workaround](pages/libuv-io-uring-workaround.md) — category: decision | tags: [libuv, io-uring, linux, workaround] | ## 现状（2026-09-20 更新）
 - [liveness-ping](pages/liveness-ping.md) — category: decision | tags: [liveness, ping, pong, host, worker] | ## 结论
+- [mp4-worker-shutdown-drain](pages/mp4-worker-shutdown-drain.md) — category: decision | tags: [mp4, worker, shutdown, ipc] | <current best understanding — replace this with the real content>
 - [multi-process-model](pages/multi-process-model.md) — category: decision | ISOLATED 是缺省进程模型（M-P2，用户裁决最终态；-DQZ_PROCESS_MODEL=THREAD 回退）：宿主进程 ⇄ 独立主RT 进程（qzjs-rt）经单条 socketpair uv_pipe 通信，JS/loop/微任务全在主RT 进程内；worker 进程
+- [node-compat-layer](pages/node-compat-layer.md) — category: decision | tags: [node, compat, next, abi] | 兼容层是 qzjs 之上的可替换消费者，只用 qzjs 的 JS API（qzjs.*、navigator、fetch/serve、sqlite、Worker、W3C fs），不用内部头文件，不进入内核。
 - [oss-library-policy](pages/oss-library-policy.md) — category: decision | tags: [deps, policy, oss] | # 开源库引入与替换原则
+- [pi-port](pages/pi-port.md) — category: project | pi（badlogic/pi-mono，@mariozechner/pi 0.73.1）经 Node 兼容层在 qzjs 上可运行：pi --version / --help / list，以及用 faux provider 跑完整 agent turn（agent_start…
 - [plain-language](pages/plain-language.md) — category: decision | tags: [communication, style] | ## 结论
 - [platform-support](pages/platform-support.md) — category: decision | tags: [platform, linux, scope] | ## 结论
 - [polyfill-bundling-policy](pages/polyfill-bundling-policy.md) — category: decision | tags: [polyfill, bundling, memory] | ## 启动加速决策链（2026-09-10 用户拍板）
+- [polyfill-native-precedence-audit](pages/polyfill-native-precedence-audit.md) — category: decision | tags: [polyfill, qzvm, boundary] | <current best understanding — replace this with the real content>
 - [quickjs-upstream-merge-strategy](pages/quickjs-upstream-merge-strategy.md) — category: decision | tags: [build, upstream] | ## quickjs-ng 上游同步与改动分层策略
 - [qzjs-positioning](pages/qzjs-positioning.md) — category: decision | # qzjs 定位（用户拍板 2026-09-09，2026-09-10 更新，2026-09-28 通信面措辞对齐 M-P7）
 - [qz-extensions-override](pages/qz-extensions-override.md) — category: decision | tags: [build, extensions, cmake] | - QZ_EXTENSIONS 是编译期扩展注册表（include/qzjs/qz_ext_registry.h），值是一个 C 宏表达式，展开成逗号分隔的 `const qz_ext_t *` 列表。
 - [qzc-toolchain](pages/qzc-toolchain.md) — category: decision | tags: [qzc, aot, wasm, qzjs, toolchain] | # qzc TS 工具链
 - [qzjs-aot](pages/qzjs-aot.md) — category: decision | tags: [qzjs, aot, wamr, performance] | ## 决策：AOT = AST 算术子树拆分加速
+- [qzjs-qzvm-wasm-node-boundary](pages/qzjs-qzvm-wasm-node-boundary.md) — category: decision | tags: [qzjs, qzvm, wasm, node-compat, boundary] | # qzjs / qzvm / wasm / node-polyfill 边界（2026-12-24）
 - [qzvm-qzjs-layering](pages/qzvm-qzjs-layering.md) — category: decision | tags: [decision, architecture, qzvm, in-module, boundary] | ## 结论
 - [release-artifact-topology](pages/release-artifact-topology.md) — category: decision | tags: [bytecode, release, artifact, wasm, wintertc, abi] | # 发行产物拓扑
 - [release-v030](pages/release-v030.md) — category: decision | tags: [release, version, milestone] | ## 结论
@@ -84,12 +94,16 @@ _Auto-generated. Last updated 2026-12-11T05:43:34.822Z._
 - [standard-source-policy](pages/standard-source-policy.md) — category: decision | tags: [standard, policy, wintertc, webrtc, w3c] | # qzjs 标准来源策略（用户拍板 2026-09-09）
 - [startup-memory-benchmark](pages/startup-memory-benchmark.md) — category: decision | tags: [f3, benchmark, memory] | ### F3 启动/内存基准（2026-08-27，commit 1ff03860）
 - [streams-b3-semantics](pages/streams-b3-semantics.md) — category: decision | tags: [streams, wintertc, ecma-429] | - **背景**：ROADMAP B3（streams 覆盖）对照 WHATWG Streams 语义审计 polyfill/src/streams.js，发现 pipeTo/tee/pipeThrough/releaseLock 四处真实缺口。
+- [streams-throughput-vs-node](pages/streams-throughput-vs-node.md) — category: finding | tags: [streams, web-streams-polyfill, performance, benchmark] | **结论：非 qzjs 自身 bug。
 - [strict-mode-sandbox](pages/strict-mode-sandbox.md) — category: decision | tags: [security, sandbox, P2] | ## 定位裁决
+- [test-file-ctest-audit](pages/test-file-ctest-audit.md) — category: reference | tags: [testing, ctest, audit] | <current best understanding — replace this with the real content>
 - [test262-ctest-fix](pages/test262-ctest-fix.md) — category: decision | tags: [test262, ctest, cmake] | ## 现象
+- [text-decoder-encoding-shim-review](pages/text-decoder-encoding-shim-review.md) — category: decision | tags: [encoding, textdecoder, wintertc, ecma-429, polyfill, shim] | # 完整 WHATWG 编码支持（2026-12-24）
 - [tls-ca-trust-store](pages/tls-ca-trust-store.md) — category: decision | tags: [tls, security, api, mbedtls] | ## 是什么
 - [ts-bytecode-aot-bundle](pages/ts-bytecode-aot-bundle.md) — category: concept | status: draft | tags: [aot, bytecode, ts, experiment] | # 实验方向：TS → 字节码 → AOT wasm + 回落字节码捆绑引擎
 - [url-idl-string-coercion](pages/url-idl-string-coercion.md) — category: decision | tags: [url, polyfill, webidl, browser-parity] | ## URL 构造器与 `href=` 先按 WebIDL 转 USVString
 - [urlpattern-modifier-fix](pages/urlpattern-modifier-fix.md) — category: decision | tags: [urlpattern, wintertc, ecma429, polyfill] | ## 问题
+- [verify-targets](pages/verify-targets.md) — category: reference | tags: [verify, next, in-module] | <current best understanding — replace this with the real content>
 - [wamr-init-lazy](pages/wamr-init-lazy.md) — category: decision | tags: [wamr, startup, lazy-init] | ## 决策
 - [wasm-engine-integration](pages/wasm-engine-integration.md) — category: decision | tags: [wasm, wamr, threading] | # WAMR 线程环境（关键坑）
 - [wintertc-byob-streams](pages/wintertc-byob-streams.md) — category: decision | tags: [wintertc, streams, byob, ecma-429] | - **背景**：ECMA-429（WinterTC Minimum common web API，2025 snapshot）要求 Streams 的三个 BYOB 接口必须暴露在 globalThis 上：`ReadableByteStreamController`、`Rea

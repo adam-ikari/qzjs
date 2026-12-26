@@ -1,11 +1,11 @@
-# worker — 独立载体的 Web Worker
+# worker — Web Worker on an independent carrier
 
-父 runtime 通过 `new Worker('file://.../worker.js')` 创建一个**独立载体**的
-worker，双向 `postMessage` 通信（结构化克隆）。载体随编译模型而定：ISOLATED
-（缺省）是**独立进程**（`QZ_WORKER_BACKEND_PROCESS`，M-P1 机制），THREAD 编译
-才是**真线程**（`QZ_WORKER_BACKEND_THREAD`）。两者都不是父线程本身。
+The parent runtime creates a worker on an **independent carrier** with `new Worker('file://.../worker.js')`,
+communicating both ways via `postMessage` (structured cloning). The carrier depends on the compile model: ISOLATED
+(default) is a **separate process** (`QZ_WORKER_BACKEND_PROCESS`, the M-P1 mechanism), while a THREAD build
+is a **real thread** (`QZ_WORKER_BACKEND_THREAD`). Neither is the parent thread itself.
 
-## 构建与运行
+## Building and running
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DQZ_BUILD_EXAMPLES=ON
@@ -13,29 +13,29 @@ cmake --build build --target qz_worker
 ./build/examples/worker/qz_worker
 ```
 
-worker 脚本路径是构建期注入的 `file://` 绝对路径（`QZ_WORKER_SCRIPT`），
-程序无需关心 cwd。
+The worker script path is a `file://` absolute path injected at build time (`QZ_WORKER_SCRIPT`),
+so the program does not care about cwd.
 
-## 期望输出
+## Expected output
 
 ```
-worker 已创建
-父线程收到 worker 回显: ping from parent
-[host] 收到: {"from":"parent","got":"ping from parent"}
+worker created
+parent thread received worker echo: ping from parent
+[host] received: {"from":"parent","got":"ping from parent"}
 [host] done.
 ```
 
-## 要点
+## Key points
 
-- `Worker` 只接受 `file://` URL；不支持 http(s) 脚本地址。
-- `postMessage` 走结构化克隆——对象按值传递，不共享引用。
-- worker 跑在独立载体上（ISOLATED=进程 / THREAD=线程，由 `qz_config_t.worker_backend` 选）：并行计算不阻塞父 runtime 的事件循环。写「worker 是真线程」在缺省 ISOLATED 构建下是错的。
-- 父脚本跑在主RT 进程里；worker 回显经父 JS 转成宿主的 `postMessage` 落进
-  邮箱，宿主 `qz_recv_message` 消费——库不调用宿主回调，两个进程模型同一
-  契约。示例用定时 recv 窗口等往返完成。
-- 多 worker 并行编排见 [`worker-orchestrate`](../worker-orchestrate)。
+- `Worker` accepts only `file://` URLs; http(s) script URLs are not supported.
+- `postMessage` uses structured cloning — objects are passed by value, references are not shared.
+- The worker runs on an independent carrier (ISOLATED=process / THREAD=thread, chosen by `qz_config_t.worker_backend`): parallel computation does not block the parent runtime's event loop. Saying "workers are real threads" is wrong in the default ISOLATED build.
+- The parent script runs in the main RT process; the worker's echo goes through the parent JS into the host's `postMessage` mailbox,
+  which the host consumes via `qz_recv_message` — the library never calls host callbacks, same
+  contract in both process models. The example uses a timed recv window to wait for the round trip to complete.
+- For orchestrating multiple workers in parallel see [`worker-orchestrate`](../worker-orchestrate).
 
-## 相关文档
+## Related docs
 
-- [JS API: worker](/js-api/worker) — `Worker` 完整 API
-- [Multi-Context](/guide/multi-context) — worker 与上下文隔离
+- [JS API: worker](/js-api/worker) — the complete `Worker` API
+- [Multi-Context](/guide/multi-context) — worker and context isolation

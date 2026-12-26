@@ -1,5 +1,5 @@
 #!/bin/bash
-# M-P2 host ↔ mainRT process split e2e (§11 M-P2 验证门 / §1.5 parity).
+# M-P2 host <-> mainRT process split e2e (§11 M-P2 verification gate / §1.5 parity).
 # Exercises the real two-process path against the qzjs CLI in an ISOLATED build:
 #   1. eval round-trip: host qz_post_message → mainRT JS → message_cb → stdout
 #   2. the split is real: while a script holds the runtime busy, a qzjs-rt child
@@ -15,8 +15,9 @@ AM="${1:-./build/qzjs}"
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# main-mp1.js 内的 worker URL 是同仓绝对路径（历史遗留）——CI checkout 不在该
-# 路径下，故按本仓根替换到临时副本再跑（fixture 本身不动）。
+# main-mp1.js worker URLs are repo-absolute paths (historical) -- CI's checkout is
+# not at that path, so rewrite them to this repo root in a temp copy (the fixture
+# itself is untouched).
 ROOT="$(cd "$DIR/.." && pwd)"
 FIX="$(mktemp -d)"
 trap 'rm -rf "$FIX"' EXIT
@@ -33,23 +34,25 @@ fi
 fail() { echo "FAIL: $1"; [ -n "${2:-}" ] && { echo "--- got:"; printf '%s\n' "$2"; }; exit 1; }
 
 # ── 1: eval round-trip (host → mainRT → host) ──
-# setsid 后台起，拿到进程组号做「无残留」组内校验；不用全机 pgrep -f
-# （并行 e2e / 无关 qzjs-rt 会造成假失败）。
+# setsid in the background so we get the process group id for the "no leftovers"
+# check within the group; no machine-wide pgrep -f (a parallel e2e / unrelated
+# qzjs-rt would cause false failures).
 setsid timeout 20 "$AM" -e 'console.log("mp2:" + (1 + 1))' > "$FIX/mp2.out" 2>&1 &
 P1=$!
 wait "$P1"
 OUT="$(cat "$FIX/mp2.out")"
 [ "$OUT" = "mp2:2" ] || fail "1 eval round-trip mismatch" "$OUT"
 
-# ── 3: no leftover child after a normal run（限本组）──
+# -- 3: no leftover child after a normal run (restricted to this group) --
 if pgrep -g "$P1" -f "qzjs-rt" > /dev/null 2>&1; then
   fail "3 leftover qzjs-rt process after normal exit" "$(pgrep -g "$P1" -af qzjs-rt)"
 fi
 
 # ── 2 + 4: real two-process split + orphan reclamation ──
 TMP="$(mktemp)"
-# 注意：此处不能包 timeout —— $HOST 必须是 qzjs 本身，否则 pgrep -P 找到的是
-# timeout 的子进程而非主RT（mp1 e2e 同理）。清理靠下面的 kill -9。
+# Note: no timeout wrapper here -- $HOST must be qzjs itself, otherwise pgrep -P
+# finds timeout's child instead of mainRT (same in the mp1 e2e). Cleanup is the
+# kill -9 below.
 "$AM" -e 'console.log("READY"); setInterval(function () {}, 50);' \
   > "$TMP" 2>&1 &
 HOST=$!

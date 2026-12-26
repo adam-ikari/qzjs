@@ -405,6 +405,10 @@ class Emitter {
                 if (!isLocal(name) && !seen.has(name) && !(this.fnNames.has(name) && this._isFnValueIdent(n))
                     && !(this.classes.has(this._className(name) || name) && this._isClassValueIdent(n))   // class names are not free vars (closures use the class-object path); a shadowing local must still be captured
                     && !(this.moduleGlobals && this.moduleGlobals.has(name) && !localShadow)   // module globals are read at call time inside closures (capturing at creation time breaks self-recursive arrow consts)
+                    // Builtin globals resolve at use time too: the env initializer only
+                    // defines capturable locals/module globals, so a captured Math/Promise
+                    // cell is never written and reads back undefined inside the closure.
+                    && !(BUILTIN_GLOBALS.has(name) && !localShadow)
                     && !/^(undefined|null|NaN|Infinity)$/.test(name)) { seen.add(name); out.push(name); if (nodeMap && !nodeMap.has(name)) nodeMap.set(name, n); }
                 return;
             }
@@ -747,18 +751,22 @@ class Emitter {
         M.localGet(0);
     }
 
-    /* in-module 档 0x7FFE 一个 tag 承载两种值：类实例（低 32 位 = 内存 offset）与
-     * 动态类值（低 32 位 = clsId）。类值当内存基址用会静默读写 libqzvm 数据段。
-     * 实例 offset 恒 ≥ 本模块 arena 基址（独立档 arena 在低址，但那里类值是 0x7FFD
-     * 宿主句柄，不占 0x7FFE）；clsId 恒 < 类数。用量级区分，界取 arena 基址。
-     * 界外接收者一律交宿主 prop_get/prop_set——宿主按 dyn 类值分派静态属性，语义正确。 */
+    /* in-module 档两个 tag 各承载两种值，靠低 32 位量级区分：
+     *   0x7FFE：类实例（内存 offset，≥ arena 基址）与动态类值（clsId，< 类数）；
+     *   0x7FF9：POJO 内存块（offset，≥ arena 基址）与句柄表对象（下标，< 65536）。
+     * 把非内存基址当基址用会静默读写错误地址（句柄表下标被当偏移 store 尤其隐蔽）。
+     * 界取 arena 基址；界外一律交宿主 prop_get/prop_set。独立档类值是 0x7FFD 宿主句柄，
+     * 不占 0x7FFE，故只在 in-module 档发射。 */
     _memBaseFloor() { return this._inModuleLink ? INMOD_HOST_LIMIT : 8; }
-    // 发射「接收者不可作内存基址」（动态类值）判定：栈上留 i32 返 true；独立档不发射返 false。
+    // 发射「接收者不可作内存基址」判定：栈上留 i32 返 true；独立档不发射返 false。
     _emitNotMemBase(local) {
         if (!this._inModuleLink) return false;
         const M = this.m;
         M.localGet(local); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffEn); M.i64Eq();
         M.localGet(local); M.i32WrapI64(); M.i32Const(this._memBaseFloor()); M.i32LtU(); M.i32And();
+        M.localGet(local); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ff9n); M.i64Eq();
+        M.localGet(local); M.i32WrapI64(); M.i32Const(this._memBaseFloor()); M.i32LtU(); M.i32And();
+        M.i32Or();
         return true;
     }
 
@@ -2801,7 +2809,7 @@ class Emitter {
             if (e.operator === ts.SyntaxKind.MinusToken) { this.m.f64Neg(); }
             else if (e.operator === ts.SyntaxKind.PlusToken) { /* noop: +number 恒等 */ }
             else if (e.operator === ts.SyntaxKind.ExclamationToken) { this.emitCond(); this.m.i32Eqz(); this.m.f64ConvertI32S(); }   // !x = !ToBoolean(x)：NaN/0/-0 为假（emitCond 已排除 NaN）
-            else if (e.operator === ts.SyntaxKind.TildeToken) { this.m.i32TruncF64S(); this.m.i32Const(-1); this.m.i32Xor(); this.m.f64ConvertI32S(); }   // ~x = ~ToInt32(x)，32 位语义
+            else if (e.operator === ts.SyntaxKind.TildeToken) { this.m.call("qz.to_i32"); this.m.i32Const(-1); this.m.i32Xor(); this.m.f64ConvertI32S(); }   // ~x = ~ToInt32(x)，32 位语义（ToInt32 走宿主，越界不 trap）
             else throw new Error("不支持的一元运算符: " + ts.SyntaxKind[e.operator]);
             return;
         }
@@ -3085,10 +3093,12 @@ class Emitter {
         }
     }
     // 栈: a b（f64 f64）→ i32 op → f64。unsigned: >>> 结果按无符号回 f64。
+    // JS 位运算先对两个操作数做 ToInt32/ToUint32（mod 2^32 环绕，NaN/Inf → 0）；
+    // wasm 的 i32.trunc_f64_s 在 i32 范围外会 trap，所以转换走宿主 qz.to_i32。
     emitBitI32(opFn, unsigned) {
-        // 栈: a b（f64 f64）→ 存 b、a（各自 trunc 到 i32 再存）→ 取 a、b → op → f64
-        this.m.i32TruncF64S(); this.m.f64ConvertI32S(); this.m.localSet(this.scratchB);
-        this.m.i32TruncF64S(); this.m.f64ConvertI32S(); this.m.localSet(this.scratchA);
+        // 栈: a b → b 转 ToInt32 存 f64 精确表示 → a 同理 → 取回各自 trunc（此时必在 i32 范围内）→ op → f64
+        this.m.call("qz.to_i32"); this.m.f64ConvertI32S(); this.m.localSet(this.scratchB);
+        this.m.call("qz.to_i32"); this.m.f64ConvertI32S(); this.m.localSet(this.scratchA);
         this.m.localGet(this.scratchA); this.m.i32TruncF64S();
         this.m.localGet(this.scratchB); this.m.i32TruncF64S();
         opFn();

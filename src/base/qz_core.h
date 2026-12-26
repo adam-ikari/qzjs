@@ -177,6 +177,11 @@ struct qz_t {
     int context_count;
     int active_ctx_id;   /* -1 if no active context */
 
+    /* Native TextEncoder/TextDecoder custom class IDs (per JSRuntime).
+     * Shared by host and AOT guest (same engine implementation). */
+    JSClassID text_encoder_class_id;
+    JSClassID text_decoder_class_id;
+
     /* ── GC 观测（约束③ ⑤，仅宿主侧）──
      * 显式驱动点（qz_gc() 落到主RT 的 wake 安全点 / 控制面 "gc" op）的累计
      * 次数与耗时，经 qz_gc_drive() 统一记账（唯一实现，见 qzjs.c）。

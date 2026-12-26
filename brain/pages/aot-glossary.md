@@ -4,7 +4,7 @@ title: "AOT 术语库（qzvm vs qzjs）"
 category: reference
 status: active
 created: "2026-10-18T10:58:08"
-updated: "2026-10-18T10:58:33"
+updated: "2026-12-24T12:54:39"
 ---
 
 <!-- compiled_truth -->
@@ -36,6 +36,10 @@ updated: "2026-10-18T10:58:33"
 - 「emitter 依赖 qzjs JS API」= 对外能力边界：wasm ↔ qzjs 运行时，标准 wasm import（JS 函数服务号）。这里 qzjs 运行时正确（对外 import 由宿主 qzjs 提供）。
 - 区分：**对外**边界用 qzjs 运行时（import 由宿主提供，正确）；**对内** in-module 合并归 qzvm 引擎层（非 qzjs 运行时）。
 
+## 边界补充（2026-12-24）
+- “wasm” 三义不得混用：① qzjs native 形态的 WebAssembly 引擎/API（WAMR/wasm3，native 才有，in-module guest 不含）；② qzvm 的 wasm 构建形态（`libqzvm.wasm` / `libqzvm-qzjs.wasm`）；③ AOT 编译器产物（`emitter.js` 的 TS→wasm，通用、不绑定 qzjs/qzvm）。详见 [[qzjs-qzvm-wasm-node-boundary]]。
+- guest 源集当前 = `context.c`/`vm_core.c`/`ext_lifecycle.c`/`guest_entry.c` + 共享标准编码 `../ext/qz_text_encoding.c`（no-WASI 另加 `guest_qzjs_host.c`）；不含 polyfill、Node 兼容层、wasm 引擎、debugger。
+
 
 ## Timeline
 
@@ -50,3 +54,21 @@ updated: "2026-10-18T10:58:33"
   summary: "区分 qzvm(JS引擎) vs qzjs(完整运行时)；内联绑定归 qzvm 引擎层"
   source: "用户澄清"
   affects: [aot-glossary]
+
+- time: 2026-12-24T12:54:20
+  kind: note
+  summary: "wasm 三义与 node-polyfill 边界：WebAssembly API/引擎 / qzvm wasm guest / AOT emitter 产物互不混用；guest 源集含共享 qz_text_encoding.c，不含 polyfill/node-compat；详见 qzjs-qzvm-wasm-node-boundary"
+  source: "2026-12-24 边界梳理"
+  affects: [aot-glossary]
+
+- time: 2026-12-24T12:54:39
+  kind: decision
+  summary: "补充 2026-12-24 边界结论（wasm 三义 / guest 源集 / node-compat 不进 guest）"
+  source: "2026-12-24 边界梳理"
+  affects: [aot-glossary]
+
+- time: 2026-12-24T12:54:39
+  kind: note
+  summary: "同步 2026-12-24 边界：见 qzjs-qzvm-wasm-node-boundary / architecture/qzvm-qzjs-layering §3.4-§3.5"
+  source: "2026-12-24 边界梳理"
+  affects: [aot-glossary, qzjs-qzvm-wasm-node-boundary]

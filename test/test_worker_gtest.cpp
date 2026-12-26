@@ -1,10 +1,11 @@
-// test_worker_gtest.cpp — Task 4: 真线程 Web Worker
+// test_worker_gtest.cpp -- Task 4: real-thread Web Worker
 #include "test_host.h"
 
-// worker 回显往返：父 → worker 'hello' → worker 回显 → 父 onmessage → 宿主。
-// 事件顺序确定：eval ack 先到（父线程派发 eval 命令时 postMessage），worker
-// 回显随后（worker 线程异步处理 + 父线程下一次 wake 派发），两者都经父线程
-// 顺序写入宿主 inbox。
+// Worker echo round trip: parent -> worker 'hello' -> worker echoes -> parent onmessage -> host.
+// The event order is deterministic: the eval ack arrives first (the parent thread posts it when
+// dispatching the eval command), the worker echo follows (the worker thread handles it
+// asynchronously + the parent thread dispatches on its next wake), and both are written into the
+// host inbox in order by the parent thread.
 TEST(worker_, message_roundtrip) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -16,13 +17,32 @@ TEST(worker_, message_roundtrip) {
         "w.postMessage('hello');\n"
         "'started'", &out));
 
-    ASSERT_TRUE(host_wait_msg(h, &out));   /* 等 worker 回显 */
+    ASSERT_TRUE(host_wait_msg(h, &out));   /* wait for the worker echo */
     EXPECT_NE(std::string::npos, out.find("hello")) << "got: " << out;
     host_destroy(h);
 }
 
-// terminate：worker 退出后父 runtime 仍能正常 eval（worker 线程在父 teardown
-// 时 join）。
+// A tight JS loop never returns to the worker's uv loop; terminate() sets the
+// runtime interrupt flag so the engine aborts it and the join in teardown
+// returns (without it, this test hangs forever).
+TEST(worker_, terminate_busy_loop) {
+    HostCtx *h = host_create();
+    ASSERT_NE(nullptr, h);
+
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "globalThis.w = new Worker('file://" TEST_DIR "/worker_busy.js');\n"
+        "w.onmessage = function(e){ postMessage(e.data); };\n"
+        "'started'", &out));
+    ASSERT_TRUE(host_wait_msg(h, &out));
+    EXPECT_NE(std::string::npos, out.find("looping")) << "got: " << out;
+    ASSERT_TRUE(host_eval(h, "w.terminate(); 'ok'", &out));
+    EXPECT_NE(std::string::npos, out.find("ok")) << "got: " << out;
+    host_destroy(h);
+}
+
+// terminate: after the worker exits, the parent runtime can still eval normally (the worker
+// thread is joined during parent teardown).
 TEST(worker_, terminate) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -38,10 +58,11 @@ TEST(worker_, terminate) {
     host_destroy(h);
 }
 
-// 回归：terminate 后槽位必须在 worker 线程真正结束后回收。槽位 id = 槽位索引
-// +1，不回收则宿主反复 spawn/terminate 会累积到 QZ_MAX_WORKERS(16)，第 17 次
-// spawn 抛 "spawnWorker failed (err -8)"(BUSY)。20 轮全在一个 eval 里完成：
-// 轮次之间父 loop 没有派发机会，槽位只能靠下一次 spawn 时回收复用。
+// Regression: after terminate, the slot must be reclaimed once the worker thread has really
+// finished. Slot id = slot index + 1; without reclaiming, repeated host spawn/terminate would
+// accumulate to QZ_MAX_WORKERS(16) and the 17th spawn would throw "spawnWorker failed (err -8)"
+// (BUSY). All 20 rounds run in one eval: the parent loop gets no dispatch chance between rounds,
+// so slots can only be reclaimed and reused on the next spawn.
 TEST(worker_, terminate_recycles_slot) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -55,14 +76,14 @@ TEST(worker_, terminate_recycles_slot) {
         "  n++;\n"
         "}\n"
         "n", &out, 30000));
-    /* 第 17 次 spawn 失败 → new Worker 抛错 → 回执是 {"ok":false,...}(无 v) */
+    /* The 17th spawn fails -> new Worker throws -> the reply is {"ok":false,...} (no v) */
     EXPECT_NE(std::string::npos, out.find("\"v\":\"20\""))
-        << "20 轮 spawn/terminate 未全部成功（槽位未回收）: " << out;
+        << "not all 20 spawn/terminate rounds succeeded (slot not reclaimed): " << out;
     host_destroy(h);
 }
 
-// Task 1: 脚本顶层异常 → 父侧 w.onerror 收到 {type:'error', error:<msg>}
-// （事件 data），且 worker 继续存活（之后父→worker 往返仍通）。
+// Task 1: a top-level script exception -> the parent's w.onerror receives {type:'error', error:<msg>}
+// (the event data), and the worker stays alive (a parent->worker round trip still works afterwards).
 TEST(worker_, error_notifies_parent) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -74,22 +95,23 @@ TEST(worker_, error_notifies_parent) {
         "w.onerror = function(e){ postMessage({err: e.data}); };\n"
         "'started'", &out));
 
-    ASSERT_TRUE(host_wait_msg(h, &out));   /* w.onerror → {err: e.data} */
-    /* 断言 "err" 键：若路由损坏、错误消息落到 w.onmessage，载荷为 {v: {...}}
-     * （键 "v" 而非 "err"），仅断言 "error"/"boom" 无法区分两条路径。 */
+    ASSERT_TRUE(host_wait_msg(h, &out));   /* w.onerror -> {err: e.data} */
+    /* Assert on the "err" key: if routing is broken and the error message lands in w.onmessage,
+     * the payload is {v: {...}} (key "v", not "err"), and asserting only "error"/"boom" could not
+     * distinguish the two paths. */
     EXPECT_NE(std::string::npos, out.find("\"err\"")) << "got: " << out;
     EXPECT_EQ(std::string::npos, out.find("\"v\"")) << "got: " << out;
     EXPECT_NE(std::string::npos, out.find("boom")) << "got: " << out;
 
-    /* worker 存活：父 → worker 往返仍通 */
+    /* Worker is alive: a parent -> worker round trip still works */
     ASSERT_TRUE(host_eval(h, "w.postMessage('ping'); 'ok'", &out));
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("ping")) << "got: " << out;
     host_destroy(h);
 }
 
-// Task 1: 脚本顶层异常 → worker 侧 self.onerror 收到 ErrorEvent（其 message
-// 含异常文本），并可通过 postMessage 回报父。
+// Task 1: a top-level script exception -> the worker's self.onerror receives an ErrorEvent (whose
+// message contains the exception text), and it can report back to the parent via postMessage.
 TEST(worker_, error_fires_self_onerror) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -100,15 +122,15 @@ TEST(worker_, error_fires_self_onerror) {
         "w.onmessage = function(e){ postMessage({v: e.data}); };\n"
         "'started'", &out));
 
-    /* worker 的 self.onerror → postMessage({workerErr: e.message}) → 父 onmessage */
+    /* worker's self.onerror -> postMessage({workerErr: e.message}) -> parent onmessage */
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("workerErr")) << "got: " << out;
     EXPECT_NE(std::string::npos, out.find("boom")) << "got: " << out;
     host_destroy(h);
 }
 
-// Task 2: importScripts 同步加载 file:// 附加脚本（worker 侧通过 onmessage
-// 接收路径，同步调用 importScripts，再回传 EXTRA 全局）。
+// Task 2: importScripts synchronously loads an additional file:// script (the worker receives the
+// path via onmessage, calls importScripts synchronously, then sends back the EXTRA global).
 TEST(worker_, import_scripts) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -119,13 +141,13 @@ TEST(worker_, import_scripts) {
         "w.onmessage = function(e){ postMessage({v: e.data}); };\n"
         "w.postMessage('file://" TEST_DIR "/worker_extra.js');\n"
         "'started'", &out));
-    ASSERT_TRUE(host_wait_msg(h, &out));   /* worker 回传 EXTRA */
+    ASSERT_TRUE(host_wait_msg(h, &out));   /* worker sends EXTRA back */
     EXPECT_NE(std::string::npos, out.find("42")) << "got: " << out;
     host_destroy(h);
 }
 
-// transferable：父 → worker 传 ArrayBuffer + transfer 列表，worker 回显内容，
-// 父侧原 buffer 被 detach（byteLength → 0）。
+// transferable: parent -> worker passes an ArrayBuffer + transfer list, the worker echoes the
+// content, and the parent's original buffer is detached (byteLength -> 0).
 TEST(worker_, transfer_arraybuffer_parent_to_worker) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -139,14 +161,14 @@ TEST(worker_, transfer_arraybuffer_parent_to_worker) {
         "w.postMessage(ab, [ab]);\n"
         "'started'", &out));
 
-    ASSERT_TRUE(host_wait_msg(h, &out));   /* worker 回显内容 */
+    ASSERT_TRUE(host_wait_msg(h, &out));   /* worker echoes the content */
     EXPECT_NE(std::string::npos, out.find("\"v\":\"10,20,30,40\"")) << "got: " << out;
-    EXPECT_NE(std::string::npos, out.find("\"src\":0")) << "got: " << out;   /* 父侧原 buffer detached */
+    EXPECT_NE(std::string::npos, out.find("\"src\":0")) << "got: " << out;   /* parent's original buffer detached */
     host_destroy(h);
 }
 
-// transferable：worker → 父 传 ArrayBuffer + transfer 列表，父侧收到内容，
-// worker 侧原 buffer 被 detach（byteLength → 0）。
+// transferable: worker -> parent passes an ArrayBuffer + transfer list, the parent receives the
+// content, and the worker's original buffer is detached (byteLength -> 0).
 TEST(worker_, transfer_arraybuffer_worker_to_parent) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -158,19 +180,19 @@ TEST(worker_, transfer_arraybuffer_worker_to_parent) {
         "w.postMessage('go');\n"
         "'started'", &out));
 
-    /* 第一条：父侧收到转移的 ArrayBuffer，内容完整 */
+    /* First message: the parent receives the transferred ArrayBuffer, content intact */
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("\"bufc\":\"7,8,9,10\"")) << "got: " << out;
-    /* 第二条：worker 侧 detached 后的 byteLength === 0，且内容一致 */
+    /* Second message: the worker side is detached (byteLength === 0) and the content matches */
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("\"after\":0")) << "got: " << out;
     EXPECT_NE(std::string::npos, out.find("\"c\":\"7,8,9,10\"")) << "got: " << out;
     host_destroy(h);
 }
 
-// transferable: 父 → worker 转移一个 MessagePort（w.postMessage(..., [port1])），
-// worker 侧 event.ports[0] 收到该端口，发 'ready' 经端口回传；父侧 port2.onmessage 收到。
-// 之后父侧 port2 → worker 侧 port1 双向 echo。
+// transferable: parent -> worker transfers a MessagePort (w.postMessage(..., [port1])); the worker's
+// event.ports[0] receives the port and sends 'ready' back through it; the parent's port2.onmessage
+// receives it. Afterwards parent port2 <-> worker port1 echoes both ways.
 TEST(worker_, transfer_messageport) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -183,14 +205,14 @@ TEST(worker_, transfer_messageport) {
         "w.postMessage('init', [ch.port1]);\n"
         "'started'", &out));
 
-    /* worker 经转移的端口回传 'ready' → 父侧 port2.onmessage → 宿主 */
+    /* The worker sends 'ready' back through the transferred port -> parent port2.onmessage -> host */
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("\"port\":\"ready\"")) << "got: " << out;
     host_destroy(h);
 }
 
-// transferable: 转移后双向通信——父侧 port2 → worker 侧 port1（worker_port.js
-// echo 回 'echo:<msg>'）；同时父侧原 port1 已 detached。
+// transferable: bidirectional communication after the transfer -- parent port2 -> worker port1
+// (worker_port.js echoes 'echo:<msg>'); meanwhile the parent's original port1 is detached.
 TEST(worker_, transfer_messageport_bidirectional) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -205,27 +227,28 @@ TEST(worker_, transfer_messageport_bidirectional) {
         "globalThis.p1 = ch.port1;\n"
         "'started'", &out));
 
-    /* 第一条：worker 收到 port 后回传 'ready' → 父侧 port2.onmessage → 宿主 */
+    /* First message: the worker sends 'ready' after receiving the port -> parent port2.onmessage -> host */
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("\"port\":\"ready\"")) << "got: " << out;
 
-    /* 父侧 port2.postMessage('ping') → worker 侧 port echo 'echo:ping' → 父侧 */
+    /* Parent port2.postMessage('ping') -> worker port echoes 'echo:ping' -> parent */
     ASSERT_TRUE(host_eval(h, "p2.postMessage('ping'); 'sent'", &out));
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("\"port\":\"echo:ping\"")) << "got: " << out;
 
-    /* 父侧原 port1 已 detached（被转移） */
+    /* The parent's original port1 is detached (it was transferred) */
     ASSERT_TRUE(host_value(h, "p1._detached ? 'detached' : 'active'", &out));
     EXPECT_NE(std::string::npos, out.find("detached")) << "got: " << out;
     host_destroy(h);
 }
 
-// transferable: worker → 父 转移一个 MessagePort。worker 侧创建 channel，
-// postMessage(data, [port1]) 把 port1 转移给父；父侧 event.ports[0] 收到
-// 端口代理，经它发 'ping' → worker 侧对端 port2 echo 'echo:ping' 返回；
-// worker 侧原 port1 已 detached。该方向在 v1 曾未支持（父侧无 workerId
-// 路由信息——worker 侧硬编码 peerThread 'parent'，父侧代理 port 无法路由
-// 回 worker），本用例验证补齐（worker 侧 pal.workerId）后的双向通信。
+// transferable: worker -> parent transfers a MessagePort. The worker creates a channel and
+// postMessage(data, [port1]) transfers port1 to the parent; the parent's event.ports[0] receives
+// a port proxy, sends 'ping' through it -> the worker's peer port2 echoes 'echo:ping' back;
+// the worker's original port1 is detached. This direction was unsupported in v1 (the parent had
+// no workerId routing info -- the worker side hard-coded peerThread 'parent', so the parent's
+// proxy port could not route back to the worker); this case verifies bidirectional communication
+// after the fix (pal.workerId on the worker side).
 TEST(worker_, transfer_messageport_worker_to_parent) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -237,16 +260,16 @@ TEST(worker_, transfer_messageport_worker_to_parent) {
         "w.postMessage('init');\n"
         "'started'", &out));
 
-    /* 第一条：worker 转移 port 给父 → event.ports[0] 可用，payload {ready:true} */
+    /* First message: the worker transfers the port to the parent -> event.ports[0] is usable, payload {ready:true} */
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("\"got\"")) << "got: " << out;
     EXPECT_NE(std::string::npos, out.find("ready")) << "got: " << out;
 
-    /* 第二条：worker 侧原 port1 已 detached（转移语义） */
+    /* Second message: the worker's original port1 is detached (transfer semantics) */
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("detached")) << "got: " << out;
 
-    /* 父侧经转移端口 p 发 'ping' → worker 侧 port2 echo 'echo:ping' → p.onmessage */
+    /* Parent sends 'ping' through the transferred port p -> worker port2 echoes 'echo:ping' -> p.onmessage */
     ASSERT_TRUE(host_eval(h,
         "globalThis.p.onmessage = function(e){ postMessage({back: e.data}); };\n"
         "p.postMessage('ping'); 'sent'", &out));
@@ -255,11 +278,11 @@ TEST(worker_, transfer_messageport_worker_to_parent) {
     host_destroy(h);
 }
 
-// transferable: 多 worker 并发各自创建 channel 转移给父。每个 worker 转移的
-// port 在父侧形成独立代理，路由必须回到「正确的」worker（workerId 不混淆）：
-// p1 回包必须来自 w1、p2 回包必须来自 w2；且 p1/p2 的 _peerThread 应分别等于
-// w1/w2 的 workerId（1/2）。这验证 worker→父 转移的 workerId 路由在并发下的
-// 正确性。
+// transferable: several workers concurrently each create a channel and transfer it to the parent.
+// Each transferred port becomes an independent proxy on the parent side, and routing must go back to
+// the "correct" worker (workerIds not mixed up): p1's reply must come from w1, p2's from w2; and
+// p1/p2's _peerThread must equal w1/w2's workerId (1/2) respectively. This verifies worker->parent
+// transfer workerId routing under concurrency.
 TEST(worker_, transfer_messageport_multi_worker) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -273,23 +296,23 @@ TEST(worker_, transfer_messageport_multi_worker) {
         "w1.postMessage('init'); w2.postMessage('init');\n"
         "'started'", &out));
 
-    /* 轮询直到两个代理 port 都已就位（各自 worker 转移成功） */
+    /* Poll until both proxy ports are in place (each worker transferred successfully) */
     ASSERT_TRUE(host_poll_until_value(h,
         "(globalThis.p1 && globalThis.p2) ? 'both-ports-ready' : 'waiting'",
         "both-ports-ready", &out));
 
-    /* 断言 p1/p2 路由到各自 workerId（w1=1、w2=2），不混淆 */
+    /* Assert p1/p2 route to their own workerId (w1=1, w2=2), not mixed up */
     ASSERT_TRUE(host_value(h, "p1._peerThread + ':' + p2._peerThread", &out));
     EXPECT_EQ(std::string("1:2"), out) << "got: " << out;
 
-    /* p1/p2 并发发消息，回包带来源标签 */
+    /* p1/p2 send concurrently; replies carry a source label */
     ASSERT_TRUE(host_eval(h,
         "globalThis.p1.onmessage = function(e){ postMessage({from:'p1', data:e.data}); };\n"
         "globalThis.p2.onmessage = function(e){ postMessage({from:'p2', data:e.data}); };\n"
         "p1.postMessage('ping-A'); p2.postMessage('ping-B');\n"
         "'sent'", &out));
 
-    /* 等两条回包：p1 回 'echo:ping-A'（来自 w1），p2 回 'echo:ping-B'（来自 w2） */
+    /* Wait for both replies: p1 returns 'echo:ping-A' (from w1), p2 returns 'echo:ping-B' (from w2) */
     bool got1 = false, got2 = false;
     for (int i = 0; i < 2; i++) {
         ASSERT_TRUE(host_wait_msg(h, &out));
@@ -298,14 +321,14 @@ TEST(worker_, transfer_messageport_multi_worker) {
         if (out.find("\"from\":\"p2\"") != std::string::npos &&
             out.find("echo:ping-B") != std::string::npos) got2 = true;
     }
-    EXPECT_TRUE(got1) << "p1 未收到来自 w1 的回包（路由混淆？）last: " << out;
-    EXPECT_TRUE(got2) << "p2 未收到来自 w2 的回包（路由混淆？）last: " << out;
+    EXPECT_TRUE(got1) << "p1 received no reply from w1 (routing mixed up?) last: " << out;
+    EXPECT_TRUE(got2) << "p2 received no reply from w2 (routing mixed up?) last: " << out;
     host_destroy(h);
 }
 
-// transferable: worker 转移 port 给父后，terminate worker。父侧代理 port 再
-// 发消息不应抛错/崩溃——qz_worker_post 检查 worker shutting_down 后静默丢弃，
-// 消息不投递（优雅失败）。
+// transferable: after the worker transfers a port to the parent, terminate the worker. Sending
+// through the parent's proxy port must not throw or crash -- qz_worker_post checks the worker's
+// shutting_down flag and drops silently, so the message is not delivered (graceful failure).
 TEST(worker_, transfer_messageport_terminate_worker) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -317,7 +340,7 @@ TEST(worker_, transfer_messageport_terminate_worker) {
         "w.postMessage('init');\n"
         "'started'", &out));
 
-    /* 等父侧收到转移的代理 port */
+    /* Wait until the parent receives the transferred proxy port */
     ASSERT_TRUE(host_poll_until_value(h,
         "globalThis.p ? 'port-ready' : 'waiting'", "port-ready", &out));
 
@@ -325,7 +348,7 @@ TEST(worker_, transfer_messageport_terminate_worker) {
     ASSERT_TRUE(host_value(h, "w.terminate(); 'terminated'", &out));
     EXPECT_NE(std::string::npos, out.find("terminated")) << "got: " << out;
 
-    /* 代理 port 发消息：不抛错（worker 已 shutting_down，静默丢弃） */
+    /* Send through the proxy port: no throw (worker is shutting_down, message dropped silently) */
     ASSERT_TRUE(host_value(h,
         "try { p.postMessage('after-terminate'); 'no-throw'; } catch (e) { 'throw:' + e.message; }",
         &out));
@@ -333,12 +356,14 @@ TEST(worker_, transfer_messageport_terminate_worker) {
     host_destroy(h);
 }
 
-// transferable: 多跳转移——父→worker 转移 port1（w.postMessage('init',[port1])）；
-// worker 收到后把同一 port 再 postMessage 回父（worker_multihop.js，第二跳）；父侧
-// event.ports[0] 收到经多跳回来的 port，应与其本地 port2 重建同线程纠缠（_peerThread
-// === 'local'），可同线程 echo 通信。v1 只支持单次跨线程转移（父→worker 或 worker→父），
-// 多跳（父→worker→父）依赖纠缠关系重建——boot shim 的转移 ref 必须保留原 port 的对端
-// 线程信息（而非硬编码 pal.workerId()），接收侧 __qz_port_from_ref__ 须重建本地纠缠。
+// transferable: multi-hop transfer -- parent->worker transfers port1 (w.postMessage('init',[port1]));
+// the worker then posts the same port back to the parent (worker_multihop.js, second hop); the parent's
+// event.ports[0] receives the port that came back over multiple hops, and it should re-establish
+// same-thread entanglement with its local port2 (_peerThread === 'local'), allowing same-thread echo
+// communication. v1 only supports a single cross-thread transfer (parent->worker or worker->parent);
+// the multi-hop case (parent->worker->parent) relies on rebuilding the entanglement -- the boot shim's
+// transfer ref must keep the original port's peer-thread info (not hardcode pal.workerId()), and the
+// receiving side's __qz_port_from_ref__ must rebuild the local entanglement.
 TEST(worker_, transfer_messageport_multihop) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -348,48 +373,49 @@ TEST(worker_, transfer_messageport_multihop) {
         "var ch = new MessageChannel();\n"
         "globalThis.w = new Worker('file://" TEST_DIR "/worker_multihop.js');\n"
         "globalThis.p2 = ch.port2;\n"
-        "p2.onmessage = function(e){ postMessage({p2: e.data}); };\n"
+        "globalThis.p2got = null; globalThis.pgot = null;\n"
+        "p2.onmessage = function(e){ globalThis.p2got = e.data; };\n"
         "w.onmessage = function(e){ if (e.ports && e.ports[0]) { globalThis.p = e.ports[0]; postMessage({fwd: e.data, p1detached: ch.port1._detached}); } };\n"
         "w.postMessage('init', [ch.port1]);\n"
         "'started'", &out));
 
-    /* 第一条：worker 把收到的 port 转回父 → 父侧 event.ports[0] 收到多跳 port；
-       父侧原 port1 已 detached（首次转移语义） */
+    /* First message: the worker transfers the received port back to the parent -> the parent's
+       event.ports[0] gets the multi-hop port; the parent's original port1 is detached (first-transfer semantics) */
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("\"fwd\"")) << "got: " << out;
     EXPECT_NE(std::string::npos, out.find("forwarding")) << "got: " << out;
     EXPECT_NE(std::string::npos, out.find("\"p1detached\":true")) << "got: " << out;
 
-    /* 多跳 port 与父侧 port2 同线程纠缠：p.postMessage('ping') 同步分发到
-       p2.onmessage → 宿主 {p2:'ping'}（先于 eval 响应到达 inbox） */
+    /* The multi-hop port is same-thread entangled with the parent's port2: delivery of
+       p.postMessage('ping') is an async task (microtask), so p2.onmessage no longer runs synchronously;
+       poll p2got instead of reading the result synchronously in the eval response (same change as
+       MessageChannel in test_polyfill_gtest.cpp). */
     ASSERT_TRUE(host_eval(h, "p.postMessage('ping'); 'sent'", &out));
-    EXPECT_NE(std::string::npos, out.find("\"p2\":\"ping\"")) << "got: " << out;
-    /* 清掉残留的 eval 响应 {ok,v:'"sent"'} */
-    ASSERT_TRUE(host_wait_msg(h, &out));
+    ASSERT_TRUE(host_poll_until_value(h, "p2got", "ping", &out)) << "got: " << out;
 
-    /* 反向：p2.postMessage('pong') → p.onmessage → 宿主 {back:'pong'} */
+    /* Reverse: p2.postMessage('pong') -> p.onmessage -> poll pgot */
     ASSERT_TRUE(host_eval(h,
-        "globalThis.p.onmessage = function(e){ postMessage({back: e.data}); };\n"
+        "p.onmessage = function(e){ globalThis.pgot = e.data; };\n"
         "p2.postMessage('pong'); 'sent'", &out));
-    EXPECT_NE(std::string::npos, out.find("\"back\":\"pong\"")) << "got: " << out;
-    ASSERT_TRUE(host_wait_msg(h, &out));   /* 清掉 eval 响应残留 */
+    ASSERT_TRUE(host_poll_until_value(h, "pgot", "pong", &out)) << "got: " << out;
 
-    /* 多跳 port 应与 port2 重建同线程纠缠（_peerThread === 'local'） */
+    /* The multi-hop port should rebuild same-thread entanglement with port2 (_peerThread === 'local') */
     ASSERT_TRUE(host_value(h,
         "p._peerThread === 'local' ? 'entangled' : String(p._peerThread)", &out));
     EXPECT_NE(std::string::npos, out.find("entangled")) << "got: " << out;
     host_destroy(h);
 }
 
-// worker 自关（脚本内 close()）：请求终止自身线程（pal.workerClose →
-// qz_worker_terminate），父 runtime 不受影响；自关后父侧 w.terminate()
-//（对已退出的 worker）静默安全，父 teardown join 不崩溃/不双重释放。
+// worker self-close (close() in the script): requests termination of its own thread
+// (pal.workerClose -> qz_worker_terminate), the parent runtime is unaffected; after
+// self-close the parent's w.terminate() (on an exited worker) is silently safe, and
+// parent teardown join neither crashes nor double-frees.
 TEST(worker_, self_close) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
 
     std::string out;
-    /* worker 先回报一条消息，随后 close() 终止自身 */
+    /* the worker reports one message first, then close() terminates itself */
     ASSERT_TRUE(host_eval(h,
         "globalThis.w = new Worker('file://" TEST_DIR "/worker_selfclose.js');\n"
         "w.onmessage = function(e){ postMessage({v: e.data}); };\n"
@@ -399,18 +425,18 @@ TEST(worker_, self_close) {
     EXPECT_NE(std::string::npos, out.find("\"v\"")) << "got: " << out;
     EXPECT_NE(std::string::npos, out.find("before-close")) << "got: " << out;
 
-    /* 自关后父侧 terminate 不抛错（worker 已 shutting_down，静默丢弃） */
+    /* after self-close the parent-side terminate does not throw (worker is shutting_down, dropped silently) */
     ASSERT_TRUE(host_value(h, "w.terminate(); 'ok'", &out));
     EXPECT_NE(std::string::npos, out.find("ok")) << "got: " << out;
     host_destroy(h);
 }
 
 /* ================================================================
- * A2 健壮性：transferable 错误路径
+ * A2 robustness: transferable error paths
  * ================================================================ */
 
-// transfer 列表含重复对象 → DataCloneError；异常时原 buffer 不被 detach
-//（Web 语义：抛错的 postMessage 不产生副作用）。
+// a duplicate object in the transfer list -> DataCloneError; on exception the original buffer is not detached
+// (Web semantics: a throwing postMessage has no side effects).
 TEST(worker_, transfer_duplicate_throws_no_detach) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -428,7 +454,7 @@ TEST(worker_, transfer_duplicate_throws_no_detach) {
     host_destroy(h);
 }
 
-// 不可转移对象（普通对象）进 transfer 列表 → DataCloneError，消息不发出。
+// a non-transferable object (plain object) in the transfer list -> DataCloneError, the message is not sent.
 TEST(worker_, transfer_nontransferable_throws) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -448,8 +474,8 @@ TEST(worker_, transfer_nontransferable_throws) {
     host_destroy(h);
 }
 
-// 已 detach 的 ArrayBuffer 再进 transfer 列表 → DataCloneError（原引用
-// 已不可转移），buffer 保持 detached。
+// an already-detached ArrayBuffer in the transfer list -> DataCloneError (the original
+// reference is no longer transferable), the buffer stays detached.
 TEST(worker_, transfer_detached_buffer_throws) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -470,11 +496,11 @@ TEST(worker_, transfer_detached_buffer_throws) {
 }
 
 /* ================================================================
- * A2 健壮性：Worker 生命周期错误路径
+ * A2 robustness: Worker lifecycle error paths
  * ================================================================ */
 
-// 非法 URL（非 file://）与不存在的文件 → new Worker 抛错；失败构造不占
-// 槽位，后续正常 spawn 的 worker 通信无碍。
+// an invalid URL (not file://) and a nonexistent file -> new Worker throws; a failed
+// construction does not take a slot, and later normal worker spawns communicate fine.
 TEST(worker_, constructor_bad_url_then_recovery) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -485,11 +511,11 @@ TEST(worker_, constructor_bad_url_then_recovery) {
         "try { new Worker('http://x/y.js'); } catch (err) { e1 = err.name; }\n"
         "try { new Worker('file:///nonexistent-qzjs-a2.js'); } catch (err) { e2 = err.name; }\n"
         "JSON.stringify([e1, e2])", &out));
-    /* http:// 非法 URL → Error（loadScript 校验）；不存在的文件 → TypeError
-       （fsReadSync 底层错误透传）。两者都中断构造、不占槽位。 */
+    /* http:// invalid URL -> Error (loadScript validation); nonexistent file -> TypeError
+       (passthrough of the underlying fsReadSync error). Both abort construction and take no slot. */
     EXPECT_NE(std::string::npos, out.find("[\"Error\",\"TypeError\"]")) << "got: " << out;
 
-    /* 失败构造后 runtime 仍正常：spawn echo worker 往返 */
+    /* after the failed construction the runtime still works: spawn an echo worker round trip */
     ASSERT_TRUE(host_eval(h,
         "globalThis.w = new Worker('file://" TEST_DIR "/worker_echo.js');\n"
         "w.onmessage = function(e){ postMessage({v: e.data}); };\n"
@@ -500,8 +526,8 @@ TEST(worker_, constructor_bad_url_then_recovery) {
     host_destroy(h);
 }
 
-// terminate 后 postMessage 静默丢弃（不抛错、不崩溃）；重复 terminate 亦安全；
-// 父 runtime 继续正常求值。
+// after terminate, postMessage is dropped silently (no throw, no crash); a repeated terminate is safe too;
+// the parent runtime keeps evaluating normally.
 TEST(worker_, post_after_terminate_safe) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -520,7 +546,7 @@ TEST(worker_, post_after_terminate_safe) {
     host_destroy(h);
 }
 
-// 父侧 onmessage 处理器抛错：worker 存活，替换处理器后后续消息仍正常处理。
+// the parent's onmessage handler throws: the worker survives, and later messages are still handled after the handler is replaced.
 TEST(worker_, handler_throw_worker_survives) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -532,9 +558,9 @@ TEST(worker_, handler_throw_worker_survives) {
         "w.postMessage('a');\n"
         "'started'", &out));
 
-    /* 处理器抛错不杀 worker：换处理器后 'b' 正常回显。注意 'a' 的回显可能
-       恰在替换后才到达父侧（跨线程竞态），被新 handler 回传 {v:'a'} ——
-       跳过它，断言 'b' 到达即证明 worker 存活。 */
+    /* A throwing handler does not kill the worker: after swapping handlers 'b' echoes normally.
+       Note the echo of 'a' may reach the parent only after the swap (cross-thread race) and be
+       sent back as {v:'a'} by the new handler -- skip it; 'b' arriving proves the worker survived. */
     ASSERT_TRUE(host_eval(h,
         "w.onmessage = function(e){ postMessage({v: e.data}); };\n"
         "w.postMessage('b');\n"
@@ -544,12 +570,12 @@ TEST(worker_, handler_throw_worker_survives) {
         if (!host_wait_msg(h, &out, 5000)) break;
         gotB = out.find("\"v\":\"b\"") != std::string::npos;
     }
-    ASSERT_TRUE(gotB) << "worker 未存活或回显缺失, last: " << out;
+    ASSERT_TRUE(gotB) << "worker did not survive or the echo is missing, last: " << out;
     host_destroy(h);
 }
 
-// worker 运行中（定时器回调）抛错：self.onerror 捕获并回报父；worker 不死，
-// 后续消息仍处理。覆盖异步错误路径（非脚本顶层 throw）。
+// the worker throws while running (timer callback): self.onerror catches it and reports to the parent; the
+// worker does not die, and later messages are still handled. Covers the async error path (not a top-level throw).
 TEST(worker_, async_error_self_onerror_survives) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -561,15 +587,15 @@ TEST(worker_, async_error_self_onerror_survives) {
         "w.postMessage('boom-later');\n"
         "'started'", &out));
 
-    /* 先到 'scheduled'，随后定时器抛错 → self.onerror 回报 */
+    /* 'scheduled' first, then the timer throws -> self.onerror reports */
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("scheduled")) << "got: " << out;
-    /* 先到 'scheduled'，随后定时器抛错 → self.onerror 回报 {workerErr:...}
-       （经父侧 w.onmessage 转发 postMessage(e.data)） */
+    /* 'scheduled' first, then the timer throws -> self.onerror reports {workerErr:...}
+       (forwarded by the parent's w.onmessage via postMessage(e.data)) */
     ASSERT_TRUE(host_wait_msg(h, &out, 10000));
     EXPECT_NE(std::string::npos, out.find("\"workerErr\":\"async-boom\"")) << "got: " << out;
 
-    /* worker 不死：后续消息仍回显 */
+    /* the worker does not die: later messages still echo */
     ASSERT_TRUE(host_poll_until_value(h,
         "(function(){ w.postMessage('ping'); return 'sent'; })()",
         "sent", &out));
@@ -579,10 +605,10 @@ TEST(worker_, async_error_self_onerror_survives) {
 }
 
 /* ================================================================
- * A2 压力
+ * A2 stress
  * ================================================================ */
 
-// 压力：4 个 worker × 20 条消息洪泛，全部回显且内容不错乱。
+// stress: 4 workers x 20 messages flooded, all echoed and the content is not scrambled.
 TEST(worker_, stress_multi_worker_flood) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -610,8 +636,8 @@ TEST(worker_, stress_multi_worker_flood) {
     host_destroy(h);
 }
 
-// 压力：30 轮 ArrayBuffer transfer 往返链。父侧发送后立即 detach；worker
-// echo 克隆回传；内容逐轮校验不错乱。
+// stress: 30 rounds of an ArrayBuffer transfer round-trip chain. The parent detaches immediately after
+// sending; the worker clones the echo back; content is checked every round for scrambling.
 TEST(worker_, stress_transfer_roundtrip_chain) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -640,8 +666,8 @@ TEST(worker_, stress_transfer_roundtrip_chain) {
     host_destroy(h);
 }
 
-// localStorage 只在父 runtime 挂载，worker 内不挂（Web Storage 保守默认：
-// worker 无 DOM 场景，且每个 worker 是独立 JSRuntime 独立 state）。
+// localStorage is mounted only in the parent runtime, not in workers (conservative Web Storage default:
+// workers have no DOM, and each worker is an independent JSRuntime with independent state).
 TEST(worker_, localStorage_not_mounted) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -650,15 +676,15 @@ TEST(worker_, localStorage_not_mounted) {
         "globalThis.w = new Worker('file://" TEST_DIR "/worker_localstorage.js');\n"
         "w.onmessage = function(e){ postMessage({ls: e.data.ls}); };\n"
         "'started'", &out));
-    ASSERT_TRUE(host_wait_msg(h, &out));   /* 等 worker 回报 */
+    ASSERT_TRUE(host_wait_msg(h, &out));   /* wait for the worker's report */
     EXPECT_NE(std::string::npos, out.find("\"ls\":\"undefined\"")) << "got: " << out;
     host_destroy(h);
 }
 
-// ── M-P3：MessagePort 跨端点路由 ───────────────────────────────────────────
-// sibling 接力：ch.port1 → w1、ch.port2 → w2（两 worker 各持一端）。w1 经 port
-// 发的消息目标是 w2 里的 port2 —— 主RT 是两者的 LCA，须按帧头 dest 端点把消息
-// 从 w1 转发到 w2（§8.2 路由表语义；THREAD 后端同一套 JS 路由逻辑）。
+// ── M-P3: MessagePort cross-endpoint routing ──────────────────────────────
+// sibling relay: ch.port1 -> w1, ch.port2 -> w2 (each worker holds one end). A message w1 sends
+// over its port targets port2 in w2 -- the mainRT is the LCA of both, so it must forward the message
+// from w1 to w2 by the frame header's dest endpoint (the 8.2 routing-table semantics; the THREAD backend uses the same JS routing).
 TEST(worker_, port_sibling_relay) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -678,9 +704,9 @@ TEST(worker_, port_sibling_relay) {
     host_destroy(h);
 }
 
-// id 撞车回归（§8.2）：worker 自建 MessageChannel 与父转移来的 port 共存时，
-// 只按本地 id 建表会互相覆盖（进程隔离下各进程 id 都从 1 起）。断言两侧都能
-// 收发：转移来的 port echo 正常，且 worker 自建 channel 也收到自己的消息。
+// id-collision regression (8.2): when a worker's own MessageChannel coexists with a port transferred from the parent,
+// building the table by local id alone overwrites entries (under process isolation each process's ids start at 1). Assert both sides can
+// send/receive: the transferred port echoes normally, and the worker's own channel also receives its own message.
 TEST(worker_, port_endpoint_identity_no_collision) {
     HostCtx *h = host_create();
     std::string out;
@@ -695,14 +721,14 @@ TEST(worker_, port_endpoint_identity_no_collision) {
         "w.postMessage('init', [ch.port1]);\n"
         "'started'", &out));
 
-    /* 期望序列：转移来的 port 上先收 'ready'，再完成一次往返（自建 channel 若
-     * 覆盖了表项，第二轮收不到回包，poll 超时失败）。 */
+    /* Expected sequence: on the transferred port, 'ready' first, then one round trip (if the worker's own channel
+     * overwrote the table entry, the second round gets no reply and the poll times out). */
     ASSERT_TRUE(host_poll_until_value(h, "log.join('|')",
         "ready|echo:ping|own=self", &out)) << "got: " << out;
     host_destroy(h);
 }
-// 端点死亡清表（§8.2 失败语义）：worker 终止后，父侧对端 port 收到一次 error
-// 事件；此后 postMessage 静默丢弃（terminate 后的规范语义），不抛错。
+// endpoint-death table cleanup (8.2 failure semantics): after the worker terminates, the parent-side peer port receives one error
+// event; afterwards postMessage is dropped silently (the spec semantics after terminate), with no throw.
 TEST(worker_, port_endpoint_dead_notifies_peer) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -717,7 +743,7 @@ TEST(worker_, port_endpoint_dead_notifies_peer) {
         "w.postMessage('init', [ch.port1]);\n"
         "'started'", &out));
 
-    /* worker 收到 port 后经 port 回 'ready' → 确认端点已建立再终止 */
+    /* the worker gets the port, replies 'ready' over it -> endpoint established, now terminate */
     ASSERT_TRUE(host_poll_until_value(h, "String(ready)", "1", &out));
     ASSERT_TRUE(host_value(h, "w.terminate(); 'errs=' + errs", &out));
     EXPECT_NE(std::string::npos, out.find("errs=1")) << "got: " << out;
@@ -729,21 +755,21 @@ TEST(worker_, port_endpoint_dead_notifies_peer) {
     host_destroy(h);
 }
 
-// ── worker 继承父 runtime 的 CA 信任库（qz_add_ca_pem）──────────────────
-// worker 是独立 calloc 出来的 qz_t，不共享父 runtime 状态；不显式继承的话
-// worker 里的 fetch 访问私有 CA 站点会报 X509 verification failed，而 PROCESS
-// 后端的 worker 经 QZ_CA_FILE 拿得到 —— 两后端行为不一致（静默降级）。
+// ── worker inherits the parent runtime's CA trust store (qz_add_ca_pem) ────
+// A worker is an independently calloc'ed qz_t and shares no parent runtime state; without explicit inheritance,
+// fetch inside the worker against a private-CA site reports X509 verification failed, while a PROCESS-backend
+// worker gets it via QZ_CA_FILE -- the two backends behave differently (a silent degradation).
 //
-// 这里断言继承后的**内容**而非"调用过"：把 PEM 塞进父 rt，再让 worker 起来，
-// 然后检查 worker 自己 rt 的 ca_pem 真的带着那份 PEM。worker_echo.js 会回一条
-// 消息，用它确认 worker 确实跑过（否则"worker 没起来"会伪装成"继承失败"）。
+// Assert the inherited **content**, not that a call happened: put the PEM into the parent rt, bring a worker up,
+// then check the worker's own rt ca_pem really carries that PEM. worker_echo.js sends one
+// message back; use it to confirm the worker really ran (otherwise "the worker did not start" would masquerade as "inheritance failed").
 TEST(worker_, inherits_ca_trust_store_from_parent)
 {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
 
-    /* 父 runtime 装一份 CA（内容用夹具证书；本用例只关心"内容是否传下去"，
-     * 解析正确性由 test_tls_ca_gtest 负责）。 */
+    /* Parent runtime gets a CA (the fixture certificate; this case only cares whether the content is
+     * passed down -- parsing correctness is test_tls_ca_gtest's job). */
     const char *pem =
         "-----BEGIN CERTIFICATE-----\n"
         "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest\n"
@@ -751,7 +777,7 @@ TEST(worker_, inherits_ca_trust_store_from_parent)
     ASSERT_EQ(0, qz_add_ca_pem(h->rt, pem));
     ASSERT_GT(h->rt->ca_pem_len, 0u);
 
-    /* 起一个 worker：它会 postMessage 回来，证明确实跑起来了。 */
+    /* start a worker: it posts back, proving it really ran. */
     std::string out;
     const char *spawn_js =
         "globalThis.w = new Worker('file://" TEST_DIR "/worker_echo.js');\n"
@@ -761,12 +787,12 @@ TEST(worker_, inherits_ca_trust_store_from_parent)
     for (int i = 0; i < 30 && !h->rt->workers[0]; i++) host_poll_sleep();
     for (int i = 0; i < 30; i++) host_poll_sleep();
 
-    ASSERT_NE(nullptr, h->rt->workers[0]) << "worker 未创建，继承无从验证";
+    ASSERT_NE(nullptr, h->rt->workers[0]) << "worker was not created, inheritance cannot be verified";
     qz_worker_t *w = h->rt->workers[0];
     ASSERT_NE(nullptr, w->self);
 
-    /* 核心断言：worker 的 rt 真的带着父的 CA 内容。 */
-    ASSERT_NE(nullptr, w->self->ca_pem) << "worker rt 没有继承 CA 信任库";
+    /* Core assertion: the worker's rt really carries the parent's CA content. */
+    ASSERT_NE(nullptr, w->self->ca_pem) << "worker rt did not inherit the CA trust store";
     ASSERT_GT(w->self->ca_pem_len, 0u);
     EXPECT_EQ(h->rt->ca_pem_len, w->self->ca_pem_len);
     EXPECT_STREQ(h->rt->ca_pem, w->self->ca_pem);
@@ -774,24 +800,24 @@ TEST(worker_, inherits_ca_trust_store_from_parent)
     host_destroy(h);
 }
 
-// ── wait_idle 计入 worker 的在途异步工作 ─────────────────────────────────
-// worker 有**独立的 uv_loop**：父的 qz_loop_idle() 只看 rt 自己的 loop，worker 内
-// 发起的 fetch/timer 挂在 worker 自己的 loop 上，父完全看不到 → wait_idle 提前
-// teardown，worker 的异步结果被静默丢弃（现象：worker 脚本里只有 fetch 时，
-// 父收不到任何消息）。
+// ── wait_idle accounts for the worker's in-flight async work ─────────────
+// A worker has its **own uv_loop**: the parent's qz_loop_idle() only sees rt's own loop; fetch/timer work
+// started inside the worker hangs on the worker's loop, invisible to the parent -> wait_idle tears down
+// early and the worker's async results are silently dropped (symptom: when the worker script only does fetch,
+// the parent receives no message at all).
 //
-// 修法：worker 在自己线程上算 busy 并发布原子位，父的 qz_loop_idle 读它；
-// worker 由忙转空闲时 uv_async_send 叫醒父的 loop（父的 uv_run 在无活动句柄时
-// 会阻塞，只靠 wait_idle 那一次唤醒不足以让它重新判定）。
+// Fix: the worker computes busy on its own thread and publishes an atomic bit; the parent's qz_loop_idle reads it,
+// and when the worker goes busy->idle it uv_async_send's the parent's loop (the parent's uv_run blocks with no
+// active handles, and wait_idle's single wake-up is not enough to make it re-evaluate).
 //
-// 本用例断言父在 worker 仍有在途异步工作时**不判 idle**。
+// This case asserts the parent does **not** judge idle while the worker still has in-flight async work.
 TEST(worker_, parent_stays_busy_while_worker_has_pending_async_work)
 {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
 
-    /* worker 起一个 40ms 定时器：在它到期前，父必须判忙。
-     * 用 host_poll_sleep 推进若干轮，每轮检查 busy 位。 */
+    /* the worker starts a 40ms timer: before it fires, the parent must judge busy.
+     * Advance a few rounds with host_poll_sleep, checking the busy bit each round. */
     const char *spawn_js =
         "globalThis.w = new Worker('file://" TEST_DIR "/worker_idle_probe.js');\n"
         "0";
@@ -804,8 +830,8 @@ TEST(worker_, parent_stays_busy_while_worker_has_pending_async_work)
         qz_worker_t *w = h->rt->workers[0];
         if (w && __atomic_load_n(&w->busy, __ATOMIC_ACQUIRE)) saw_busy = 1;
     }
-    EXPECT_TRUE(saw_busy) << "worker 的定时器在途期间，busy 位从未置 1——"
-                            "父会提前判 idle 并丢弃 worker 的异步结果";
+    EXPECT_TRUE(saw_busy) << "the busy bit was never set while the worker's timer was in flight --"
+                            "the parent would go idle early and drop the worker's async results";
 
     host_destroy(h);
 }

@@ -5,14 +5,18 @@
 
 /* TextCodec extension — native UTF-8 encode/decode and Base64.
  *
- * When compiled with QZ_WITH_TEXTCODEC, registers pal.nativeEncodeUtf8,
- * pal.nativeBtoa, and pal.nativeAtob on the JS pal
- * object, enabling TextEncoder/TextDecoder and atob/btoa to use native
- * implementations instead of pure JS.
+ * qz_text_encoding_init() installs the native TextEncoder/TextDecoder
+ * globals. UTF-8 and UTF-16 are always available; other (non-UTF) encodings
+ * are gated by QZ_WITH_NONUTF_ENCODINGS (default OFF).
  *
- * When not compiled, the extension is inert — the JS polyfill fallbacks
- * are used instead.
+ * When compiled with QZ_WITH_TEXTCODEC, the extension also registers
+ * pal.nativeEncodeUtf8, pal.nativeBtoa, and pal.nativeAtob on the JS pal
+ * object for the atob/btoa HTTP glue.
  */
+
+#include <quickjs.h>
+
+void qz_text_encoding_init(JSContext *ctx);
 
 extern const qz_ext_t qz_textcodec_ext;
 

@@ -20,11 +20,11 @@ description: qzjs 如何执行 JavaScript — initial_script、消息驱动求�
 `qz_create` 返回 `NULL`：
 
 ```c
-qz_config_t cfg = {
-    .initial_script =
-        "console.log('hello from qzjs');"
-        "globalThis.onmessage = function (e) { postMessage('got: ' + e.data); };",
-};
+qz_config_t cfg;
+qz_config_init(&cfg);
+cfg.initial_script =
+    "console.log('hello from qzjs');"
+    "globalThis.onmessage = function (e) { postMessage('got: ' + e.data); };";
 qz_t *rt = qz_create(&cfg);   // initial_script 抛错时为 NULL
 ```
 
@@ -66,8 +66,12 @@ globalThis.onmessage = (e) => postMessage("echo: " + e.data.cmd);
 ```
 
 在 `-DQZ_PROCESS_MODEL=THREAD` 下 worker 运行于并行线程；在默认的
-`ISOLATED` 模型下运行于独立子进程。见
+`ISOLATED` 模型下运行于独立子进程（`qzjs-rt` 作为子进程被 spawn）。见
 [多上下文](/zh/guide/multi-context)。
+
+`worker.terminate()` 也能停下卡在不可屈服 JS 循环里的 worker：运行时会置中断标志，
+引擎以不可捕获的方式中止正在运行的脚本，从而能 join worker 线程，而不是让 teardown
+永远阻塞。
 
 ## 4. 扩展全局对象
 

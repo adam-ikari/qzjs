@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""文档新鲜度门：路径引用、CMake 选项、zh 镜像、性能数字、brain wiki 链接。
+"""Docs freshness gate: path references, CMake options, zh mirror, perf numbers, brain wiki links.
 
-与 test/docs_link_check.py（站内链接/锚点）、test/docs_c_snippet_check.py（C 片段编译）
-互补，守住「文档里写的旧事实」：
+Complements test/docs_link_check.py (in-site links/anchors) and
+test/docs_c_snippet_check.py (C snippet compilation), guarding against "old
+facts still written in the docs":
 
-- docs-paths   文档引用的仓库相对路径必须存在（排除 deps/ 与旧材料目录）。
-- cmake-options CMakeLists 的用户选项与 docs/guide/build-options.md 双向核对。
-- zh-parity    docs/ 与 docs/zh/ 的文件集合与导航 link id 一致。
-- perf-numbers 性能倍率必须带 CI run id 或指向 brain 基线页。
-- brain-links  brain 里的 [[page-id]] 必须存在。
+- docs-paths    repo-relative paths referenced by the docs must exist (excluding deps/ and legacy material dirs).
+- cmake-options user options in CMakeLists cross-checked both ways against docs/guide/build-options.md.
+- zh-parity    file sets and nav link ids of docs/ and docs/zh/ must match.
+- perf-numbers perf ratios must carry a CI run id or point at a brain baseline page.
+- brain-links  [[page-id]] links in brain must exist.
 
-现有违规进白名单 test/docs_freshness_allowlist.json；白名单只允许删除条目，不允许新增
-（新增即视为引入新的文档腐化）。
+Existing violations go into the allow-list test/docs_freshness_allowlist.json;
+the allow-list only permits removals, never additions (an addition means new
+documentation rot).
 
-用法：python3 test/docs_freshness_check.py
+Usage: python3 test/docs_freshness_check.py
 """
 
 import glob
@@ -27,7 +29,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALLOWLIST = os.path.join(ROOT, "test", "docs_freshness_allowlist.json")
 
-# 旧材料目录：不属于新的文档体系（迁移后删除），不参与检查。
+# Legacy material dirs: not part of the new docs system (deleted after migration), not checked.
 LEGACY_DIRS = ("/archive/", "/superpowers/", "/node_modules/", "/.vitepress/")
 
 
@@ -77,13 +79,16 @@ def scan_files_for_paths():
     files = [f for f in md_files("docs") if not skipped(f) and "/zh/" not in "/" + rel(f)]
     files.append(os.path.join(ROOT, "README.md"))
     for pattern in ("src/**/README.md", "bench/**/README.md", "examples/**/README.md", "vscode/**/README.md"):
-        files += glob.glob(os.path.join(ROOT, pattern), recursive=True)
+        # LEGACY_DIRS applies to component READMEs too: READMEs of third-party
+        # packages under examples/next-app/node_modules are not this repo's
+        # docs, and their relative paths must not resolve against the repo root.
+        files += [f for f in glob.glob(os.path.join(ROOT, pattern), recursive=True) if not skipped(f)]
     return sorted(set(os.path.normpath(f) for f in files if os.path.exists(f)))
 
 
 def check_docs_paths():
     bad = []
-    # 命令行示例里的路径（qzc src/main.ts ...）是用法演示，不是仓库文件。
+    # Paths in command-line examples (qzc src/main.ts ...) are usage demos, not repo files.
     command_line = re.compile(r"^\s*(?:\$\s*)?(?:qzc|qzjs|node|npm|npx|cmake|cc|gcc|clang|make|git|curl|bash|sh|python3?)\b")
     code_comment = re.compile(r"^\s*(?://|#|/\*|\*|<!--)")
     for f in scan_files_for_paths():
@@ -93,7 +98,7 @@ def check_docs_paths():
                 continue
             for m in PATH_RE.finditer(line):
                 token = m.group(1)
-                # 组件 README 用相对自身的路径（scripts/build.mjs）：仓库根或文档同目录能解析即可。
+                # Component READMEs use paths relative to themselves (scripts/build.mjs): resolving against repo root or the doc's own dir is enough.
                 if not os.path.exists(os.path.join(ROOT, token)) and not os.path.exists(os.path.join(doc_dir, token)):
                     bad.append(f"{rel(f)}::{token}")
     return bad
@@ -105,7 +110,7 @@ CMAKE_OPT_RE = [
     re.compile(r"\bcmake_dependent_option\(\s*(QZ_[A-Z0-9_]+)"),
     re.compile(r"\bset\(\s*(QZ_[A-Z0-9_]+)\s+[^\n]*CACHE\s+(?:STRING|BOOL|PATH|FILEPATH)"),
 ]
-# 构建内部变量：不要求写进用户文档。
+# Build-internal variables: not required to be in user docs.
 CMAKE_INTERNAL = {
     "QZ_PROFILE_LAST", "QZ_IN_MODULE", "QZ_QZJS_GUEST", "QZ_EXTRA_SOURCES",
     "QZ_EXTRA_HEADERS", "QZ_EXTRA_CFLAGS", "QZ_LIBUV_C99_PATCH", "QZ_QUICKJS_C99_PATCH",
@@ -125,8 +130,8 @@ def check_cmake_options():
     code -= CMAKE_INTERNAL
     docs_text = read(os.path.join(ROOT, "docs", "guide", "build-options.md"))
     docs = set(re.findall(r"(QZ_[A-Z0-9_]+)", docs_text))
-    docs = {d for d in docs if not d.endswith("_")}   # `QZ_BUILD_*` 之类的通配前缀不是选项名
-    # C 宏、占位示例、环境变量：不是 CMake 选项。
+    docs = {d for d in docs if not d.endswith("_")}   # wildcard prefixes like `QZ_BUILD_*` are not option names
+    # C macros, placeholder examples, environment variables: not CMake options.
     docs -= {"QZ_UNUSED", "QZ_WITH_X", "QZ_POLYFILL_FILE"}
     bad = [f"missing:{o}" for o in sorted(code - docs)]
     bad += [f"stale:{o}" for o in sorted(docs - code)]
@@ -157,7 +162,7 @@ def check_zh_parity():
 PERF_SCAN = ("docs/guide", "docs/js-api", "docs/c-api", "docs/architecture")
 RATIO_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(?:x|×)(?![\w.])")
 PERF_OK_RE = re.compile(r"run\s+\d{5,}|run id|baseline|aot-perf-memory-baseline", re.I)
-# 只在“性能主张”的行上要求出处：倍率出现在 GC 阈值、缓冲区倍数等语境时不是性能结论。
+# Require a source only on "performance claim" lines: a ratio in a GC threshold or buffer-size context is not a perf conclusion.
 PERF_CLAIM_RE = re.compile(r"faster|slower|speedup|加速|快|慢|倍|vs\.?\s*interp|比解释器", re.I)
 
 
@@ -169,7 +174,7 @@ def check_perf_numbers():
         if not os.path.exists(f):
             continue
         for line in read(f).splitlines():
-            # 表格行一律检查（倍率常只出现在单元格里），其余行须带性能主张。
+            # Always check table rows (ratios often appear only in cells); other lines must carry a perf claim.
             is_table_row = line.lstrip().startswith("|")
             if PERF_OK_RE.search(line) or (not is_table_row and not PERF_CLAIM_RE.search(line)):
                 continue
@@ -182,8 +187,9 @@ def check_perf_numbers():
 
 
 # ------------------------------------------------------------------ brain-links
-# ECMAScript 标准全局（含 quickjs-ng 已实现的提案）。新引擎版本多出来的全局会命中
-# 检查，迫使做一次「标准 / qzjs API」的明确分类，而不是悄悄放过。
+# ECMAScript standard globals (including proposals quickjs-ng implements). A new
+# engine version's extra globals trip the check, forcing an explicit
+# "standard / qzjs API" classification instead of silently passing.
 ES_GLOBALS = set("""
 AggregateError Array ArrayBuffer AsyncDisposableStack Atomics BigInt BigInt64Array
 BigUint64Array Boolean DataView Date DisposableStack Error EvalError FinalizationRegistry
@@ -199,7 +205,7 @@ WIKI_RE = re.compile(r"\[\[([^\]|#]+)")
 
 
 def check_brain_links():
-    # 与 brain lint-links 同口径：只查 compiled_truth；timeline 是 append-only 出处记录。
+    # Same criterion as brain lint-links: check compiled_truth only; the timeline is an append-only provenance record.
     bad = []
     for f in md_files("brain"):
         text = read(f)

@@ -1,24 +1,24 @@
-// test_host_messaging_gtest.cpp — host-messaging 模块直接测试（P2-10）
+// test_host_messaging_gtest.cpp -- direct tests for the host-messaging module (P2-10)
 //
-// 审计缺口：polyfill/src/host-messaging.js（postMessage / __qz_dispatch__ /
-// onmessage 三件套）此前零直接测试——只被 worker/bootstrap 间接受测。
+// Audit gap: polyfill/src/host-messaging.js (the postMessage / __qz_dispatch__ /
+// onmessage trio) had zero direct tests before -- it was only tested indirectly via worker/bootstrap.
 //
-// 覆盖契约（对宿主可观察的行为，非实现细节）：
-//   1. JS → host 出站：postMessage(data) 经 JSON 序列化抵达 message_cb
-//      （对象/数组/字符串/数字/null 原样；undefined 退化为裸文本 "undefined"）
-//   2. 出站错误路径：不可序列化（BigInt / 循环引用）同步抛 TypeError，
-//      且宿主不收到任何信封
-//   3. host → JS 入站：bridge 派发的 __qz_dispatch__(data, 0) 变成
-//      MessageEvent 'message'（addEventListener 可收，data 原样）
-//   4. onmessage 属性语义：setter 替换旧 handler / null 注销 / 与
-//      addEventListener 并存不双触发
-//   5. handler 抛异常 → reportError → 全局 error 事件；dispatch 本身不中断，
-//      后续消息照常投递
-//   6. 宿主发坏 JSON → 规范 §5 错误信封 {"type":"error","error":"bad-json"}
-//      回到 message_cb（bridge 契约，host-messaging 是其 JS 侧入口）
+// Covered contract (host-observable behavior, not implementation details):
+//   1. JS -> host outbound: postMessage(data) reaches message_cb as JSON
+//      (objects/arrays/strings/numbers/null verbatim; undefined degrades to the bare text "undefined")
+//   2. outbound error path: unserializable values (BigInt / circular references) throw TypeError synchronously,
+//      and the host receives no envelope
+//   3. host -> JS inbound: __qz_dispatch__(data, 0) dispatched by the bridge becomes a
+//      MessageEvent 'message' (receivable by addEventListener, data verbatim)
+//   4. onmessage property semantics: the setter replaces the old handler / null unregisters / coexisting with
+//      addEventListener without double firing
+//   5. a throwing handler -> reportError -> global error event; dispatch itself is not interrupted,
+//      and later messages are delivered normally
+//   6. the host sends bad JSON -> spec §5 error envelope {"type":"error","error":"bad-json"}
+//      comes back to message_cb (a bridge contract, with host-messaging its JS-side entry)
 //
-// 基建：与 test_qz_gtest 同款 host_create/host_eval/host_wait_msg
-// （mock_libuv，无网络，ctest -L offline）。
+// Infrastructure: the same host_create/host_eval/host_wait_msg as test_qz_gtest
+// (mock_libuv, no network, ctest -L offline).
 #include "test_host.h"
 #include <cstring>
 #include <string>
@@ -39,13 +39,13 @@ protected:
 } /* namespace */
 
 // ================================================================
-// 1-2. JS → host 出站：postMessage 序列化契约 + 错误路径
+// 1-2. JS -> host outbound: postMessage serialization contract + error path
 // ================================================================
 
 TEST_F(HostMessagingTest, PostMessageSerializesToHostCb) {
     std::string out;
-    /* host_eval 返回的第一条非 eval 消息 = eval 体内同步发出的出站信封，
-     * 因此 "postMessage(X)" 的求值直接捕获 X 的序列化结果。 */
+    /* The first non-eval message returned by host_eval = the outbound envelope sent synchronously inside eval,
+     * so evaluating "postMessage(X)" captures X's serialization directly. */
     ASSERT_TRUE(host_eval(h, "postMessage({a:1,b:[true,null,'x']})", &out));
     EXPECT_EQ(out, R"({"a":1,"b":[true,null,"x"]})") << out;
 
@@ -58,15 +58,15 @@ TEST_F(HostMessagingTest, PostMessageSerializesToHostCb) {
     ASSERT_TRUE(host_eval(h, "postMessage(null)", &out));
     EXPECT_EQ(out, "null") << out;
 
-    /* 防的 bug：postMessage 不存在/未接线（host-messaging 未 setup）时
-     * eval 会抛 "postMessage is not defined"，host_eval 返回 false —— 上面的
-     * ASSERT 已挡住。这里再钉序列化路径：bridge 用 JS_JSONStringify，
-     * 键序/格式变化即失败。 */
+    /* The bug this guards: when postMessage does not exist / is not wired (host-messaging not set up),
+     * eval throws "postMessage is not defined" and host_eval returns false -- the
+     * ASSERT above already catches that. This pins the serialization path: the bridge uses JS_JSONStringify,
+     * so any key order/format change fails. */
 }
 
 TEST_F(HostMessagingTest, PostMessageUndefinedSendsBareText) {
-    /* JSON.stringify(undefined) === undefined → ToCString 强转裸文本
-     * "undefined"（非 JSON）。宿主契约：能区分"没消息"和"发了 undefined"。 */
+    /* JSON.stringify(undefined) === undefined -> ToCString coerces to the bare text
+     * "undefined" (not JSON). Host contract: distinguish "no message" from "sent undefined". */
     std::string out;
     ASSERT_TRUE(host_eval(h, "postMessage(undefined)", &out));
     EXPECT_EQ(out, "undefined") << out;
@@ -74,14 +74,14 @@ TEST_F(HostMessagingTest, PostMessageUndefinedSendsBareText) {
 
 TEST_F(HostMessagingTest, PostMessageNonSerializableThrowsNothingSent) {
     std::string v;
-    /* BigInt：JSON.stringify 禁止 → TypeError 同步抛回调用方 */
+    /* BigInt: forbidden by JSON.stringify -> TypeError thrown synchronously back to the caller */
     ASSERT_TRUE(host_value(h,
         "var r = 'ok';\n"
         "try { postMessage(1n); } catch (e) { r = 'threw:' + e; }\n"
         "r", &v));
     EXPECT_NE(std::string::npos, v.find("threw:TypeError")) << "got: " << v;
 
-    /* 循环引用：同样抛 TypeError */
+    /* Circular reference: also throws TypeError */
     ASSERT_TRUE(host_value(h,
         "var o = {}; o.self = o;\n"
         "var r = 'ok';\n"
@@ -89,9 +89,9 @@ TEST_F(HostMessagingTest, PostMessageNonSerializableThrowsNothingSent) {
         "r", &v));
     EXPECT_NE(std::string::npos, v.find("threw:TypeError")) << "got: " << v;
 
-    /* 防的 bug：序列化失败被吞掉 → 宿主永远等不到消息还不报错。
-     * 抛出后 message_cb 不得收到任何东西（eval 通道之外 inbox 应为空）。
-     * 用 echo 命令探测：若错误信封被发送，它会排在 echo 回显之前。 */
+    /* The bug this guards: serialization failure swallowed -> the host waits forever without an error.
+     * After the throw, message_cb must receive nothing (the inbox should be empty apart from the eval channel).
+     * Probe with an echo command: if an error envelope were sent, it would come before the echo reply. */
     const char *echo = "{\"cmd\":\"echo\",\"data\":\"probe\"}";
     ASSERT_EQ(0, qz_post_message(h->rt, echo, strlen(echo)));
     std::string out;
@@ -100,7 +100,7 @@ TEST_F(HostMessagingTest, PostMessageNonSerializableThrowsNothingSent) {
 }
 
 // ================================================================
-// 3. host → JS 入站：__qz_dispatch__ → MessageEvent
+// 3. host -> JS inbound: __qz_dispatch__ -> MessageEvent
 // ================================================================
 
 TEST_F(HostMessagingTest, DispatchDeliversMessageEventToListener) {
@@ -110,12 +110,12 @@ TEST_F(HostMessagingTest, DispatchDeliversMessageEventToListener) {
         "addEventListener('message', function(ev){ _got.push(ev.data); });\n"
         "__qz_dispatch__({k: [1, 2]}, 0);\n"
         "JSON.stringify(_got)", &v));
-    /* 入站 JSON（bridge 解析后派发）原样成为 MessageEvent.data。
-     * 防的 bug：__qz_dispatch__ 未定义（模块未 setup）→ 宿主消息全部丢失
-     * 只报 bad-json；或 data 传引用未克隆被后续覆盖。 */
+    /* Inbound JSON (parsed and dispatched by the bridge) becomes MessageEvent.data verbatim.
+     * The bug this guards: __qz_dispatch__ undefined (module not set up) -> all host messages lost,
+     * reporting only bad-json; or data passed by reference without cloning and overwritten later. */
     EXPECT_NE(std::string::npos, v.find(R"([{"k":[1,2]}])")) << "got: " << v;
 
-    /* 二次派发独立到达（事件不复用/覆盖） */
+    /* The second dispatch arrives independently (events are not reused/overwritten) */
     ASSERT_TRUE(host_value(h,
         "__qz_dispatch__('second', 0);\n"
         "JSON.stringify(_got)", &v));
@@ -123,9 +123,9 @@ TEST_F(HostMessagingTest, DispatchDeliversMessageEventToListener) {
 }
 
 TEST_F(HostMessagingTest, HostInboundJsonRoundTrip) {
-    /* 全链路：qz_post_message（宿主线程）→ msgq → bridge JSON 解析 →
-     * __qz_dispatch__ → listener。监听器也会收到 eval 命令，故按首条
-     * 非 eval 消息断言。 */
+    /* Full chain: qz_post_message (host thread) -> msgq -> bridge JSON parse ->
+     * __qz_dispatch__ -> listener. The listener also receives eval commands, so assert on the first
+     * non-eval message. */
     std::string v;
     ASSERT_TRUE(host_value(h,
         "globalThis._inbound = null;\n"
@@ -133,15 +133,15 @@ TEST_F(HostMessagingTest, HostInboundJsonRoundTrip) {
         "'ok'", &v));
     const char *json = "{\"ping\":{\"n\":3}}";
     ASSERT_EQ(0, qz_post_message(h->rt, json, strlen(json)));
-    /* poll：每次 eval 驱动一轮 loop，消息在 wake_cb 派发后 _inbound 非 null。
-     * 注意 eval 命令本身也会触发 listener，_inbound 首条可能抢到 eval 命令
-     * 或宿主消息——但宿主消息先入队，先派发。 */
+    /* poll: each eval drives one loop iteration, and _inbound is non-null once the message is dispatched in wake_cb.
+     * Note the eval command itself also triggers the listener, so the first _inbound may catch the eval command
+     * or the host message -- but the host message is enqueued first and dispatched first. */
     ASSERT_TRUE(host_poll_until_value(h,
         "JSON.stringify(_inbound)", "\"ping\"", &v, 3000)) << "got: " << v;
 }
 
 // ================================================================
-// 4. onmessage 属性语义（EventTarget 接线）
+// 4. onmessage property semantics (EventTarget wiring)
 // ================================================================
 
 TEST_F(HostMessagingTest, OnmessageSetterReplacesAndNulls) {
@@ -155,8 +155,8 @@ TEST_F(HostMessagingTest, OnmessageSetterReplacesAndNulls) {
         "onmessage = null;\n"
         "__qz_dispatch__({n:3}, 0);\n"
         "JSON.stringify(__seq)", &v));
-    /* setter 替换旧 handler（A 只收到 n:1，B 收 n:2）；null 注销（n:3 无人收）。
-     * 防的 bug：setter 叠加注册 → 同一消息触发多次；null 不注销 → 关不掉。 */
+    /* The setter replaces the old handler (A only gets n:1, B gets n:2); null unregisters (n:3 is received by no one).
+     * The bug this guards: the setter stacks registrations -> one message fires several times; null does not unregister -> cannot turn it off. */
     EXPECT_NE(std::string::npos,
               v.find(R"(["A{\"n\":1}","B{\"n\":2}"])")) << "got: " << v;
 }
@@ -171,13 +171,13 @@ TEST_F(HostMessagingTest, OnmessageCoexistsWithAddEventListener) {
         "onmessage = null;\n"
         "__qz_dispatch__('y', 0);\n"
         "JSON.stringify(__seq)", &v));
-    /* onmessage 与 listener 并存各触发一次；null 后仅剩 listener。
-     * 防的 bug：onmessage 挤掉 listener 或双双不触发。 */
+    /* onmessage and the listener coexist, each firing once; after null only the listener remains.
+     * The bug this guards: onmessage evicts the listener or neither fires. */
     EXPECT_NE(std::string::npos, v.find(R"(["L","H","L"])")) << "got: " << v;
 }
 
 // ================================================================
-// 5. handler 异常 → reportError，dispatch 不中断
+// 5. handler exception -> reportError, dispatch not interrupted
 // ================================================================
 
 TEST_F(HostMessagingTest, HandlerErrorReportedNotFatal) {
@@ -191,61 +191,61 @@ TEST_F(HostMessagingTest, HandlerErrorReportedNotFatal) {
         "__qz_dispatch__('y', 0);\n"
         "__after = 'yes';\n"
         "JSON.stringify([__errs, __after])", &v));
-    /* 异常进全局 error 事件（reportError 路径），后续派发照常。
-     * 防的 bug：handler 异常沿 dispatch 冒泡炸掉 bridge 的派发循环。 */
+    /* The exception goes into the global error event (the reportError path), and later dispatches proceed normally.
+     * The bug this guards: a handler exception bubbling up through dispatch blows up the bridge's dispatch loop. */
     EXPECT_NE(std::string::npos, v.find(R"([["handler-boom"],"yes"])")) << "got: " << v;
 }
 
 // ================================================================
-// 6. 宿主发坏 JSON → 规范 §5 错误信封
+// 6. host sends bad JSON -> spec §5 error envelope
 // ================================================================
 
 TEST_F(HostMessagingTest, BadJsonHostMessageYieldsErrorEnvelope) {
     ASSERT_EQ(0, qz_post_message(h->rt, "{not json", 9));
     std::string out;
     ASSERT_TRUE(host_wait_msg(h, &out));
-    /* 防的 bug：坏 JSON 静默丢弃（宿主无从得知）或把残片喂给 dispatch。 */
+    /* The bug this guards: bad JSON silently dropped (the host never knows) or a fragment fed to dispatch. */
     EXPECT_EQ(out, R"({"type":"error","error":"bad-json"})") << out;
 }
 
 // ================================================================
-// 7. __qz_dispatch__ 直接抛异常 → error envelope
+// 7. __qz_dispatch__ throws directly -> error envelope
 // ================================================================
 
 TEST_F(HostMessagingTest, DispatchThrowYieldsErrorEnvelope) {
-    /* 覆盖 __qz_dispatch__ 被覆盖为直接抛异常（绕过 onmessage 的
-     * try/catch 包装）：异常冒泡到 qz_dispatch_message 的 JS_Call，
-     * bridge 应投递 error envelope 而非静默吞掉。 */
+    /* Covers __qz_dispatch__ being overridden to throw directly (bypassing onmessage's
+     * try/catch wrapper): the exception bubbles to JS_Call in qz_dispatch_message,
+     * and the bridge should deliver an error envelope instead of swallowing it silently. */
     std::string out;
     ASSERT_TRUE(host_eval(h,
         "globalThis.__qz_dispatch__ = function() { throw new Error('dispatch-boom'); }",
         &out));
-    /* 现在发一条消息 → 新 __qz_dispatch__ 直接抛 → error envelope */
+    /* Now send a message -> the new __qz_dispatch__ throws directly -> error envelope */
     ASSERT_EQ(0, qz_post_message(h->rt, "{\"hello\":1}", 11));
-    ASSERT_TRUE(host_wait_msg(h, &out)) << "无回执——异常被静默吞了？";
+    ASSERT_TRUE(host_wait_msg(h, &out)) << "no reply -- was the exception swallowed silently?";
     EXPECT_NE(std::string::npos, out.find("\"type\":\"error\"")) << out;
     EXPECT_NE(std::string::npos, out.find("dispatch-failed")) << out;
     EXPECT_NE(std::string::npos, out.find("dispatch-boom")) << out;
 }
 
 // ================================================================
-// 8. OOM（uncatchable）穿 onmessage try/catch → error envelope
+// 8. OOM (uncatchable) punches through onmessage try/catch -> error envelope
 // ================================================================
 
 TEST(DispatchError, OomPunchesThroughTryCatchYieldsErrorEnvelope) {
-    /* 覆盖约束③ 的 OOM 可观测性：memory_limit 限堆 → onmessage 里大分配
-     * 触发 OOM（uncatchable error，与栈溢出同类）→ 穿过 onmessage 的
-     * try/catch → 冒泡到 qz_dispatch_message 的 JS_Call → error envelope。
-     * OOM 双重失败（envelope 对象建不起来）退静态
-     * {"type":"error","error":"out-of-memory"} 帧。 */
+    /* Covers OOM observability from constraint 3: memory_limit caps the heap -> a large allocation in onmessage
+     * triggers OOM (an uncatchable error, same class as stack overflow) -> punches through onmessage's
+     * try/catch -> bubbles to JS_Call in qz_dispatch_message -> error envelope.
+     * If OOM fails twice (the envelope object cannot be built) it falls back to the static
+     * {"type":"error","error":"out-of-memory"} frame. */
     HostCtx *h = host_create_limited(16u << 20);  /* 16 MiB */
     ASSERT_NE(nullptr, h);
-    /* kTestBootstrap 的 onmessage evals code；OOM 穿透 try/catch */
+    /* kTestBootstrap's onmessage evals code; the OOM punches through try/catch */
     std::string payload =
         "{\"cmd\":\"eval\",\"id\":1,\"code\":\"new ArrayBuffer(67108864)\"}";
     ASSERT_EQ(0, qz_post_message(h->rt, payload.data(), payload.size()));
     std::string out;
-    ASSERT_TRUE(host_wait_msg(h, &out, 10000)) << "无回执——OOM 被静默吞了？";
+    ASSERT_TRUE(host_wait_msg(h, &out, 10000)) << "no reply -- was the OOM swallowed silently?";
     EXPECT_NE(std::string::npos, out.find("\"type\":\"error\"")) << out;
     bool has_oom = out.find("out-of-memory") != std::string::npos ||
                     out.find("out of memory") != std::string::npos;

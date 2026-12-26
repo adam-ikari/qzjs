@@ -15,7 +15,7 @@ flowchart TB
     subgraph B["WinterTC runtime"]
         direction LR
         C["fetch<br/>console<br/>URL<br/>qzjs.fs"]
-        D["crypto<br/>timers<br/>Blob<br/>qzjs.store"]
+        D["crypto<br/>timers<br/>Blob<br/>qzjs.storage"]
         E["streams<br/>TextEncoder<br/>EventTarget<br/>navigator"]
     end
     B --> G["runtime-owned libuv loop<br/>(ISOLATED: qzjs-rt process · THREAD: internal qzjs thread)"]
@@ -81,7 +81,7 @@ qzjs targets [WinterTC](https://wintercg.org/) compatibility — the same subset
 
 These browser APIs are explicitly excluded:
 
-- **DOM**: `document`, `window`, `HTMLElement`, `addEventListener` on globals
+- **DOM**: `document`, `window`, `HTMLElement`
 - **CSS**: `CSSStyleSheet`, `getComputedStyle`, CSSOM
 - **Layout**: `requestAnimationFrame`, `IntersectionObserver`, `ResizeObserver`
 - **Media**: `WebRTC`, `AudioContext`
@@ -109,7 +109,7 @@ let url = new URL('https://example.com/path?key=value');
 console.log(url.searchParams.get('key')); // "value"
 
 // Filesystem (platform extension)
-let content = await qzjs.fs.read('/app/config.json');
+let content = await qzjs.fs.readFile('/app/config.json');
 
 // Storage (platform extension)
 await qzjs.storage.set('session_token', 'abc123');

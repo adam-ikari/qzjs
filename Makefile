@@ -13,6 +13,7 @@
 #   make docs       构建文档站（docs/.vitepress/dist）
 #   make docs-dev   VitePress dev server
 #   make verify     全套本地验证（= CI 在本地跑的那些东西，见该目标注释）
+#   make verify-next  Next standalone 验收（真实 I/O，与 Node 逐字节对拍）
 #   make asan       ASan+LSan 的测试套件（ctest，tests=ON）
 #   make asan-rt    ASan+LSan 的真实 ISOLATED 构建（tests=OFF，含两个端点探针）
 #   make ubsan      UBSan 的测试套件（tests=ON）
@@ -20,14 +21,15 @@
 #   make clean      删除全部构建目录
 
 BUILD_DIR   ?= build
+EXTERNAL_DIR?= build_external
 GRPC_DIR    ?= build_grpc
 DOCS_DIR    ?= docs
 CMAKE       ?= cmake
 BUILD_TYPE  ?= Release
 QZC_TS_OPT  = $(if $(filter %.ts,$(SRC)),-DQZ_QZC_TS=ON,)
 
-.PHONY: all build build-qzc qzjs run qzc bc example grpc test test-offline test-qzc \
-        docs docs-dev verify asan asan-rt ubsan gates clean
+.PHONY: all build build-qzc qzjs run qzc bc example grpc test test-offline test-external test-qzc \
+        docs docs-dev verify verify-next verify-inmod verify-asan asan asan-rt ubsan gates clean
 
 all: build
 
@@ -82,6 +84,14 @@ test-offline:
 	$(CMAKE) --build $(BUILD_DIR) --parallel
 	cd $(BUILD_DIR) && ctest -L offline --output-on-failure
 
+## polyfill external 模式：bytecode 运行时从 QZ_POLYFILL_FILE 加载（与 ci.yml 的 polyfill-external job 对齐）
+## 独立构建目录，避免覆盖默认的 rodata 构建。
+test-external:
+	$(CMAKE) -B $(EXTERNAL_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
+	  -DQZ_BUILD_TESTS=ON -DQZ_POLYFILL_MODE=external
+	$(CMAKE) --build $(EXTERNAL_DIR) --parallel
+	cd $(EXTERNAL_DIR) && ctest -L offline --output-on-failure
+
 ## 配置、构建并跑 qzc TypeScript 测试（需要 wamrc/wasm-merge）
 test-qzc:
 	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON -DQZ_QZC_TS=ON
@@ -118,12 +128,25 @@ docs-dev:
 ASAN_FLAGS  = -fsanitize=address -fno-omit-frame-pointer -g
 ASAN_OPTS   = detect_leaks=1:detect_stack_use_after_return=0
 # 精简扩展档：与 ci.yml 的 asan job 保持一致，少编 wasm/tls 换取构建时间
-LEAN_EXT    = -DQZ_WITH_WAMR=OFF -DQZ_WITH_TLS=OFF -DQZ_WITH_CRYPTO_EXT=OFF -DQZ_WITH_COMPRESS=OFF -DQZ_WITH_TEXTCODEC=OFF
+# WAMR stays ON: the AOT engine is required and cannot be disabled (src/qzvm/CMakeLists.txt).
+# SIMDE_SRC lets an offline machine point FetchContent at an existing simde checkout.
+LEAN_EXT    = -DQZ_WITH_TLS=OFF -DQZ_WITH_CRYPTO_EXT=OFF -DQZ_WITH_COMPRESS=OFF -DQZ_WITH_TEXTCODEC=OFF \
+              $(if $(SIMDE_SRC),-DFETCHCONTENT_SOURCE_DIR_SIMDE=$(SIMDE_SRC),)
 
 ## ASan+LSan 测试套件（tests=ON）
 asan:
 	$(CMAKE) -B build_asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQZ_BUILD_TESTS=ON \
 	  $(LEAN_EXT) -DCMAKE_C_FLAGS="$(ASAN_FLAGS)" -DCMAKE_CXX_FLAGS="$(ASAN_FLAGS)" \
+	  -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address
+	$(CMAKE) --build build_asan --parallel
+	cd build_asan && ASAN_OPTIONS=$(ASAN_OPTS) ctest -E test262 --output-on-failure
+
+## ASan 回归（非必填，与 CI asan job 同判据）：沿用 build_asan 跑除 test262 外全套。
+## 无网络时 simde 源码指向已有 checkout：make verify-asan SIMDE_SRC=<build>/_deps/simde-src
+verify-asan:
+	$(CMAKE) -B build_asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQZ_BUILD_TESTS=ON \
+	  $(LEAN_EXT) \
+	  -DCMAKE_C_FLAGS="$(ASAN_FLAGS)" -DCMAKE_CXX_FLAGS="$(ASAN_FLAGS)" \
 	  -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address
 	$(CMAKE) --build build_asan --parallel
 	cd build_asan && ASAN_OPTIONS=$(ASAN_OPTS) ctest -E test262 --output-on-failure
@@ -174,7 +197,13 @@ verify: gates
 	$(CMAKE) --build build_rt --parallel
 	@for s in test_mp1_process_e2e test_mp2_host_split_e2e test_mp3_port_e2e \
 	         test_mp4_storage_crash_e2e test_ctl_e2e test_mr2_composition_e2e \
-	         test_nested_e2e test_mp7_mailbox_e2e test_host_contract_e2e; do \
+	         test_nested_e2e test_mp7_mailbox_e2e test_host_contract_e2e \
+	         test_worker_thread_storage_e2e test_worker_builtins_parity_e2e \
+	         test_seed_determinism_e2e test_mem_limit_e2e \
+	         service_worker_e2e service_worker_sw1_e2e service_worker_sw2_e2e \
+	         service_worker_sw3_e2e service_worker_sw3_update_e2e \
+	         test_parent_death_watchdog_e2e test_fs_async_nonblocking_e2e \
+	         test_mp4_drain_e2e; do \
 	  printf '%-32s ' "$$s"; \
 	  bash test/$$s.sh ./build_rt/qzjs >/dev/null 2>&1 && echo PASS || { echo FAIL; exit 1; }; \
 	done
@@ -183,6 +212,45 @@ verify: gates
 	done
 	$(MAKE) asan
 	$(MAKE) ubsan
+	$(MAKE) test-external
+
+## Next standalone 验收（真实 I/O + 与 Node 对拍）。2026-12-23 实测（产物已就绪）: 6s，smoke OK、oracle 18 条一致（1 条 stack hash 归一化）。
+## 需要 examples/next-app 的 standalone 产物：
+##   npm install && npx next build     # in examples/next-app
+## SMOKE_ORACLE=0 可关掉逐字节对拍。
+verify-next:
+	$(CMAKE) -B build_rt -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=OFF \
+	  -DQZ_BUILD_CLI=ON -DQZ_BUILD_EXAMPLES=ON
+	$(CMAKE) --build build_rt --parallel
+	@test -f examples/next-app/.next/standalone/examples/next-app/server.js || \
+	  { echo "verify-next: examples/next-app/.next/standalone 不存在（先 npm install && npx next build）"; exit 1; }
+	QZJS=build_rt/qzjs SMOKE_ORACLE=$${SMOKE_ORACLE:-1} node examples/node-compat/next-standalone-smoke.mjs
+
+## AOT in-module 线：guest e2e 负责配置/构建 build-inmod（wasm32-wasi），m6b 接着验证 QZ 契约面。
+## 2026-12-23 实测（build-inmod 已就绪）: 11s，guest e2e PASS、m6b 134 signatures + 12 e2e groups PASS。
+verify-inmod:
+	bash test/test_inmodule_guest_e2e.sh build-inmod
+	bash test/test_m6b_e2e.sh build-inmod
+
+## THREAD 进程模型（默认构建是 ISOLATED）：单独目录构建并跑离线测试。
+verify-thread:
+	$(CMAKE) -B build_thread -G Ninja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DQZ_BUILD_TESTS=ON -DQZ_PROCESS_MODEL=THREAD
+	$(CMAKE) --build build_thread --parallel
+	cd build_thread && ctest -L offline --output-on-failure
+
+## 字节码读取器 fuzz 冒烟（libFuzzer + ASan，60s）。setarch -R 关闭 ASLR：
+## clang 14 的 ASan 在高熵 ASLR 下会间歇性启动段错误（与 qzjs 无关，实测 0/20）。
+FUZZ_SECONDS ?= 60
+verify-fuzz:
+	$(CMAKE) -B build_fuzz -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+	  -DCMAKE_C_FLAGS="-fsanitize=fuzzer-no-link,address -g -O1"
+	$(CMAKE) --build build_fuzz --target qjs --parallel
+	clang -O1 -g -fsanitize=fuzzer,address -I deps/quickjs-ng test/fuzz_bc.c \
+	  build_fuzz/deps/quickjs-ng/libqjs.a -lm -lpthread -ldl -o build_fuzz/fuzz_bc
+	@mkdir -p build_fuzz/corpus && cp test/fuzz-corpus/* build_fuzz/corpus/ && \
+	  if ls build/fuzz-corpus/* >/dev/null 2>&1; then cp build/fuzz-corpus/* build_fuzz/corpus/; fi
+	setarch $$(uname -m) -R env ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 \
+	  build_fuzz/fuzz_bc build_fuzz/corpus -max_total_time=$(FUZZ_SECONDS)
 
 ## 清理构建产物
 clean:

@@ -63,9 +63,9 @@ ctest -L offline --output-on-failure
 ctest -N -L offline | tail -1     # how many tests this build registers
 ```
 
-¹ WASM streaming 3 用例来自 `test/test_wasm_streaming_gtest.cpp`：compileStreaming/instantiateStreaming 语义等价实现 + 非法 source 拒绝。
-² CLI end-to-end 来自 `test/test_cli_gtest.cpp`（fork 真实 qzjs 可执行文件，断言 stdout/stderr/退出码）。
-³ HTTPServer e2e 来自 `test/test_httpserver_e2e.py`（真实 libuv 构建 + 纯 JS serve() listener）。
+¹ The 3 WASM streaming cases come from `test/test_wasm_streaming_gtest.cpp`: semantically equivalent compileStreaming/instantiateStreaming implementations + rejection of invalid source.
+² CLI end-to-end comes from `test/test_cli_gtest.cpp` (forks the real qzjs executable, asserts stdout/stderr/exit code).
+³ HTTPServer e2e comes from `test/test_httpserver_e2e.py` (real libuv build + pure-JS serve() listener).
 
 ## Coverage Scope — Uncovered-by-Design
 
@@ -136,4 +136,13 @@ TEST_F(MyTest, AsyncTimer) {
     std::string out;
     EXPECT_TRUE(host_poll_until_value(h, "globalThis.flag", "fired", &out));
 }
+```
+
+## Offline configure
+
+A fresh build directory fetches `simde` (through WAMR's FetchContent) from GitHub at configure
+time. Without network, point it at an existing checkout:
+
+```sh
+cmake -B build_min -DQZ_PROFILE=minimal -DFETCHCONTENT_SOURCE_DIR_SIMDE=/path/to/build/_deps/simde-src
 ```

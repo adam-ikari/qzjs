@@ -16,8 +16,8 @@ qzjs 的 CMake 选项分为**两个独立的层级**：`QZ_WITH_*` 控制**可�
 | `QZ_WITH_TLS` | ON | mbedTLS，用于 HTTPS。强制开启 `QZ_WITH_CRYPTO_EXT=ON`——一个没有 `crypto.subtle`（无证书哈希、无 WebCrypto 密钥派生）的 TLS 客户端不是完整的 WinterTC 运行时。关闭可完全移除 mbedTLS。 |
 | `QZ_WITH_COMPRESS` | ON | miniz 压缩扩展。为 JS API 添加 gzip/zlib/deflate。 |
 | `QZ_WITH_CRYPTO_EXT` | ON | `crypto.subtle` 扩展：通过 mbedTLS 提供 SHA-256/384/512、HMAC、PBKDF2、AES-GCM。可在无 TLS 的情况下使用（纯 HTTP）；`QZ_WITH_TLS` 依赖此项。关闭时，`crypto.subtle` 为 `undefined`（无 JS 回退）。 |
-| `QZ_WITH_TEXTCODEC` | ON | UTF-8 和 Base64 的 TextEncoder/TextDecoder。 |
-| `QZ_WITH_NONUTF_ENCODINGS` | ON | 在 TextDecoder 中启用非 UTF 编码标签（Latin-1、replacement）。 |
+| `QZ_WITH_TEXTCODEC` | ON | 原生 UTF-8/Base64 辅助（`pal.nativeEncodeUtf8`/`nativeBtoa`/`nativeAtob`）。TextEncoder/TextDecoder 本身始终为原生 C 实现。 |
+| `QZ_WITH_NONUTF_ENCODINGS` | ON | 在原生 TextDecoder 中启用全部 WHATWG legacy 编码（单字节、GBK/gb18030、Big5、EUC-JP、ISO-2022-JP、Shift_JIS、EUC-KR、x-user-defined）。OFF 时裁剪为 UTF-8/UTF-16。 |
 | `QZ_WITH_WAMR` | ON | WAMR WebAssembly 引擎（快速解释器 + AOT）。默认 WASM 引擎。TypeScript AOT 工具链见 [AOT 编译](/zh/guide/aot)。 |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly 解释器（备选，更便携）。 |
 | `QZ_WITH_SQLITE` | ON | 原生 SQLite 扩展（`sqlite` 全局对象）。configure 时下载官方 amalgamation（或用 `QZ_SQLITE_DIR` 指定的本地副本）；拿不到源码直接报错。 |
@@ -74,12 +74,19 @@ amalgamation 编成独立静态库，不套 qzjs 的 `-Werror`。
 | `QZ_BUILD_CLI` | ON | 构建 `qzjs` CLI（`build/qzjs`、`build/qzjs-ctl`、`build/qzjs-rt`）与 `qzc`。 |
 | `QZ_BUILD_DEBUGGER` | OFF | DAP 步进调试器。打补丁以添加断点/步进原语，并将 `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` 编译进 `libqzjs.a`。关闭时零开销（不应用补丁，不编译源文件）。运行时通过 `QZ_DEBUG=1` 启用。详见[调试](/zh/dev/debugging)。 |
 | `QZ_QZC_TS` | ON | 给 `qzc` 增加 TypeScript 到 wasm 模式。需要 Node/npm、`wamrc` 与带 WASI sysroot 的 clang；缺任何一项时 configure 只警告并构建不带 TypeScript 支持的 `qzc`，不会失败。qzc 编译 TypeScript 时调用 Binaryen `wasm-merge`。见 [TypeScript 编译](/zh/qzc/)。 |
+| `QZ_QZJS_GUEST` | OFF | 构建 `qzc` 使用的无 WASI qzjs guest。 |
 
 ## 应用模型（`QZ_PROCESS_MODEL`）
 
 | 选项 | 默认值 | 描述 |
 |--------|---------|-------------|
 | `QZ_PROCESS_MODEL` | ISOLATED | `ISOLATED`：宿主与主运行时跑在独立进程（默认，目标形态）。`THREAD`：单进程，每个运行时一个内部线程（回退档）。 |
+
+## JS 栈预算（`QZ_JS_STACK_SIZE`）
+
+| 选项 | 默认 | 描述 |
+|------|------|------|
+| `QZ_JS_STACK_SIZE` | 空 | QuickJS 的 JS 栈预算（字节）。空 = 引擎默认（1MB，约 1064 层递归）。需要深递归时调高（例如 Next 的渲染管线）：4MB 约 4341 层。预算必须明显小于线程栈，线程栈由 libuv 按 `RLIMIT_STACK` 决定。它只是检查上限、不预留内存，空闲线程 RSS 不变。 |
 
 ## Polyfill 内嵌方式（`QZ_POLYFILL_MODE`）
 

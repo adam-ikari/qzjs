@@ -50,7 +50,7 @@ await qzjs.storage.set('settings', JSON.stringify({ theme: 'dark' }));
 await qzjs.storage.delete('auth_token');
 ```
 
-返回：`Promise<void>`。如果键不存在也不会报错。
+返回：`Promise<void>`。键不存在时以字符串 `'not found'` reject。
 
 ## 完整示例
 
@@ -116,10 +116,16 @@ sessionStorage.setItem('temp', 'x');        // 运行时销毁后消失
 `length` / `key(i)` 枚举。需要跨越运行时生命周期的状态用 `localStorage`；
 临时的进程内键值对用 `qzjs.storage`。
 
+### Worker 内
+
+PROCESS 后端 worker 里这两个全局是主运行时存储区的同步代理（主运行时是唯一所有者）；THREAD 后端 worker 不挂载它们，符合保守的无 DOM 默认。后端差异见 [Workers](/zh/js-api/worker)。
+
 ## 注意事项
 
-- 存储是**每个上下文独立的**——不同上下文可以有不同的键值存储
+- 存储是**每个运行时独立的**（同一运行时的所有上下文共享），不是每个上下文独立
 - 键没有 TTL / 过期时间（请使用时间戳自行实现）
-- 最大键长度：256 字节
+- 键没有固定长度限制（按 C 字符串存储）
 - 值是字符串——使用 `JSON.stringify()` 序列化对象
+- 错误以普通字符串 reject（`'not found'`、`'storage full'`、`'invalid key'`），不是 `Error` 对象
+- 达到容量上限后（默认 128 条）`set` 以 `'storage full'` reject
 - 存储数据不会静态加密（如有需要请使用 `crypto.subtle.encrypt`）

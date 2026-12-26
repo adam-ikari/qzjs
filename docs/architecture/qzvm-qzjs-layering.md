@@ -1,214 +1,236 @@
-# qzvm / qzjs 分层设计（Layering）
+# qzvm / qzjs layering design
 
-> 状态：架构级 DESIGN（active）
-> 日期：2026-10-14
-> 范围：界定「宿主 / qzjs 运行时 / qzvm」三层，并确立 qzvm 的三条硬约束。
-> 依据：用户裁决（2026-10-14）；`src/qzvm/` 实况；`docs/architecture/c-js-layering.md`（C/JS 分层，另一维度）；brain `[[qzjs-positioning]]` `[[release-artifact-topology]]`。
-> 冲突处置：本文为 qzvm/qzjs 边界的 SSOT。与旧文档（含 `IN_MODULE_DESIGN.md` 初版措辞）冲突时，以本文为准并回改旧文档。
+> Status: architecture-level DESIGN (active)
+> Date: 2026-10-14
+> Scope: define the three layers "host / qzjs runtime / qzvm" and establish qzvm's three hard constraints.
+> Basis: user decision (2026-10-14); the state of `src/qzvm/`; `docs/architecture/c-js-layering.md` (C/JS layering, another dimension); brain `[[qzjs-positioning]]` `[[release-artifact-topology]]`.
+> Conflicts: this document is the SSOT for the qzvm/qzjs boundary. When it conflicts with older documents (including the first wording of `IN_MODULE_DESIGN.md`), this document wins and the older ones must be fixed.
 
 ---
 
-## 0. 术语（先定，避免歧义——这是初版设计出错之源）
+## 0. Terms (fixed first to avoid ambiguity -- the source of the first design's mistakes)
 
-| 术语 | 定义 | **不含** |
+| Term | Definition | **Does not include** |
 | --- | --- | --- |
-| **宿主（host）** | **qzjs 的使用者**：链接 `libqzjs` / 加载 qzjs wasm 的应用——用户 C 程序、node 进程、设备固件 | ❌ libuv、❌ WAMR/wasm3、❌ QuickJS |
-| **qzjs 运行时** | qzjs 项目交付的**全部**实现：引擎托管 + IO 原语 + 进程编排 + polyfill + 控制面。**含 libuv、含 wasm 引擎后端** | ❌ 应用业务逻辑 |
-| **qzvm** | qzjs 内部的**VM 库**：JS 引擎 + `qz.*` 原语 + 调试核（引擎 hook）+ 扩展注册机制 + wasm 引擎绑定（构建形态而定，见 §3.3） | ❌ libuv、❌ 宿主 IO 编排、❌ DAP 传输层（stdio/timer） |
+| **host** | **The user of qzjs**: an application that links `libqzjs` / loads the qzjs wasm -- a user C program, a node process, device firmware | ❌ libuv, ❌ WAMR/wasm3, ❌ QuickJS |
+| **qzjs runtime** | **All** implementations shipped by the qzjs project: engine hosting + IO primitives + process orchestration + polyfill + control plane. **Includes libuv and the wasm engine backend** | ❌ application business logic |
+| **qzvm** | The **VM library** inside qzjs: JS engine + `qz.*` primitives + debug core (engine hooks) + extension registration mechanism + wasm engine binding (depends on the build form, see §3.3) | ❌ libuv, ❌ host IO orchestration, ❌ DAP transport layer (stdio/timer) |
+| **wasm** | Three distinct things that must never be conflated (see §3.4): ① qzjs's WebAssembly engine/API (native-form `ext_wamr`/`ext_wasm3`, the JS `WebAssembly` global); ② qzvm's wasm build form (`libqzvm.wasm` / `libqzvm-qzjs.wasm` guest); ③ AOT compiler output (generic TS→wasm from `emitter.js`, `qzc`) | ② has no wasm engine, no polyfill, no Node compat layer; ③ does not bind qzjs/qzvm |
+| **Node compatibility layer (node-polyfill / node-compat)** | Optional replaceable consumer on top of qzjs's public JS API; seed implementation `examples/node-compat/index.ts`, contract `docs/dev/node-compat.md` | ❌ qzjs kernel, ❌ `src/polyfill` WinterTC bundle, ❌ `src/qzvm` / `libqzvm*.wasm` guest, ❌ native addons / N-API |
 
-**关键更正**：libuv 与 wasm 后端是 **qzjs 自己的责任**，不是宿主提供的。初版 `IN_MODULE_DESIGN.md` 说「宿主只剩 libuv + WAMR」「host 不链 QuickJS」，把 qzjs 自身的 C 层误称为"宿主"，并暗示"运行时没有 JS"——概念错误，已废。
+**Key correction**: libuv and the wasm backend are **qzjs's own responsibility**, not provided by the host. The first `IN_MODULE_DESIGN.md` said "the host is only libuv + WAMR" and "the host does not link QuickJS", mislabelling qzjs's own C layer as "host" and implying "the runtime has no JS" -- a conceptual error, now discarded.
 
 ---
 
-## 1. 三层结构
+## 1. The three layers
 
 ```
-宿主（使用者：C 程序 / node / 固件）
-   │  公开 API：include/qzjs/qzjs.h（qz_create / qz_destroy / qz_post_message /
-   │           qz_recv_message / qz_compile / qz_control / qz_wait_idle …）
+host (user: C program / node / firmware)
+   │  public API: include/qzjs/qzjs.h (qz_create / qz_destroy / qz_post_message /
+   │           qz_recv_message / qz_compile / qz_control / qz_wait_idle ...)
 ┌──▼──────────────────────────────────────────────────────┐
-│ qzjs 运行时（交付物）                                       │
-│   ├─ IO 原语层      uv_io_* / qz_proc_* / qz_ipc_*        │
-│   ├─ 事件循环宿主    libuv（loop / thread / 消息队列）       │
-│   ├─ 进程/控制面     spawn / DAP attach / control / storage │
-│   ├─ polyfill 注入   WinterTC 面 + pal.* 接线                │
-│   └─ wasm 引擎后端   WAMR / wasm3（AOT 执行后端）            │
+│ qzjs runtime (the deliverable)                              │
+│   ├─ IO primitive layer   uv_io_* / qz_proc_* / qz_ipc_*   │
+│   ├─ event-loop host      libuv (loop / thread / msg queue) │
+│   ├─ process/control      spawn / DAP attach / control / storage │
+│   ├─ polyfill injection   WinterTC surface + pal.* wiring   │
+│   └─ wasm engine backend  WAMR / wasm3 (AOT execution backend) │
 │  ┌──▼────────────────────────────────────────────────┐   │
-│  │ qzvm（VM 库，独立可用）                              │   │
-│  │   引擎(QuickJS-ng) + qz.* 原语 + realm 生命周期      │   │
-│  │   + 调试核(引擎 hook) + 扩展注册机制                 │
-│  │   ⟂ 零 libuv（硬约束 ①）                            │   │
-│  │   ⟂ 可独立使用（硬约束 ②）                           │   │
-│  │   ⟂ GC 确定性（硬约束 ③）                            │   │
+│  │ qzvm (VM library, usable standalone)                 │   │
+│  │   engine (QuickJS-ng) + qz.* primitives + realm lifecycle │   │
+│  │   + debug core (engine hooks) + extension registration │   │
+│  │   ⟂ zero libuv (hard constraint ①)                   │   │
+│  │   ⟂ usable standalone (hard constraint ②)            │   │
+│  │   ⟂ deterministic GC (hard constraint ③)             │   │
 │  └───────────────────────────────────────────────────┘   │
 └──────────────────────────────────────────────────────────┘
 ```
 
-**依赖方向单向**：宿主 → qzjs → qzvm。qzvm **不得**反向依赖 qzjs 或 libuv。
+**The dependency direction is one-way**: host → qzjs → qzvm. qzvm **must not** depend on qzjs or libuv in reverse.
 
 ---
 
-## 2. qzvm 的三条硬约束
+## 2. qzvm's three hard constraints
 
-### 约束 ①：qzvm 零 libuv
+### Constraint ①: qzvm has zero libuv
 
-**含义**：qzvm 的编译单元内，`uv_*` 类型与函数**在编译期不可达**（不是 stub，是可以不存在）。
+**Meaning**: within qzvm's compilation units, `uv_*` types and functions are **unreachable at compile time** (not stubs -- they may simply not exist).
 
-**根因（已核实）**：`qz_t`（`src/base/qz_core.h:82`）**按值内嵌** `uv_loop_t loop` / `uv_thread_t thread` / `uv_async_t wake` / `uv_timer_t dap_timer`，且 `qz_types.h:26-30` 无条件 `#include <uv.h>`。引擎态与宿主线程/loop **结构混装**是 libuv 泄漏的唯一根因。
+**Root cause (verified)**: `qz_t` (`src/base/qz_core.h:82`) **embeds by value** `uv_loop_t loop` / `uv_thread_t thread` / `uv_async_t wake` / `uv_timer_t dap_timer`, and `qz_types.h:26-30` unconditionally does `#include <uv.h>`. Mixing engine state with host thread/loop **in one struct** is the only root cause of the libuv leak.
 
-**残留清单（qzvm 内触 libuv 处）**：
+**Residual list (places touching libuv inside qzvm)**:
 
-| 文件 | `uv_` 处数 | 性质 | 处置 |
+| File | `uv_` occurrences | Nature | Disposition |
 | --- | --- | --- | --- |
-| `debugger_dap.c` | 10 | `dap_timer`（`uv_timer_*`）驱动 DAP 轮询 | **整文件移出 qzvm** → host（见下） |
-| `vm_core.c` | 1 | 注释 | 无 |
-| 其余 qzvm 源 | 0 | — | — |
+| `debugger_dap.c` | 10 | `dap_timer` (`uv_timer_*`) drives DAP polling | **Move the whole file out of qzvm** → host (see below) |
+| `vm_core.c` | 1 | comment | none |
+| other qzvm sources | 0 | — | — |
 
-→ **唯一实质残留是 DAP 传输层**。裁决（2026-10-14 二次收窄 + 第一性收束）：
+→ **The only substantial residual is the DAP transport layer.** Decision (2026-10-14 second narrowing + first-principles convergence):
 
-**DAP 不是需求，是协议载体。** 真实需求 = ① 位置映射（执行点 ↔ 源码 file:line）② 停止控制（断点/单步/暂停）③ 状态检查（栈帧/变量/eval）。**stdio / timer / poll / Content-Length 帧全是载体，且全是 OS 依赖**——既然 timer 是 OS 依赖被逐出 qzvm，同一逻辑必然把 **stdio 也逐出**：不是"搬 timer"，是**整条传输层出 qzvm**。
+**DAP is not a requirement, it is a protocol carrier.** The real requirements are ① location mapping (execution point ↔ source file:line) ② stop control (breakpoint/step/pause) ③ state inspection (stack frames/variables/eval). **stdio / timer / poll / Content-Length framing are all carriers, and all OS-dependent** -- since the timer is OS-dependent and was expelled from qzvm, the same logic necessarily expels **stdio too**: not "move the timer", but **the whole transport layer leaves qzvm**.
 
-二分现状（已核实）：
+Current split (verified):
 
-| 单元 | 内容 | OS 依赖 | 引擎依赖 |
+| Unit | Content | OS dependency | Engine dependency |
 | --- | --- | --- | --- |
-| `qzvm/debugger.c` | `qz_debug_*`：断点表/步进/暂停，回调驱动 | **零**（仅 `snprintf`） | **强绑 QuickJS**（qzjs 打的 debugger patch） |
-| `qzvm/debugger_dap.c` | DAP 协议 + stdin/stdout + poll + `uv_timer` | **全是** | 无 |
+| `qzvm/debugger.c` | `qz_debug_*`: breakpoint table/stepping/pause, callback-driven | **zero** (only `snprintf`) | **tightly bound to QuickJS** (the debugger patch qzjs applies) |
+| `qzvm/debugger_dap.c` | DAP protocol + stdin/stdout + poll + `uv_timer` | **all of it** | none |
 
-**处置**：
+**Disposition**:
 
-- **qzvm 只留 `debugger.c`**（回调驱动、零 OS；in-module 下引擎在 guest 内，调试核也可进 guest）。
-- **`debugger_dap.c` 整体归 host（qzjs）**——stdio 与 timer 同为 OS 依赖，**不拆**。
-- `qz_t.dap_timer`/`dap_timer_active` 字段随传输层移出 qzvm 核心。
-- DAP 仅 `#ifdef QZ_DEBUG_SUPPORT`（debug 编译模式）存在。
+- **qzvm keeps only `debugger.c`** (callback-driven, zero OS; under in-module the engine is in the guest, and the debug core can go into the guest too).
+- **`debugger_dap.c` belongs entirely to the host (qzjs)** -- stdio and timer are both OS dependencies, **not split**.
+- The `qz_t.dap_timer`/`dap_timer_active` fields move out of the qzvm core with the transport layer.
+- DAP exists only under `#ifdef QZ_DEBUG_SUPPORT` (debug build mode).
 
-**AOT 执行形态（跑 WAMR）的调试**：**没有** QuickJS 调试 hook，TS 行号编译时丢失 → `qz_debug_*` **完全不适用**。调试信息是**需求驱动的产物契约**（同 AOT import 面原则）——编译器（通用工具）把位置映射编进 wasm 标准 **DWARF** custom section（`.debug_line`/`.debug_info`），任何支持 DWARF 的 wasm 引擎 + 任何 DAP 前端即可调试，**不绑 qzjs**。AOT 调试**不经过 qzvm**，是编译器 + 标准 wasm 工具链的问题。详见 brain `[[debugging-layering]]`。
+**Debugging the AOT execution form (running WAMR)**: there is **no** QuickJS debug hook, and TS line numbers are lost at compile time → `qz_debug_*` **does not apply at all**. Debug info is a **requirement-driven artifact contract** (same principle as the AOT import surface) -- the compiler (a general tool) encodes location mapping into the wasm standard **DWARF** custom sections (`.debug_line`/`.debug_info`), so any DWARF-capable wasm engine + any DAP frontend can debug it, **without binding qzjs**. AOT debugging **does not go through qzvm**; it is a compiler + standard wasm toolchain matter. See brain `[[debugging-layering]]`.
 
-**原则**：qzvm 只持有 **CPU/内存**（可跨任何宿主）；**一切 OS 能力（timer、文件、网络、线程、进程、stdio）由宿主注入或驱动**。debug 形态不豁免。
+**Principle**: qzvm owns only **CPU/memory** (portable across any host); **every OS capability (timer, files, network, threads, processes, stdio) is injected or driven by the host**. The debug form is not exempt.
 
-### 约束 ②：qzvm 可独立使用
+### Constraint ②: qzvm is usable standalone
 
-**含义**：qzvm 能脱离 qzjs（无 polyfill、无 IO 编排、无控制面）被第三方 C 程序直接使用——建 runtime、跑脚本、取 tick。
+**Meaning**: qzvm can be used directly by a third-party C program without qzjs (no polyfill, no IO orchestration, no control plane) -- create a runtime, run a script, tick.
 
-**现状缺口（已核实）**：qzvm **不是独立构建单元**——`src/qzvm/CMakeLists.txt` 把 `QZVM_SOURCES` 交回顶层，并入 `libqzjs`（避免循环链接）。无独立 `libqzvm` target、无独立公开头。
+**Current gap (verified)**: qzvm is **not an independent build unit** -- `src/qzvm/CMakeLists.txt` hands `QZVM_SOURCES` back to the top level, merged into `libqzjs` (to avoid circular linking). There is no independent `libqzvm` target and no independent public header.
 
-**需补**：
-1. 独立构建单元 `libqzvm`（native 形态），qzjs 链接它。
-2. 独立公开头（VM 层 API：建/拆 realm、eval/compile、tick、扩展注册）——**与 `qzjs.h` 分离**。
-3. 卸载所有对 qzjs 的隐式依赖：扩展注册内容、polyfill 注入、pal 接线（这些属 qzjs，见 §3.2）。
+**Needed**:
+1. An independent build unit `libqzvm` (native form) that qzjs links.
+2. An independent public header (VM-level API: create/destroy realm, eval/compile, tick, extension registration) -- **separate from `qzjs.h`**.
+3. Unload every implicit dependency on qzjs: extension registration content, polyfill injection, pal wiring (these belong to qzjs, see §3.2).
 
-### 约束 ③：qzvm GC 确定性（用户裁决 2026-10-15）
+### Constraint ③: qzvm GC determinism (user decision 2026-10-15)
 
-**含义**：给定相同输入与相同显式驱动序列，qzvm 的 GC 行为（**何时触发、回收什么、暂停多久**）必须可复现——同一脚本跑两遍，内存轨迹与 GC 触发点一致。这是嵌入式/边缘目标的**确定性护城河**在 qzvm 内的落点。
+**Meaning**: given the same input and the same explicit drive sequence, qzvm's GC behaviour (**when it triggers, what it reclaims, how long it pauses**) must be reproducible -- running the same script twice gives the same memory trajectory and the same GC trigger points. This is where the **determinism moat** for embedded/edge targets lands inside qzvm.
 
-**为什么落在 qzvm 而非 qzjs 的 C 层**：确定性曾以「宿主主导权（C 层可脱离 JS 独立跑）」之名记在 C/JS 分层约束①（`docs/architecture/c-js-layering.md` §1.2）。该表述**已废**——qzjs 永远持有 JS 引擎（见 §4），context 创建**必经** polyfill 注入（`ctx_orchestrate.c:66` 失败即 `goto fail`）。故"确定性"不能靠"C 不带 JS"获得，只能作为**引擎（qzvm）自身**的属性要求。
+**Why it lands on qzvm rather than qzjs's C layer**: determinism used to be recorded under C/JS layering constraint ① as "host ownership (the C layer can run independently of JS)" (`docs/architecture/c-js-layering.md` §1.2). That wording is **discarded** -- qzjs always owns a JS engine (see §4), and context creation **always** passes through polyfill injection (`ctx_orchestrate.c:66`, failure means `goto fail`). So determinism cannot come from "C without JS"; it can only be a property required of **the engine (qzvm) itself**.
 
-**现状缺口（已核实，`deps/quickjs-ng/quickjs.c`）**：
+**Current gaps (verified, `deps/quickjs-ng/quickjs.c`)**:
 
-1. ✅ **随机源时钟播种（已解决，见「落地状态」④）**：原先 `random_state = js__gettimeofday_us()`（`:2942`，附上游 `TODO use getrandom()`），`hash_seed` 由它派生（`:2946`）→ `Math.random()`（`:49550`）与对象属性枚举序（`hash_seed` 参与 hash）逐次运行不同。现由 `qz_config_t.random_seed` + 引擎 patch 的 `JS_SetRandomSeed` 注入。
-2. ✅ **GC 触发依分配压力（已解决，见「落地状态」①）**：阈值初值 `malloc_gc_threshold = 256*1024`（`:2343`），`js_trigger_gc`（`:1689`）在 `malloc_size > threshold` 时 `JS_RunGC` 并把阈值抬到 1.5×。→ 默认关掉这条路径（`JS_SetGCThreshold((size_t)-1)`），环改在宿主显式驱动点回收。
-3. ✅ **确定性控制面（已补齐）**：`qz_config_t` 现有 `gc_threshold`/`random_seed`/`memory_limit` 三个字段（见「落地状态」①/④/⑤）。引擎公有面本无种子 API（`quickjs.h` 只导出 `JS_SetGCThreshold`/`JS_GetGCThreshold`/`JS_RunGC`/`JS_SetMemoryLimit`），故 `JS_SetRandomSeed` 由引擎 patch 提供——**这正是「须走 patch」的判据落点**。
+1. ✅ **Random source seeded from the clock (solved, see "Landing status" ④)**: originally `random_state = js__gettimeofday_us()` (`:2942`, with the upstream `TODO use getrandom()`), `hash_seed` derived from it (`:2946`) → `Math.random()` (`:49550`) and object property enumeration order (hash_seed participates in hashing) differed run to run. Now injected via `qz_config_t.random_seed` + the engine patch's `JS_SetRandomSeed`.
+2. ✅ **GC triggering by allocation pressure (solved, see "Landing status" ①)**: initial threshold `malloc_gc_threshold = 256*1024` (`:2343`); `js_trigger_gc` (`:1689`) runs `JS_RunGC` when `malloc_size > threshold` and raises the threshold to 1.5×. → This path is now off by default (`JS_SetGCThreshold((size_t)-1)`), and the cycle is reclaimed at host-driven explicit points.
+3. ✅ **Deterministic control surface (completed)**: `qz_config_t` now has `gc_threshold`/`random_seed`/`memory_limit` (see "Landing status" ①/④/⑤). The engine public surface has no seed API (`quickjs.h` only exports `JS_SetGCThreshold`/`JS_GetGCThreshold`/`JS_RunGC`/`JS_SetMemoryLimit`), so `JS_SetRandomSeed` is provided by an engine patch -- **this is exactly where the "must go through a patch" criterion lands**.
 
-**落地状态**：
-1. ✅ **显式 GC 驱动点（已完成 2026-10-15）**：默认（`qz_config_t.gc_threshold == 0`）**关掉阈值隐式 GC**（`JS_SetGCThreshold(rt, (size_t)-1)`），环只在两个确定点回收——宿主 `qz_gc()` 或控制面 `{"op":"gc"}`。两处都落 **WAKE_SAFEPOINT**（`rt_main.c` child_wake_cb / `thread.c` qz_wake_cb 的 `QZ_MSG_FLAG_GC_RUN` 分支）就地 `JS_RunGC`，位置与时机由宿主驱动序列唯一决定。跨进程（ISOLATED）形式：宿主发 CONTROL `{"qzjs":1,"gc":1}` → 主RT 读回调转 msgq（**不经控制面路由**，故与 `control_plane` 档位正交，OFF 档下仍生效）。`gc_threshold > 0` 保留阈值路径作安全网（显式选择即接受非确定触发点）。
-2. ✅ **接线阈值 API**：`JS_SetGCThreshold` 从 `qz_config_t.gc_threshold` 透传（`qzjs.c` runtime_init）；ISOLATED 下经 `rt_host.c` 的 `--gc-threshold` argv 传给主RT 子进程（否则宿主经 config 设的值静默失效，同 debug 那一路的缺口）。
-3. ✅ **可观测性**：控制面 `"gc"` op 回执带 `reclaimed_bytes`/`heap_bytes`（`control.c` ctl_gc：`JS_ComputeMemoryUsage` 差值）；`metrics` op 已有 `heap_bytes`。宿主要校验复现性可对比同一驱动序列下的前后堆值。
-4. ✅ **种子注入（已完成 2026-10-15，须打引擎 patch）**：quickjs-ng 公有面无 seed API，故新增引擎 patch `src/qzvm/patches/engine-seed.patch`（`src/qzvm/patches/*` 与 DAP/bc-reader 同套路；CMake 在 `QZVM_PATCHES` 里排 #3，上下文依赖前两者）：`struct JSRuntime` 加 `random_seed` 字段 + 导出 `JS_SetRandomSeed(rt, uint64_t)`；`JS_NewContextRaw` 里 `random_seed != 0` 则用它作 `ctx->random_state`（`hash_seed` 随之派生），否则维持上游时钟播种。`qz_config_t` 尾加 `random_seed`（0 = 时钟，兼容旧行为）+ `QZ_ABI_VERSION` 1→2。宿主链：`qz_runtime_init` 在建 context **之前**调 `JS_SetRandomSeed`；ISOLATED 下经 `rt_host.c` 的 `--seed` argv 传给主RT（否则静默失效，同 gc/debug 那一路的缺口）；worker 是独立 `qz_t`（config 清零），按槽位派生 `parent_seed + slot + 1`——不继承则 worker 的随机流不可复现，属**部分**确定。CLI：`qzjs --seed=<u64>`。守门：`test/test_qzjs_gtest.cpp` 的 `qz_config.random_seed_makes_math_random_reproducible`（同/异种子，THREAD 直传）+ `test/test_seed_determinism_e2e.sh`（**ISOLATED 跨进程 argv 链**，含负控）。实测：`--seed=12345` 两跑 `Math.random()` 序列逐位相同、`--seed=99999` 不同、无 `--seed` 两次不同。
-5. ✅ **接线硬上限 API（已完成 2026-10-15）**：`JS_SetMemoryLimit` 从 `qz_config_t.memory_limit` 透传（`qzjs.c` runtime_init）；ISOLATED 下经 `rt_host.c` 的 `--memory-limit` argv 传给主RT 子进程。与 `gc_threshold` 正交：阈值是「惰性触发点」，硬上限是分配直接失败。**超限错误是 uncatchable**（quickjs-ng `is_uncatchable_error`，与栈溢出同类）——脚本 try/catch 捕不到，异常径直穿到 `qz_dispatch_message` 的 `JS_Call`。**入站派发不再静默吞**：`qz_dispatch_message` 在 `JS_Call` 后检测 `JS_IsException` → 取异常的 `toString()` → 投递 `{"type":"error","error":"dispatch-failed","detail":"..."}` 错误帧到宿主邮箱（bad-json 先例）；OOM 双重失败（envelope 对象建不起来）退静态 `{"type":"error","error":"out-of-memory"}` 帧。worker 继承父的同一绝对值（每 runtime 各自的上限）。
-6. ✅ **GC 驱动计数/暂停时长（已完成 2026-10-15）**：所有显式驱动点收口到唯一入口 `qz_gc_drive()`（`qzjs.c`，JS_RunGC + 记账），三个调用点——`rt_main.c child_wake_cb`（`qz_gc()` 的 msgq GC_RUN 落点）/ `thread.c qz_wake_cb` / 控制面 `ctl_gc`——都走它。计数挂在 `rt->gc_runs/gc_last_us/gc_total_us`（host-only），`"gc"` op 回执与 `metrics` op 都带这三个字段。**语义边界**：`gc_runs` **只计显式驱动**，引擎自发的隐式 GC（`gc_threshold > 0` / OOM 路径）不经 `qz_gc_drive`，所以它**不是**「引擎有没有偷偷 GC」的检测器（要检那个得加引擎侧 GC hook）；它的真实用处是跨进程核对（宿主驱动 N 次 → RT 实际执行几次，驱动在途丢失会露出来）。暂停时长是 wall-clock 诊断量，不参与复现性断言。
+**Landing status**:
+1. ✅ **Explicit GC drive points (done 2026-10-15)**: by default (`qz_config_t.gc_threshold == 0`) **threshold-implicit GC is off** (`JS_SetGCThreshold(rt, (size_t)-1)`), and cycles are reclaimed only at two deterministic points -- host `qz_gc()` or control-plane `{"op":"gc"}`. Both land on **WAKE_SAFEPOINT** (`rt_main.c` child_wake_cb / `thread.c` qz_wake_cb `QZ_MSG_FLAG_GC_RUN` branch) and run `JS_RunGC` in place, so position and timing are uniquely determined by the host drive sequence. Cross-process (ISOLATED) form: the host sends CONTROL `{"qzjs":1,"gc":1}` → the mainRT read callback forwards to msgq (**not via control-plane routing**, so it is orthogonal to the `control_plane` setting and still works when OFF). `gc_threshold > 0` keeps the threshold path as a safety net (an explicit choice accepts non-deterministic trigger points).
+2. ✅ **Wire the threshold API**: `JS_SetGCThreshold` passed through from `qz_config_t.gc_threshold` (`qzjs.c` runtime_init); under ISOLATED it is passed to the mainRT child process via `rt_host.c`'s `--gc-threshold` argv (otherwise the value the host sets through config silently has no effect -- the same gap as the debug path).
+3. ✅ **Observability**: the control-plane `"gc"` op reply carries `reclaimed_bytes`/`heap_bytes` (`control.c` ctl_gc: `JS_ComputeMemoryUsage` difference); the `metrics` op already has `heap_bytes`. A host checking reproducibility can compare heap values before and after the same drive sequence.
+4. ✅ **Seed injection (done 2026-10-15, requires an engine patch)**: quickjs-ng's public surface has no seed API, so a new engine patch `src/qzvm/patches/engine-seed.patch` was added (same approach as `src/qzvm/patches/*` for DAP/bc-reader; CMake orders it #3 in `QZVM_PATCHES`, context depends on the first two): `struct JSRuntime` gets a `random_seed` field + an exported `JS_SetRandomSeed(rt, uint64_t)`; in `JS_NewContextRaw`, if `random_seed != 0` it becomes `ctx->random_state` (`hash_seed` derived from it), otherwise upstream clock seeding is kept. `qz_config_t` gains a trailing `random_seed` (0 = clock, compatible with old behaviour) + `QZ_ABI_VERSION` 1→2. Host chain: `qz_runtime_init` calls `JS_SetRandomSeed` **before** creating the context; under ISOLATED it is passed to the mainRT via `rt_host.c`'s `--seed` argv (otherwise it silently has no effect -- same gap as gc/debug); a worker is a separate `qz_t` (config zeroed) and derives `parent_seed + slot + 1` from its slot -- without inheritance the worker's random stream is not reproducible, so this is **partial** determinism. CLI: `qzjs --seed=<u64>`. Guards: `test/test_qzjs_gtest.cpp`'s `qz_config.random_seed_makes_math_random_reproducible` (same/different seeds, THREAD direct) + `test/test_seed_determinism_e2e.sh` (**ISOLATED cross-process argv chain**, including a negative control). Measured: with `--seed=12345` two runs give bit-identical `Math.random()` sequences; `--seed=99999` differs; without `--seed` the two runs differ.
+5. ✅ **Wire the hard limit API (done 2026-10-15)**: `JS_SetMemoryLimit` passed through from `qz_config_t.memory_limit` (`qzjs.c` runtime_init); under ISOLATED it is passed to the mainRT child process via `rt_host.c`'s `--memory-limit` argv. Orthogonal to `gc_threshold`: the threshold is a "lazy trigger point", the hard limit makes allocation fail outright. **The over-limit error is uncatchable** (quickjs-ng `is_uncatchable_error`, same class as stack overflow) -- script try/catch cannot catch it, the exception goes straight to `JS_Call` in `qz_dispatch_message`. **Inbound dispatch no longer swallows it silently**: after `JS_Call`, `qz_dispatch_message` detects `JS_IsException` → takes the exception's `toString()` → posts a `{"type":"error","error":"dispatch-failed","detail":"..."}` error frame to the host mailbox (following the bad-json precedent); a double failure on OOM (the envelope object cannot be built) falls back to a static `{"type":"error","error":"out-of-memory"}` frame. A worker inherits the same absolute value from its parent (each runtime has its own limit).
+6. ✅ **GC drive count/pause duration (done 2026-10-15)**: all explicit drive points funnel into the single entry `qz_gc_drive()` (`qzjs.c`, JS_RunGC + accounting), with three call sites -- `rt_main.c child_wake_cb` (where `qz_gc()`'s msgq GC_RUN lands) / `thread.c qz_wake_cb` / control-plane `ctl_gc` -- all going through it. Counters live in `rt->gc_runs/gc_last_us/gc_total_us` (host-only), and both the `"gc"` op reply and the `metrics` op carry the three fields. **Semantic boundary**: `gc_runs` counts **only explicit drives**; the engine's own implicit GC (`gc_threshold > 0` / the OOM path) does not go through `qz_gc_drive`, so it is **not** a detector of "did the engine GC behind our back" (that would need an engine-side GC hook); its real use is cross-process reconciliation (the host drove N times → how many times did the RT actually run -- a drive lost in flight shows up). Pause duration is a wall-clock diagnostic, not part of the reproducibility assertion.
 
-**实测（2026-10-15，`build-dbg` ISOLATED + `build-thread` THREAD）**：控制面造 3000 个自引用环 → `heap_bytes` 809KB→13.67MB → `{"op":"gc"}` 回 `reclaimed_bytes:12864088` → `heap_bytes` 回落 809KB；宿主 `qz_gc(rt)` 返回 0 且主RT 子进程 RSS 26084→5448 kB（`qz_gc(NULL)` = -1）。默认档无宿主驱动时堆稳定在 13.67MB 不回落（隐式 GC 确已关闭），对照组由此确认。
-**随机源实测（2026-10-15，`build-dbg` ISOLATED）**：`qzjs --seed=12345 <script>` 连跑两遍，`Math.random()` 8 连序列**逐位相同**；`--seed=99999` 序列不同；不带 `--seed` 两次不同（缺省仍时钟播种）。e2e 另含负控：把 `rt_host.c` 的 `--seed` argv 透传临时断掉 → 同种子两跑立刻不同（证明该 e2e 真的在守这条链，不是恒绿）。
-**GC 计数实测（2026-10-15，`build-dbg` ISOLATED）**：空脚本 rt（`--control-plane=local`）连发 `metrics` → `{"op":"gc"}`×2 → `metrics`：`gc_runs` 0→1→2，`gc_last_us` 160/155，`gc_total_us` 160→315（=160+155），metrics 与 gc 回执同源一致。gtest `control_.gc_counters_track_explicit_drives` 另验证 `qz_gc()`（C API，msgq GC_RUN 路径）同样过账，三条显式驱动路径计数无洞。
+**Measured (2026-10-15, `build-dbg` ISOLATED + `build-thread` THREAD)**: the control plane creates 3000 self-referencing cycles → `heap_bytes` 809KB→13.67MB → `{"op":"gc"}` replies `reclaimed_bytes:12864088` → `heap_bytes` falls back to 809KB; host `qz_gc(rt)` returns 0 and the mainRT child RSS goes 26084→5448 kB (`qz_gc(NULL)` = -1). In the default mode with no host drive the heap stays at 13.67MB and does not fall back (implicit GC is indeed off), which confirms the control.
+**Random source measured (2026-10-15, `build-dbg` ISOLATED)**: `qzjs --seed=12345 <script>` run twice, the 8-call `Math.random()` sequence is **bit-identical**; `--seed=99999` differs; without `--seed` the two runs differ (the default is still clock seeding). The e2e also has a negative control: temporarily disconnect the `--seed` argv pass-through in `rt_host.c` → the same seed immediately gives different runs (proving the e2e really guards this chain rather than being always green).
+**GC counter measured (2026-10-15, `build-dbg` ISOLATED)**: on an empty-script rt (`--control-plane=local`) sending `metrics` → `{"op":"gc"}`×2 → `metrics`: `gc_runs` 0→1→2, `gc_last_us` 160/155, `gc_total_us` 160→315 (=160+155), metrics and the gc reply agreeing from the same source. The gtest `control_.gc_counters_track_explicit_drives` separately verifies that `qz_gc()` (C API, msgq GC_RUN path) is accounted the same way, so all three explicit drive paths are counted with no hole.
 
-**边界**：确定性是 qzvm 的**机制**（引擎内可否复现）；「用不用、播什么种子」是宿主 **policy**（`qz_config_t` 注入）。与 `[[c-js-layering]]` 同款分工。
-
----
-
-## 3. 边界归属
-
-### 3.1 qzvm 包含（用户裁决）
-
-| 内容 | 位置 | 说明 |
-| --- | --- | --- |
-| JS 引擎 | QuickJS-ng（子模块） | 无引擎无 JS |
-| realm 生命周期 + eval/compile + tick | `context.c` `vm_core.c` `ext_lifecycle.c` | 内核 |
-| `qz.*` 原语 | `src/qzvm/aot/qzvm.js`（AOT runtime）+ `emitter.js`/`wasm-encoder.js` | AOT 值原语（f64 NaN-box；i64/BigInt 跨界），编译产物 import 的表面 |
-| 调试核 | `debugger.c`（1145 行，`qz_debug_*`） | **引擎调试能力**：断点/步进/暂停，回调驱动，零 OS，强绑 QuickJS 引擎 hook |
-| 扩展注册**机制** | `ext_lifecycle.c` + `qz_ext_registry.h` | 遍历常表调钩子 = 机制 |
-| 引擎 patches | `src/qzvm/patches/*.patch`（DAP debugger + bc-reader 加固） | 对 QuickJS-ng 的改动，随 VM 绑定 |
-| wasm 引擎绑定 | `ext_wamr.c`（2083 行）`ext_wasm3.c`（2170 行） | **构建形态而定**，见 §3.3 |
-
-### 3.2 qzjs 包含（不在 qzvm）
-
-| 内容 | 位置 | 为何不属 qzvm |
-| --- | --- | --- |
-| palette 接线（`js_pal_*` 43 个） | `host/bridge.c` | 收 `JSValue` 的包装；**服务宿主 IO**，属 qzjs 边界 |
-| polyfill 注入 | `host/polyfill_load.c` | 宿主加载器 + WinterTC bundle |
-| Web API 扩展内容 | `src/ext/ext_compress.c` `ext_crypto.c` `ext_textcodec.c` | **Web API 能力**（CompressionStream/SubtleCrypto/TextCodec），非 VM 能力——经注册机制装入，但**内容不属 qzvm** |
-| IO 原语 | `io/uv_io.c` | OS 能力 |
-| 进程编排 | `host/worker.c` `ctx_orchestrate.c` | 宿主边界 |
-| 控制面 / DAP 传输层 | `control/control.c` `host/qzjs.c` `debugger_dap.c` | 宿主基础设施；**stdio + timer 皆 OS 依赖**，见约束① |
-| libuv 事件循环 | `host/thread.c` | 宿主线程/loop |
-
-**更正 §2.2 旧说法**：旧文档称「`ext_*` 零 uv，可无痛进 guest」——**错**。它们不在 qzvm，且是 Web API 能力，不应混入 VM 内核。它们通过 `qz_ext_registry` **注册机制**（属 qzvm）被装入。
-
-### 3.3 构建形态 × wasm 引擎绑定
-
-用户裁决：**in-module profile 下 qzvm 不含 wasm**。
-
-| 形态 | wasm 引擎绑定（`ext_wamr`/`ext_wasm3`） | 理由 |
-| --- | --- | --- |
-| native（standard/minimal） | **含** | AOT 后端：qzjs 需在 native 侧执行 wasm 产物 |
-| **in-module** | **不含** | qzvm 自身即 wasm（`libqzvm.wasm`）；宿主已在 wasm 外，无法再嵌 wasm 引擎 |
-
-即 `QZ_PROFILE=in-module` 时 `QZ_WITH_WAMR=QZ_WITH_WASM3=OFF`（已在 `CMakeLists.txt:43-48` 落地），且 `ext_wamr.c`/`ext_wasm3.c` **不进 guest 源集**。
+**Boundary**: determinism is qzvm's **mechanism** (whether it can be reproduced inside the engine); "whether to use it and which seed to play" is host **policy** (injected through `qz_config_t`). Same division of labour as `[[c-js-layering]]`.
 
 ---
 
-## 4. in-module 档的正确定性
+## 3. Boundary ownership
 
-**in-module = 把 qzvm 编成 wasm32 模块（`libqzvm.wasm`）的 qzjs 构建形态。**
+### 3.1 What qzvm contains (user decision)
 
-**关键更正**：in-module **不是**「qzjs 与外部宿主分层」，而是 **qzjs 内部两半的分层**：
+| Content | Location | Note |
+| --- | --- | --- |
+| JS engine | QuickJS-ng (submodule) | no engine, no JS |
+| realm lifecycle + eval/compile + tick | `context.c` `vm_core.c` `ext_lifecycle.c` | the core |
+| `qz.*` primitives | `src/qzvm/aot/qzvm.js` (AOT runtime) + `emitter.js`/`wasm-encoder.js` | AOT value primitives (f64 NaN-box; i64/BigInt crossing), the surface the compiled artifact imports |
+| debug core | `debugger.c` (1145 lines, `qz_debug_*`) | **engine debugging capability**: breakpoints/stepping/pause, callback-driven, zero OS, tightly bound to QuickJS engine hooks |
+| extension registration **mechanism** | `ext_lifecycle.c` + `qz_ext_registry.h` | walking a constant table and calling hooks = mechanism |
+| engine patches | `src/qzvm/patches/*.patch` (DAP debugger + bc-reader hardening) | changes to QuickJS-ng, bound to the VM |
+| wasm engine binding | `ext_wamr.c` (2083 lines) `ext_wasm3.c` (2170 lines) | **depends on build form**, see §3.3 |
+
+### 3.2 What qzjs contains (not in qzvm)
+
+| Content | Location | Why not qzvm |
+| --- | --- | --- |
+| palette wiring (`js_pal_*`, 43 of them) | `host/bridge.c` | wrappers that take `JSValue`; **serve host IO**, belong to the qzjs boundary |
+| polyfill injection | `host/polyfill_load.c` | host loader + WinterTC bundle |
+| Web API extension content | `src/ext/ext_compress.c` `ext_crypto.c` `ext_textcodec.c` `qz_text_encoding.c` (+ generated `qz_text_encoding_tables.h`) | **Web API capabilities** (CompressionStream/SubtleCrypto/TextCodec, TextEncoder/TextDecoder), not VM capabilities -- loaded through the registration mechanism, but **the content does not belong to qzvm** (the one guest-shared exception is noted below) |
+| IO primitives | `io/uv_io.c` | OS capabilities |
+| process orchestration | `host/worker.c` `ctx_orchestrate.c` | host boundary |
+| control plane / DAP transport | `control/control.c` `host/qzjs.c` `debugger_dap.c` | host infrastructure; **both stdio and timer are OS dependencies**, see constraint ① |
+| libuv event loop | `host/thread.c` | host thread/loop |
+
+**Correction of the old §2.2 claim**: the old document said "`ext_*` has zero uv and can move into the guest painlessly" -- **wrong**. They are not in qzvm, and they are Web API capabilities that should not be mixed into the VM core. They are loaded through the `qz_ext_registry` **registration mechanism** (which belongs to qzvm).
+
+**Shared standard-encoding exception**: `src/ext/qz_text_encoding.c` + generated `src/ext/qz_text_encoding_tables.h` are the only `src/ext` code compiled into the guest source sets. It is a pure QuickJS + libc WHATWG Encoding implementation (no host IO, no libuv, no polyfill JS); each environment calls `qz_text_encoding_init(ctx)` to install the `TextEncoder`/`TextDecoder` globals. It is compiled into both guests so the AOT guest's Encoding API matches the host's full WHATWG coverage (see §4).
+
+### 3.3 Build form × wasm engine binding
+
+User decision: **under the in-module profile qzvm contains no wasm**.
+
+| Form | wasm engine binding (`ext_wamr`/`ext_wasm3`) | Reason |
+| --- | --- | --- |
+| native (standard/minimal) | **yes** | AOT backend: qzjs needs to execute wasm artifacts on the native side |
+| **in-module** | **no** | qzvm itself is wasm (`libqzvm.wasm`); the host is already outside wasm and cannot embed another wasm engine |
+
+That is, with `QZ_PROFILE=in-module`, `QZ_WITH_WAMR=QZ_WITH_WASM3=OFF` (already landed at `CMakeLists.txt:43-48`), and `ext_wamr.c`/`ext_wasm3.c` **do not enter the guest source set**.
+
+### 3.4 "wasm" has three meanings (never interchangeable)
+
+| Meaning | Where it lives | Boundary |
+| --- | --- | --- |
+| **① WebAssembly engine / API exposed to JS** | qzjs native form: `ext_wamr.c` or `ext_wasm3.c` (selected by `QZ_WITH_WAMR`/`QZ_WITH_WASM3`), registering the `WebAssembly` global | User-visible WinterTC/WebAssembly capability of qzjs; not part of the minimal standalone qzvm core; **absent** from the in-module guest |
+| **② qzvm compiled to wasm (guest form)** | `QZ_PROFILE=in-module`: `libqzvm.wasm` (WASI guest) and `libqzvm-qzjs.wasm` (no-WASI, imports only `qz_host.*`) | qzvm's own wasm build form. Contains the VM core + guest entry + shared `qz_text_encoding.c`; contains **no** wasm engine, **no** polyfill, **no** Node compatibility layer; the guest/host boundary is `qz_host.*` imports + exported lifecycle/eval ABI |
+| **③ AOT compiler output** | `src/qzvm/aot/emitter.js` TS→wasm; `qzc` emits JS + wasm | A generic compilation target: the artifact declares standard-wasm imports and does not bind qzjs/qzvm. The host fulfils imports (`qz.*` JS shim or guest internals when in-module merged). DWARF debugging is the compiler/toolchain contract, not a qzvm feature |
+
+### 3.5 Node compatibility layer (`node-polyfill` / `node-compat`) boundary
+
+- **What it is**: an optional, replaceable consumer on top of qzjs — "qzjs + compatibility layer" produces Node compatibility. The seed implementation lives in `examples/node-compat/index.ts`; the contract is `docs/dev/node-compat.md`.
+- **Where it must not live**: **not** in qzjs's kernel (`src/host`, `src/io`, `src/control`, `src/ext`), **not** in the WinterTC polyfill bundle (`src/polyfill/src/**`), **not** in qzvm (`src/qzvm/**`), **not** compiled into `libqzvm.wasm` / `libqzvm-qzjs.wasm`, and **not** an AOT target.
+- **Contract**: uses only qzjs's public JS API (`globalThis.qzjs` such as `fs`/`storage`/`http2`/`evalScript`/`asyncContext`, WinterTC globals, `Worker`, timers, W3C fs); never reads internal `__native__`/PAL objects or internal headers. It adds no C code and does not load `.node`/N-API addons. Node-shaped semantics (arguments, error codes, module resolution) belong to this layer, not qzjs.
+- **Relation to wasm/AOT**: node-compat runs only where qzjs's public JS API surface exists; the AOT guest (which has no WinterTC polyfill) is out of scope unless that public surface is provided.
+- **Known deviation (audit 2026-12-24)**: `examples/node-compat/index.ts` currently reads `g.__native__` directly for `pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`, `os.*` host facts (`cpuCount`/`freemem`/`totalmem`/`uptime`/`machine`/`version`), `memoryUsage`/`cpuUsage`/`resourceUsage`, `writeStdout`/`writeStderr`, and `execSync`. This violates the public-JS-API-only contract. The fix is to expose the needed host capabilities as public `qzjs` JS API (or degrade in the layer); `__native__` must not be promoted to a public contract.
+
+---
+
+## 4. The correct definition of the in-module profile
+
+**in-module = the qzjs build form that compiles qzvm into a wasm32 module (`libqzvm.wasm`).**
+
+**Key correction**: in-module is **not** "qzjs layered against an external host", it is **layering between the two halves inside qzjs**:
 
 ```
-qzjs 运行时
-  ├─ wasm 外的 C 层：libuv 事件循环 + IO 原语 + 控制面 + 进程编排
-  │                  （qzjs 的 native 部分，仍是 qzjs 的责任）
-  └─ wasm 内的 qzvm：引擎 + qz.*（无 wasm 引擎，无 libuv，无 DAP 传输层）
+qzjs runtime
+  ├─ C layer outside wasm: libuv event loop + IO primitives + control plane + process orchestration
+  │                  (qzjs's native part, still qzjs's responsibility)
+  └─ qzvm inside wasm: engine + qz.* (no wasm engine, no libuv, no DAP transport)
 ```
 
-**DAP 不在 in-module 的 wasm 内**（已核实）：guest 源集 = `context.c`/`vm_core.c`/`ext_lifecycle.c`/`guest_entry.c` 四源，**不含 `debugger.c`/`debugger_dap.c`**；且 `QZ_BUILD_DEBUGGER` 默认 OFF。故 in-module 形态（乃至 native 缺省）**无调试能力**——调试核 `debugger.c` 零 OS、本可进 guest，属待补（§6 待办 #6）。
+**DAP is not inside the in-module wasm** (verified): the WASI guest source set is `context.c`/`vm_core.c`/`ext_lifecycle.c`/`guest_entry.c` + the shared standard encoding implementation `../ext/qz_text_encoding.c`; it does **not include `debugger.c`/`debugger_dap.c`, `ext_wamr.c`/`ext_wasm3.c`, any `src/polyfill` JS bundle, or the Node compatibility layer**. The no-WASI `qzvm-qzjs-guest` (`libqzvm-qzjs.wasm`) additionally includes `guest_qzjs_host.c`. `QZ_BUILD_DEBUGGER` defaults to OFF, so the in-module form (and even the native default) **has no debugging capability** -- the debug core `debugger.c` is zero-OS and could go into the guest, so this is pending (§6 item #6).
 
-- qzjs **仍持有 JS 运行时**——就是那块 `libqzvm.wasm`。运行时必然有 JS 引擎，永不"没有 JS"。
-- wasm 外的 C 层**不直接**持 `JSContext`（JSContext 在 wasm 内），但它通过 `libqzvm.wasm` 的导出驱动 JS——JS 运行时**属于**这个进程。
-- 分界桥：wasm 外的原生 IO 完成 → `qz_host.*` import → wasm 内 qzvm 的 `qz_tick` 拉取 → `JS_Call` resolve（回流模型）。
+- qzjs **still owns a JS runtime** -- that `libqzvm.wasm`. A runtime necessarily has a JS engine and is never "without JS".
+- The C layer outside wasm does **not directly** hold a `JSContext` (it lives inside wasm), but it drives JS through `libqzvm.wasm`'s exports -- the JS runtime **belongs to** this process.
+- The bridge: native IO outside wasm completes → `qz_host.*` import → qzvm inside wasm pulls via `qz_tick` → `JS_Call` resolves (return-flow model).
 
 ---
 
-## 5. 与其它文档的关系
+## 5. Relationship to other documents
 
-| 文档 | 维度 | 关系 |
+| Document | Dimension | Relationship |
 | --- | --- | --- |
-| `docs/architecture/c-js-layering.md` | **C vs JS**（哪些进 C、哪些进 JS） | 正交；本文管 **qzvm vs qzjs**（都在 C 侧） |
-| `src/qzvm/aot/IN_MODULE_DESIGN.md` | in-module 构建细节 | 本文是其**基础框架**；旧措辞须按本文回改 |
-| `docs/qwrt-architecture-design.md` | 旧 PAL 架构 | **已废弃**（2026-08-12 libuv-native 迁移后） |
-| brain `[[release-artifact-topology]]` | 发行产物拓扑 | 本文是「qzvm 独立可库」的基础 |
+| `docs/architecture/c-js-layering.md` | **C vs JS** (what goes into C, what into JS) | orthogonal; this document governs **qzvm vs qzjs** (both on the C side) |
+| `src/qzvm/aot/IN_MODULE_DESIGN.md` | in-module build details | this document is its **foundation**; old wording must be fixed against it |
+| `docs/qwrt-architecture-design.md` | old PAL architecture | **deprecated** (after the 2026-08-12 libuv-native migration) |
+| brain `[[release-artifact-topology]]` | release artifact topology | this document is the basis for "qzvm as a standalone library" |
 
 ---
 
-## 6. 待办（由本文派生）
+## 6. TODO (derived from this document)
 
-1. **DAP 传输层出 qzvm**（约束①唯一实质残留）：`debugger_dap.c` → `src/host/`；qzvm 只留 `debugger.c`；`qz_t.dap_timer*` 随传输层移出核心。
-2. **立独立 qzvm 构建单元**（约束②）：`libqzvm` target + 独立公开头。
-3. **回改旧文档**（已做）：`IN_MODULE_DESIGN.md` 术语/标题/§2.2/§10.5；brain `in-module-design` 增 reversal。
-4. **qz_t 结构切分**：核心字段（magic/jsrt/config/contexts）与宿主字段（loop/thread/msgq/proc/ctl）分离，使 uv 类型对 qzvm 编译期不可达。
-5. **AOT 调试能力（已落地，2026-10-15）**：① 编译器侧——emitter 产 wasm **DWARF** 行表（`.debug_abbrev/.debug_info/.debug_line/.debug_str`，`aot/wasm-dwarf.js`，`--debug` 同时开 name 段）。② 消费侧——WAMR 启用 `WASM_ENABLE_DEBUG_INTERP`（GDB RSP，CMake `QZ_WITH_WAMR_DEBUG_INTERP`，默认 OFF）。**DWARF 消费方是打了 `lldb_wasm.patch` 的定制 lldb，不是 WAMR**——debug-engine 全库无 DWARF 解析器，只报 wasm 偏移 PC。纯 qzvm 调试核（`qz_debug_*`）对 AOT **完全不适用**。编译器侧是通用工具职责，非 qzvm 职责。详见 brain `[[debugging-layering]]`。
-6. **in-module 调试核**：guest 源集（context/vm_core/ext_lifecycle/guest_entry）**不含 `debugger.c`** → in-module 形态无任何调试能力；调试核零 OS，本可进 guest。
-7. **wasm 执行侧调试**（qzjs 跑 wasm 时调试谁）：qzjs 有**三个**可执行体——native QuickJS、guest 内 QuickJS（in-module）、WAMR **wasm 模块**（AOT/interp）。三者调试通道**互不通用**：
-   - **guest 内 JS**（in-module，调试对象=wasm 里的 JS）：**唯一可行**通道 = 调试核进 guest 源集 + 命令经 `qz_host.*` import 面回流到 host 接 DAP（与现有 `qz_host_drain` 回流同构）。**不可**用 WAMR debug-interp——那调试的是 wasm **指令**，不是 guest 内的 JS。
-   - **wasm 模块本身**（TS→wasm，调试对象=wasm 指令）：WAMR `WASM_ENABLE_DEBUG_INTERP`（debug-engine/gdbserver，GDB RSP）——CMake `QZ_WITH_WAMR_DEBUG_INTERP`（默认 OFF）已接通；debug-engine **不解 DWARF**（全库无解析器，只报 PC 偏移），行映射由编译器产 DWARF、由定制 lldb 消费。
-   - **native 内 JS**：走 `debugger.c` + DAP（现状）。
-8. **AOT 不可源码级调试**：WAMR `WASM_ENABLE_DEBUG_AOT`（`aot/debug/jit_debug.c`）**只产 jitdump/perf map**（`perf record` 用），**无行表、无源码映射** → **AOT 执行形态**不可步进。源码级调试须走 **bytecode/interp 形态** + 上面 #5 的 DWARF 段 + debug-interp（AOT 实例被 WAMR 直接拒绝绑调试实例）。
-9. **GC 确定性落地（约束③派生，全部完成）**：① 随机种子注入 ✅（引擎 patch `engine-seed.patch` + `qz_config_t.random_seed` + `QZ_ABI_VERSION` 2 + 宿主 argv/CLI 接线 + worker 派生）、② 显式 GC 驱动点 ✅、③ 接线 `JS_SetGCThreshold` ✅、④ 可观测（`reclaimed_bytes`/`heap_bytes`）✅、⑤ 接线 `JS_SetMemoryLimit` ✅（`qz_config_t.memory_limit` + `rt_host` argv + worker 继承 + e2e `test/test_mem_limit_e2e.sh`，`QZ_ABI_VERSION` 2→3）、⑥ GC 驱动计数/暂停时长 ✅（唯一入口 `qz_gc_drive` 收口三处调用点；`rt->gc_runs/gc_last_us/gc_total_us` 经 `"gc"` op 回执与 `metrics` 暴露）—— 详见 §2 约束③「落地状态」。**附带发现（已修）**：引擎 OOM 是 uncatchable error（脚本捕不到），此前 `qz_js_call_cleanup` 会静默吞掉入站派发里未处理的异常 → 超限时宿主只见超时。现 `qz_dispatch_message` 在 `JS_Call` 后检测 `JS_IsException` → 投递 `{"type":"error","error":"dispatch-failed","detail":"..."}` 帧（OOM 双重失败退静态 `out-of-memory` 帧）。
+1. **Move the DAP transport out of qzvm** (the only substantial residual of constraint ①): `debugger_dap.c` → `src/host/`; qzvm keeps only `debugger.c`; `qz_t.dap_timer*` moves out of the core with the transport layer.
+2. **Create an independent qzvm build unit** (constraint ②): `libqzvm` target + an independent public header.
+3. **Fix older documents** (done): `IN_MODULE_DESIGN.md` terms/title/§2.2/§10.5; brain `in-module-design` gains a reversal.
+4. **Split the qz_t struct**: separate core fields (magic/jsrt/config/contexts) from host fields (loop/thread/msgq/proc/ctl) so uv types are unreachable at qzvm compile time.
+5. **AOT debugging capability (landed, 2026-10-15)**: ① compiler side -- the emitter produces a wasm **DWARF** line table (`.debug_abbrev/.debug_info/.debug_line/.debug_str`, `aot/wasm-dwarf.js`, `--debug` also enables the name section). ② consumer side -- WAMR enables `WASM_ENABLE_DEBUG_INTERP` (GDB RSP, CMake `QZ_WITH_WAMR_DEBUG_INTERP`, default OFF). **The DWARF consumer is a custom lldb with `lldb_wasm.patch`, not WAMR** -- debug-engine has no DWARF parser at all and only reports wasm offset PCs. The pure qzvm debug core (`qz_debug_*`) is **completely inapplicable** to AOT. The compiler side is the general tool's job, not qzvm's. See brain `[[debugging-layering]]`.
+6. **in-module debug core**: the guest source set (context/vm_core/ext_lifecycle/guest_entry) **does not include `debugger.c`** → the in-module form has no debugging capability at all; the debug core is zero-OS and could go into the guest.
+7. **Debugging the wasm execution side** (whom to debug when qzjs runs wasm): qzjs has **three** executables -- native QuickJS, guest QuickJS (in-module), the WAMR **wasm module** (AOT/interp). Their debug channels are **mutually incompatible**:
+   - **JS inside the guest** (in-module, debug target = JS in wasm): the **only feasible** channel = the debug core in the guest source set + commands flowing back through the `qz_host.*` import surface to a host that speaks DAP (isomorphic to the existing `qz_host_drain` return flow). WAMR debug-interp **cannot** be used -- that debugs wasm **instructions**, not the JS inside the guest.
+   - **The wasm module itself** (TS→wasm, debug target = wasm instructions): WAMR `WASM_ENABLE_DEBUG_INTERP` (debug-engine/gdbserver, GDB RSP) -- CMake `QZ_WITH_WAMR_DEBUG_INTERP` (default OFF) is already wired; debug-engine **does not understand DWARF** (no parser at all, only PC offsets), so line mapping is produced by the compiler as DWARF and consumed by the custom lldb.
+   - **JS in native**: `debugger.c` + DAP (current state).
+8. **AOT cannot be source-level debugged**: WAMR `WASM_ENABLE_DEBUG_AOT` (`aot/debug/jit_debug.c`) **only produces jitdump/perf map** (for `perf record`), **no line table, no source mapping** → the **AOT execution form** cannot be stepped. Source-level debugging must use the **bytecode/interp form** + the DWARF sections from #5 + debug-interp (an AOT instance is rejected outright by WAMR when binding a debug instance).
+9. **GC determinism landed (derived from constraint ③, all done)**: ① random seed injection ✅ (engine patch `engine-seed.patch` + `qz_config_t.random_seed` + `QZ_ABI_VERSION` 2 + host argv/CLI wiring + worker derivation), ② explicit GC drive points ✅, ③ wire `JS_SetGCThreshold` ✅, ④ observability (`reclaimed_bytes`/`heap_bytes`) ✅, ⑤ wire `JS_SetMemoryLimit` ✅ (`qz_config_t.memory_limit` + `rt_host` argv + worker inheritance + e2e `test/test_mem_limit_e2e.sh`, `QZ_ABI_VERSION` 2→3), ⑥ GC drive count/pause duration ✅ (single entry `qz_gc_drive` funnels the three call sites; `rt->gc_runs/gc_last_us/gc_total_us` exposed via the `"gc"` op reply and `metrics`) -- see §2 constraint ③ "Landing status". **Incidental finding (fixed)**: engine OOM is an uncatchable error (scripts cannot catch it); previously `qz_js_call_cleanup` silently swallowed unhandled exceptions in inbound dispatch → on over-limit the host only saw a timeout. Now `qz_dispatch_message` detects `JS_IsException` after `JS_Call` → posts a `{"type":"error","error":"dispatch-failed","detail":"..."}` frame (a double failure on OOM falls back to a static `out-of-memory` frame).
+10. **Remove the Node compat layer's internal `__native__` access**: `examples/node-compat/index.ts` reads `g.__native__` for host facts (`pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`, `os.*`, `memoryUsage`/`cpuUsage`/`resourceUsage`, `writeStdout`/`writeStderr`, `execSync`), violating the public-JS-API-only contract (§3.5). Promote those capabilities to public `qzjs` JS API (or degrade in the layer); `__native__` stays internal.
+11. **Keep the guest source-set list current**: update §4 whenever guest inputs change (today: the four VM/guest sources + `../ext/qz_text_encoding.c`; no-WASI adds `guest_qzjs_host.c`).

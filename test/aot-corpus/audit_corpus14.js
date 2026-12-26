@@ -1,4 +1,4 @@
-// 差分审计语料（第十四批）：this 绑定矩阵 / undefined·null 访问 / 原型与继承 / 别名与共享 / 边界收尾。
+// Differential audit corpus (batch 14): this binding matrix / undefined·null access / prototypes and inheritance / aliasing and sharing / edge wrap-up.
 module.exports = [
   { name: "this-bind-matrix", fn: "f", ts: `class C { v: any = 5; m(): any { return this.v; } }
 export function f(): any {

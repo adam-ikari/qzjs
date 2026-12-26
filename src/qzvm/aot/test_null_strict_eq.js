@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 "use strict";
-/* null 是固定 tagged 句柄 0x7FF9|1；x === null / !== null 可在 wasm 内直接比位，免 qz.seq。 */
+/* null is the fixed tagged handle 0x7FF9|1; x === null / !== null can compare bits in wasm, avoiding qz.seq. */
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

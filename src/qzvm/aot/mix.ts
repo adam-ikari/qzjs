@@ -174,3 +174,234 @@ function delAccessor(): any {
   return (before === 5 ? 1 : 0) + (after === undefined ? 10 : 0)
        + (("gv" in o) ? 100 : 0);                                           // V8: 11
 }
+
+// unshift 展开实参：非标识符接收者 + spread 不走 arr_apply 快分支，落通用 method_call →
+// doArrMethod，此前只插 a0，其余实参静默丢失（o.a.unshift(...[1,2,3]) → [1,9] 而非 [1,2,3,9]）。
+function arrUnshiftSpread(): any {
+  const o: any = { a: [9] };
+  const xs: any[] = [1, 2, 3];
+  const n = o.a.unshift(...xs);
+  return n + ":" + o.a.join(",");
+}
+
+// splice 带插入项：method_spread 的溢出槽传整个实参数组（ovf[0] = 实参 0），而宿主约定
+// ovf[0] 是已在 a3 的实参 3 的哑元，doArrMethod 的 splice 又完全不看溢出槽 →
+// 第 3 个参数起（插入项）静默丢失：splice(...[1,2,8]) 得 [1,4] 而非 [1,8,4]。
+function arrSpliceSpread(): any {
+  const a: any = [1, 2, 3, 4];
+  const d = a.splice(...[1, 2, 8] as any);
+  return d.join(",") + "|" + a.join(",");
+}
+
+// toSpliced 带插入项：与 splice 同病，doArrMethod 的 toSpliced 只看 a2、a3，
+// 第 4 个实参起落溢出槽 ex 被忽略 → a.toSpliced(1,2,8,9,10) 得 [1,8,9,4] 而非 [1,8,9,10,4]。
+function arrToSplicedExtra(): string {
+  const a = [1, 2, 3, 4];
+  const r = (a as number[] & { toSpliced(...xs: number[]): number[] }).toSpliced(1, 2, 8, 9, 10);
+  return r.join(",") + "|" + a.join(",");
+}
+
+// with 的越界索引：doArrMethod 对负索引用 slice 拼接（越界静默成 no-op）且从不校验范围
+// （JS：索引 ≥ length 或 < -length → RangeError）；缺索引时 toJS(undefined) 直接落 0。
+function copyRangeOob(): any {
+  const a: any = [1, 2, 3];
+  let w = "";
+  try { a.with(5, 9); } catch (e: any) { w = w + (e instanceof RangeError ? 1 : 0); }
+  try { a.with(-5, 9); } catch (e: any) { w = w + (e instanceof RangeError ? 1 : 0); }
+  try { a.with(3, 9); } catch (e: any) { w = w + (e instanceof RangeError ? 1 : 0); }
+  return w + "|" + a.with(2, 9).join(",");   // V8: 111|1,2,9
+}
+
+// toSpliced 的 start 不抛错而是夹取（与 splice 同）；deleteCount 负数/小数按 ToIntegerOrInfinity 夹取。
+function toSplicedRange(): any {
+  const a: any = [1, 2, 3];
+  return a.toSpliced(5, 1, 9).join(",") + "|" + a.toSpliced(-5, 1, 9).join(",") + "|"
+       + a.toSpliced(1, -2, 8).join(",") + "|" + a.toSpliced(1.7, 1.9, 8).join(",");   // V8: 1,2,3,9|9,2,3|1,8,2,3|1,8,3
+}
+
+// 缺索引：a.with() 的 index 是 undefined → ToIntegerOrInfinity = 0 → 等价 with(0, undefined)。
+function withNoIndex(): any {
+  const a: any = [1, 2, 3];
+  return a.with().join(",") + "|" + a.join(",");   // V8: ,2,3|1,2,3
+}
+
+// 负索引 with 与 toSpliced 的合法负值（-1/-length）仍必须正确（守修复不过界）
+function copyRangeNegOk(): any {
+  const a: any = [1, 2, 3, 4];
+  return a.with(-3, 9).join(",") + "|" + a.toSpliced(-4, 1, 8).join(",") + "|" + a.with(-1, 7).join(",");
+}
+
+// at index conversion follows ToIntegerOrInfinity: undefined and NaN both become 0.
+// It used Math.trunc directly, so both stayed NaN and every lookup was undefined.
+function atIndexConv(): any {
+  const a: any = [1, 2, 3];
+  const s: any = "abc";
+  return String(a.at()) + "|" + String(a.at(NaN)) + "|" + String(a.at(-1)) + "|"
+       + String(s.at()) + "|" + String(s.at(NaN)) + "|" + String(s.at(1.9));   // V8: 1|1|3|a|a|b
+}
+
+// null is a real argument, not an absent slot: the slot filter must drop only
+// undefined placeholders. It dropped null too, so push(...[null]) and
+// concat(null) silently lost the argument.
+function nullArgPresence(): any {
+  const o: any = { a: [1], s: "x" };
+  const n = o.a.push(...[null]);
+  return n + "|" + o.a.concat(null).join(",") + "|" + o.a.length + "|" + o.s.concat(null, 1);
+}
+
+// Argument presence: an absent slot and an explicit undefined argument are
+// different. The host used to infer presence from the slot value being
+// undefined, so toSpliced(1, undefined) deleted to the end, toSpliced() deleted
+// everything, splice(...[1, undefined]) removed items and a reduce initial value
+// of undefined was ignored.
+function argPresenceArr(): any {
+  const o: any = { a: [1, 2, 3] };
+  const a1 = o.a.toSpliced(1, undefined).join(",");
+  const a2 = o.a.toSpliced().join(",");
+  const d = o.a.splice(...[1, undefined]);
+  const r = [2].reduce(...[((x: any, y: any) => String(x) + ":" + String(y)) as any, undefined]);
+  const li = o.a.lastIndexOf(1, undefined);
+  return a1 + "|" + a2 + "|" + d.length + "|" + o.a.join(",") + "|" + r + "|" + li;   // V8: 1,2,3|1,2,3|0|1,2,3|undefined:2|0
+}
+
+// Same presence rule for values: push and concat must keep undefined and null.
+function argPresenceVal(): any {
+  const o: any = { a: [] as any[] };
+  const n = o.a.push(...[undefined, null, 1]);
+  const s: any = "x";
+  return n + "|" + o.a.length + "|" + String(o.a[0]) + "|" + String(o.a[1]) + "|" + s.concat(undefined, null, 1);   // V8: 3|3|undefined|null|xundefinednull1
+}
+
+// matchAll returns an iterator (next/done/value), not an eagerly collected array.
+// The string-method host used to wrap it in Array.from, so `.next()` did not exist.
+function matchAllIter(): any {
+  const s: any = "a1b2";
+  const it: any = s.matchAll(/\d/g);
+  const first = it.next();
+  const second = it.next();
+  return first.value[0] + "|" + second.value[0] + "|" + it.next().done;   // V8: 1|2|true
+}
+
+// arr_apply: multi-argument array method on a dynamic receiver (no spread).
+// The in-module host exported it with a different signature than the qz.*
+// contract (instantiation LinkError) and called a named function instead of
+// applying the method to the receiver.
+function arrApplyMulti(): any {
+  const o: any = { a: [9] };
+  const n = o.a.push(1, 2);
+  o.a.unshift(3, 4);
+  const d = o.a.splice(1, 2, 7);
+  return n + "|" + o.a.join(",") + "|" + d.join(",");   // V8: 3|3,7,1,2|4,9
+}
+
+// Array callbacks on the in-module host: reduceRight was not implemented (fell
+// through to the JS fallback, which cannot call a wasm callback -> 0), and the
+// thisArg of map/filter/... was dropped.
+function cbReduceRight(): any {
+  const o: any = { a: [1, 2, 3] };
+  return o.a.reduceRight((acc: any, x: any, i: any) => acc + ":" + x + ":" + i, "s")
+       + "|" + [2].reduceRight(...[((x: any, y: any) => String(x) + ":" + String(y)) as any, undefined]);   // V8: s:3:2:2:1:1:0|undefined:2
+}
+function cbThisArg(): any {
+  const o: any = { a: [1, 2] };
+  const ctx: any = { k: 5 };
+  const f = function (this: any, v: any, i: any, arr: any) { return v + this.k + i + arr.length; };
+  return o.a.map(f, ctx).join(",") + "|" + o.a.filter(f, ctx).join(",");   // V8: 8,10|1,2
+}
+
+// A host method that throws must reach the wasm catch: the in-module fallback
+// swallowed the QuickJS exception and returned 0, so try/catch never ran.
+function errFromHostMethod(): any {
+  const o: any = { s: "ab" };
+  try { o.s.repeat(-1); return "no-throw"; } catch (e: any) { return String(e instanceof RangeError) + ":" + e.name; }   // V8: true:RangeError
+}
+
+// o["key"] must read the same POJO slot as o.key. The in-module host materialized
+// a JS copy that cannot carry closure values, so a method stored in a field read
+// undefined through the index form.
+function elemKeyRead(): any {
+  const o: any = { f: (x: any) => x === null ? "null" : String(x), n: 7 };
+  const h = o["f"];
+  return typeof h + "|" + String(o["f"](null)) + "|" + String(o["n"]) + "|" + String(o["missing"]);   // V8: function|null|7|undefined
+}
+
+// Symbol identity survives host round-trips: Symbol.for returns the same
+// registered symbol, Symbol() a fresh one. Both hosts compared handle indices,
+// so two calls gave different handles for the same symbol.
+function symEq(): any {
+  const a = Symbol.for("qz");
+  return [a === Symbol.for("qz"), Symbol("x") === Symbol("x")].join("|");   // V8: true|false
+}
+
+// Promise construction: the executor runs synchronously and resolve is a
+// callable host function. `new Promise` used to be a compile error in the
+// tagged backend, and the in-module host did not materialize closures.
+function promiseCtor(): any {
+  let ran = 0;
+  const p: any = new Promise<number>((resolve) => { ran = 7; resolve(1); });
+  return ran + "|" + typeof p + "|" + typeof p.then;   // V8: 7|object|function
+}
+
+// The then callback is a microtask: a second export reads the settled value
+// after the harness has ticked.
+let promiseOut = 0;
+function promiseAsyncStart(): any {
+  new Promise<number>((resolve) => { resolve(41); }).then((v: any) => { promiseOut = v + 1; });
+  return "started";
+}
+function promiseAsyncValue(): any { return promiseOut; }
+
+// Timers: the host timer table fires from the tick loop (in-module) or the
+// native event loop (JS host). clearTimeout must cancel before the tick.
+let timerFired = 0;
+function timerStart(): any {
+  const id: any = setTimeout(() => { timerFired = timerFired + 1; }, 0);
+  return typeof id;   // V8: number
+}
+function timerValue(): any { return timerFired; }
+function timerCleared(): any {
+  const id: any = setTimeout(() => { timerFired = timerFired + 100; }, 0);
+  clearTimeout(id);
+  return timerFired;
+}
+
+// queueMicrotask and setImmediate: both defer, read back after a tick.
+let microRan = 0;
+function microtaskStart(): any { queueMicrotask(() => { microRan = microRan + 1; }); return microRan; }   // 0
+function microtaskValue(): any { return microRan; }
+let immediateRan = 0;
+function immediateStart(): any { setImmediate(() => { immediateRan = immediateRan + 1; }); return immediateRan; }   // 0
+function immediateValue(): any { return immediateRan; }
+
+// performance.now(): the guest provides a monotonic clock object; the JS host
+// has Node's global. Both return a positive number.
+function perfNow(): any {
+  const t = performance.now();
+  return typeof t + "|" + (t > 0);   // V8: number|true
+}
+
+// TextEncoder/TextDecoder: the guest provides UTF-8 codecs (the JS host has
+// Node's). Lone surrogates encode as U+FFFD and invalid bytes decode to U+FFFD.
+function textCodec(): any {
+  const bytes: any = new TextEncoder().encode("héllo 世界");
+  const back: any = new TextDecoder().decode(bytes);
+  const lone: any = new TextEncoder().encode("\uD800");
+  const bad: any = new TextDecoder().decode(new Uint8Array([0x61, 0xff, 0x62]));
+  return bytes.length + "|" + back + "|" + lone.length + "|" + bad;   // V8: 13|héllo 世界|3|a�b
+}
+
+// Legacy encodings: the guest's native TextDecoder implements the full WHATWG encoding set
+// (QZ_WITH_NONUTF_ENCODINGS=ON). The Node host supports the same labels.
+function textCodecLegacy(): any {
+  const gbk: any = new TextDecoder("gbk").decode(new Uint8Array([0xD6, 0xD0, 0xB9, 0xFA]));
+  const sjis: any = new TextDecoder("shift_jis").decode(new Uint8Array([0x82, 0xA0]));
+  return gbk + "|" + sjis;   // V8: 中国|あ
+}
+
+// Builtin globals inside a lambda resolve at call time. They used to be
+// captured into an env cell that the initializer never wrote, so `Math`
+// read back undefined inside the closure.
+function builtinCapture(n: any): any {
+  const f = () => Math.max(n, 3);
+  return f();   // V8: max(n, 3)
+}

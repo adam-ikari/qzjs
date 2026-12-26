@@ -3,7 +3,7 @@
 > 定位：**qzjs — 通用嵌入式 JS 运行时（可嵌入 QuickJS）**，非专属应用运行时；为宿主/平台层将其用作"应用运行时引擎"预留灵活接口。
 > libuv-native、WinterTC 兼容、多上下文 + Web Workers、宿主↔运行时消息、
 > 原生扩展（TLS/crypto/compress/WASM）、独立 CLI、服务端能力（serve）。
-> 状态：滚动规划，随实际进展更新。最后更新：2026-09。
+> 状态：滚动规划，随实际进展更新。最后更新：2026-12。
 
 ## 一、现状基线（2026-09）
 
@@ -169,24 +169,29 @@ fetch 拦截 + Cache + update，2026-09 合入 master，见 D6）。
 ## 六、明确不做（边界）
 
 - **不内置**应用层路由 / 静态服务 / 缓存策略（example 演示如何做）。
-- **不做** Node.js 兼容层全量（`process` / `require` / `Buffer` 刻意缺席；按需补 WinterCG 而非 Node API）。
+- **不做** Node.js 兼容层全量：内核不内置 Node API（`process` / `require` / `Buffer` 等刻意缺席）；Node JS API 表面由外部可选兼容层承担（`docs/dev/node-compat.md`、`examples/node-compat/`），只做 JS API 面，不承诺完整 Node，不支持原生 addon。
 - **不复活** uvhttp C 服务器（已被纯 JS serve() 取代；除非性能上 JS 无法满足再评估）。
 - **不引入**系统库依赖（全部 `add_subdirectory` 源码构建，严格 C99）。
 - **不做** 设备原语（GPIO / BLE / serial 类硬件抽象——属宿主层职责，qzjs 聚焦 JS 运行时 + 连接性）
 
-## 七、AOT 实验线（`experiment/aot-v2`）
+## 七、AOT 主线（`src/qzvm/aot`，emitter.js 唯一主线）
 
-> 目标口径见 brain `aot-roadmap`（G1–G5）。**覆盖率只是诊断指标，不是工作目标。**
+> 口径见 brain `aot-roadmap`。**第一要求是完全兼容 TS 代码**；覆盖率只是诊断指标，不是工作目标。
 
-| 目标 | 口径 |
+### 第一要求：完全兼容 TS 代码（2026-12-23 用户裁决）
+
+- 合法 TypeScript（类型剥离后的 JS 语义）在 AOT 下必须与解释器可观察行为一致；async/await、Promise、定时器、续体、模块初始化、异常、闭包、类等任何合法写法不得因未覆盖而拒绝或静默错值。
+- 兼容性是第一道阻塞闸门；语义可由 wasm 或透明 interp 回退交付，但所有合法 TS 必须能正确运行。
+- G1–G5 是兼容性成立之后的第二层优化目标，不得以性能、体积、覆盖率或工期反向缩小 TS 兼容范围；原「收缩为热点计算模块专用、含挂起语义代码永久留 interp」的条款作废。
+
+| 优化目标（第二层，兼容性之后） | 口径 |
 |---|---|
-| G1 热点加速（主指标） | 无挂起语义热点计算路径，C1 Slim 真机相对 interp ≥ 3×（p50） |
+| G1 热点加速 | 无挂起语义热点计算路径，C1 Slim 真机相对 interp ≥ 3×（p50） |
 | G2 翻转准入 | 翻转须带该模块代表性负载前后 p50，≥ 1.5× 才保留，否则回退；只翻热点 top-N 且不含 async/generator |
 | G3 体积预算 | 应用总 JS 载荷（wasm+interpJs）相对 interp-only ≤ +10%（超则须该模块 ≥ 2× 才可例外） |
 | G4 正确性闸门 | glue_audit 5/5、audit_diff 全量 0 diff、clash 绿；双状态 = 发布阻塞 |
 | G5 启动不退化 | 冷启动到首次 JS 执行 ≤ 80ms（基线 60–70ms） |
 
-决策：先做 P2（M4 单模块合并）可行性评估；G1 仍达不到则收缩为「热点计算模块专用」，含挂起语义代码永久留 interp。
 验收台：`bench/aot-product`（zod 校验 / JSON→对象 / 纯计算，输出 p50/p95 + 载荷字节）。
 
 ## 八、参考
@@ -195,3 +200,21 @@ fetch 拦截 + Cache + update，2026-09 合入 master，见 D6）。
 - `brain/pages/` — 各领域决策（worker-transferable、wintertc-byob-streams、wasm-engine-integration、service-worker-stack 等 36 页）
 - `examples/httpserver/` — 应用层完整 HTTP 服务器示例
 - `test/` — gtest 套件 + e2e + mock_libuv
+
+## 九、待确认的已知缺陷
+
+### K1 PROCESS worker 内首次访问 Web Storage 即挂死（已修复 2026-12-17）
+
+- **现象**：PROCESS 后端 worker 内首次访问 `localStorage`/`sessionStorage`（如 `localStorage.length`、`setItem`）后，worker 不再继续执行，父线程收不到后续 `postMessage`；THREAD 后端 worker 不挂 storage（基线，符合设计）。
+- **根因**：worker 的 storage 调用是同步 RPC；所有者侧 `__qz_storage_dispatch__` 只在 lazy 的 LS 单元物化时注册。主 runtime 从未访问过 Web Storage 时该单元未物化，请求帧被静默丢弃，worker 永久阻塞。
+- **修复**：W（worker）lazy 单元的 setup 在所有者侧（`pal.workerId` 不存在）级联 `ensureLS()`，即创建 worker 前物化 storage 单元；worker 自身不级联（中继/代理无需所有者 dispatch）。`src/polyfill/src/index.js`。
+- **e2e 命令**：`bash test/test_worker_builtins_parity_e2e.sh <qzjs>`（真实 I/O 构建，如 `./build-modes/qzjs`）→ PASS。回退修复后该测试即红（`FAIL: process backend exit 124`），已双向验证。
+- **回归**：`test_polyfill_lazy_gtest` 15/15、`test_polyfill_gtest` 102/102、`test_worker_gtest` 30/30。
+
+### K2 THREAD worker 在 ISOLATED 构建里把 `workerBackend()` 报成 'process'（已修复 2026-12-17）
+
+- **现象**：ISOLATED 构建 + `QZ_WORKER_BACKEND=thread` 时，线程 worker 内部的 `pal.workerBackend()` 返回 `'process'`，于是 `setupLocalStorage` 挂上同步代理；一旦访问 storage 就阻塞在线程里（同步 RPC 无传输）。正常构建不可达，仅 e2e 后端覆盖钩子触发。
+- **根因**：`qz_worker_create` 里 worker runtime 的 `config` 被 calloc 清零，只继承 random_seed/memory_limit/CA；`worker_backend` 未设置。ISOLATED 构建里 PROCESS=0，零值即 'process'（THREAD 构建里 THREAD=0 所以不显形）。
+- **修复**：该函数只创建线程 worker（`uv_thread_create`），故显式置 `worker_backend = QZ_WORKER_BACKEND_THREAD`（`src/host/worker.c`）——按实际创建出的后端，而不是继承父配置。
+- **e2e 命令**：`bash test/test_worker_thread_storage_e2e.sh <qzjs>`（真实 I/O 构建）→ PASS；回退修复后该测试以 124 超时变红（已双向验证）。
+- **回归**：`test_worker_gtest` 30/30、`test_polyfill_lazy_gtest` 15/15。

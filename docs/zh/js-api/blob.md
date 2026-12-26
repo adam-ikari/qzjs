@@ -53,15 +53,6 @@ let bytes = new Uint8Array(buffer);
 console.log(bytes[0]); // 72（ASCII 'H'）
 ```
 
-### bytes()
-
-直接返回一个 `Uint8Array`（较新的 API，`arrayBuffer` 的替代方案）：
-
-```js
-let bytes = await blob.bytes();
-console.log(bytes); // Uint8Array(13)
-```
-
 ### slice(start?, end?, contentType?)
 
 从原始 Blob 的范围创建新的 Blob：
@@ -69,17 +60,6 @@ console.log(bytes); // Uint8Array(13)
 ```js
 let partial = blob.slice(0, 5);  // "Hello"
 let withType = blob.slice(7, 12, 'text/html');  // "World"
-```
-
-### stream()
-
-返回 Blob 数据的 `ReadableStream`：
-
-```js
-let stream = blob.stream();
-let reader = stream.getReader();
-let { value } = await reader.read();
-// value 是 Uint8Array
 ```
 
 ## File
@@ -103,7 +83,7 @@ file.size;            // 14
 file.type;            // "text/plain"
 ```
 
-File 继承所有 Blob 方法（`text()`、`arrayBuffer()`、`bytes()`、`slice()`、`stream()`）。
+File 继承所有 Blob 方法（`text()`、`arrayBuffer()`、`slice()`）。
 
 ## FormData
 

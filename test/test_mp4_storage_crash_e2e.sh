@@ -1,16 +1,16 @@
 #!/bin/bash
-# M-P4 e2e — 单所有者 storage 代理（§10.2）+ 崩溃恢复/孤儿回收（§9.3/§9.4）
-# 真进程路径（缺省 ISOLATED 构建，QZ_WORKER_BACKEND=process）：
-#   1. 跨进程 storage：worker 内 localStorage.* 经 kind=STORAGE 信封同步 RPC 到
-#      主RT 所有者执行——跨进程一致（worker 写主RT 读、主RT 写 worker 读）、
-#      同步 API 语义（含 QuotaExceededError 异常形状）、持久化落盘
-#   2. worker 崩溃（kill -9）→ 主RT 收 fd EOF → dispatch onerror（§9.3）+ 主RT
-#      继续存活并 spawn 新 worker；子进程被收尸（无 zombie）
-#   3. worker 自愿 close() → 静默（不误报 onerror）
-#   4. 主RT 崩溃（kill -9）→ 宿主 message_cb 收 {type:'error'}（§9.3）+ 退出码非零
-#      + worker 连锁自杀（§9.4，无残留）
-#   5. 宿主被杀 → 主RT + worker 自杀（§6.4/§9.4 孤儿回收，无泄漏进程）
-#   6. 洪泛：2000 条跨进程往返无丢失（计数 + 校验和精确），进程干净退出
+# M-P4 e2e -- single-owner storage proxy (§10.2) + crash recovery/orphan reclamation (§9.3/§9.4)
+# Real-process path (default ISOLATED build, QZ_WORKER_BACKEND=process):
+#   1. Cross-process storage: localStorage.* inside the worker goes through a synchronous RPC with a kind=STORAGE envelope to
+#      the main RT owner -- consistent across processes (worker writes, main RT reads; main RT writes, worker reads),
+#      synchronous API semantics (including the QuotaExceededError exception shape), persisted to disk
+#   2. Worker crash (kill -9) -> main RT gets fd EOF -> dispatches onerror (§9.3) + the main RT
+#      keeps living and spawns a new worker; the child is reaped (no zombie)
+#   3. Worker closes voluntarily -> silent (no false onerror)
+#   4. Main RT crash (kill -9) -> host message_cb gets {type:'error'} (§9.3) + non-zero exit code
+#      + the worker kills itself in a chain (§9.4, nothing left behind)
+#   5. Host killed -> main RT + worker kill themselves (§6.4/§9.4 orphan reclamation, no leaked processes)
+#   6. Flood: 2000 cross-process round trips with no loss (exact count + checksum), process exits cleanly
 # Usage: bash test/test_mp4_storage_crash_e2e.sh <path-to-qzjs>
 set -u
 AM="${1:-./build/qzjs}"
@@ -30,12 +30,12 @@ trap cleanup EXIT
 [ -x "$AM" ] || { echo "FAIL: qzjs binary not found at '$AM'"; exit 1; }
 fail() { echo "FAIL: $1"; [ -n "${2:-}" ] && { echo "--- got:"; printf '%s\n' "$2"; }; exit 1; }
 
-# fixtures 用 __ROOT__ 占位（repo 根运行时替换，CI 可移植）
+# Fixtures use the __ROOT__ placeholder (replaced with the repo root at run time, portable in CI)
 for f in "$DIR"/mp4-e2e/*.js; do
   sed "s#__ROOT__#$ROOT#g" "$f" > "$FIX/$(basename "$f")"
 done
 
-# 进程后端可用性探针（THREAD 编译下 processSpawn 显式报错，不静默降级）→ 跳过
+# Process backend availability probe (under a THREAD build processSpawn errors explicitly instead of degrading silently) -> skip
 cat > "$FIX/probe.js" <<EOF
 try { new Worker('file://$ROOT/test/mp4-e2e/worker_echo.js'); console.log('PROC-OK'); }
 catch (e) { console.log('PROC-ERR:' + e.message); }
@@ -43,10 +43,10 @@ EOF
 PROBE="$(timeout 15 "$AM" "$FIX/probe.js" 2>&1)"
 case "$PROBE" in
   *PROC-OK*) ;;
-  *) echo "SKIP: build has no process backend — $PROBE"; exit 0;;
+  *) echo "SKIP: build has no process backend -- $PROBE"; exit 0;;
 esac
 
-# ── 1: 跨进程 storage（worker 代理 → 主RT 所有者，§10.2）──
+# -- 1: cross-process storage (worker proxy -> main RT owner, §10.2) --
 export QZ_LOCALSTORAGE_FILE="$TMPLS/ls.json"
 OUT="$(timeout 30 "$AM" "$FIX/main_storage.js" 2>&1)" || fail "1 storage run"
 printf '%s\n' "$OUT" | grep -q "xproc:get=v1"        || fail "1 worker reads mainRT value" "$OUT"
@@ -69,7 +69,7 @@ printf '%s\n' "$OUT" | grep -q "main-ss-isolated:null"  || fail "1 mainRT sessio
 printf '%s\n' "$OUT" | grep -q "main-ls-isolated:null"  || fail "1 mainRT localStorage isolated from sessionStorage" "$OUT"
 grep -q '"skey"' "$TMPLS/ls.json" 2>/dev/null && fail "1 sessionStorage leaked into localStorage file" "$(cat "$TMPLS/ls.json" 2>/dev/null)"
 
-# ── 2: worker 崩溃注入（kill -9）→ 主RT onerror + 继续 + 收尸 ──
+# -- 2: worker crash injection (kill -9) -> main RT onerror + keeps going + reaps --
 "$AM" "$FIX/main_worker_crash.js" > "$FIX/crash.out" 2>&1 &
 HOSTPID=$!
 for _ in $(seq 1 100); do
@@ -91,19 +91,19 @@ OUT="$(cat "$FIX/crash.out" 2>/dev/null)"
 printf '%s\n' "$OUT" | grep -q "ONERROR:Worker process exited unexpectedly" || fail "2 mainRT onerror after worker crash (§9.3)" "$OUT"
 printf '%s\n' "$OUT" | grep -q "after-crash:echo:ping" || fail "2 fresh worker works after crash" "$OUT"
 printf '%s\n' "$OUT" | grep -q "CRASH-DONE" || fail "2 crash phase done" "$OUT"
-# 收尸（无 zombie）：被 SIGKILL 的 worker 必须已被父 waitpid 回收
+# Reaping (no zombie): the SIGKILLed worker must already be reaped by the parent's waitpid
 for _ in $(seq 1 50); do kill -0 "$WKPID" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$WKPID" 2>/dev/null && fail "2 zombie: worker $WKPID still present (not reaped)"
 wait "$HOSTPID" 2>/dev/null || fail "2 host exited abnormally after worker crash" "$OUT"
 HOSTPID=""
 
-# ── 3: worker 自愿 close() → 静默（不自报崩溃）──
+# -- 3: worker closes voluntarily -> silent (does not report a crash) --
 OUT="$(timeout 20 "$AM" "$FIX/main_selfclose.js" 2>&1)" || fail "3 selfclose run" "$OUT"
 printf '%s\n' "$OUT" | grep -q "WORKER-READY" || fail "3 worker ready" "$OUT"
 printf '%s\n' "$OUT" | grep -q "SELFCLOSE-DONE" || fail "3 selfclose done" "$OUT"
 printf '%s\n' "$OUT" | grep -q "SPURIOUS-ONERROR" && fail "3 self-close must not fire onerror" "$OUT"
 
-# ── 4: 主RT 崩溃（kill -9）→ 宿主 message_cb error（§9.3）+ worker 连锁自杀 ──
+# -- 4: main RT crash (kill -9) -> host message_cb error (§9.3) + worker chain suicide --
 "$AM" "$FIX/main_mainrt_hold.js" > "$FIX/rt.out" 2>&1 &
 HOSTPID=$!
 for _ in $(seq 1 100); do
@@ -120,7 +120,7 @@ HOSTPID=""
 OUT="$(cat "$FIX/rt.out" 2>/dev/null)"
 printf '%s\n' "$OUT" | grep -q "main-runtime-process-exited-unexpectedly" || fail "4 host message_cb error on mainRT crash (§9.3)" "$OUT"
 [ "$RC" -ne 0 ] || fail "4 host exit code must be non-zero on mainRT crash (got $RC)" "$OUT"
-# 连锁死亡（§9.4）：worker 的 parent-fd 随主RT 终结 → 自杀；两者都不残留
+# Chain death (§9.4): the worker's parent-fd ends with the main RT -> it kills itself; neither is left behind
 for _ in $(seq 1 50); do
   kill -0 "$MAINPID" 2>/dev/null || { kill -0 "$WKPID" 2>/dev/null || break; }
   sleep 0.1
@@ -128,7 +128,7 @@ done
 kill -0 "$WKPID" 2>/dev/null && fail "4 orphan worker $WKPID survived mainRT death (chain death §9.4)"
 kill -0 "$MAINPID" 2>/dev/null && fail "4 killed mainRT $MAINPID still present (zombie?)"
 
-# ── 5: 宿主被杀 → 主RT + worker 自杀（§6.4/§9.4 孤儿回收）──
+# -- 5: host killed -> main RT + worker kill themselves (§6.4/§9.4 orphan reclamation) --
 "$AM" "$FIX/main_mainrt_hold.js" > "$FIX/orph.out" 2>&1 &
 HOSTPID=$!
 for _ in $(seq 1 100); do
@@ -146,7 +146,7 @@ kill -0 "$MAINPID" 2>/dev/null && fail "5 orphan mainRT $MAINPID survived host d
 for _ in $(seq 1 100); do kill -0 "$WKPID" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$WKPID" 2>/dev/null && fail "5 orphan worker $WKPID survived host death (§9.4)"
 
-# ── 6: 洪泛 2000 条跨进程往返，无丢失（计数 + 校验和精确）──
+# -- 6: flood 2000 cross-process round trips, no loss (exact count + checksum) --
 cat > "$FIX/flood.js" <<EOF
 var keep = setInterval(function () {}, 50);
 var w = new Worker('file://$ROOT/test/mp4-e2e/worker_echo.js');

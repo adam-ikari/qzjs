@@ -33,13 +33,13 @@ setTimeout((name, age) => {
 clearTimeout(id);
 ```
 
-### 最小延迟
+### 延迟范围
 
-嵌套 timeout 的延迟被限制为最少 **4ms**（浏览器约定）。小于 0 的值被视为 0（尽快执行）。
+延迟被限制在 `0..2147483647`：小于 0 的值和非数字都视为 0（尽快执行）。没有浏览器那种 **4ms 嵌套限制**，所以 `setTimeout(cb, 0)` 链不会随嵌套深度变慢。
 
 ### 返回值
 
-`setTimeout` 和 `setInterval` 返回数字句柄（而非对象）。这些句柄是每个上下文独立的，在清除后会被重用。
+`setTimeout` 和 `setInterval` 返回数字句柄（而非对象）。`setTimeout` 的句柄是每个上下文内的槽位下标（`0` 是有效句柄），在清除或触发后会被重用；`setInterval` 的句柄是负数，单调递减、从不重用。两个区间不会冲突，`clearTimeout` / `clearInterval` 都能接受。
 
 ## setInterval
 
@@ -87,11 +87,10 @@ uv_timer_start(1s, 单次) 在 qzjs 的内部循环上
 
 ## 最大定时器数量
 
-每个上下文在所有句柄类型（定时器 + 文件系统 + HTTP）中共支持最多 `QZ_MAX_HANDLES`（256）个句柄。在表满时创建定时器返回 `0`（无效句柄），且回调永远不会被调用。
+每个上下文最多支持 `QZ_MAX_HANDLES`（256）个并发定时器句柄。在表满时创建定时器会抛出 `RangeError: too many timers`，而不是返回句柄，因此回调永远不会被调用。单次定时器在触发或被清除时释放槽位。
 
 ## 注意事项
 
 - 定时器精度即 libuv 的精度（约 1ms）
 - 不需要 `queueMicrotask` 包装器——它作为 `globalThis.queueMicrotask` 可用
-- 嵌套深度超过 5 层的 `setTimeout` 调用被限制为最少 4ms 延迟
 - `setTimeout(cb, 0)` 在下一个事件循环 tick 时执行，而非立即执行

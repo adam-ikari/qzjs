@@ -1,4 +1,4 @@
-// 差分审计语料（第二十三批）：新数组方法 / fromEntries / 迭代期间修改 / getter 抛错 / 原型遮蔽 / delete 与稀疏 / 深可选链。
+// Differential audit corpus (batch 23): new array methods / fromEntries / mutation during iteration / throwing getters / prototype shadowing / delete and sparse arrays / deep optional chaining.
 module.exports = [
   { name: "array-new-methods", fn: "f", ts: `export function f(): any {
   const out: any = [];

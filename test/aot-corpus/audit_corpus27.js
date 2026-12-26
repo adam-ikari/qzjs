@@ -1,4 +1,4 @@
-// 差分审计语料（第二十七批）：类特性进阶（super/静态继承/getter-setter 副作用/计算属性 Symbol）/ JSON 边界 / RegExp 标志 / 运算符边角 / new.target / Error 子类 / 解构默认值 / spread 混用。
+// Differential audit corpus (batch 27): advanced class features (super/static inheritance/getter-setter side effects/computed Symbol properties) / JSON edges / RegExp flags / operator corners / new.target / Error subclasses / destructuring defaults / mixed spread.
 module.exports = [
   { name: "class-super-methods", fn: "f", ts: `class A { greet(): any { return "A.greet"; } base(): any { return "A.base " + this.tag(); } tag(): any { return "A"; } }
 class B extends A { tag(): any { return "B"; } greet(): any { return "B.greet+" + super.greet(); } callbase(): any { return super.base(); } }
@@ -87,7 +87,7 @@ export function f(): any {
   out.push(x **= 3, x, x **= 0, x);
   x = 10; out.push(x %= 3, x, x <<= 2, x, x >>= 1, x);
   x = 5; out.push(x &= 3, x, x |= 8, x, x ^= 2, x, x >>>= 1, x);
-  out.push(2 ** 3 ** 2, (-2) ** 2, 2 ** -2);   // -2 ** 2 是 JS 语法错误（一元前不得直接接 **），已删
+  out.push(2 ** 3 ** 2, (-2) ** 2, 2 ** -2);   // -2 ** 2 is a JS syntax error (a unary prefix cannot be followed directly by **); removed
   out.push(0.1 + 0.2, Math.round((0.1 + 0.2) * 1e9) / 1e9, 0.1 + 0.2 === 0.3);
   out.push(1 < 2 < 3, 3 > 2 > 1, 5 - 3 - 1, 10 - (5 - 3), 2 * 3 + 4, 2 + 3 * 4);
   out.push(true && false, true || false, !true && true, 1 && 2 && 3, 0 || "" || "d", null ?? "def");

@@ -17,12 +17,10 @@ WinterTC `navigator` global providing runtime identification and hardware concur
 
 ### `navigator.hardwareConcurrency`
 
-Number of logical CPU cores available.
+Currently always `1`: the value is hardcoded in the polyfill (`src/polyfill/src/navigator.js`) and does not yet query the OS.
 
 ```js
-console.log('CPU cores:', navigator.hardwareConcurrency);
-// Typically 4, 8, 16, etc. on Linux/macOS
-// Returns 1 on ESP32
+console.log('CPU cores:', navigator.hardwareConcurrency); // 1
 ```
 
 Use this for sizing worker pools:
@@ -40,43 +38,38 @@ Runtime identifier string.
 
 ```js
 console.log(navigator.userAgent);
-// "qzjs/1.0" or similar
+// "qzjs/1.0 (WinterTC)"
 ```
 
 This is intentionally minimal — not a browser-like user agent string. The exact format may change between qzjs versions.
 
-## Methods
+## Error reporting
 
-### `navigator.reportError(error)`
+### `reportError(error)`
 
-Dispatch an `ErrorEvent` to `globalThis`. Useful for manual error reporting.
+A global function (not a method on `navigator`). Dispatch an `ErrorEvent` to `globalThis`, which triggers any `error` event listeners:
 
 ```js
 try {
     throw new Error('Something went wrong');
 } catch (err) {
-    navigator.reportError(err);
+    reportError(err);
 }
 ```
-
-This triggers any `error` event listeners on `globalThis`.
 
 ## Not Included
 
 The following browser-specific `navigator` properties are **not available**:
 
-- `navigator.language` / `navigator.languages`
-- `navigator.onLine`
+- `navigator.languages`
 - `navigator.cookieEnabled`
-- `navigator.platform`
 - `navigator.geolocation`
 - `navigator.clipboard`
 - `navigator.mediaDevices`
-- `navigator.serviceWorker`
-- `navigator.storage`
+
+These are present: `navigator.language` (`'en-US'`), `navigator.platform` (`'wintercg'`), `navigator.onLine` (`true`), `navigator.serviceWorker` and `navigator.storage`.
 
 ## Notes
 
-- `hardwareConcurrency` is read from the OS at runtime (not a compile-time constant)
-- On ESP32, `hardwareConcurrency` returns `1` (single-core FreeRTOS) or `2` (dual-core)
+- `hardwareConcurrency` is a hardcoded `1`, not read from the OS
 - There is no `navigator.sendBeacon()` — use `fetch()` with `keepalive` semantics manually

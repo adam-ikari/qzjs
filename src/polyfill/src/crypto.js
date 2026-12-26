@@ -17,11 +17,14 @@ export function setupCrypto(pal) {
 
     getRandomValues(typedArray) {
       if (!(typedArray instanceof Uint8Array) &&
+          !(typedArray instanceof Uint8ClampedArray) &&
           !(typedArray instanceof Uint16Array) &&
           !(typedArray instanceof Uint32Array) &&
           !(typedArray instanceof Int8Array) &&
           !(typedArray instanceof Int16Array) &&
-          !(typedArray instanceof Int32Array)) {
+          !(typedArray instanceof Int32Array) &&
+          !(typedArray instanceof BigInt64Array) &&
+          !(typedArray instanceof BigUint64Array)) {
         throw new TypeError('Argument must be a TypedArray');
       }
 

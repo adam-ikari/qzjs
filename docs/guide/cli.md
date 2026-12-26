@@ -30,6 +30,7 @@ qzjs                       # interactive REPL (Ctrl-D to exit)
 qzjs --help                # usage
 qzjs --version             # version string
 qzjs --seed=42 script.js  # deterministic RNG seed (reproducible Math.random())
+qzjs --gc-threshold=0 app.js  # disable the threshold-GC safety net (deterministic GC only)
 ```
 
 ### Script mode
@@ -60,7 +61,7 @@ Run `qzjs` with no arguments for an interactive session:
 
 ```text
 $ qzjs
-qzjs 0.2.0 (WinterTC runtime) — type JS, Ctrl-D to exit
+qzjs 0.4.0 (WinterTC runtime) — type JS, Ctrl-D to exit
 1 + 2
 3
 ```
@@ -126,6 +127,13 @@ bound to the exact qzjs build — an incompatible file fails with
   hash-backed objects). The same seed gives an identical sequence across runs;
   `0` (the default) seeds from the clock. See
   [Layering](https://github.com/adam-ikari/qzjs/blob/master/docs/architecture/qzvm-qzjs-layering.md) constraint ③.
+- **GC safety net** — the library default disables the engine's threshold GC so
+  that collection only happens at explicit host points (`qz_gc()` /
+  control-plane `"gc"`). The CLI is a long-running host that never drives it,
+  so it enables the threshold GC by default (`--gc-threshold`, 16 MiB): cyclic
+  garbage from streams, promises and event handlers is then collected under
+  allocation pressure instead of accumulating until OOM. Pass
+  `--gc-threshold=0` for the deterministic library default.
 
 ## Control plane (`qzjs-ctl`)
 

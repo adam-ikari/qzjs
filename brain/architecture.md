@@ -2,6 +2,15 @@
 slug: architecture
 title: System architecture
 role: system architecture
+updated: "2026-12-23T02:35:23"
+---
+
+# System architecture
+
+---
+slug: architecture
+title: System architecture
+role: system architecture
 updated: "2026-10-15T02:05:47"
 ---
 
@@ -55,6 +64,6 @@ SSOT：`docs/architecture/qzvm-qzjs-layering.md`；brain `[[qzvm-qzjs-layering]]
 - 严格 C99；事件循环归属（M-P7 现状）：一切 loop/线程归 qzjs 自管（ISOLATED 宿主侧线程 + 主RT 进程；THREAD 编译则单线程；worker 载体随模型而定——ISOLATED=独立进程、THREAD=内部线程，worker_backend 可显式覆盖），宿主只消费邮箱、零驱动义务、零回调；qzjs 从不执行宿主代码，公共 API 无函数指针字段，宿主无 libuv 同链接义务
 - 确定性离线测试:mock_libuv 替换真实 libuv，无网络/无真实时间依赖
 - 子模块策略:deps/ 全部 pin 版本(quickjs-ng/wamr/mbedtls/...)
-- polyfill 产物(disting/polyfill.js + src/polyfill_default.c)纳入 git(git add -f)
+- polyfill 产物(dist/polyfill.js + src/polyfill_default.c)是**构建产物，不进 git**（`.gitignore:26`；裁决见 brain [[bytecode-build-artifact]]）
 - qzvm 分层（2026-10-14）：qzvm 零 libuv + 可独立使用；详见 qzvm 边界节
 - qzvm GC 确定性（2026-10-15）：引擎内 GC/随机性须可复现，种子/驱动点由宿主 policy 注入；详见 `[[qzvm-qzjs-layering]]`

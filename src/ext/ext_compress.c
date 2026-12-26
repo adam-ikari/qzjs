@@ -142,7 +142,7 @@ static int raw_inflate(JSContext *ctx,
     return 0;
 }
 
-/* crc32 由 miniz mz_crc32 提供 */
+/* crc32 is provided by miniz's mz_crc32 */
 
 
 

@@ -113,6 +113,24 @@ export function setupBlobFileFormData() {
       return Promise.resolve(result);
     }
 
+    bytes() {
+      return this.arrayBuffer().then(function(buf) {
+        return new Uint8Array(buf);
+      });
+    }
+
+    stream() {
+      var self = this;
+      return new ReadableStream({
+        start: function(controller) {
+          self.arrayBuffer().then(function(buf) {
+            if (buf.byteLength) controller.enqueue(new Uint8Array(buf));
+            controller.close();
+          }, function(e) { controller.error(e); });
+        }
+      });
+    }
+
     text() {
       return this.arrayBuffer().then(function(buf) {
         return decodeUint8Array(new Uint8Array(buf));
@@ -250,9 +268,11 @@ export function setupBlobFileFormData() {
 
     _normalizeValue(value, filename) {
       if (value instanceof Blob) {
-        if (!(value instanceof File) && filename) {
-          // Wrap Blob as File with the given filename
-          return new File([value], filename, { type: value.type });
+        if (!(value instanceof File)) {
+          /* WHATWG FormData: a Blob entry becomes a File; an explicit
+           * filename wins, otherwise its name is "blob". */
+          return new File([value], filename === undefined ? 'blob' : String(filename),
+                          { type: value.type });
         }
         return value;
       }

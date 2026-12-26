@@ -141,7 +141,8 @@ the `qz_t *` handle it receives in every hook:
 #include <qzjs/qzjs.h>
 #include "base/qz_types.h" /* QZ_UNUSED */
 
-/* 你自己的 per-rt 表：qzjs 不提供 runtime-data 通道，键只能是钩子收到的 rt。 */
+/* Your own per-rt table: qzjs provides no runtime-data channel, the key can only
+ * be the rt the hook received. */
 typedef struct { int refcount; } my_state_t;
 #define MAX_INSTANCES 64
 static struct { qz_t *rt; my_state_t *st; } g_registry[MAX_INSTANCES];
@@ -156,7 +157,7 @@ static my_state_t *my_registry_get_or_create(qz_t *rt) {
             return g_registry[i].st;
         }
     }
-    return NULL;   /* 表满：显式失败，不静默复用别人的槽 */
+    return NULL;   /* table full: fail explicitly, do not silently reuse someone else's slot */
 }
 
 /* extension init: init runs on the JS thread during qz_create, before the

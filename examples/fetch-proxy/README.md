@@ -1,65 +1,65 @@
 # qzjs fetch-proxy Example
 
-演示 qzjs `fetch()` 的**出站代理**能力：`HTTP_PROXY` / `HTTPS_PROXY` /
-`NO_PROXY` 环境变量（含小写、`*` 通配、后缀匹配）。代理逻辑由 C 层透明
-实现——http 走绝对式请求行（RFC 7230 §5.3.2），https 走 CONNECT 隧道后
-TLS 端到端；JS 侧零感知，fetch 调用方式不变。
+Demonstrates the **outbound proxy** capability of qzjs `fetch()`: the `HTTP_PROXY` / `HTTPS_PROXY` /
+`NO_PROXY` environment variables (including lowercase, `*` wildcards, and suffix matching). The proxy logic is
+implemented transparently in the C layer — http uses an absolute-form request line (RFC 7230 §5.3.2), https goes through a
+CONNECT tunnel followed by end-to-end TLS; the JS side is unaware and fetch is called the same way.
 
-示例自带一个用 `serve()` + `fetch()` 写的极简转发代理（协议在 JS，
-qzjs 只提供原语），本地即可跑通，无需外部代理软件。
+The example ships a minimal forwarding proxy written with `serve()` + `fetch()` (the protocol is in JS,
+qzjs only provides the primitives), so it runs locally without any external proxy software.
 
-## 运行
+## Running
 
 ```bash
-# 构建产物（仓库根已有则跳过）
+# Build artifacts (skip if the repository root already has them)
 cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 
-# 终端 1：启动转发代理（干净环境启动，模拟网络中的代理）
+# Terminal 1: start the forwarding proxy (in a clean environment, simulating a proxy on the network)
 ./build/qzjs examples/fetch-proxy/main.js proxy 18082
 
-# 终端 2：启动客户端 + 本地源站（带代理环境变量）
+# Terminal 2: start the client + local origin server (with proxy environment variables)
 HTTP_PROXY=http://127.0.0.1:18082 NO_PROXY=127.0.0.1,example.com \
   ./build/qzjs examples/fetch-proxy/main.js client
 ```
 
-客户端跑完自动退出；代理 `Ctrl-C` 停止。端口可换（ORIGIN_PORT 固定
-18081，PROXY_PORT 由 `proxy` 角色第 2 个参数指定）。
+The client exits automatically when done; stop the proxy with `Ctrl-C`. Ports can be changed (ORIGIN_PORT is fixed at
+18081; PROXY_PORT is given by the 2nd argument of the `proxy` role).
 
-## 期望输出
+## Expected output
 
-终端 2（客户端）：
+Terminal 2 (client):
 
 ```
 [origin] GET /hello
 [client] via-proxy : status=200  x-proxied-by=qzjs-fetch-proxy-example  body=origin-hello
 [origin] GET /direct
 [client] direct    : status=200  x-proxied-by=null  body=origin-hello
-[client] internet  : status=200  len=<可变>  (NO_PROXY 直连)   # 网络可用时
+[client] internet  : status=200  len=<varies>  (NO_PROXY direct)   # when the network is available
 [client] done
 ```
 
-终端 1（代理）：
+Terminal 1 (proxy):
 
 ```
 [proxy] GET http://localhost:18081/hello  ->  http://127.0.0.1:18081/hello
 ```
 
-要点：
+Key points:
 
-- `via-proxy` 响应带 `x-proxied-by` 头——代理转发时注入，证明请求
-  经过了代理；代理日志里还能看到绝对式请求行的目标 URL。
-- `direct` 的 `x-proxied-by=null`——`NO_PROXY=127.0.0.1` 命中后缀，
-  fetch 绕过代理直连源站。
-- `internet` 一条演示 `NO_PROXY=…,example.com` 域名后缀匹配（外网
-  直连）。https 经代理需 CONNECT 隧道：本例的极简转发代理只实现
-  plain-http 转发；对接真实代理（squid 等）时配 `HTTPS_PROXY` 即可，
-  TLS 证书仍对源站校验。离线环境该行打印不可达，属正常。
+- The `via-proxy` response carries an `x-proxied-by` header — injected by the proxy when forwarding, proving the
+  request went through the proxy; the proxy log also shows the target URL of the absolute-form request line.
+- `direct` has `x-proxied-by=null` — `NO_PROXY=127.0.0.1` matches the suffix, so
+  fetch bypasses the proxy and connects to the origin directly.
+- The `internet` line demonstrates `NO_PROXY=…,example.com` domain suffix matching (direct
+  external connection). https through a proxy requires a CONNECT tunnel: the minimal forwarding proxy in this example only
+  implements plain-http forwarding; with a real proxy (squid etc.) just configure `HTTPS_PROXY` and
+  TLS certificates are still verified against the origin. In an offline environment this line prints as unreachable, which is expected.
 
-## 依赖的能力（qzjs 内置）
+## Required capabilities (built into qzjs)
 
-| 能力 | 说明 |
+| Capability | Description |
 |---|---|
-| `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | fetch 出站代理（C 层 `src/io/uv_io.c`，含小写与 `*` 通配） |
-| `serve({port}, handler)` | HTTP 监听 + 回复（源站与代理都用它） |
-| `fetch` / `Response` / `URL` | 客户端请求与绝对 URL 解析 |
-| `globalThis.env` / `globalThis.arguments` | CLI 注入的环境快照与脚本参数 |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | fetch outbound proxy (C layer `src/io/uv_io.c`, including lowercase and `*` wildcards) |
+| `serve({port}, handler)` | HTTP listening + responding (used by both origin and proxy) |
+| `fetch` / `Response` / `URL` | client requests and absolute URL parsing |
+| `globalThis.env` / `globalThis.arguments` | environment snapshot and script arguments injected by the CLI |

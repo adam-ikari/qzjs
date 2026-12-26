@@ -281,6 +281,10 @@ const srv = serve({%(opts)s}, async (req) => {
     return new Promise((r, j) => setTimeout(() => j(new Error('boom')), 20));
   if (u.pathname === '/badtype') return 42;
   if (u.pathname === '/big') return 'x'.repeat(5000);
+  /* A handler-supplied Content-Length in another casing must replace, not duplicate,
+     the one sendResponse generates (strict clients reject two). */
+  if (u.pathname === '/dupcl')
+    return {status: 200, headers: {'content-length': '3'}, _body: 'dup'};
   if (u.pathname === '/gzip')
     return gzipBytes(new TextEncoder().encode('x'.repeat(5000))).then(function(gz) {
       return new Response(gz, {headers: {'Content-Encoding': 'gzip'}});
@@ -442,6 +446,26 @@ def raw_http_headers(hdrs, name):
         if k.lower() == name.lower():
             return v
     return None
+
+@test
+def test_response_header_case_no_duplicate(qz_bin):
+    """A handler-set content-length (other casing) replaces the generated one.
+
+    Two Content-Length headers make strict clients reject the response
+    (undici: "Response body length does not match content-length header"),
+    which broke every Next app-page response.
+    """
+    p = free_port()
+    srv = AmoibServer(gen_server_script(p), qz_bin)
+    try:
+        srv.wait_port(p)
+        st, hdrs, body = raw_request(p, "GET", "/dupcl")
+        assert st == 200, st
+        assert body == b"dup", body
+        lengths = [v for k, v in hdrs if k.lower() == "content-length"]
+        assert lengths == ["3"], hdrs
+    finally:
+        srv.stop()
 
 @test
 def test_methods_roundtrip(qz_bin):
@@ -709,7 +733,7 @@ def _tls_client_js(port, cert, opts):
 
 @test
 def test_tcpconnect_tls_alpn(qz_bin):
-    """TLS 客户端握手 + ALPN 'h2' 协商 + 明文字节收发（ondata 收到的是解密后的）。"""
+    """TLS client handshake + ALPN 'h2' negotiation + plaintext byte exchange (ondata receives decrypted bytes)."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -730,7 +754,7 @@ def test_tcpconnect_tls_alpn(qz_bin):
 
 @test
 def test_tcpconnect_tls_no_alpn_peer(qz_bin):
-    """对端不支持 ALPN → conn.alpn 为 null，握手与数据仍正常（不硬失败）。"""
+    """Peer does not support ALPN -> conn.alpn is null, handshake and data still work (no hard failure)."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=None)
@@ -747,8 +771,8 @@ def test_tcpconnect_tls_no_alpn_peer(qz_bin):
 
 @test
 def test_tcpconnect_tls_alpn_disabled_and_validated(qz_bin):
-    """`alpn: []` = 客户端不提供 ALPN（即便对端支持）→ conn.alpn 为 null；
-    非数组 / 含非字符串 / 超 7 项的 alpn 必须同步抛错，不静默改用缺省值。"""
+    """`alpn: []` = client offers no ALPN (even if the peer supports it) -> conn.alpn is null;
+    non-array / non-string elements / more than 7 entries must throw synchronously, never silently fall back to the default."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -773,7 +797,7 @@ def test_tcpconnect_tls_alpn_disabled_and_validated(qz_bin):
 
 @test
 def test_tcpconnect_tls_verify_required(qz_bin):
-    """不给 ca → 用系统 CA 束；自签名证书必须被拒（VERIFY_REQUIRED 不降级）。"""
+    """No ca given -> use the system CA bundle; a self-signed cert must be rejected (VERIFY_REQUIRED does not downgrade)."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -788,7 +812,7 @@ def test_tcpconnect_tls_verify_required(qz_bin):
 
 @test
 def test_tcpconnect_tls_hostname_mismatch(qz_bin):
-    """servername 与证书不符 → 主机名校验失败，握手拒绝。"""
+    """servername does not match the cert -> hostname verification fails, handshake rejected."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -805,7 +829,7 @@ def test_tcpconnect_tls_hostname_mismatch(qz_bin):
 
 @test
 def test_tcpconnect_tls_nested_opts(qz_bin):
-    """设计文档形状 {tls:{servername,alpn,ca}} 与扁平形状等价。"""
+    """The design-doc shape {tls:{servername,alpn,ca}} is equivalent to the flat shape."""
     cert, key = tls_client_fixture()
     p = free_port()
     srv = TlsEchoServer(p, cert, key, alpn=("h2",))
@@ -882,9 +906,9 @@ def test_websocket_client(qz_bin):
     assert "WS-CLIENT-OK:1000:bye" in text, text[-400:]
 
 
-# F2 覆盖率补测：WebSocket 客户端错误路径（websocket.js 的 _onError/_fail 分支）。
-# 两个场景（连接被拒 / 对非 WS 端点握手）都只触发 onerror（_onError/_fail 置
-# CLOSED 后 onclose 不再触发），断言 onerror 确实被调用。
+# F2 coverage backfill: WebSocket client error paths (websocket.js's _onError/_fail branches).
+# Both scenarios (connection refused / handshake against a non-WS endpoint) only fire onerror
+# (_onError/_fail set CLOSED, so onclose no longer fires); assert onerror really was called.
 def _run_js_until(qz_bin, js, markers, settle=2.5):
     """Run a -e script, read stdout until all markers appear or settle seconds
     elapse, then terminate the process. Returns (text, returncode)."""
@@ -915,8 +939,8 @@ def _run_js_until(qz_bin, js, markers, settle=2.5):
 @test
 def test_websocket_client_connect_refused(qz_bin):
     """WS client to a closed port → tcp connect error → onerror fires.
-    (_onError 置 CLOSED，onclose 不再触发 —— 只断言 onerror。)"""
-    p = free_port()   # 无人监听
+    (_onError sets CLOSED, onclose no longer fires -- assert onerror only.)"""
+    p = free_port()   # nobody listening
     js = (
         "const ws = new WebSocket('ws://127.0.0.1:%d/');"
         "ws.onerror = () => console.log('WS-REFUSED-ERR');"
@@ -1031,14 +1055,14 @@ def test_websocket_permessage_deflate(qz_bin):
         srv.stop()
 
 # ---------------------------------------------------------------------------
-# SSE (EventSource) + WebSocket 客户端完整语义（真实 libuv）
+# SSE (EventSource) + WebSocket client full semantics (real libuv)
 # ---------------------------------------------------------------------------
 
 @test
 def test_eventsource_client(qz_bin):
-    """JS EventSource → qzjs server /events：server 返回 text/event-stream 响应体；
-    客户端解析多 data 行 / 自定义 event 名 / id / 空 data 分发，随后 close() 并
-    srv.close() 排空事件循环。"""
+    """JS EventSource -> qzjs server /events: the server returns a text/event-stream body;
+    the client parses multiple data lines / a custom event name / id / empty data dispatch, then close() and
+    srv.close() drain the event loop."""
     p = free_port()
     js = (
         "const srv = serve({port: %d}, (req) => {\n"
@@ -1068,8 +1092,8 @@ def test_eventsource_client(qz_bin):
 
 @test
 def test_websocket_client_eventtarget(qz_bin):
-    """WebSocket extends EventTarget：addEventListener('message') + onmessage 都触发；
-    close(code, reason) 的 code/reason/wasClean 传播到 onclose。"""
+    """WebSocket extends EventTarget: addEventListener('message') + onmessage both fire;
+    close(code, reason)'s code/reason/wasClean propagate to onclose."""
     p = free_port()
     js = (
         "const srv = serve({port: %d, ws: {'/echo': (ws) => "
@@ -1091,7 +1115,7 @@ def test_websocket_client_eventtarget(qz_bin):
 
 @test
 def test_websocket_client_binarytype(qz_bin):
-    """binaryType：'arraybuffer' → ArrayBuffer；'blob' → Blob（字节完整）。"""
+    """binaryType: 'arraybuffer' -> ArrayBuffer; 'blob' -> Blob (bytes intact)."""
     p = free_port()
     js = (
         "const srv = serve({port: %d, ws: {'/echo': (ws) => {"
@@ -1144,8 +1168,8 @@ def _raw_ws_handshake(c):
 
 @test
 def test_websocket_client_masked_frame_rejected(qz_bin):
-    """服务端发 masked 帧（RFC 6455 §5.1 客户端不得接受服务端 masked 帧）→
-    WebSocket 客户端必须 fail：onerror + onclose(1006, wasClean false)。"""
+    """The server sends a masked frame (RFC 6455 §5.1: clients must not accept server-masked frames) ->
+    the WebSocket client must fail: onerror + onclose(1006, wasClean false)."""
     p = free_port()
     result = {}
 
@@ -1182,8 +1206,8 @@ def test_websocket_client_masked_frame_rejected(qz_bin):
 
 @test
 def test_websocket_client_send_masked(qz_bin):
-    """客户端 → 服务端帧必须 mask（RFC 6455 §5.1）。裸 socket 服务端校验首帧
-    mask 位与载荷，回一个未掩码 echo 验证客户端可收未掩码帧。"""
+    """Client -> server frames must be masked (RFC 6455 §5.1). Bare-socket server checks the first frame's
+    mask bit and payload, then sends back an unmasked echo to verify the client accepts unmasked frames."""
     p = free_port()
     result = {}
 
@@ -1213,7 +1237,7 @@ def test_websocket_client_send_masked(qz_bin):
             result["masked"] = masked
             result["opcode"] = hdr[0] & 0x0F
             result["payload"] = payload
-            # 未掩码 echo（服务端→客户端帧不 mask）
+            # unmasked echo (server -> client frames are not masked)
             c.sendall(bytes([0x81, len(payload)]) + payload)
             time.sleep(0.5)
             c.close()
@@ -1722,6 +1746,153 @@ def test_websocket_fragments_too_big(qz_bin):
             ws.close()
     finally:
         srv.stop()
+
+@test
+def test_websocket_client_ping_pong(qz_bin):
+    """RFC 6455 §5.5.2/§5.5.3: on PING must reply PONG (echoing the payload verbatim),
+    and PONG must not interrupt data messages. Bare-socket server sends ping -> waits for the client pong -> sends
+    text; a client that treats ping as a message or swallows pong will hang/fail the assertion here."""
+    p = free_port()
+    result = {}
+
+    def server(port):
+        try:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(1)
+            c, _ = s.accept()
+            c.settimeout(5)
+            _raw_ws_handshake(c)
+            c.sendall(b"\x89\x05hello")          # FIN + PING, len 5
+            hdr = c.recv(2)
+            ln = hdr[1] & 0x7F
+            masked = (hdr[1] & 0x80) != 0
+            mask = c.recv(4) if masked else b""
+            payload = b""
+            while len(payload) < ln:
+                d = c.recv(ln - len(payload))
+                if not d:
+                    break
+                payload += d
+            if masked:
+                payload = bytes([payload[i] ^ mask[i % 4] for i in range(len(payload))])
+            result["opcode"] = hdr[0] & 0x0F
+            result["payload"] = payload
+            c.sendall(b"\x81\x04data")           # the following text message still arrives normally
+            time.sleep(0.5)
+            c.close()
+            s.close()
+        except Exception as e:
+            result["err"] = repr(e)
+
+    t = threading.Thread(target=server, args=(p,), daemon=True)
+    t.start()
+    js = (
+        "const ws = new WebSocket('ws://127.0.0.1:%d/');"
+        "ws.onmessage = (ev) => console.log('PING-DATA:' + ev.data);"
+        "ws.onerror = () => console.log('PING-ERR');"
+        % p)
+    text, rc = _run_js_until(qz_bin, js, (b"PING-DATA:data",), settle=3)
+    assert "PING-DATA:data" in text, "no data after ping; rc=%d out=%s" % (rc, text[:400])
+    assert result.get("opcode") == 0xA, "client did not answer ping with pong: %r" % result
+    assert result.get("payload") == b"hello", "pong payload not echoed: %r" % result
+
+@test
+def test_websocket_client_ping_interleaves_fragments(qz_bin):
+    """RFC 6455 §5.4: a control frame (PING) may sit inside a fragmented message and must not clear the
+    fragmentation state. Server sends TEXT(FIN=0,"ab") -> PING -> CONT(FIN=1,"cd"): a correct implementation
+    reassembles "abcd" and replies pong; one that treats the control frame as a message terminator loses
+    the fragment or reports a protocol error."""
+    p = free_port()
+    result = {}
+
+    def server(port):
+        try:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(1)
+            c, _ = s.accept()
+            c.settimeout(5)
+            _raw_ws_handshake(c)
+            c.sendall(b"\x01\x02ab")             # TEXT, FIN=0
+            c.sendall(b"\x89\x01p")              # PING in the middle
+            c.sendall(b"\x80\x02cd")             # CONT, FIN=1
+            hdr = c.recv(2)
+            ln = hdr[1] & 0x7F
+            mask = c.recv(4) if (hdr[1] & 0x80) else b""
+            payload = c.recv(ln) if ln else b""
+            result["opcode"] = hdr[0] & 0x0F
+            time.sleep(0.3)
+            c.close()
+            s.close()
+        except Exception as e:
+            result["err"] = repr(e)
+
+    t = threading.Thread(target=server, args=(p,), daemon=True)
+    t.start()
+    js = (
+        "const ws = new WebSocket('ws://127.0.0.1:%d/');"
+        "ws.onmessage = (ev) => console.log('FRAG-MSG:' + ev.data);"
+        "ws.onerror = () => console.log('FRAG-ERR');"
+        % p)
+    text, rc = _run_js_until(qz_bin, js, (b"FRAG-MSG:abcd",), settle=3)
+    assert "FRAG-MSG:abcd" in text, "fragmented message across ping lost; rc=%d out=%s" % (rc, text[:400])
+    assert result.get("opcode") == 0xA, "no pong for interleaved ping: %r" % result
+
+@test
+def test_websocket_client_close_handshake(qz_bin):
+    """Client close(4001, reason) -> the wire close frame carries that code/reason; after the server echoes
+    close the client dispatches the close event with the same code/reason (wasClean true).
+    Also asserts inbound frames are still processed during CLOSING (_parseFrames' CLOSING branch)."""
+    p = free_port()
+    result = {}
+
+    def server(port):
+        try:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(1)
+            c, _ = s.accept()
+            c.settimeout(5)
+            _raw_ws_handshake(c)
+            hdr = c.recv(2)
+            ln = hdr[1] & 0x7F
+            masked = (hdr[1] & 0x80) != 0
+            mask = c.recv(4) if masked else b""
+            payload = b""
+            while len(payload) < ln:
+                d = c.recv(ln - len(payload))
+                if not d:
+                    break
+                payload += d
+            if masked:
+                payload = bytes([payload[i] ^ mask[i % 4] for i in range(len(payload))])
+            result["opcode"] = hdr[0] & 0x0F
+            result["code"] = (payload[0] << 8) | payload[1] if len(payload) >= 2 else None
+            result["reason"] = payload[2:].decode() if len(payload) > 2 else ""
+            c.sendall(bytes([0x88, ln]) + payload)   # close echo (unmasked)
+            time.sleep(0.3)
+            c.close()
+            s.close()
+        except Exception as e:
+            result["err"] = repr(e)
+
+    t = threading.Thread(target=server, args=(p,), daemon=True)
+    t.start()
+    js = (
+        "const ws = new WebSocket('ws://127.0.0.1:%d/');"
+        "ws.onopen = () => ws.close(4001, 'bye');"
+        "ws.onclose = (ev) => console.log('CLOSE-EV:' + ev.code + ':' + ev.reason + ':' + ev.wasClean);"
+        "ws.onerror = () => console.log('CLOSE-ERR');"
+        % p)
+    text, rc = _run_js_until(qz_bin, js, (b"CLOSE-EV:4001:bye:true",), settle=3)
+    assert result.get("opcode") == 0x8, "client did not send close frame: %r" % result
+    assert result.get("code") == 4001, "close frame code: %r" % result
+    assert result.get("reason") == "bye", "close frame reason: %r" % result
+    assert "CLOSE-EV:4001:bye:true" in text, "no close event echo; rc=%d out=%s" % (rc, text[:400])
 
 
 def main():

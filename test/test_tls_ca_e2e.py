@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
-"""qzjs 运行时 CA 信任库端到端测试（qz_add_ca_pem / qzjs --ca）。
+"""End-to-end test of the qzjs runtime CA trust store (qz_add_ca_pem / qzjs --ca).
 
-驱动真实 qzjs CLI（真实 libuv + 真实 mbedTLS 握手）访问一个**私有 CA 签发**
-的本地 HTTPS 服务器。这是 qz_add_ca_pem 唯一有意义的验收场景，也是 mock_libuv
-gtest 永远到不了的那条路径：
+Drives the real qzjs CLI (real libuv + real mbedTLS handshake) against a local HTTPS
+server whose certificate is issued by a **private CA**. This is the only meaningful
+acceptance scenario for qz_add_ca_pem, and the path the mock_libuv gtest can never reach:
 
-  - 无 --ca：未知 CA → fetch reject（且必须是**证书原因**的拒绝）
-  - 无关 CA：链不匹配 → fetch reject
-  - 正确 --ca：真实握手成功、fetch 拿到响应体
+  - no --ca: unknown CA -> fetch rejects (and it must reject for a **certificate reason**)
+  - unrelated CA: chain mismatch -> fetch rejects
+  - correct --ca: real handshake succeeds, fetch gets the response body
 
-第三项是正向路径，也正是 #1 修复的核心「握手成功后切换读回调」所在：只有真握手
-成功才会走到 tls_stream_read_cb，而 gtest 跑在 mock_libuv 上没有真实套接字。
+The third is the positive path, and exactly where fix #1's core "switch the read
+callback after a successful handshake" lives: only a real handshake reaches
+tls_stream_read_cb, and the gtest runs on mock_libuv with no real sockets.
 
-必须用 QZ_BUILD_TESTS=OFF 构建的 qzjs：测试构建里 qz_cli 链接 mock_libuv，没有
-真实网络（CMakeLists 里 qz_cli 那段注释写明了）。CI 的 e2e job 正是这个配置。
+Must use a qzjs built with QZ_BUILD_TESTS=OFF: in a test build qz_cli links mock_libuv
+and has no real network (the qz_cli comment in CMakeLists says so). CI's e2e job uses
+exactly that configuration.
 
-证书在测试内用 openssl 现生成（长期有效），不用仓库夹具：
-test/fixtures/test.crt 是自签但 2026-08-18 即过期，拿它跑会在**过期**上失败而
-不是**信任**上失败——那测的就不是本功能了。现生成保证测试不会腐烂。
+The certificate is generated on the fly with openssl inside the test (long-lived)
+rather than using a repo fixture: test/fixtures/test.crt is self-signed but expires
+2026-08-18, so running with it would fail on **expiry** rather than on **trust** --
+which would not be testing this feature at all. Generating it keeps the test from rotting.
 
-Env: --qzjs-bin PATH（默认 ./build/qzjs）
+Env: --qzjs-bin PATH (default ./build/qzjs)
 """
 
 import argparse

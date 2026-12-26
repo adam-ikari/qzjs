@@ -1,4 +1,4 @@
-// 差分审计语料（第十八批）：强转优先级 / getter 与 spread / Map·Set 身份 / JSON 与 Date / RegExp 替换 / 类型擦除边界 / 求值顺序。
+// Differential audit corpus (batch 18): coercion precedence / getters and spread / Map·Set identity / JSON and Date / RegExp replacement / type erasure edges / evaluation order.
 module.exports = [
   { name: "toPrimitive-order", fn: "f", ts: `class V { v: any; constructor(v: any) { this.v = v; } valueOf(): any { return this.v; } toString(): any { return "S" + this.v; } }
 class T { toString(): any { return "T"; } }

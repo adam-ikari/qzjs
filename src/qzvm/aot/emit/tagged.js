@@ -719,7 +719,19 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         M.ifBlock("i64");
         this._emitStrLitHandle("undefined");
         M.else_();
+        // 0x7FF9|非0：句柄表里可能是函数（模块函数作值、宿主方法）。由宿主判定，
+        // 否则 in-module 档把 Promise#then 这类值报成 "object"（JS 宿主是 0x7FFD 走上面分支）。
+        M.localGet(this.scratch); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ff9n); M.i64Eq();
+        M.ifBlock("i64");
+        M.localGet(this.scratch); M.call("qz.typeof_host");
+        M.ifBlock("i64");
+        this._emitStrLitHandle("function");
+        M.else_();
         this._emitStrLitHandle("object");
+        M.end();
+        M.else_();
+        this._emitStrLitHandle("object");
+        M.end();
         M.end();
         M.else_();
         M.localGet(this.scratch); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffcn); M.i64Eq();
@@ -1392,6 +1404,28 @@ Emitter.prototype.emitTaggedExpr = function (e) {
             return;
         }
         const fn = e.expression.text;
+        // Node 定时器：宿主 timer 表（qz.timer_set / timer_clear），由宿主 tick 驱动。
+        // 先于 builtin 判定：setTimeout 不在 BUILTIN_GLOBALS 里，但也必须处理被局部遮蔽的情况。
+        if ((fn === "setTimeout" || fn === "setInterval" || fn === "setImmediate"
+             || fn === "clearTimeout" || fn === "clearInterval" || fn === "clearImmediate")
+            && this._local(fn) === undefined) {   // capMap may hold the global itself (capture analysis lists free names)
+            const M2 = this.m;
+            if (fn === "clearTimeout" || fn === "clearInterval" || fn === "clearImmediate") {
+                if (e.arguments.length !== 1) throw new Error("[tagged] " + fn + " 需要 1 个实参");
+                this.emitTaggedExpr(e.arguments[0]);
+                M2.call("qz.timer_clear");
+                return;
+            }
+            const maxArgs = fn === "setImmediate" ? 1 : 2;
+            if (e.arguments.length === 0 || e.arguments.length > maxArgs)
+                throw new Error("[tagged] " + fn + " 需要 callback[, delay]（额外回调实参暂不支持）");
+            this.emitTaggedExpr(e.arguments[0]);
+            if (fn !== "setImmediate" && e.arguments.length > 1) this.emitTaggedExpr(e.arguments[1]);
+            else M2.i64ConstBits(...f64Bits(0));
+            M2.i32Const(fn === "setInterval" ? 1 : 0);
+            M2.call("qz.timer_set");
+            return;
+        }
         // 内建全局函数调用 String(x) / parseInt(s) / isNaN(x) / JSON… → qz.builtin
         if (this._isBuiltinRef(e.expression)) { this._emitBuiltinCall(fn, e.arguments); return; }
         {   // 自递归直调：本 lambda 调自身 → 直接 call 自己的 wasm 函数（不经 closure_call，省宿主栈）
@@ -2864,7 +2898,10 @@ Emitter.prototype._emitDynMethod = function (rx, method, args) {
     // 动态：压 recv + mid + 4 参 + ovf 入值栈。同名类方法有用 arguments 者 → 调用点写 __args 全量实参数组
     // （method_call 宿主派发不知实参个数，无法自建；调用点已知 e.arguments）。
     const dynArgsProv = this._methArgsNames().has(method) && !args.some(a => ts.isSpreadElement(a));
-    const midDyn = this._strId(((method === "reduce" || method === "reduceRight") && args.length >= 2) ? method + "$i" : method);
+    // 实参个数（≤4）编码进 mid 高 8 位：宿主据此区分「未传」和「显式 undefined/null」。
+    // 0 = 旧约定（宿主按槽位是否 undefined 猜）。槽位本身不变，wasm 被调侧读到的仍是 undefined。
+    const midDyn = this._strId(((method === "reduce" || method === "reduceRight") && args.length >= 2) ? method + "$i" : method)
+      | ((Math.min(args.length, 4) + 1) << 24);   // +1：0 留给旧约定，1..5 = 实参 0..4
     if (dynArgsProv) {
         const tp = this._expEnter();
         const litA = ts.factory.createArrayLiteralExpression(args);

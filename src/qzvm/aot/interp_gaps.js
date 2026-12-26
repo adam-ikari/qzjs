@@ -121,11 +121,11 @@ wholeInterp.sort((a, b) =>
   (a.ownFuncs * (a.testsBlocked.length + a.entryAffected.length + a.directDeps + 1)));
 
 // 7. Output
-console.log(`# zod 整模块 interp 缺口排序（${wholeInterp.length} 个，2026-11-17）`);
-console.log(`# corpus: ${srcFiles.length} src + ${testFiles.length} test .ts；impact = ownFuncs × (tests + entries + deps + 1)\n`);
-console.log(`> shared-state 已由 host-backed 模块绑定解决（clash const 走 interpJs 单一事实源），33 个 v4 文件已翻回 wasm；剩余 4 个文件为 v3 module-suspend。`);
-console.log(`> wasm 6053 → 20845 / 20945（28.9% → 99.5%）；详情见 brain [[aot-shared-state-clash-design]]。\n`);
-console.log(`| # | 模块 | 自有函数 | 拦截原因 | 直接依赖 | 影响入口 | 挡测试 | impact |`);
+console.log(`# zod whole-module interp gap ranking (${wholeInterp.length} modules, 2026-11-17)`);
+console.log(`# corpus: ${srcFiles.length} src + ${testFiles.length} test .ts; impact = ownFuncs × (tests + entries + deps + 1)\n`);
+console.log(`> shared state is handled by host-backed module bindings (clashing consts use interpJs as the single source of truth); 33 v4 files are back on wasm; the remaining 4 are v3 module-suspend.`);
+console.log(`> wasm 6053 → 20845 / 20945 (28.9% → 99.5%); see brain [[aot-shared-state-clash-design]] for details.\n`);
+console.log(`| # | module | own funcs | blocking reason | direct deps | entries affected | tests blocked | impact |`);
 console.log(`|---|------|---------|----------|---------|---------|--------|--------|`);
 for (let i = 0; i < wholeInterp.length; i++) {
   const w = wholeInterp[i];
@@ -133,11 +133,11 @@ for (let i = 0; i < wholeInterp.length; i++) {
   const impact = w.ownFuncs * (w.testsBlocked.length + w.entryAffected.length + w.directDeps + 1);
   console.log(`| ${i+1} | ${w.rel} | ${w.ownFuncs} | ${reasons} | ${w.directDeps} | ${w.entryAffected.length} | ${w.testsBlocked.length} | ${impact} |`);
 }
-console.log(`\n## Top 10 详情`);
+console.log(`\n## Top 10 details`);
 for (const w of wholeInterp.slice(0, 10)) {
   console.log(`\n### ${w.rel}`);
-  console.log(`  自有函数: ${w.ownFuncs}；拦截: ${[...w.reasons.entries()].map(([k,v])=>k+"×"+v).join(", ")}`);
-  console.log(`  影响入口: ${w.entryAffected.length ? w.entryAffected.slice(0,5).join(", ") : "(无)"}`);
-  console.log(`  挡测试: ${w.testsBlocked.length} 个（${w.testsBlocked.slice(0,3).map(t=>path.basename(t)).join(", ")}${w.testsBlocked.length>3?"…":""}）`);
-  console.log(`  直接依赖: ${w.directDeps}；传递覆盖: ${w.transitiveReach}`);
+  console.log(`  own funcs: ${w.ownFuncs}; blocked by: ${[...w.reasons.entries()].map(([k,v])=>k+"×"+v).join(", ")}`);
+  console.log(`  entries affected: ${w.entryAffected.length ? w.entryAffected.slice(0,5).join(", ") : "(none)"}`);
+  console.log(`  tests blocked: ${w.testsBlocked.length} (${w.testsBlocked.slice(0,3).map(t=>path.basename(t)).join(", ")}${w.testsBlocked.length>3?"…":""})`);
+  console.log(`  direct deps: ${w.directDeps}; transitive reach: ${w.transitiveReach}`);
 }

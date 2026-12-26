@@ -45,7 +45,7 @@ export function setupAbort() {
      */
     throwIfAborted() {
       if (this._aborted) {
-        /* 抛原始 reason；仅当 reason 未设置时才兜底 AbortError */
+        /* Throw the original reason; fall back to AbortError only when reason is unset */
         var reason = this._reason;
         if (reason === undefined) {
           reason = new DOMException('The operation was aborted', 'AbortError');
@@ -136,7 +136,7 @@ export function setupAbort() {
         }
 
         if (signal.aborted) {
-          /* 已 aborted - 立即 abort result，并清理前面已注册的 listener */
+          /* Already aborted - abort result immediately and clean up listeners registered so far */
           result._abort(signal.reason);
           for (const l of listeners) l.signal.removeEventListener('abort', l.fn);
           return result;
@@ -147,7 +147,7 @@ export function setupAbort() {
         listeners.push({ signal: signal, fn: fn });
       }
 
-      /* result abort 后移除所有 listener：防泄漏 */
+      /* Remove all listeners once result aborts: prevents leaks */
       result.addEventListener('abort', function() {
         for (const l of listeners) l.signal.removeEventListener('abort', l.fn);
       }, { once: true });
@@ -155,9 +155,9 @@ export function setupAbort() {
       return result;
     }
 
-    /* spec: AbortSignal.prototype[Symbol.toStringTag] = 'AbortSignal'。
-     * wsp/webidl 依此做 brand-check（缺则 signal 被当非 AbortSignal 忽略，
-     * pipeTo({signal}) 不注册 abort listener）。 */
+    /* spec: AbortSignal.prototype[Symbol.toStringTag] = 'AbortSignal'.
+     * wsp/webidl brand-checks on this (without it the signal is ignored as a
+     * non-AbortSignal, and pipeTo({signal}) registers no abort listener). */
     get [Symbol.toStringTag]() { return 'AbortSignal'; }
   }
 
@@ -184,7 +184,7 @@ export function setupAbort() {
      * @param reason - Optional reason for abort
      */
     abort(reason) {
-      /* 无参 abort：signal.reason 默认 AbortError DOMException */
+      /* abort with no argument: signal.reason defaults to an AbortError DOMException */
       if (reason === undefined) {
         reason = new DOMException('The operation was aborted', 'AbortError');
       }

@@ -8,6 +8,7 @@
 // and applyVerified must NOT re-enable it just because the line exists in
 // the file. Program stdout (`s 15`) asserts the loop ran to completion.
 import { EventEmitter } from 'node:events';
+import { runtimeExecutable } from './lib/runtime.mjs';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { QzjsDebugSession } from '../out/adapter/qzjsDebugSession.js';
@@ -27,9 +28,7 @@ const cfg = {
   request: 'launch',
   name: 'hit-condition',
   program: SRC,
-  runtimeExecutable:
-    process.env.QZJS_RUNTIME ||
-    fileURLToPath(new URL('../../../build_dbg/qzjs', import.meta.url)),
+  runtimeExecutable,
   runtimeArgs: [],
   env: {},
 };

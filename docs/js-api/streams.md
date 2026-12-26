@@ -16,6 +16,7 @@ WHATWG Streams API for incremental data processing. `ReadableStream` is used int
 | `WritableStream` | class | Sink for data chunks |
 | `TransformStream` | class | Pipe-through transform |
 | `ReadableStreamDefaultController` | class | Controls a ReadableStream (`enqueue` / `close` / `error`) |
+| `ReadableByteStreamController` | class | Controller for byte streams (`byobRequest` / `enqueue` / `close` / `error`) |
 | `ReadableStreamBYOBReader` | class | Reader for byte streams using caller-provided buffers |
 | `ReadableStreamBYOBRequest` | class | Pending BYOB request (`view` / `respond`) |
 | `WritableStreamDefaultController` | class | Controls a WritableStream (`error`, `signal`) |
@@ -35,8 +36,7 @@ let stream = new ReadableStream({
         controller.enqueue(new Uint8Array([1, 2, 3]));
     },
     pull(controller) {
-        // Called when the consumer wants more data.
-        // Not implemented in qzjs's WinterTC modules.
+        // Called when the consumer wants more data (backpressure).
     },
     cancel(reason) {
         // Called when the consumer cancels the stream.
@@ -188,9 +188,7 @@ the previous write settles (a slow `write()` delays the following ones), and
 
 ## Notes
 
-- `ReadableStream` is fully implemented (used by `fetch`)
-- `WritableStream` and `TransformStream` have basic implementations
+- `ReadableStream`, `WritableStream` and `TransformStream` are the spec implementations from web-streams-polyfill 4.3 (`ReadableStream` is used internally by `fetch`)
 - `pipeTo` supports `options.signal` — aborting rejects the pipe with the signal's `reason` and releases the reader/writer locks; `pipeThrough` propagates source errors to the transform's readable side
-- `ByteStreamController` is not implemented (use default controller)
-- `ReadableByteStreamController` / `tee()` are not yet supported
+- Byte streams are supported: `new ReadableStream({ type: 'bytes' })` exposes a `ReadableByteStreamController`, and BYOB readers plus `tee()` work
 - Chunks should be `Uint8Array` or `ArrayBuffer` for interoperability

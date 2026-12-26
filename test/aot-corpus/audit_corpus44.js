@@ -1,19 +1,19 @@
-// 差分审计语料（第四十四批）：P4 语义角落收敛——try/finally 控制流、arguments 继承、
-// 方法形参默认值、super 数据属性语义、工厂类静态成员的捕获与动态访问。
-// 本轮修复的静默错值：
-//   1) 嵌套箭头读 `arguments` 曾报 undefined —— 现由内层函数把全量实参数组种进 env
-//      （函数表达式有自有 arguments；箭头继承外层函数的）。
-//   2) 对象字面量方法/访问器/函数表达式合成闭包时只保留形参名 → 默认值/解构/rest 丢失；
-//      现沿用原始 ParameterDeclaration 节点。
-//   3) `super.v`（父类数据字段）曾读到字段值 —— JS 语义里数据属性只在实例上，原型链读为
-//      undefined；父方法作值无法物化 → loud。
-//   4) 静态方法/getter/setter 捕获工厂局部：self 是类值，env 取法改用 class_env_get_static
-//      （宿主动态类值经 ctor.__qzClsId；C 档类值低 32 位即 clsId）。宿主档同时把静态访问器
-//      装到类对象上，支持 `const C = mk(); C.g` 的动态读取。
-// in-module 档动态类值的静态成员已实现（按 clsId 查 classMeta + g_statics：静态方法/
-// 静态 getter/setter/静态字段读写/字段删除）；其余「把接收者当普通对象」的原语
-// （下标键、k in C、String(C)、Object.* 反射）物化类值会拿 clsId 当内存基址读垃圾
-// → 一律 loud（qz_dyncls_loud / qz_clsval_loud），见 cross_tier 探针 dynwork.ts。
+// Differential audit corpus (batch 44): converging on P4 semantic corners -- try/finally control flow, `arguments` inheritance,
+// method parameter defaults, super data property semantics, capture and dynamic access of factory class statics.
+// Silent wrong values fixed this round:
+//   1) A nested arrow reading `arguments` used to report undefined -- the inner function now seeds the full arguments array into env
+//      (function expressions have their own arguments; arrows inherit the outer function's).
+//   2) When synthesizing closures for object-literal methods/accessors/function expressions only parameter names were kept -> defaults/destructuring/rest were lost;
+//      the original ParameterDeclaration nodes are now reused.
+//   3) `super.v` (a parent data field) used to read the field value -- in JS semantics data properties live only on the instance, and a prototype-chain read yields
+//      undefined; a parent method used as a value cannot be materialized -> loud.
+//   4) Static methods/getters/setters capturing factory locals: self is a class value, so env lookup now uses class_env_get_static
+//      (host dynamic class values go through ctor.__qzClsId; in the C tier the low 32 bits of a class value are the clsId). The host tier also installs static accessors
+//      on the class object, supporting the dynamic read `const C = mk(); C.g`.
+// Static members of dynamic class values are implemented in the in-module tier (lookup by clsId in classMeta + g_statics: static methods/
+// static getters/setters/static field read-write/field delete); the remaining primitives that "treat the receiver as an ordinary object"
+// (indexed keys, k in C, String(C), Object.* reflection) would materialize a class value and read garbage using the clsId as a memory base
+// -> always loud (qz_dyncls_loud / qz_clsval_loud), see the cross_tier probe dynwork.ts.
 module.exports = [
   { name: "finally-break-loop", fn: "run", ts: `
 export function run() { let log = ""; for (let i = 0; i < 5; i++) { try { if (i === 2) break; log += i; } finally { log += "f" + i; } } return log; }`, args: [] },
@@ -140,9 +140,9 @@ export function run() { const c: any = new C(); return c.m(); }`, args: [] },
   { name: "class-method-arguments", fn: "run", ts: `
 class C { m(a: number) { return arguments[0]; } }
 export function run() { return new C().m(3); }`, args: [] },
-  // ── 类方法/静态方法内的 arguments（本轮实现）───────────────────────────────
-  // 通道：调用点把「全量实参」构造成数组一次求值后写 __args，callee 入口读入本地并消费即清；
-  // 值槽从数组回读（越界 → undefined）。类体恒严格模式 → arguments 非映射，数组承载即等价。
+  // -- arguments inside class methods/static methods (implemented this round) -------------------
+  // Channel: the call site builds the "full arguments" array once, evaluates it, and writes __args; the callee entry reads it into a local and clears it as it is consumed;
+  // value slots are read back from the array (out of range -> undefined). Class bodies are always strict mode -> arguments is unmapped, so an array carrier is equivalent.
   { name: "class-args-length", fn: "run", ts: `
 class C { m(a: number, b?: number) { return arguments.length; } }
 export function run() { const c = new C(); return c.m(1, 2) + "/" + c.m(1) + "/" + c.m(); }`, args: [] },
@@ -179,7 +179,7 @@ export function run() { return new A().m(2); }`, args: [] },
   { name: "class-args-arrow-capture", fn: "run", ts: `
 class C { m(a: number) { const f = () => String(arguments[0]) + "/" + arguments.length; return f(); } }
 export function run() { return new C().m(3, 4); }`, args: [] },
-  // 已知窄面（编译期 loud）：被调类方法拿不到实参个数的派发形态 + 构造器/访问器无 provider。
+  // Known narrow gap (loud at compile time): dispatch shapes where the callee class method cannot get the argument count + constructors/accessors have no provider.
   { name: "class-args-dyn-dispatch", fn: "run", ts: `
 class C { m(a: number) { return arguments[0]; } }
 function h(o: any) { return o.m(3); }
@@ -211,8 +211,8 @@ const C = mk(9);
 export function run() { return C.g; }`, args: [] },
   { name: "cls-expr-method-capture-modlocal", fn: "f", ts: `export function f(): any { let lab = "L"; const K: any = class { m(): any { return lab; } }; return new K().m(); }`, args: [] },
   { name: "cls-expr-getter-capture-modlocal", fn: "g", ts: `export function g(): any { let lab = "G"; const K: any = class { get label(): any { return lab; } }; return new K().label; }`, args: [] },
-  // 内建宿主承载（两档一致）：构造器名连普通调用也构造；实例为宿主对象；
-  // instanceof 走 Symbol.hasInstance + 原型链（旧 C 实现把 symbol 当函数调 → 恒 false）。
+  // Host-carried builtins (both tiers agree): constructor names construct even on an ordinary call; instances are host objects;
+  // instanceof goes through Symbol.hasInstance + the prototype chain (the old C implementation called the symbol as a function -> always false).
   { name: "host-map-ops", fn: "run", ts: `
 export function run(): any { const m = new Map(); m.set("a", 1); m.set("b", 2); return m.get("a") + ":" + m.size + ":" + (m instanceof Map); }`, args: [] },
   { name: "host-set-iter", fn: "run", ts: `
@@ -225,26 +225,26 @@ export function run(): any { const r = new RegExp("a+"); return r.test("baaa") +
 export function run(): any { const m: any = Map(); return m.size + ":" + (m instanceof Map); }`, args: [] },
   { name: "host-error-catch-instanceof", fn: "run", ts: `
 export function run(): any { try { JSON.parse("{"); return "no-throw"; } catch (e) { return "caught:" + (e instanceof SyntaxError) + ":" + (e instanceof Error) + ":" + e.name; } }`, args: [] },
-  // require-object-constructor：Map/Set/WeakMap/WeakSet/Proxy 无 [[Call]] → 普通调用一律
-  // 可捕获 TypeError；new 形态经 builtin_fn + new_dynamic（construct 与 call 在 ABI 上可分）。
+  // require-object-constructor: Map/Set/WeakMap/WeakSet/Proxy have no [[Call]] -> an ordinary call always
+  // raises a catchable TypeError; the new form goes through builtin_fn + new_dynamic (construct and call are distinguishable in the ABI).
   { name: "host-ctor-plain-call-args", fn: "run", ts: `
 export function run(): any { const m: any = Map([["a", 1]]); return m.size; }`, args: [] },
   { name: "host-ctor-plain-caught", fn: "run", ts: `
 export function run(): any { try { const s: any = Set(); return "no-throw:" + s; } catch (e: any) { return "caught:" + (e instanceof TypeError) + ":" + e.message; } }`, args: [] },
   { name: "host-ctor-alias-plain", fn: "run", ts: `
 export function run(): any { const C: any = Map; return C(); }`, args: [] },
-  // 未用实参槽是 undefined 句柄，必须视为「未提供」：new Date() ≠ new Date(undefined)。
+  // An unused argument slot is an undefined handle and must count as "not provided": new Date() != new Date(undefined).
   { name: "host-date-noarg", fn: "run", ts: `
 export function run(): any { const d: any = new Date(); return Number.isNaN(d.getTime()) + ":" + (d instanceof Date); }`, args: [] },
   { name: "host-array-noarg", fn: "run", ts: `
 export function run(): any { const a: any = new Array(); return a.length + ":" + Array.isArray(a); }`, args: [] },
-  // 已知偏差（两档一致）：显式 undefined 实参与缺省实参在 4 槽 ABI 上不可分，
-  // 故 new Array(undefined) 得 length 0（真 JS 为 1）。登记以免两档再度分叉。
+  // Known deviation (both tiers agree): an explicit undefined argument and an omitted argument are indistinguishable in the 4-slot ABI,
+  // so new Array(undefined) has length 0 (real JS gives 1). Recorded so the two tiers do not diverge again.
   { name: "host-array-undef-slot", fn: "run", ts: `
 export function run(): any { const a: any = new Array(undefined); return a.length; }`, args: [] },
   { name: "host-new-spread-empty", fn: "run", ts: `
 export function run(): any { const xs: any = []; const d: any = new Date(...xs); return Number.isNaN(d.getTime()) + ":" + (d instanceof Date); }`, args: [] },
-  // 普通调用按各内建自己的 [[Call]]：Date(x) 产字符串（规范），Error/RegExp 的 [[Call]] 等价 construct。
+  // Ordinary calls follow each builtin's own [[Call]]: Date(x) produces a string (per spec), and [[Call]] for Error/RegExp is equivalent to construct.
   { name: "host-date-plain-call", fn: "run", ts: `
 export function run(): any { const s: any = Date(0); return typeof s + ":" + (s instanceof Date); }`, args: [] },
   { name: "host-error-plain-call", fn: "run", ts: `

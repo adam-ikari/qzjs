@@ -1,15 +1,15 @@
-// test_compress_consistency_gtest.cpp — Task 5: 迁 host 契约（host_eval 驱动）
+// test_compress_consistency_gtest.cpp -- Task 5: migrate to the host contract (driven by host_eval)
 //
-// 验证：
-// 1. 确定性：相同输入 → 相同压缩输出（逐字节一致）
-// 2. Gzip 头/尾结构（魔数、CM、FLG、OS、CRC32、ISIZE）
-// 3. Zlib 头/尾结构（CMF、FLG、Adler-32、头校验）
-// 4. Roundtrip：压缩 → 解压 → 与原文精确一致
-// 5. 错误处理：损坏/截断/非法数据抛错或产生空输出
+// Verifies:
+// 1. Determinism: same input -> same compressed output (byte for byte)
+// 2. Gzip header/trailer structure (magic, CM, FLG, OS, CRC32, ISIZE)
+// 3. Zlib header/trailer structure (CMF, FLG, Adler-32, header checksum)
+// 4. Roundtrip: compress -> decompress -> exactly equals the original
+// 5. Error handling: corrupt/truncated/invalid data throws or produces empty output
 //
-// 压缩同步（nativeCompress 在 writable.close() 内完成），promise 链为纯微任务；
-// 每轮 host_eval 后 qzjs 线程冲刷全部微任务，阶段间无需额外等待，最终用
-// host_poll_until_value 轮询标志位。
+// Compression is synchronous (nativeCompress completes inside writable.close()) and the promise chain is pure microtasks;
+// after each host_eval the qzjs thread flushes all microtasks, so no extra waiting is needed between stages, and finally
+// host_poll_until_value polls the flag.
 #include "test_host.h"
 #include <string>
 #include <cstdio>
@@ -313,7 +313,7 @@ TEST_F(CompressConsistencyTest, CorruptGzipData) {
         "    _out1.push(r.value);_osz1+=r.value.length;p();});}"
         "  p();});"
         "}catch(e){_err1ok=true;}", &out));
-    /* 错误可能同步抛（try/catch 捕获）或异步经 readable 错误——两者都应为空输出 */
+    /* The error may throw synchronously (caught by try/catch) or arrive asynchronously via a readable error -- both should yield empty output */
     ASSERT_TRUE(host_poll_until_value(h, "!_err1ok||_osz1===0", "true", &out));
     EXPECT_TRUE(js_bool("!_err1ok||_osz1===0"));
 }

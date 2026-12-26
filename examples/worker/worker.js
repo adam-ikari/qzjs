@@ -1,4 +1,4 @@
-// qzjs worker 脚本：把收到的消息原样回传给父线程。
+// qzjs worker script: echoes received messages back to the parent thread unchanged.
 onmessage = function (e) {
   postMessage(e.data);
 };

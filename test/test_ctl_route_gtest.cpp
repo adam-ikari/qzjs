@@ -1,26 +1,26 @@
-// test_ctl_route_gtest.cpp — CTL-1 信封 CONTROL 树路由测试
+// test_ctl_route_gtest.cpp -- CTL-1 envelope CONTROL tree routing test
 //
-// 覆盖：逐跳相对寻址决策（命中本地 / 上行 / 下行槽位 / 非法丢弃）、三层树
-// （宿主 0 → 主RT 1 → worker K）请求与回执的逐跳路径、信封编解码的 payload
-// 字节零改写透传（correl 随 payload 透传）、命令 JSON 的 target 字段提取、
-// OFF 档入站丢弃、命中本地时命令确实被 dispatch 执行。
-// 真实进程树的跨进程端到端由 test/test_ctl_e2e.sh 覆盖（control-plane-design
-// §6 CTL-1/CTL-2 验证门）。
+// Covers: per-hop relative addressing decisions (local hit / up / down a slot / drop invalid), request and
+// reply hop paths in a three-level tree (host 0 -> main RT 1 -> worker K), the envelope codec's byte-exact
+// payload passthrough (correl travels with the payload), target field extraction from the command JSON,
+// inbound drop in the OFF setting, and the command really being dispatched and executed on a local hit.
+// Cross-process end-to-end on a real process tree is covered by test/test_ctl_e2e.sh (control-plane-design
+// §6 CTL-1/CTL-2 verification gate).
 #include "test_host.h"
 #include "ipc/ipc_envelope.h"
 #include <cstring>
 
-/* ── 1. 路由决策（纯函数，无副作用） ── */
+/* -- 1. routing decisions (pure function, no side effects) -- */
 
 TEST(ctl_route, decide_local_when_target_is_self) {
-    /* target == 本节点槽位 id → 命中本地（入 msgq 交 dispatch）。 */
-    EXPECT_EQ(QZ_CTL_ROUTE_LOCAL, qz_ctl_route_decide(1, 1));   /* 主RT */
+    /* target == this node's slot id -> local hit (into msgq for dispatch). */
+    EXPECT_EQ(QZ_CTL_ROUTE_LOCAL, qz_ctl_route_decide(1, 1));   /* main RT */
     EXPECT_EQ(QZ_CTL_ROUTE_LOCAL, qz_ctl_route_decide(5, 5));   /* worker */
-    EXPECT_EQ(QZ_CTL_ROUTE_LOCAL, qz_ctl_route_decide(0, 0));   /* 宿主 */
+    EXPECT_EQ(QZ_CTL_ROUTE_LOCAL, qz_ctl_route_decide(0, 0));   /* host */
 }
 
 TEST(ctl_route, decide_up_for_rootward_targets) {
-    /* 0/1 且非本地 → 朝根方向上行（父/宿主）。 */
+    /* 0/1 and not local -> go up toward the root (parent/host). */
     EXPECT_EQ(QZ_CTL_ROUTE_UP, qz_ctl_route_decide(1, 0));
     EXPECT_EQ(QZ_CTL_ROUTE_UP, qz_ctl_route_decide(5, 0));
     EXPECT_EQ(QZ_CTL_ROUTE_UP, qz_ctl_route_decide(5, 1));
@@ -28,42 +28,42 @@ TEST(ctl_route, decide_up_for_rootward_targets) {
 }
 
 TEST(ctl_route, decide_down_for_child_slot) {
-    /* >1 且非本地 → 下行到本地子槽位（多跳路径编码不做：单跳相对地址）。 */
+    /* >1 and not local -> go down to the local child slot (no multi-hop path encoding: single-hop relative address). */
     EXPECT_EQ(QZ_CTL_ROUTE_DOWN, qz_ctl_route_decide(1, 2));
     EXPECT_EQ(QZ_CTL_ROUTE_DOWN, qz_ctl_route_decide(1, 5));
     EXPECT_EQ(QZ_CTL_ROUTE_DOWN, qz_ctl_route_decide(3, 9));
 }
 
 TEST(ctl_route, decide_drop_for_invalid_target) {
-    /* 负数 target：无此地址（§4.3 明确不做 -1 广播）。 */
+    /* Negative target: no such address (§4.3 explicitly does not do -1 broadcast). */
     EXPECT_EQ(QZ_CTL_ROUTE_DROP, qz_ctl_route_decide(1, -1));
     EXPECT_EQ(QZ_CTL_ROUTE_DROP, qz_ctl_route_decide(5, -3));
 }
 
-/* ── 2. 三层树（宿主 → 主RT → worker）逐跳路径 ── */
+/* -- 2. per-hop path through a three-level tree (host -> main RT -> worker) -- */
 
 TEST(ctl_route, three_level_request_reaches_worker_slot) {
-    /* 宿主填 target=5：单跳相对语义下它表达"接收方（主RT）的子槽位 5"。
-     * 主RT 下行（target 保持 5），worker（槽位 id 5）命中自身。 */
+    /* The host fills target=5: under single-hop relative semantics that means "child slot 5 of the receiver (the main RT)".
+     * The main RT routes down (target stays 5) and the worker (slot id 5) hits itself. */
     const int32_t t = 5;
     EXPECT_EQ(QZ_CTL_ROUTE_DOWN, qz_ctl_route_decide(1, t));
     EXPECT_EQ(QZ_CTL_ROUTE_LOCAL, qz_ctl_route_decide(5, t));
 }
 
 TEST(ctl_route, three_level_reply_hops_back_to_host) {
-    /* worker 的回执 target = 命令来源地址（宿主 0）→ 主RT 继续上行 →
-     * 宿主（id 0）命中本地，经 message_cb 交还宿主。 */
+    /* The worker's reply target = the command's source address (host 0) -> the main RT keeps going up ->
+     * the host (id 0) hits locally and gets it back via message_cb. */
     EXPECT_EQ(QZ_CTL_ROUTE_UP, qz_ctl_route_decide(5, 0));
     EXPECT_EQ(QZ_CTL_ROUTE_LOCAL, qz_ctl_route_decide(0, 0));
 }
 
 TEST(ctl_route, reply_to_parent_when_request_came_from_mainrt) {
-    /* 命令 source=1（主RT 内部下发）→ worker 回执 target=1，主RT 本地消费。 */
+    /* Command source=1 (issued from inside the main RT) -> the worker's reply has target=1 and the main RT consumes it locally. */
     EXPECT_EQ(QZ_CTL_ROUTE_UP, qz_ctl_route_decide(5, 1));
     EXPECT_EQ(QZ_CTL_ROUTE_LOCAL, qz_ctl_route_decide(1, 1));
 }
 
-/* ── 3. 信封编解码：信封头逐跳改写，payload 字节不动 ── */
+/* -- 3. envelope codec: the header is rewritten per hop, the payload bytes stay untouched -- */
 
 TEST(ctl_route, envelope_roundtrip_preserves_headers_and_payload) {
     const char *cmd = "{\"op\":\"metrics\",\"correl\":\"c42\",\"target\":5}";
@@ -79,21 +79,21 @@ TEST(ctl_route, envelope_roundtrip_preserves_headers_and_payload) {
     EXPECT_EQ(5, v.target);
     EXPECT_EQ(IPC_ENV_KIND_CONTROL, v.kind);
     ASSERT_EQ(len, v.payload_len);
-    EXPECT_EQ(0, memcmp(v.payload, cmd, len));   /* correl 随 payload 原样透传 */
+    EXPECT_EQ(0, memcmp(v.payload, cmd, len));   /* correl passes through verbatim with the payload */
 }
 
-/* ── 4. 命令 JSON 的寻址字段提取（C 层，无 JSContext） ── */
+/* -- 4. extracting the addressing field from the command JSON (C layer, no JSContext) -- */
 
 TEST(ctl_route, cmd_target_field_defaults_to_self) {
     const char *with_t = "{\"op\":\"metrics\",\"target\":7}";
     EXPECT_EQ(7, qz_ctl_cmd_target(with_t, strlen(with_t)));
     const char *without = "{\"op\":\"metrics\",\"correl\":\"x\"}";
-    EXPECT_EQ(1, qz_ctl_cmd_target(without, strlen(without)));  /* 缺省 1=主RT */
+    EXPECT_EQ(1, qz_ctl_cmd_target(without, strlen(without)));  /* default 1 = main RT */
     const char *bad = "{not json";
     EXPECT_EQ(1, qz_ctl_cmd_target(bad, strlen(bad)));
 }
 
-/* ── 5. OFF 档：信封 CONTROL 命令入站即丢弃（§4.1） ── */
+/* -- 5. OFF setting: inbound envelope CONTROL commands are dropped (§4.1) -- */
 
 static HostCtx *host_create_ctl_plane(int plane) {
     auto *h = new HostCtx();
@@ -119,14 +119,14 @@ TEST(ctl_route, off_plane_drops_inbound_envelope) {
     host_destroy(h);
 }
 
-/* ── 6. 命中本地：命令确实被 dispatch 执行 ── */
+/* -- 6. local hit: the command really is dispatched and executed -- */
 
 TEST(ctl_route, local_hit_dispatches_command) {
     HostCtx *h = host_create_ctl_plane(QZ_CONTROL_IN_PROC);
     ASSERT_NE(nullptr, h);
-    /* target == 本地（主RT 槽位 1）→ 入 msgq（flags=CONTROL）→ wake 分流点
-     * dispatch。eval 的 postMessage 副作用经 message_cb 可见，证明命令真的
-     * 被执行（而非仅入队）。 */
+    /* target == local (main RT slot 1) -> into msgq (flags=CONTROL) -> the wake dispatch point
+     * dispatches it. The postMessage side effect of eval is visible via message_cb, proving the command really
+     * executed (not merely enqueued). */
     const char *cmd =
         "{\"op\":\"eval\",\"correl\":\"ctl-1\","
         "\"script\":\"postMessage(\\\"ctl-route-hit\\\")\"}";
@@ -144,10 +144,10 @@ TEST(ctl_route, local_hit_dispatches_command) {
     host_destroy(h);
 }
 
-/* ── 7. §8.2 path 链寻址：首跳提取（宿主侧装信封用；N-P3） ──
- * 命令 JSON 带 target_path 时，信封 target 必须是路径首元素（根的直接子槽位）——
- * 后续各跳由 qz_control_route 按各节点自身深度重写。无 target_path 时保持
- * 旧单跳相对语义，扁平拓扑零改动。 */
+/* -- 7. §8.2 path-chain addressing: first-hop extraction (used by the host when building the envelope; N-P3) --
+ * When the command JSON carries target_path, the envelope target must be the first path element (a direct child slot of the root) --
+ * later hops are rewritten by qz_control_route according to each node's own depth. Without target_path it keeps
+ * the old single-hop relative semantics, so flat topologies need no changes. */
 
 TEST(ctl_route, cmd_target_prefers_target_path_head) {
     const char *cmd =
@@ -160,6 +160,6 @@ TEST(ctl_route, cmd_target_falls_back_to_scalar_target) {
     const char *with_t = "{\"op\":\"eval\",\"target\":7}";
     EXPECT_EQ(7, qz_ctl_cmd_target(with_t, strlen(with_t)));
     const char *no_t = "{\"op\":\"metrics\"}";
-    EXPECT_EQ(1, qz_ctl_cmd_target(no_t, strlen(no_t)));   /* 缺省 = 主RT */
+    EXPECT_EQ(1, qz_ctl_cmd_target(no_t, strlen(no_t)));   /* default = main RT */
     EXPECT_EQ(1, qz_ctl_cmd_target(nullptr, 0));
 }

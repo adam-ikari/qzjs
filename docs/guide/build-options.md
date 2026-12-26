@@ -22,8 +22,8 @@ runtime.
 | `QZ_WITH_TLS` | ON | mbedTLS for HTTPS. Forces `QZ_WITH_CRYPTO_EXT=ON` — a TLS client without `crypto.subtle` (no cert hashing, no WebCrypto key derivation) is not a complete WinterTC runtime. Disable to remove mbedTLS entirely. |
 | `QZ_WITH_COMPRESS` | ON | miniz compression extension. Adds gzip/zlib/deflate to the JS API. |
 | `QZ_WITH_CRYPTO_EXT` | ON | `crypto.subtle` extension: SHA-256/384/512, HMAC, PBKDF2, AES-GCM via mbedTLS. May be used without TLS (HTTP-only); required by `QZ_WITH_TLS`. When OFF, `crypto.subtle` is `undefined` (no JS fallback). |
-| `QZ_WITH_TEXTCODEC` | ON | UTF-8 and Base64 TextEncoder/TextDecoder. |
-| `QZ_WITH_NONUTF_ENCODINGS` | ON | Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder. |
+| `QZ_WITH_TEXTCODEC` | ON | Native UTF-8/Base64 helpers (`pal.nativeEncodeUtf8`/`nativeBtoa`/`nativeAtob`). TextEncoder/TextDecoder themselves are always native C. |
+| `QZ_WITH_NONUTF_ENCODINGS` | ON | Enable all WHATWG legacy encodings (single-byte, GBK/gb18030, Big5, EUC-JP, ISO-2022-JP, Shift_JIS, EUC-KR, x-user-defined) in native TextDecoder. OFF trims to UTF-8/UTF-16. |
 | `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interpreter + AOT). Default WASM engine. See [AOT Compilation](/guide/aot) for the TypeScript AOT toolchain. |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly interpreter (alternative, more portable). |
 | `QZ_WITH_SQLITE` | ON | Native SQLite extension (`sqlite` global). The official amalgamation is downloaded at configure time (or taken from `QZ_SQLITE_DIR`); configure fails when it cannot be obtained. |
@@ -82,8 +82,9 @@ build directory when mixing presets with explicit overrides.
 | `QZ_BUILD_TESTS` | OFF | Build the test suite. Enables FetchContent for GoogleTest. |
 | `QZ_BUILD_EXAMPLES` | OFF | Build the examples in `examples/` (httpserver, grpc-hello, stream-pipeline, worker orchestration). |
 | `QZ_BUILD_CLI` | ON | Build the `qzjs` CLI (`build/qzjs`, `build/qzjs-ctl`, `build/qzjs-rt`) and `qzc`. |
-| `QZ_BUILD_DEBUGGER` | OFF | Build the DAP step-debugger (adds `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` to `libqzjs`). |
+| `QZ_BUILD_DEBUGGER` | OFF | Build the DAP step-debugger (adds `src/qzvm/debugger.c` + `src/qzvm/debugger_dap.c` to `libqzjs.a`). |
 | `QZ_QZC_TS` | ON | Add TypeScript-to-wasm mode to `qzc`. Needs Node/npm, `wamrc`, and clang with a WASI sysroot; when any of them is missing, configure warns and builds `qzc` without TypeScript support instead of failing. `qzc` runs Binaryen `wasm-merge` when compiling TypeScript. See [TypeScript to Wasm](/qzc/). |
+| `QZ_QZJS_GUEST` | OFF | Build the no-WASI qzjs guest used by `qzc`. |
 
 > **Note:** `QZ_BUILD_DEBUGGER` and `QZ_WITH_NONUTF_ENCODINGS` are gate-checked
 > by the `QZ_WITH_*` feature matrix in CI — see `.github/workflows/ci.yml`.
@@ -93,6 +94,12 @@ build directory when mixing presets with explicit overrides.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `QZ_PROCESS_MODEL` | ISOLATED | `ISOLATED`: host and main runtime run in separate processes (default, target shape). `THREAD`: single process, one internal thread per runtime (fallback). |
+
+## JS Stack Budget (`QZ_JS_STACK_SIZE`)
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `QZ_JS_STACK_SIZE` | empty | QuickJS JS stack budget in bytes. Empty keeps the engine default (1MB, about 1064 recursion frames). Raise it for deep recursion (e.g. Next's render pipeline): 4MB reaches about 4341 frames. The budget must stay clearly below the thread stack, which libuv sizes from `RLIMIT_STACK`. It is a check limit, not a reservation: idle-thread RSS does not change. |
 
 ## Polyfill Embedding (`QZ_POLYFILL_MODE`)
 

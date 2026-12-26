@@ -63,7 +63,9 @@ existing verbose-log flag):
 
 const char *src = "debugger;\n";   /* pauses at entry, then at breakpoints */
 
-qz_config_t cfg = {};
+qz_config_t cfg;
+
+qz_config_init(&cfg);
 cfg.debug = 0x2;            /* bit 1 = debug-enable (or just run with QZ_DEBUG=1) */
 cfg.initial_script = src;
 qz_t *rt = qz_create(&cfg);
@@ -371,7 +373,7 @@ against a debugger-enabled binary (default `build/dbg/qzjs`, override with
 `QZJS_RUNTIME`):
 
 ```bash
-cmake --preset dbg && cmake --build build/dbg -j$(nproc)  # 统一 build/ 下，取代旧 build_dbg
+cmake --preset dbg && cmake --build build/dbg -j$(nproc)  # under the unified build/, replaces the old build_dbg
 cd vscode/qzjs-debug && npm run compile && npm test
 ```
 

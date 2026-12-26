@@ -1,15 +1,16 @@
 #!/usr/bin/env node
-/* stress_aot.js — AOT 编译/运行长时间压力测试（单核）。
+/* stress_aot.js -- long-running AOT compile/run stress test (single core).
  *
- * 循环：全语料 TS→wasm 编译 + 实例化 + 执行 + 与 oracle 比对，反复若干轮。
- * 目的是暴露只在长时间重复下出现的失败：编译产物不确定、句柄表泄漏、
- * wasm 内存涨不停、进程级崩溃。
+ * Loop: compile the whole corpus TS→wasm + instantiate + execute + compare against the oracle,
+ * repeated for several rounds. The goal is to expose failures that only appear under long
+ * repetition: nondeterministic output, handle-table leaks, wasm memory growing without bound,
+ * process-level crashes.
  *
- * 单核：用 taskset 绑到 CPU 0（脚本自己 re-exec，CPU 由 $QZ_STRESS_CPU 指定）。
+ * Single core: pinned to CPU 0 with taskset (the script re-execs itself; CPU selectable via $QZ_STRESS_CPU).
  *
- * 用法：
+ * Usage:
  *   node src/qzvm/aot/stress_aot.js [--rounds N] [--minutes M] [--rss-limit MB]
- * 默认 rounds=0 minutes=30，任一触发即停。
+ * Defaults: rounds=0 minutes=30; stops when either triggers.
  */
 "use strict";
 const fs = require("fs");
@@ -17,7 +18,7 @@ const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
 
-// ── 单核绑定：在 CPU 0（或 $QZ_STRESS_CPU）上 re-exec 自己 ──
+// ── single-core pinning: re-exec self on CPU 0 (or $QZ_STRESS_CPU) ──
 if (!process.env.QZ_STRESS_PINNED) {
   const cpu = process.env.QZ_STRESS_CPU || "0";
   let st = 0;
@@ -26,8 +27,8 @@ if (!process.env.QZ_STRESS_PINNED) {
       stdio: "inherit", env: { ...process.env, QZ_STRESS_PINNED: "1", QZ_STRESS_CPU: cpu },
     });
   } catch (e) {
-    if (typeof e.status !== "number") { console.error(`FAIL: taskset 绑定 CPU ${cpu} 失败: ${e.message}`); process.exit(2); }
-    st = e.status;   // 子进程正常退出但带非零码（有 diff / 超 rss）→ 原样透传
+    if (typeof e.status !== "number") { console.error(`FAIL: taskset pinning to CPU ${cpu} failed: ${e.message}`); process.exit(2); }
+    st = e.status;   // child exited normally with a non-zero code (diffs / rss exceeded) → pass through unchanged
   }
   process.exit(st);
 }
@@ -42,7 +43,7 @@ const MAX_ROUNDS = getArg("--rounds", 0);
 const MAX_MINUTES = getArg("--minutes", 30);
 const RSS_LIMIT_MB = getArg("--rss-limit", 2048);
 
-// 全部语料（audit_corpus.js + audit_corpus2..N.js）
+// All corpora (audit_corpus.js + audit_corpus2..N.js)
 const corpora = [];
 for (let i = 1; ; i++) {
   const p = path.join(__dirname, "../../../test/aot-corpus", i === 1 ? "audit_corpus.js" : `audit_corpus${i}.js`);
@@ -73,31 +74,38 @@ async function runCase(c, dir, seq) {
     qz.bindClasses(instance.exports, r.classMeta);
     const m = (r.funcMeta || []).find(f => f.name === c.fn);
     if (m && m.mode === "interp") {
-      // async/generator 等挂起语义走宿主 JS 副本（同 build.js glue 路径）
+      // async/generator suspend semantics run on the host JS copy (same path as build.js glue)
       const rec = new Function(r.interpJs + `\nreturn typeof ${c.fn} === "function" ? ${c.fn} : undefined;`)();
-      if (typeof rec !== "function") throw new Error("interp 函数缺失: " + c.fn);
+      if (typeof rec !== "function") throw new Error("interp function missing: " + c.fn);
       const res = rec(...(c.args || []));
       got = res && typeof res.then === "function" ? await res : res;
     } else {
-      // wasm 导出为固定元数：补足到形参个数（num 模式无 undefined → 补 NaN，与 JS 少传算术一致）
+      // wasm exports are fixed arity: pad to the parameter count (num mode has no undefined → pad NaN, matching JS arithmetic with omitted args)
       const raw = (c.args || []).slice();
       const nPar = m ? m.params : raw.length;
       while (raw.length < nPar) raw.push(m && m.mode === "num" ? NaN : undefined);
-      const args = raw.slice(0, nPar).map(x => qz._fromJS(x));
+      // num functions take f64 parameters: passing the tagged i64 bits (a BigInt)
+      // throws "Cannot convert a BigInt value to a number" before the wasm runs.
+      const args = m && m.mode === "num" ? raw.slice(0, nPar) : raw.slice(0, nPar).map(x => qz._fromJS(x));
       const res = instance.exports[c.fn](...args);
-      if (qz.take_err) qz.take_err();          // 跨函数 throw 的宿主出口（glue 约定）
+      if (qz.take_err) qz.take_err();          // host exit for cross-function throw (glue convention)
       got = m && m.mode === "num" ? res : qz._toJS(res);
     }
     fs.unlinkSync(wasm);
   } catch (e) { aotErr = "AOT:" + String(e && e.message || e).split("\n")[0].slice(0, 70); }
-  try {                                        /* oracle 无条件跑：两侧同抛视为一致（判据同 audit_diff）*/
+  try {                                        /* oracle always runs: both sides throwing counts as consistent (same criterion as audit_diff)*/
     let res = jsFn(c.ts, c.fn)(...(c.args || []));
-    if (res && typeof res.then === "function") res = await res;   // async oracle 与 AOT 同 await
+    if (res && typeof res.then === "function") res = await res;   // async oracle: same await as AOT
     exp = res && typeof res === "object" ? JSON.parse(JSON.stringify(res)) : res;
   } catch (e) { jsErr = "JS:" + String(e && e.message || e).split("\n")[0].slice(0, 40); }
   const j = (v) => (typeof v === "number" ? (Number.isNaN(v) ? "NaN" : !isFinite(v) ? (v > 0 ? "Infinity" : "-Infinity") : (Object.is(v, -0) ? "-0" : String(v))) : JSON.stringify(v));
-  /* 已知缺口（corpus 条目 `unsupported`）：AOT 必须显式报错才算通过；静默错值仍算失败。 */
+  /* Known gaps (corpus entry `unsupported`): AOT must fail explicitly to pass; silent wrong values still fail. */
   if (c.unsupported) return aotErr ? null : { name: c.name || c.fn, got: j(got), exp: "unsupported: " + c.unsupported };
+  /* Unspecified-behavior registry (corpus entry `impldiff` + `want`): sort under a
+   * contradictory comparator and call counts are not specified, so the pinned
+   * deterministic value is the oracle (same contract as audit_diff). */
+  if (c.impldiff) return (!aotErr && j(got) === j(c.want)) ? null
+    : { name: c.name || c.fn, got: aotErr || j(got), exp: "impldiff(pinned " + j(c.want) + "): " + c.impldiff };
   const same = (aotErr || jsErr)
     ? (!!aotErr === !!jsErr)
     : (typeof got === "number" && typeof exp === "number")
@@ -113,8 +121,8 @@ async function runCase(c, dir, seq) {
   let round = 0, checked = 0, bad = 0;
   const failures = [];
   let peakRss = 0;
-  console.log(`stress_aot: ${corpora.length} 批 / ${totalCases} 例，单核 CPU ${process.env.QZ_STRESS_CPU}` +
-    `，上限 ${MAX_ROUNDS ? MAX_ROUNDS + " 轮" : ""}${MAX_ROUNDS && MAX_MINUTES ? " / " : ""}${MAX_MINUTES} 分钟`);
+  console.log(`stress_aot: ${corpora.length} batches / ${totalCases} cases, single-core CPU ${process.env.QZ_STRESS_CPU}` +
+    `, limits ${MAX_ROUNDS ? MAX_ROUNDS + " rounds" : ""}${MAX_ROUNDS && MAX_MINUTES ? " / " : ""}${MAX_MINUTES} minutes`);
 
   while (true) {
     if (MAX_ROUNDS && round >= MAX_ROUNDS) break;
@@ -131,12 +139,12 @@ async function runCase(c, dir, seq) {
     const rss = process.memoryUsage().rss / 1048576;
     peakRss = Math.max(peakRss, rss);
     const el = ((Date.now() - t0) / 1000).toFixed(1);
-    console.log(`round ${round}: ${checked} 例累计，diff ${bad}，本轮 ${roundBad}，rss ${rss.toFixed(0)}MiB，${el}s`);
-    if (rss > RSS_LIMIT_MB) { console.error(`FAIL: rss ${rss.toFixed(0)}MiB > ${RSS_LIMIT_MB}MiB（疑似泄漏）`); bad++; break; }
+    console.log(`round ${round}: ${checked} cases cumulative, diff ${bad}, this round ${roundBad}, rss ${rss.toFixed(0)}MiB, ${el}s`);
+    if (rss > RSS_LIMIT_MB) { console.error(`FAIL: rss ${rss.toFixed(0)}MiB > ${RSS_LIMIT_MB}MiB (suspected leak)`); bad++; break; }
   }
 
   for (const f of failures) console.error(`DIFF r${f.round} ${f.name} wasm=${f.got} js=${f.exp}`);
   const el = ((Date.now() - t0) / 1000).toFixed(1);
-  if (bad) { console.error(`FAIL: ${bad} 例不一致 / ${checked} 例，${round} 轮，${el}s，峰值 rss ${peakRss.toFixed(0)}MiB`); process.exit(1); }
-  console.log(`PASS: ${checked} 例（${round} 轮）全部一致，${el}s，峰值 rss ${peakRss.toFixed(0)}MiB`);
+  if (bad) { console.error(`FAIL: ${bad} inconsistent / ${checked} cases, ${round} rounds, ${el}s, peak rss ${peakRss.toFixed(0)}MiB`); process.exit(1); }
+  console.log(`PASS: all ${checked} cases consistent (${round} rounds), ${el}s, peak rss ${peakRss.toFixed(0)}MiB`);
 })();

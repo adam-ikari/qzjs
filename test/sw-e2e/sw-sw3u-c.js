@@ -1,4 +1,4 @@
-/* SW-3 更新回归 service worker — 版本 C（最后版本）：/who → 'C'，install/activate 即刻完成 */
+/* SW-3 update-regression service worker - version C (last version): /who -> 'C', install/activate complete immediately */
 self.addEventListener('install', function () {
   console.log('SW3U-C install');
 });

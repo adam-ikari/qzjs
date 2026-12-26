@@ -1,19 +1,21 @@
 #!/usr/bin/env node
-/* emitter.js — tsc AST → wasm 发射器（入口）。
+/* emitter.js — tsc AST → wasm emitter (entry point).
  *
- * 实现已拆到 ./emit/ 下，本文件只做转发，保持既有 `require("./emitter.js")` 调用面不变：
- *   emit/consts.js      qz.* 契约面、名字编码、内建全局集、源码文本工具（叶子）
- *   emit/layout.js      堆/字符串/数组布局常量与内存辅助发射（≤ consts）
- *   emit/emitter.js     Emitter 核心：AST → wasm 指令（≤ layout）
- *   emit/tagged-core.js tagged 公共方法（属性名折叠/arena 释放），副作用挂 prototype（≤ layout, emitter）
- *   emit/tagged.js      tagged 模式发射：动态值语句/表达式（≤ 以上全部）
- * 依赖单向无环；`tagged-core.js`/`tagged.js` 均以副作用挂 prototype，故 compile-ts.js 顶部 require tagged.js。
+ * The implementation has been split under ./emit/; this file only forwards, keeping the
+ * existing `require("./emitter.js")` call surface unchanged:
+ *   emit/consts.js      qz.* contract surface, name encoding, builtin global set, source-text tools (leaf)
+ *   emit/layout.js      heap/string/array layout constants and memory helper emission (<= consts)
+ *   emit/emitter.js     Emitter core: AST → wasm instructions (<= layout)
+ *   emit/tagged-core.js shared tagged methods (property-name folding/arena release), side-effect mounted on prototype (<= layout, emitter)
+ *   emit/tagged.js      tagged-mode emission: dynamic-value statements/expressions (<= all of the above)
+ * Dependencies are one-way and acyclic; `tagged-core.js`/`tagged.js` mount onto the prototype as
+ * side effects, so compile-ts.js requires tagged.js at the top.
  *
- * 值模型（双模式）：
- *   num 快路径（参数全 number 注解）：值 = 裸 f64 local，算术走原生 wasm 指令（零跨界）。
- *   tagged 动态路径（含 unknown/对象/字符串）：值 = i64，经 qz.* import。
- *     f64 NaN-box：数值=原始 f64 位型，句柄=高16位0x7FF9|低32 offset；字段 8 字节。
- *     与宿主字长无关（wasm f64 恒 double），32/64 位设备共用，见 PORTABILITY_32BIT.md。
+ * Value model (dual mode):
+ *   num fast path (all params annotated number): value = bare f64 local, arithmetic uses native wasm instructions (zero boundary crossing).
+ *   tagged dynamic path (includes unknown/object/string): value = i64, via qz.* imports.
+ *     f64 NaN-box: numbers = raw f64 bit pattern, handles = high 16 bits 0x7FF9 | low 32 offset; field 8 bytes.
+ *     Independent of host word size (wasm f64 is always double), shared by 32/64-bit devices, see PORTABILITY_32BIT.md.
  */
 "use strict";
 const fs = require("fs");

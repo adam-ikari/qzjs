@@ -23,12 +23,14 @@
  *   - inbound  (rt->msg_head/msg_tail/msg_stub): many producers (host API,
  *     workers, control plane) → the qzjs/main-RT thread consumes. Push does
  *     NOT wake the loop; each inbound call site sends uv_async explicitly
- *     (唤醒与容器解耦：邮箱方向的入箱绝不可触发库线程唤醒，反之入站调用点
- *     各自决定何时需要唤醒)。
+ *     (wakeup is decoupled from the container: pushing into the mailbox
+ *     direction must never wake the library thread, and conversely each
+ *     inbound call site decides for itself when a wakeup is needed).
  *   - outbound mailbox (rt->mq_out): the library's host-side and JS threads
  *     produce, the host consumes via qz_recv_message (single-consumer rule,
  *     see qzjs.h). Push writes the eventfd AFTER linking
- *     (publish-before-signal: 丢唤醒免疫，只要宿主遵守三步消费协议)。
+ *     (publish-before-signal: immune to lost wakeups as long as the host
+ *     follows the three-step consume protocol).
  */
 
 #include "base/qz_rt.h"
@@ -44,16 +46,17 @@
  * Used by the outbound mailbox (rt->mq_out); the inbound queue keeps its
  * long-standing inline fields (msg_head/msg_tail/msg_stub). */
 
-/* ── inbound（现网字段名保持：rt->msg_head/msg_tail/msg_stub）── */
+/* ── inbound (existing field names kept: rt->msg_head/msg_tail/msg_stub) ── */
 
 int qz_msg_push(qz_t *rt, const char *data, size_t len, int source, int flags)
 {
-    /* len+1 与 sizeof(qz_msg_t) 相加不得溢出,否则 malloc 得到小块而
-     * memcpy 越界写。len 来自 JS 侧 ArrayBuffer 长度或宿主,理论上可达
-     * SIZE_MAX(整数溢出)或极大值(分配炸弹),统一在此拒绝。 */
+    /* len+1 plus sizeof(qz_msg_t) must not overflow, otherwise malloc gets a
+     * small block and memcpy writes out of bounds. len comes from a JS-side
+     * ArrayBuffer length or the host, so it can theoretically reach SIZE_MAX
+     * (integer overflow) or a huge value (allocation bomb); reject both here. */
     if (len > (size_t)-1 - sizeof(qz_msg_t) - 1) return -1;
     qz_msg_t *m = (qz_msg_t *)malloc(sizeof *m + len + 1);
-    if (!m) return -1;   /* OOM:拒绝入队而非解引用 NULL */
+    if (!m) return -1;   /* OOM: refuse to enqueue instead of dereferencing NULL */
     m->data = (char *)(m + 1);
     memcpy(m->data, data, len);
     m->data[len] = '\0';
@@ -63,7 +66,8 @@ int qz_msg_push(qz_t *rt, const char *data, size_t len, int source, int flags)
 
     /* Publish the node, then link it after the previous tail (ACQ_REL so the
      * consumer's acquire sees all fields written before the exchange).
-     * 唤醒不在此处：入站调用点各自 uv_async_send(&rt->wake)。 */
+     * The wakeup is not here: each inbound call site does
+     * uv_async_send(&rt->wake) itself. */
     __atomic_store_n(&m->q.next, (struct uv__queue *)NULL, __ATOMIC_RELAXED);
     qz_msg_t *prev = __atomic_exchange_n(&rt->msg_tail, m, __ATOMIC_ACQ_REL);
     __atomic_store_n(&prev->q.next, &m->q, __ATOMIC_RELEASE);
@@ -94,7 +98,8 @@ void qz_msg_free(qz_msg_t *m)
 }
 
 /* ── outbound mailbox ──
- * payload 语义与入站逐字节同构：len+1 拷贝、NUL 终止、宿主 free。 */
+ * payload semantics are byte-for-byte isomorphic to inbound: len+1 copy,
+ * NUL-terminated, freed by the host. */
 
 void qz_out_mq_init(qz_t *rt)
 {
@@ -103,9 +108,12 @@ void qz_out_mq_init(qz_t *rt)
                      __ATOMIC_RELAXED);
 }
 
-/* 已填好的节点入链 + 发唤醒。publish-before-signal：先入链后写计数，配合宿主
- * 三步消费协议（先清箱、再清 fd、复核）保证不丢唤醒。efd 写失败（EMFILE 外
- * 几乎不可能）不影响消息本体——recv 轮询仍能取到。 */
+/* Link an already-filled node and send the wakeup. publish-before-signal: link
+ * first, then bump the counter, which together with the host's three-step
+ * consume protocol (drain the mailbox, then clear the fd, then re-check)
+ * guarantees no lost wakeup. A failed efd write (practically impossible
+ * outside EMFILE) does not affect the message itself — recv polling still
+ * finds it. */
 static void qz_out_link(qz_t *rt, qz_msg_t *m)
 {
     __atomic_store_n(&m->q.next, (struct uv__queue *)NULL, __ATOMIC_RELAXED);
@@ -119,24 +127,30 @@ static void qz_out_link(qz_t *rt, qz_msg_t *m)
     }
 }
 
-/* 分配失败时的标记帧。出站邮箱无界（宿主不排干就一直涨，涨到 malloc 失败为止），
- * 所以这一路必须存在；但它**不能静默**——静默丢会在宿主看到的流上留一个无标记
- * 的洞：宿主既不知道少了消息、也不知道缺的是哪一条，更无从补取。
- * 先试塞一条固定大小的错误帧把洞标出来（OOM 常常是瞬时的/碎片化的，小分配仍
- * 可能成功，标记就能进箱）；连它都分配不出才落 stderr，并按累计量节流
- * （1,2,4,8,…），避免 OOM 风暴把 stderr 本身冲垮。 */
+/* Marker frame for allocation failure. The outbound mailbox is unbounded (it
+ * keeps growing until the host drains it, up to malloc failure), so this path
+ * must exist; but it must NOT be silent — a silent drop leaves an unmarked
+ * hole in the stream the host sees: the host neither knows a message is
+ * missing, nor which one, nor has any way to fetch it.
+ * First try to stuff in a fixed-size error frame to mark the hole (OOM is
+ * often transient/fragmented, so a small allocation may still succeed and the
+ * marker gets into the mailbox); only when even that cannot be allocated does
+ * it fall back to stderr, throttled by cumulative count (1,2,4,8,…) so an OOM
+ * storm does not overwhelm stderr itself. */
 static void qz_out_report_oom(qz_t *rt)
 {
     static const char kOom[] =
         "{\"type\":\"error\",\"error\":\"mailbox-alloc-failed\","
         "\"hint\":\"outbound mailbox is unbounded; drain it faster — "
         "this frame marks a dropped message\"}";
-    /* 不限流：每次失败都标一条。想过「限流免得每次失败都再挂一个节点、让 OOM
-     * 更严重」——但那等于允许「首个 drop 无标记」，直接违背本函数要守的不变量
-     *（宿主必须在流上看见洞）。而且真正 OOM 时这枚 ~183B 的节点（sizeof(qz_msg_t)
-     * 40 + 标记帧 143）同样分配不出，会落到
-     * 下面那条节流的 stderr —— 自限是 malloc 失败这个事实给的，不是我们自己
-     * 加的闸。 */
+    /* No throttling: every failure gets a marker. I considered throttling so
+     * each failure does not hang yet another node and make OOM worse — but
+     * that amounts to allowing "the first drop has no marker", which directly
+     * violates the invariant this function guards (the host must see the hole
+     * in the stream). And under real OOM this ~183B node (sizeof(qz_msg_t)
+     * 40 + marker frame 143) also fails to allocate, falling through to the
+     * throttled stderr below — the self-limit comes from the fact of malloc
+     * failure, not from a gate we add ourselves. */
     qz_msg_t *m = (qz_msg_t *)malloc(sizeof *m + sizeof kOom);
     if (!m) {
         static int64_t reported;
@@ -156,22 +170,28 @@ static void qz_out_report_oom(qz_t *rt)
     qz_out_link(rt, m);
 }
 
-/* 测试专用钩子：让 rt 接下来 N 次 qz_out_push 的**主**分配强制失败，N=0 关闭。
- * 用来直接验「OOM 时宿主能在流上看见标记帧」这条不变量——真把机器内存吃光不是
- * 可复现的测试手段。标记帧自己的分配不受影响，所以标记一定入箱（除非连它也
- * 分配不出，那正是要验的第二条路径）。rt 由 calloc 分配，缺省 0 = 无注入。
- * 用法见 test/test_mailbox_oom_gtest.cpp。
+/* Test-only hook: force the MAIN allocation of the next N qz_out_push calls on
+ * rt to fail (N=0 disables). Used to directly verify the invariant "on OOM the
+ * host sees the marker frame in the stream" — actually exhausting machine
+ * memory is not a reproducible test technique. The marker frame's own
+ * allocation is unaffected, so the marker always reaches the mailbox (unless
+ * even that cannot be allocated, which is exactly the second path to verify).
+ * rt is allocated with calloc, so the default 0 means no injection.
+ * Usage: see test/test_mailbox_oom_gtest.cpp.
  *
- * 形态说明：这是 per-rt 字段，**没有** env 入口。曾经做成进程级全局 + 环境变量
- * QZ_MAILBOX_FAULT_INJECT，代价是：
- *   · 生产库里留了一个「静默丢消息」的总开关——谁在 shell profile 或 CI 全局
- *     env 里手滑留一行，运行时就开始静默丢消息，日志里一个症状都没有，没人能从
- *     现象反推回这个变量；
- *   · 进程级意味着同进程内多个 rt 共享额度，与「注入 N 次出站分配失败」要表达
- *     的事根本不是一回事；
- *   · 还得配一个 init latch，因为全局没法重新武装——补 N=3 用例时才发现一个
- *     测试进程只能注入一次。
- * 正确作用域就是 per-rt：一个 int 字段就够，以上三条全部消失。 */
+ * Shape rationale: this is a per-rt field with NO env entry point. It was once
+ * a process-wide global plus the environment variable
+ * QZ_MAILBOX_FAULT_INJECT, at the cost of:
+ *   · leaving a master switch for "silently drop messages" in the production
+ *     library — anyone who leaves a line in their shell profile or a CI-global
+ *     env starts silently dropping messages at runtime, with no symptom in the
+ *     logs, and nobody could trace the symptom back to that variable;
+ *   · a process-wide scope means several rt's in one process share the budget,
+ *     which is not at all what "inject N outbound allocation failures" means;
+ *   · needing an init latch as well, since a global cannot be re-armed — while
+ *     adding the N=3 case it turned out a test process could only inject once.
+ * The correct scope is per-rt: one int field is enough, and all three problems
+ * vanish. */
 void qz_test_mailbox_fault(qz_t *rt, int n)
 {
     __atomic_store_n(&rt->out_fault, n > 0 ? n : 0, __ATOMIC_RELAXED);
@@ -180,10 +200,12 @@ void qz_test_mailbox_fault(qz_t *rt, int n)
 int qz_out_push(qz_t *rt, const char *json, size_t len)
 {
     if (len > (size_t)-1 - sizeof(qz_msg_t) - 1) return -1;
-    /* 注入命中时走 OOM 标记路径（rt->out_fault 由 qz_test_mailbox_fault 设，
-     * 生产恒为 0，于是这里只是一次 load + 一次分支；push 本来就要 malloc +
-     * 原子入链，这点开销可忽略）。饱和递减：到 0 就不再往下减，避免计数变负
-     * 之后被误读成别的含义。 */
+    /* On an injection hit, take the OOM marker path (rt->out_fault is set by
+     * qz_test_mailbox_fault and is always 0 in production, so this is just one
+     * load plus one branch; push already does malloc + an atomic link, so the
+     * overhead is negligible). Saturating decrement: once it reaches 0 it
+     * stops decreasing, so the counter can never go negative and be misread
+     * as something else. */
     int prev = __atomic_load_n(&rt->out_fault, __ATOMIC_RELAXED);
     int inject = 0;
     for (;;) {
@@ -225,15 +247,19 @@ int qz_out_has_pending(qz_t *rt)
     return __atomic_load_n(&rt->mq_out.head->q.next, __ATOMIC_ACQUIRE) != NULL;
 }
 
-/* 出站唯一漏斗。分流三态：
- *   - 主RT 子进程（rt->host_emit = server_emit_cb，rt_main.c 内部挂载）
- *     → 走进程上行通道，行为与旧公共回调时代逐字节一致；
- *   - worker 自有 rt → 丢弃（worker 的消息本就只到父端点，父端点负责转发）；
- *   - 宿主 rt（两编译模型同一邮箱）→ qz_out_push，等宿主 qz_recv_message。
- * 库永不直接调用宿主代码：host_emit 是库自己（子进程内）的内部钩子。 */
+/* The single outbound funnel. Three-way split:
+ *   - main-RT subprocess (rt->host_emit = server_emit_cb, installed inside
+ *     rt_main.c) → via the process uplink channel, byte-for-byte identical to
+ *     the old public-callback era;
+ *   - a worker's own rt → dropped (a worker's messages only go to the parent
+ *     endpoint, and the parent endpoint forwards them);
+ *   - host rt (same mailbox for both compilation models) → qz_out_push,
+ *     waiting for the host's qz_recv_message.
+ * The library never calls host code directly: host_emit is the library's own
+ * internal hook (inside the subprocess). */
 void qz_post_to_host(qz_t *rt, const char *json, size_t len)
 {
     if (rt->host_emit) { rt->host_emit(rt, json, len); return; }
-    if (rt->worker_self) return;   /* worker 无宿主可见性 */
+    if (rt->worker_self) return;   /* a worker has no host visibility */
     qz_out_push(rt, json, len);
 }

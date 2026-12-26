@@ -31,11 +31,10 @@ The returned value is a `DOMHighResTimeStamp` (double-precision float). It's rel
 
 ## performance.timeOrigin
 
-The Unix timestamp (ms) when the qzjs runtime was created.
+Always `0` in qzjs: `now()` is already relative to the runtime's high-resolution clock origin, and no wall-clock epoch is tracked.
 
 ```js
-let now = performance.timeOrigin + performance.now();
-// Equivalent to Date.now()
+performance.timeOrigin + performance.now(); // NOT equivalent to Date.now()
 ```
 
 ## performance.mark(name)
@@ -60,13 +59,15 @@ performance.mark('a');
 performance.mark('b');
 
 let measure = performance.measure('work', 'a', 'b');
-console.log('Duration:', measure.duration, 'ms');
+console.log('Duration:', performance.getEntriesByName('work')[0].duration, 'ms');
 
 // Without marks: measures since timeOrigin
 let fullTime = performance.measure('total');
 ```
 
 ### measure() Return
+
+`measure()` returns `undefined`. The recorded entry is kept and can be read back with `performance.getEntriesByName('work')`:
 
 ```js
 {
@@ -103,9 +104,9 @@ console.log(`${result.opsPerSec.toFixed(0)} ops/sec`);
 
 ## Notes
 
-- Uses the platform's high-resolution monotonic clock
-- Resolution: nanoseconds on Linux (CLOCK_MONOTONIC), milliseconds on ESP32
-- `performance.now()` is guaranteed to be monotonically increasing (never goes backwards)
-- No `PerformanceObserver` API
-- No `performance.getEntries()`, `performance.getEntriesByName()`, `performance.clearMarks()`
-- No `performance.memory` or `performance.timing` (browser-only)
+- Uses the platform's high-resolution monotonic clock (`pal.hrtime`), falling back to millisecond `pal.timeNow()`
+- `now()` returns milliseconds as a double, so sub-millisecond precision is preserved when `hrtime` is available
+- `performance.now()` is monotonic (never goes backwards)
+- `mark()`, `measure()`, `getEntries()`, `getEntriesByName()`, `getEntriesByType()`, `clearMarks()` and `clearMeasures()` are implemented
+- `PerformanceObserver` exists but dispatches synchronously (delivered inside `mark()`/`measure()`, not as a microtask)
+- No `performance.clearResourceTimings()`, `performance.toJSON()`, `performance.memory` or `performance.timing`

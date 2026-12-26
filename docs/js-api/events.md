@@ -97,7 +97,7 @@ event.eventPhase;      // 0 (NONE), 1 (CAPTURING), 2 (AT_TARGET), 3 (BUBBLING)
 event.target;          // EventTarget that dispatched
 event.currentTarget;   // EventTarget currently processing (in listener)
 event.srcElement;      // alias for target
-event.timeStamp;       // ms since timeOrigin
+event.timeStamp;       // Unix epoch ms (Date.now() clock), not relative to timeOrigin
 ```
 
 ### Methods

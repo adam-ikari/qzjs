@@ -1,14 +1,14 @@
-// CONTROL payload 分类（src/ipc/ipc_ctl.c）单元测试
+// Unit tests for CONTROL payload classification (src/ipc/ipc_ctl.c)
 //
-// 「payload 顶层带数字 "qzjs" 键」= 通道层系统 CONTROL 的保留命名空间，这个
-// 判据有两处消费：rt_main.c 收帧分流（SYSTEM 家族就地消费，其余路由）与
-// control.c 的 qz_control 入口（带该键的用户命令显式拒收）。两处必须共用同一
-// 判据——判据本身没有直接覆盖时，某个构建里它悄悄消失或语义漂移都没人发现
-// （历史上正是「双调用 + 谓词过宽」让 M-P7 箱净门形同虚设）。
+// "the payload has a numeric \"qzjs\" key at the top level" = the reserved namespace of channel-level system CONTROL, and this
+// predicate has two consumers: frame dispatch in rt_main.c (the SYSTEM family is consumed in place, the rest is routed) and
+// the qz_control entry in control.c (user commands carrying that key are explicitly rejected). Both must share one
+// predicate -- without direct coverage of the predicate itself, nobody would notice if it silently vanished or drifted in some build
+// (historically it was exactly "double call + over-wide predicate" that made the M-P7 mailbox-empty gate a no-op).
 //
-// 本文件锁住：系统家族逐个命中、out_val 取值、保留命名空间的边界（键缺失 /
-// 非数字 / 非法 JSON / 超长 / 空）、以及 SYSTEM 兜底（带 qzjs 但不属于任何
-// 已知家族 → SYSTEM，绝不落回 NONE 去当用户命令路由）。
+// This file pins down: each system family hits, the out_val values, the reserved namespace's edges (key missing /
+// non-numeric / invalid JSON / oversized / empty), and the SYSTEM fallback (carries qzjs but belongs to no
+// known family -> SYSTEM, never falling back to NONE to be routed as a user command).
 
 #include "ipc/ipc_process.h"
 
@@ -21,7 +21,7 @@
 
 namespace {
 
-// classify 一段 C 字符串形式的 payload（内部按 (bytes, len) 传，不依赖 NUL）。
+// classify a payload given as a C string (internally passed as (bytes, len), not relying on NUL).
 int classify(const char *json, int *out_val = nullptr) {
     int local = 0;
     int kind = qz_ipc_ctl_classify(reinterpret_cast<const uint8_t *>(json),
@@ -40,7 +40,7 @@ TEST(IpcCtl, SystemFamilyHitsWithValue) {
     v = 0;
     EXPECT_EQ(classify("{\"qzjs\":1,\"shutdown\":1}", &v), QZ_IPC_CTL_SHUTDOWN);
     EXPECT_EQ(v, 1);
-    // 关闸位本身要透传（0 与 1 语义不同：0 = 不关）。
+    // The gate bit itself must be passed through (0 and 1 mean different things: 0 = do not shut down).
     v = -1;
     EXPECT_EQ(classify("{\"qzjs\":1,\"shutdown\":0}", &v), QZ_IPC_CTL_SHUTDOWN);
     EXPECT_EQ(v, 0);
@@ -58,7 +58,7 @@ TEST(IpcCtl, LivenessFamilyAlwaysValOne) {
     EXPECT_EQ(v, 1);
 }
 
-// 跨层形态：PING/PONG 带 "tp" 过境标记，分类不得因多一个字段而改变。
+// Cross-layer shape: PING/PONG carry a "tp" transit marker, and classification must not change because of the extra field.
 TEST(IpcCtl, CrossLayerTpDoesNotChangeClassification) {
     EXPECT_EQ(classify("{\"qzjs\":1,\"ping\":1,\"tp\":[1001,1002]}"),
               QZ_IPC_CTL_PING);
@@ -66,16 +66,16 @@ TEST(IpcCtl, CrossLayerTpDoesNotChangeClassification) {
               QZ_IPC_CTL_PONG);
 }
 
-// 保留命名空间的兜底：带数字 qzjs 但不属于任何已知家族（M-P4 closing 等）。
-// 必须是 SYSTEM —— 落回 NONE 会被当用户命令路由进控制面，系统消息与用户命令
-// 两条路互相污染。
+// Reserved-namespace fallback: carries a numeric qzjs but belongs to no known family (M-P4 closing etc.).
+// Must be SYSTEM -- falling back to NONE would route it into the control plane as a user command, polluting
+// the system-message and user-command paths with each other.
 TEST(IpcCtl, ReservedNamespaceFallsBackToSystemNotNone) {
     EXPECT_EQ(classify("{\"qzjs\":1,\"closing\":1}"), QZ_IPC_CTL_SYSTEM);
     EXPECT_EQ(classify("{\"qzjs\":1}"), QZ_IPC_CTL_SYSTEM);
     EXPECT_EQ(classify("{\"qzjs\":42,\"brand-new\":true}"), QZ_IPC_CTL_SYSTEM);
 }
 
-// ready 优先于同帧的其它系统键（顺序即优先级：握手先于一切）。
+// ready wins over other system keys in the same frame (order is priority: the handshake comes before everything).
 TEST(IpcCtl, ReadyWinsOverOtherSystemKeys) {
     int v = 0;
     EXPECT_EQ(classify("{\"qzjs\":1,\"ready\":1,\"ping\":5}", &v),
@@ -83,19 +83,19 @@ TEST(IpcCtl, ReadyWinsOverOtherSystemKeys) {
     EXPECT_EQ(v, 1);
 }
 
-// 非保留命名空间 = 用户命令面，一律 NONE。
+// Non-reserved namespace = the user command surface, always NONE.
 TEST(IpcCtl, UserCommandsAreNone) {
     EXPECT_EQ(classify("{\"cmd\":\"eval\",\"code\":\"2+2\"}"), QZ_IPC_CTL_NONE);
     EXPECT_EQ(classify("{\"op\":\"metrics\"}"), QZ_IPC_CTL_NONE);
     EXPECT_EQ(classify("{}"), QZ_IPC_CTL_NONE);
-    // qzjs 存在但不是数字 → 不算保留命名空间（type 判据是「数字」）。
+    // qzjs present but not numeric -> not the reserved namespace (the type predicate is "numeric").
     EXPECT_EQ(classify("{\"qzjs\":\"1\",\"ready\":1}"), QZ_IPC_CTL_NONE);
-    // 嵌套位置的 qzjs 不算顶层键。
+    // a nested qzjs is not a top-level key.
     EXPECT_EQ(classify("{\"cmd\":\"x\",\"nested\":{\"qzjs\":1}}"),
               QZ_IPC_CTL_NONE);
 }
 
-// 退化输入：空、NULL、非 JSON、超长（> 栈缓冲 256B）都判 NONE 而不是崩。
+// Degenerate input: empty, NULL, non-JSON and oversized (> the 256B stack buffer) all classify as NONE instead of crashing.
 TEST(IpcCtl, DegenerateInputIsNoneNotCrash) {
     int v = 0;
     EXPECT_EQ(qz_ipc_ctl_classify(nullptr, 0, &v), QZ_IPC_CTL_NONE);
@@ -103,8 +103,8 @@ TEST(IpcCtl, DegenerateInputIsNoneNotCrash) {
     EXPECT_EQ(classify("not json at all", &v), QZ_IPC_CTL_NONE);
     EXPECT_EQ(classify("{\"qzjs\":1,", &v), QZ_IPC_CTL_NONE);
 
-    // 超长：classify 早退 NONE（不进栈缓冲），因此 rt_main 侧也不会把它当系统
-    // 消息吞掉——超长 payload 走用户命令路径，不会黑洞。
+    // Oversized: classify bails out early with NONE (never touching the stack buffer), so rt_main also will not swallow it as a
+    // system message -- an oversized payload takes the user command path, not a black hole.
     std::string big = "{\"qzjs\":1,\"pad\":\"";
     big.append(512, 'x');
     big += "\"}";
@@ -112,17 +112,17 @@ TEST(IpcCtl, DegenerateInputIsNoneNotCrash) {
     EXPECT_EQ(classify(big.c_str()), QZ_IPC_CTL_NONE);
 }
 
-// payload 未必 NUL 结尾（rt_main 传的是 rbuf 零拷贝片）——按 (bytes, len)
-// 读，且只读 len 字节。
+// The payload is not necessarily NUL-terminated (rt_main passes a zero-copy slice of rbuf) -- read by (bytes, len),
+// and only len bytes.
 TEST(IpcCtl, ReadsExactlyLenBytesFromNonNulTerminatedBuffer) {
-    // {"qzjs":1,"ready":1} 恰 20 字节，后面跟的垃圾不得进解析。
+    // {"qzjs":1,"ready":1} is exactly 20 bytes; trailing garbage must not enter parsing.
     const char raw[] = "{\"qzjs\":1,\"ready\":1}TRAILING-GARBAGE";
     int v = 0;
     EXPECT_EQ(qz_ipc_ctl_classify(reinterpret_cast<const uint8_t *>(raw), 20, &v),
               QZ_IPC_CTL_READY);
     EXPECT_EQ(v, 1);
-    // 截断到 18 字节（少了 "1}"）→ JSON 不完整 → NONE。证明它按 len 读，
-    // 而不是「读到 NUL 为止」把后面的垃圾也吞进来。
+    // Truncated to 18 bytes (missing "1}") -> incomplete JSON -> NONE. Proves it reads by len,
+    // not "read until NUL" swallowing the garbage after it.
     v = 0;
     EXPECT_EQ(qz_ipc_ctl_classify(reinterpret_cast<const uint8_t *>(raw), 18, &v),
               QZ_IPC_CTL_NONE);

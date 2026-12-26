@@ -18,7 +18,6 @@
  */
 
 export function setupEventSource(pal) {
-  if (typeof pal.httpRequestStream !== 'function') return;
 
   /* Best-effort origin serialization of an absolute http(s) URL. */
   function computeOrigin(url) {
@@ -53,6 +52,7 @@ export function setupEventSource(pal) {
       this._closed = false;
       this._buffer = '';              /* unterminated line carried across chunks */
       this._origin = computeOrigin(url);
+      this._opId = 0;                /* in-flight streaming HTTP op id (abort handle) */
       this._onopen = null;
       this._onmessage = null;
       this._onerror = null;
@@ -118,15 +118,16 @@ export function setupEventSource(pal) {
       }
       function onEnd() {
         if (self._closed) return;
+        self._opId = 0;
         /* Normal end of body or network error → reestablish the connection. */
         self._reestablish();
       }
       try {
-        pal.httpRequestStream(this._url, 'GET', JSON.stringify(headers), '',
-                              onHeaders, onData, onEnd);
+        this._opId = pal.httpRequestStream(this._url, 'GET', JSON.stringify(headers), '',
+                                           onHeaders, onData, onEnd);
       } catch (e) {
         /* Request failed to start → treat as a network error. */
-        self._reestablish();
+        this._reestablish();
       }
     }
 
@@ -187,7 +188,18 @@ export function setupEventSource(pal) {
       /* readyState → CLOSED + error; never reconnects. */
       if (this._closed || this._readyState === 2) return;
       this._readyState = 2;
+      this._abortRequest();
       this.dispatchEvent(new Event('error'));
+    }
+
+    /* Abort the in-flight streaming HTTP op (if any). opId is the handle
+     * returned by pal.httpRequestStream; abort is a no-op for stale ids. */
+    _abortRequest() {
+      var id = this._opId;
+      this._opId = 0;
+      if (id) {
+        try { pal.httpRequestAbort(id); } catch (e) { /* connection already gone */ }
+      }
     }
 
     _reestablish() {
@@ -205,6 +217,7 @@ export function setupEventSource(pal) {
       this._closed = true;
       this._readyState = 2;   /* CLOSED */
       this._buffer = '';
+      this._abortRequest();
     }
   }
 

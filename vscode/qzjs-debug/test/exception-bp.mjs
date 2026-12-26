@@ -5,6 +5,7 @@
 // filter disarmed (filters:[] — what VS Code sends when nothing is checked),
 // the same throw runs through without stopping.
 import { EventEmitter } from 'node:events';
+import { runtimeExecutable } from './lib/runtime.mjs';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { QzjsDebugSession } from '../out/adapter/qzjsDebugSession.js';
@@ -24,9 +25,7 @@ const cfg = () => ({
   request: 'launch',
   name: 'exception-bp',
   program: SRC,
-  runtimeExecutable:
-    process.env.QZJS_RUNTIME ||
-    fileURLToPath(new URL('../../../build_dbg/qzjs', import.meta.url)),
+  runtimeExecutable,
   runtimeArgs: [],
   env: {},
 });

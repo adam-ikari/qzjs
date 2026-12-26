@@ -1,15 +1,18 @@
 /*
  * qzjs Host Context Orchestration
- * 宿主编排层（边界，见 src/qzvm/aot/IN_MODULE_DESIGN.md §5.2/§5.3）：realm
- * 建成后的边界接线（wire-up：pal / polyfill / 扩展 init），以及多 context 的
- * spawn / serialize / rebuild / destroy_id 与宿主侧资源清理。这些操作经
- * polyfill 的 qzContext 由 bridge 驱动，宿主只见主 context。
+ * Host context orchestration layer (boundary, see
+ * src/qzvm/aot/IN_MODULE_DESIGN.md §5.2/§5.3):
+ * boundary wire-up after the realm is built (pal / polyfill / extension init), plus
+ * multi-context spawn / serialize / rebuild / destroy_id and host-side resource
+ * cleanup. The bridge drives these via the polyfill qzContext;
+ * the host only sees the main context.
  *
- * VM 内核（qz_ctx_create/_at/_destroy/get_active_*）只建/拆 realm 与登记；
- * 本文件在其上做边界接线与编排。
+ * The VM core (qz_ctx_create/_at/_destroy/get_active_*) only builds/tears down realms
+ * and registers them; this file layers boundary wire-up and orchestration on top.
  */
 
 #include "base/qz_rt.h"
+#include "qzjs/ext_textcodec.h"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -34,21 +37,24 @@ void qz_ctx_cleanup_resources(qz_t *rt, qz_ctx_t *ctx)
 /* ================================================================
  * Multi-context + soft suspend/resume (Task 5)
  *
- * 宿主只见主 context；spawn/suspend/resume/destroy 由 polyfill 的 qzContext
- * 经 bridge 驱动。挂起 = 把目标 ctx 可克隆的全局属性收集成结构化克隆字节写盘，
- * 然后销毁该 JSContext；恢复 = 在原槽位重建 JSContext + 重注入 polyfill（
- * qz_ctx_wire_up 内做）+ 重 eval 脚本 + 反序列化状态回 globalThis。
- * 序列化/反序列化的可克隆判定在 JS 侧（context.js 的 __qz_ctx_capture__ /
- * __qz_ctx_restore__，复用 Task 4 的序列化内核）——C 只做边界转换。
+ * The host only sees the main context; spawn/suspend/resume/destroy are driven from
+ * the bridge via the polyfill s qzContext. Suspend = collect the target ctx s clonable
+ * globals into structured-clone bytes and write them to disk, then destroy that
+ * JSContext; resume = rebuild the JSContext in the same slot + re-inject the
+ * polyfill (done in qz_ctx_wire_up) + re-evaluate the script + deserialize state
+ * back into globalThis. The clonability decision for (de)serialization lives on the
+ * JS side (__qz_ctx_capture__ / __qz_ctx_restore__ in context.js, reusing the Task 4
+ * serialization core) -- C only does the boundary conversion.
  * ================================================================ */
 
 /* ================================================================
  * Boundary wire-up (moved from qzvm/context.c, §5.2)
  * ================================================================ */
-/* 宿主接线（边界，见 IN_MODULE_DESIGN.md §5.2/§5.3）：realm 建成后装载并注入
- * polyfill、初始化 timer 句柄表、切 active ctx、调扩展 init 钩子。失败时整体
- * 回滚（注销 + 释放 realm + 释放 ctx）。host/ctx_orchestrate.c 在此之上暴露
- * qz_ctx_spawn/restore 等编排原语。 */
+/* Host wire-up (boundary, see IN_MODULE_DESIGN.md §5.2/§5.3): once the realm is built, load and inject
+ * the polyfill, initialize the timer handle table, switch the active ctx, and call
+ * the extension init hooks. On failure everything is rolled back (unregister +
+ * free realm + free ctx). host/ctx_orchestrate.c exposes orchestration primitives
+ * such as qz_ctx_spawn/restore on top of this. */
 int qz_ctx_wire_up(qz_t *rt, qz_ctx_t *ctx)
 {
     int slot = ctx->context_id;
@@ -81,6 +87,11 @@ int qz_ctx_wire_up(qz_t *rt, qz_ctx_t *ctx)
     }
 
     rt->active_ctx_id = slot;
+
+    /* Native TextEncoder/TextDecoder (UTF-8/UTF-16 always; non-UTF labels
+     * depend on QZ_WITH_NONUTF_ENCODINGS). Installed before the polyfill so
+     * the context snapshot treats them as engine globals. */
+    qz_text_encoding_init(ctx->jsctx);
 
     /* Build the internal pal object and inject it as __native_inject__ so the
      * polyfill bytecode can reach native functions during evaluation. */
@@ -147,10 +158,11 @@ int qz_ctx_wire_up(qz_t *rt, qz_ctx_t *ctx)
         goto fail;
     }
 
-    /* 非主 context 的可选引导字节码（qz_config_t.per_context_bytecode）：
-     * polyfill + ext init 完成后，再求值一遍宿主的 initial_bytecode，让
-     * “每个文档一个 realm”都带上宿主引导程序。主 context（slot 0）由启动路径
-     * 求值，这里跳过避免重复。失败 = 建 context 失败（不静默留半成品 realm）。 */
+    /* Optional bootstrap bytecode for non-main contexts (qz_config_t.per_context_bytecode):
+     * after polyfill + ext init, evaluate the host s initial_bytecode once more so
+     * every "one realm per document" carries the host bootstrap. The main context
+     * (slot 0) is evaluated by the startup path, so skip it here to avoid duplicates.
+     * Failure = context creation failure (never silently leave a half-built realm). */
     if (slot != 0 && rt->config.per_context_bytecode && rt->config.initial_bytecode) {
         char *err = NULL;
         if (qz_eval_bytecode_internal(rt, rt->config.initial_bytecode,
@@ -174,8 +186,9 @@ fail:
     return -1;
 }
 
-/* 建 realm + 完整接线：内核 qz_ctx_create 建 realm 与登记，再 wire-up 边界。
- * 任一步失败即回滚（wire_up 已注销并释放 realm）。 */
+/* Create realm + full wire-up: the core qz_ctx_create builds and registers the realm,
+ * then the boundary is wired up. Any failure rolls back (wire_up already
+ * unregistered and freed the realm). */
 qz_ctx_t *qz_ctx_create_host(qz_t *rt, const qz_config_t *config)
 {
     qz_ctx_t *ctx = qz_ctx_create(rt, config);
@@ -188,8 +201,9 @@ qz_ctx_t *qz_ctx_create_host(qz_t *rt, const qz_config_t *config)
     return ctx;
 }
 
-/* 销毁 context：边界步骤（扩展 destroy 钩子 + 句柄/timer 清理）先行，再交内核
- * 拆 realm（qz_ctx_destroy 只做 job 排水 + JS_FreeContext + 注销）。 */
+/* Destroy a context: boundary steps first (extension destroy hooks + handle/timer
+ * cleanup), then hand the realm to the core (qz_ctx_destroy only drains jobs,
+ * calls JS_FreeContext and unregisters). */
 void qz_ctx_destroy_host(qz_t *rt, qz_ctx_t *ctx)
 {
     if (!rt || !ctx) {
@@ -200,7 +214,8 @@ void qz_ctx_destroy_host(qz_t *rt, qz_ctx_t *ctx)
     qz_ctx_destroy(rt, ctx);
 }
 
-/* 同步写盘（state_path）。挂起必须完整落盘后才能销毁 ctx，所以不用异步 IO。 */
+/* Synchronous file write (state_path). Suspend must fully persist the state before
+ * the ctx can be destroyed, so no async IO here. */
 static int qz_write_file(const char *path, const char *data, size_t len)
 {
     FILE *f = fopen(path, "wb");
@@ -227,7 +242,7 @@ static int qz_read_file(const char *path, char **out, size_t *out_len)
     return 0;
 }
 
-/* 调目标 ctx 的 __qz_ctx_restore__ 把状态字节写回其 globalThis */
+/* Call the target ctx s __qz_ctx_restore__ to write the state bytes back into its globalThis */
 static int qz_ctx_restore_bytes(qz_t *rt, qz_ctx_t *cctx,
                                   const char *data, size_t len)
 {
@@ -255,8 +270,8 @@ int qz_ctx_spawn(qz_t *rt, const char *init_script)
     qz_ctx_t *cctx = qz_ctx_create_host(rt, &rt->config);
     if (!cctx) return QZ_ERR_NO_MEMORY;
     int cid = cctx->context_id;
-    /* qz_eval_internal 在 active ctx 上执行——把 active 切到新 ctx，让 init
-     * 脚本落到子 context（而不是留在主 context 上）。 */
+    /* qz_eval_internal runs on the active ctx -- switch active to the new ctx so the
+     * init script lands on the child context (instead of staying on the main one). */
     rt->active_ctx_id = cid;
     if (init_script && init_script[0]) {
         char *err = NULL;
@@ -267,7 +282,7 @@ int qz_ctx_spawn(qz_t *rt, const char *init_script)
             return QZ_ERR_GENERIC;
         }
     }
-    /* 恢复 active = 主 context（宿主只见主） */
+    /* Restore active = main context (the host only sees the main one) */
     if (rt->contexts[0]) rt->active_ctx_id = 0;
     return cid;
 }
@@ -278,7 +293,8 @@ int qz_ctx_serialize(qz_t *rt, int ctx_id, const char *state_path)
     qz_ctx_t *cctx = qz_get_ctx_by_id(rt, ctx_id);
     if (!cctx || !cctx->jsctx) return QZ_ERR_NOT_FOUND;
     if (ctx_id == rt->active_ctx_id) return QZ_ERR_BUSY;
-    /* G3：挂起前让扩展保存状态（当前全部 no-op，为扩展状态持久化预留） */
+    /* G3: let extensions save state before suspend (all no-ops today, reserved for
+     * extension state persistence) */
     if (qz_ext_suspend_all(rt, cctx) < 0) return QZ_ERR_GENERIC;
     JSContext *ctx = cctx->jsctx;
     JSValue g = JS_GetGlobalObject(ctx);
@@ -300,8 +316,9 @@ int qz_ctx_serialize(qz_t *rt, int ctx_id, const char *state_path)
     int rc = (data && qz_write_file(state_path, (const char *)data, len) == 0)
              ? QZ_OK : QZ_ERR_IO;
     JS_FreeValue(ctx, bytes);
-    /* G1：写盘成功后销毁 ctx 释放内存。槽位由 qz_ctx_destroy 置 NULL，
-     * 后续 qz_ctx_rebuild 在该槽位重建；写盘失败保留 ctx 供宿主重试。 */
+    /* G1: destroy the ctx after a successful write to free memory. The slot is set
+     * to NULL by qz_ctx_destroy and later rebuilt there by qz_ctx_rebuild; on a write
+     * failure the ctx is kept so the host can retry. */
     if (rc == QZ_OK) qz_ctx_destroy_host(rt, cctx);
     return rc;
 }
@@ -312,7 +329,7 @@ int qz_ctx_rebuild(qz_t *rt, int ctx_id, const char *script_ref, const char *sta
     if (ctx_id < 0 || ctx_id >= QZ_MAX_CONTEXTS) return QZ_ERR_INVALID_ARG;
     if (ctx_id == rt->active_ctx_id) return QZ_ERR_BUSY;
 
-    /* 目标槽若有残留（旧实例）先销毁 */
+    /* Destroy any leftover old instance in the target slot first */
     if (rt->contexts[ctx_id]) {
         qz_ctx_destroy_host(rt, rt->contexts[ctx_id]);
     }
@@ -322,7 +339,7 @@ int qz_ctx_rebuild(qz_t *rt, int ctx_id, const char *script_ref, const char *sta
     if (qz_ctx_wire_up(rt, cctx) != 0) return QZ_ERR_GENERIC;
 
     int rc = QZ_OK;
-    /* 同上：script_ref 必须 eval 到重建出的子 ctx 上 */
+    /* Same as above: script_ref must be evaluated on the rebuilt child ctx */
     rt->active_ctx_id = ctx_id;
     if (script_ref && script_ref[0]) {
         char *err = NULL;
@@ -341,8 +358,9 @@ int qz_ctx_rebuild(qz_t *rt, int ctx_id, const char *script_ref, const char *sta
             rc = QZ_ERR_IO;
         }
     }
-    /* G3：restore 成功后让扩展恢复状态（active 尚未切回主 ctx，钩子可在
-     * 子 ctx 上安全 eval）。失败按整体恢复失败处理：走下方销毁路径。 */
+    /* G3: let extensions restore state after a successful restore (active is not yet
+     * back on the main ctx, so hooks can safely eval on the child ctx). A failure
+     * counts as an overall restore failure: fall through to the destroy path below. */
     if (rc == QZ_OK && qz_ext_resume_all(rt, cctx) < 0) rc = QZ_ERR_GENERIC;
     if (rt->contexts[0]) rt->active_ctx_id = 0;
     if (rc != QZ_OK) {

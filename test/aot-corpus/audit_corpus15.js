@@ -1,4 +1,4 @@
-// 差分审计语料（第十五批）：Symbol/Reflect/Proxy(loud)/TypedArray(loud)/Intl(loud)/Map·Set 深水/Date 格式化/RegExp 命名组/Promise(loud)/迭代协议/标签模板/类表达式继承。
+// Differential audit corpus (batch 15): Symbol/Reflect/Proxy(loud)/TypedArray(loud)/Intl(loud)/Map·Set deep water/Date formatting/RegExp named groups/Promise(loud)/iteration protocol/tagged templates/class expression inheritance.
 module.exports = [
   { name: "symbol-values", fn: "f", ts: `export function f(): any {
   const out: any = [];

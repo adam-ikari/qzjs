@@ -1,8 +1,8 @@
-/* 嵌套 storage e2e：孙 worker。经两级中继使用 localStorage（owner = 主RT）。 */
+/* Nested storage e2e: grandchild worker. Uses localStorage through a two-level relay (owner = main RT). */
 onmessage = function () {
   var r = [];
-  r.push('g-get=' + localStorage.getItem('gk1'));   /* 主RT owner 先写 */
-  localStorage.setItem('gkey', 'gval');             /* 孙写 → 主RT 应可见 */
+  r.push('g-get=' + localStorage.getItem('gk1'));   /* written earlier by the main RT owner */
+  localStorage.setItem('gkey', 'gval');             /* grandchild write -> should be visible to the main RT */
   r.push('g-len=' + localStorage.length);
   postMessage(r.join('|'));
 };

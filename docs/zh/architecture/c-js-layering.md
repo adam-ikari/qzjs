@@ -64,7 +64,8 @@ C 搬运、加解密、压解字节，但**不解释字节的含义**。协议�
 | `uv_io.c` | 异步文件/HTTP 传输原语 + TLS 客户端模板；`httpRequestStream` 只给字节流 |
 | `ext_crypto.c`（mbedTLS 绑定） | 摘要/HMAC/AES/ECDSA 等，只做算法不做协议 |
 | `ext_compress.c`（miniz 绑定） | gzip/deflate 压解，不含"何时压缩"的策略 |
-| `ext_textcodec.c` | UTF-8/Base64，纯字节变换 |
+| `ext_textcodec.c` | UTF-8/Base64 辅助，纯字节变换 |
+| `qz_text_encoding.c` | 原生 TextEncoder/TextDecoder（完整 WHATWG 编码集合；`QZ_WITH_NONUTF_ENCODINGS=OFF` 时裁剪为 UTF-8/UTF-16） |
 
 ## 判据 C3：性能关键且接口长期稳定（下沉专项门）
 
@@ -125,7 +126,7 @@ C 搬运、加解密、压解字节，但**不解释字节的含义**。协议�
 
 有规范文本可对照、需跟随标准演进、以 harness 测试验证的接口——天然是 JS 的既有工作方式（gtest + e2e 对照 WHATWG/RFC）。
 
-fetch / cache-storage / streams / service-worker / worker / worker-boot / message-channel / broadcast-channel / structured-clone / url / url-pattern / encoding / text-encoding / blob-file-formdata / event-target / event-source / abort / timers / performance / navigator / error-events / console / crypto / crypto-subtle / local-storage / storage / fs 等（完整清单见 §5）。
+fetch / cache-storage / streams / service-worker / worker / worker-boot / message-channel / broadcast-channel / structured-clone / url / url-pattern / encoding / blob-file-formdata / event-target / event-source / abort / timers / performance / navigator / error-events / console / crypto / crypto-subtle / local-storage / storage / fs 等（完整清单见 §5）。TextEncoder/TextDecoder 为原生 C（`src/ext/qz_text_encoding.c`），不是 JS。
 
 ## 判据 JS4：需可审计 / 可热替换 / 可随 polyfill 升级
 
@@ -181,7 +182,8 @@ polyfill bundle 是**单一替换单元**（`build.js` 打包 + `QZ_WITH_GRPC` �
 | worker_boot_default.c | C | worker boot 字节码内嵌（C4） |
 | ext_crypto.c | C | mbedTLS 绑定，算法原语（C2） |
 | ext_compress.c | C | miniz 绑定，压解原语（C2） |
-| ext_textcodec.c | C | UTF-8/Base64 字节变换（C2） |
+| ext_textcodec.c | C | UTF-8/Base64 字节辅助（C2） |
+| qz_text_encoding.c | C | 原生 TextEncoder/TextDecoder（C2；完整 WHATWG 编码集合，legacy 表由宏裁剪） |
 | ext_wamr.c / ext_wasm3.c | C | wasm 引擎绑定（C4） |
 | extension.c | C | 扩展注册表（C4） |
 | control.c | C | 控制平面（C4） |
@@ -210,7 +212,7 @@ polyfill bundle 是**单一替换单元**（`build.js` 打包 + `QZ_WITH_GRPC` �
 | cache-storage.js / local-storage.js / storage.js | JS | 存储 API 面 + 持久化策略（JS3） |
 | streams.js | JS | 流原语（JS3，标准语义） |
 | structured-clone.js | JS | structuredClone 序列化（JS3；字节进信封由 C 透传） |
-| blob-file-formdata.js / encoding.js / text-encoding.js / url.js / url-pattern.js / event-target.js / event-source.js / abort.js / timers.js / performance.js / navigator.js / error-events.js / console.js / message-channel.js / broadcast-channel.js / crypto.js / crypto-subtle.js / fs.js | JS | WinterTC 标准 API 面（JS3；fs.js 的底层字节 I/O 在 uv_io.c） |
+| blob-file-formdata.js / encoding.js / url.js / url-pattern.js / event-target.js / event-source.js / abort.js / timers.js / performance.js / navigator.js / error-events.js / console.js / message-channel.js / broadcast-channel.js / crypto.js / crypto-subtle.js / fs.js | JS | WinterTC 标准 API 面（JS3；fs.js 的底层字节 I/O 在 uv_io.c） |
 
 > 注：`http2-server.js`/`grpc-server.js` 为 H4（Phase 3）在写文件（2026-09-09），列入上表时以落地时状态为准。它们与本标准预测一致：服务端 h2/gRPC 语义层仍为纯 JS，C 只补 TLS/ALPN 字节面。
 

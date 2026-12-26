@@ -1,5 +1,5 @@
-// 差分审计语料（第三十八批）：Array flat/flatMap/copyWithin/at、String matchAll/at/split(limit)、
-// Object.fromEntries 迭代器源、sort 稳定性/比较函数返回非数、Map/Set 迭代器协议、Reflect、Symbol.toPrimitive。
+// Differential audit corpus (batch 38): Array flat/flatMap/copyWithin/at, String matchAll/at/split(limit),
+// Object.fromEntries iterator sources, sort stability/comparator returning non-numbers, Map/Set iterator protocol, Reflect, Symbol.toPrimitive.
 module.exports = [
   { name: "array-flat-flatmap", fn: "f", ts: `export function f(): any {
   const out: any = [];

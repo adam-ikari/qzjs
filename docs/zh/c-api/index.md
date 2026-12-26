@@ -21,7 +21,8 @@ qzjs 暴露了一个小巧、专注的 C API 接口。每个函数都操作一�
 #include <stdio.h>
 
 int main(void) {
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script = "globalThis.onmessage = function (e) { postMessage(e.data); };";
     qz_t *rt = qz_create(&cfg);
     if (!rt) { fprintf(stderr, "create failed\n"); return 1; }

@@ -1,7 +1,8 @@
 #!/bin/bash
-# SW-0 e2e — 单次 qzjs 运行覆盖 4 场景：激活状态、install→activate 顺序、
-# postMessage 往返、同 URL 重注册（SW-3：字节未变 → 不触发 install、不替换）。
-# 用法: bash test/service_worker_e2e.sh <path-to-qzjs>
+# SW-0 e2e - one qzjs run covers 4 scenarios: activation state, install->activate
+# order, postMessage round-trip, re-register same URL (SW-3: bytes unchanged ->
+# no install, no replacement).
+# Usage: bash test/service_worker_e2e.sh <path-to-qzjs>
 set -u
 AM="${1:-./build_grpc2/qzjs}"
 DIR="$(cd "$(dirname "$0")/sw-e2e" && pwd)"

@@ -104,9 +104,9 @@ export function setupWebSocket(pal) {
       this._closeSent = false;
       this._closeCode = 1000;
       this._closeReason = '';
-      this._binaryType = 'blob';   /* 收到二进制帧的呈现形态（blob|arraybuffer） */
-      this._fragOpcode = 0;        /* 分片消息起始 opcode（0 = 无分片进行中） */
-      this._fragParts = null;      /* 分片载荷片段 */
+      this._binaryType = 'blob';   /* presentation form of received binary frames (blob|arraybuffer) */
+      this._fragOpcode = 0;        /* opcode that started a fragmented message (0 = no fragmentation in progress) */
+      this._fragParts = null;      /* payload fragments of a fragmented message */
 
       // Parse URL
       var isSecure = url.indexOf('wss://') === 0;
@@ -282,8 +282,8 @@ export function setupWebSocket(pal) {
     // ── Frame parsing ──
 
     _parseFrames() {
-      /* 解析帧在 OPEN 与 CLOSING 都允许——close() 发出 close 帧后进入
-       * CLOSING，仍需接收并处理服务端回应的 close echo（onclose 由此触发）。 */
+      /* Parsing frames is allowed in both OPEN and CLOSING -- after close() sends the close frame we
+       * enter CLOSING, but still need to receive and process the server's close echo (which fires onclose). */
       if (this._readyState !== OPEN && this._readyState !== CLOSING) return;
       while (this._bufView && this._bufView.length >= 2) {
         var view = this._bufView;
@@ -412,9 +412,9 @@ export function setupWebSocket(pal) {
       if (this._readyState === CLOSED) return;
       this._readyState = CLOSED;
       this.dispatchEvent(new Event('error'));
-      /* 异常关闭：规范要求 code 1006、reason 空串的 close 事件 */
+      /* Abnormal close: the spec requires a close event with code 1006 and an empty reason */
       this.dispatchEvent(new CloseEvent('close', { code: 1006, reason: '', wasClean: false }));
-      /* 释放底层 TCP，避免泄漏挂起连接 */
+      /* Release the underlying TCP so the pending connection does not leak */
       if (this._tcp) { try { pal.tcpClose(this._tcp); } catch (e) {} }
     }
 
@@ -485,7 +485,7 @@ export function setupWebSocket(pal) {
       this._closeCode = (code === undefined) ? 1000 : code;
       this._closeReason = (reason === undefined) ? '' : String(reason);
       if (this._readyState === CONNECTING) {
-        /* 连接尚未建立：无法完成 close 握手 → 按规范 fail（error + close 1006）。 */
+        /* Connection not established yet: the close handshake cannot complete → fail per spec (error + close 1006). */
         this._readyState = CLOSING;
         this._fail('connection closed before establishment');
         return;

@@ -50,7 +50,7 @@ Remove a key-value pair.
 await qzjs.storage.delete('auth_token');
 ```
 
-Returns: `Promise<void>`. No error if the key doesn't exist.
+Returns: `Promise<void>`. Rejects with the string `'not found'` if the key doesn't exist.
 
 ## Complete Example
 
@@ -122,10 +122,19 @@ methods and `length` / `key(i)` enumeration. Use `localStorage` for state
 that should outlive the runtime; use `qzjs.storage` for ephemeral,
 in-process key-value pairs.
 
+### Workers
+
+Inside a PROCESS worker both globals are synchronous proxies onto the main
+runtime's storage areas (the main runtime is the single owner); a THREAD
+worker does not get them, matching the conservative no-DOM default. See
+[Workers](/js-api/worker) for the backend split.
+
 ## Notes
 
-- Storage is **per-context** — different contexts can have different key-value stores
+- Storage is **per-runtime** (shared by every context of that runtime), not per-context
 - No TTL / expiry on keys (implement your own with timestamps)
-- Maximum key length: 256 bytes
+- Keys have no fixed length limit (stored as C strings)
 - Values are strings — serialize objects with `JSON.stringify()`
+- Errors reject with plain strings (`'not found'`, `'storage full'`, `'invalid key'`), not `Error` objects
+- `set` rejects with `'storage full'` once the store holds its capacity (128 entries by default)
 - Storage is NOT encrypted at rest (use `crypto.subtle.encrypt` if needed)
