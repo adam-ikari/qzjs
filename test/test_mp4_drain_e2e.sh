@@ -5,7 +5,8 @@
 #      kills the worker with the queue unread.
 #   2. a worker that never returns from a busy loop makes the drain time out
 #      after 5s: one stderr line and a non-zero exit code.
-#   3. no residual qzjs-rt / qzjs-worker PIDs afterwards.
+#   3. a worker that already closed before shutdown is not treated as pending.
+#   4. no residual qzjs-rt / qzjs-worker PIDs afterwards.
 # Needs a real-I/O ISOLATED build (build_rt).
 # Usage: test_mp4_drain_e2e.sh <path-to-qzjs>
 set -u
@@ -36,8 +37,8 @@ check_no_residual() {
     rt_after="$(pgrep -f 'qzjs-rt --qzjs-rt-server' | sort)"
     wk_after="$(pgrep -f 'qzjs-rt --qzjs-worker' | sort)"
     local new_rt new_wk
-    new_rt="$(comm -13 <(echo "$rt_before") <(echo "$rt_after") | tr '\n' ' ')"
-    new_wk="$(comm -13 <(echo "$wk_before") <(echo "$wk_after") | tr '\n' ' ')"
+    new_rt="$(comm -13 <(printf '%s\n' "$rt_before" | grep .) <(printf '%s\n' "$rt_after" | grep .) | tr '\n' ' ')"
+    new_wk="$(comm -13 <(printf '%s\n' "$wk_before" | grep .) <(printf '%s\n' "$wk_after" | grep .) | tr '\n' ' ')"
     [ -z "$new_rt" ] && [ -z "$new_wk" ] || fail "residual PIDs: rt=[$new_rt] worker=[$new_wk]"
 }
 
@@ -69,10 +70,25 @@ w.onerror = function () {};
 w.postMessage('spin');
 EOF
 OUTPUT="$(timeout 30 "$AM" "$WORK/main_hang.js" 2>&1)"
-RC=$?
-[ "$RC" -ne 0 ] || fail "2 a drain timeout must exit non-zero" "$OUTPUT"
+TIMEOUT_RC=$?
+[ "$TIMEOUT_RC" -ne 0 ] || fail "2 a drain timeout must exit non-zero" "$OUTPUT"
 printf '%s\n' "$OUTPUT" | grep -q 'worker shutdown drain timed out after 5s' \
     || fail "2 timeout log missing" "$OUTPUT"
 check_no_residual
 
-echo "PASS: M-P4 drain e2e -- 200/200 delivered, timeout visible (exit $RC), no residual PIDs"
+# -- 3: a worker that already closed before shutdown is not a drain timeout --
+cat > "$WORK/close.js" <<'EOF'
+close();
+EOF
+cat > "$WORK/main_close.js" <<EOF
+var w = new Worker('file://$WORK/close.js');
+setTimeout(function () {}, 300);
+EOF
+OUTPUT="$(timeout 15 "$AM" "$WORK/main_close.js" 2>&1)"
+CLOSE_RC=$?
+[ "$CLOSE_RC" -eq 0 ] || fail "3 shutdown with a self-closed worker must succeed" "$OUTPUT"
+printf '%s\n' "$OUTPUT" | grep -q 'worker shutdown drain timed out' \
+    && fail "3 self-closed worker caused a drain timeout" "$OUTPUT"
+check_no_residual
+
+echo "PASS: M-P4 drain e2e -- 200/200 delivered, timeout visible (exit $TIMEOUT_RC), self-closed worker OK (exit $CLOSE_RC), no residual PIDs"

@@ -1112,15 +1112,33 @@ TEST_F(PolyfillTest, TextDecoderEdgeCases) {
         "JSON.stringify([0xF5,0xF6,0xF7].map(function(b){\n"
         "  return t.decode(new Uint8Array([b,0x80,0x80,0x80])).charCodeAt(0); }))", &v));
     EXPECT_NE(std::string::npos, v.find("[65533,65533,65533]")) << "got: " << v;
+
+    /* 8. UTF-16LE/BE and their aliases are always available; unknown labels
+       throw RangeError at construction (not a silent utf-8 fallback). */
+    ASSERT_TRUE(host_value(h,
+        "var le = new TextDecoder('utf-16').decode(new Uint8Array([0x61,0,0x3d,0xd8,0,0xde]));\n"
+        "var be = new TextDecoder('utf-16be').decode(new Uint8Array([0,0x61,0xd8,0x3d,0xde,0]));\n"
+        "var bad = 'no-throw';\n"
+        "try { new TextDecoder('not-an-encoding'); } catch(e) { bad = e.name; }\n"
+        "JSON.stringify([le, be, new TextDecoder('utf-16le').encoding, bad])", &v));
+    EXPECT_NE(std::string::npos, v.find("[\"a😀\",\"a😀\",\"utf-16le\",\"RangeError\"]")) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, TextDecoderWindows1252) {
     std::string v;
 
     /* QZ_WITH_NONUTF_ENCODINGS has no C++ define, so probe at runtime: with the
-       option off non-UTF labels fall back to utf-8 and the test skips. */
+       option off non-UTF labels must throw RangeError and the test skips. */
     ASSERT_TRUE(host_value(h,
-        "var on = new TextDecoder('iso-8859-1').encoding === 'windows-1252';\n"
+        "var on = true;\n"
+        "try { on = new TextDecoder('iso-8859-1').encoding === 'windows-1252'; }\n"
+        "catch (e) {\n"
+        "  if (!(e instanceof RangeError)) throw e;\n"
+        "  var rejected = true;\n"
+        "  try { new TextDecoder('windows-1252'); rejected = false; } catch (e2) {}\n"
+        "  if (!rejected) throw new Error('windows-1252 accepted with macro off');\n"
+        "  on = false;\n"
+        "}\n"
         "if (!on) { JSON.stringify('nonutf-off'); } else {\n"
         "  var labels = ['ascii','us-ascii','windows-1252','cp1252','x-cp1252',\n"
         "                'latin1','l1','iso-8859-1','iso_8859-1','iso8859-1'];\n"
@@ -1134,6 +1152,96 @@ TEST_F(PolyfillTest, TextDecoderWindows1252) {
     /* ascii/iso-8859-1/latin1 are all windows-1252 labels; 0x80 -> U+20AC,
        0x91 -> U+2018, 0x92 -> U+2019, 0x9F -> U+0178, 0xE9 -> U+00E9 */
     EXPECT_NE(std::string::npos, v.find("[true,[8364,8216,8217,376,233]]")) << "got: " << v;
+}
+
+
+/* WHATWG Encoding Standard 全量标签表（来自 https://encoding.spec.whatwg.org/encodings.json）。
+ * 数据由 scripts/gen_text_encoding_tables.py 同源生成；此处只验证 TextDecoder 的标签解析表面。 */
+TEST_F(PolyfillTest, TextDecoderAllLabels) {
+    std::string v;
+    const char *js = R"JS(
+var off = false;
+try { new TextDecoder('windows-1252'); } catch (e) { off = true; }
+if (off) { JSON.stringify('nonutf-off'); } else {
+var labels = [["866","ibm866"],["ansi_x3.4-1968","windows-1252"],["arabic","iso-8859-6"],["ascii","windows-1252"],["asmo-708","iso-8859-6"],["big5","big5"],["big5-hkscs","big5"],["chinese","gbk"],["cn-big5","big5"],["cp1250","windows-1250"],["cp1251","windows-1251"],["cp1252","windows-1252"],["cp1253","windows-1253"],["cp1254","windows-1254"],["cp1255","windows-1255"],["cp1256","windows-1256"],["cp1257","windows-1257"],["cp1258","windows-1258"],["cp819","windows-1252"],["cp866","ibm866"],["csbig5","big5"],["cseuckr","euc-kr"],["cseucpkdfmtjapanese","euc-jp"],["csgb2312","gbk"],["csibm866","ibm866"],["csiso2022jp","iso-2022-jp"],["csiso58gb231280","gbk"],["csiso88596e","iso-8859-6"],["csiso88596i","iso-8859-6"],["csiso88598e","iso-8859-8"],["csiso88598i","iso-8859-8-i"],["csisolatin1","windows-1252"],["csisolatin2","iso-8859-2"],["csisolatin3","iso-8859-3"],["csisolatin4","iso-8859-4"],["csisolatin5","windows-1254"],["csisolatin6","iso-8859-10"],["csisolatin9","iso-8859-15"],["csisolatinarabic","iso-8859-6"],["csisolatincyrillic","iso-8859-5"],["csisolatingreek","iso-8859-7"],["csisolatinhebrew","iso-8859-8"],["cskoi8r","koi8-r"],["csksc56011987","euc-kr"],["csmacintosh","macintosh"],["csshiftjis","shift_jis"],["csunicode","utf-16le"],["cyrillic","iso-8859-5"],["dos-874","windows-874"],["ecma-114","iso-8859-6"],["ecma-118","iso-8859-7"],["elot_928","iso-8859-7"],["euc-jp","euc-jp"],["euc-kr","euc-kr"],["gb18030","gb18030"],["gb2312","gbk"],["gb_2312","gbk"],["gb_2312-80","gbk"],["gbk","gbk"],["greek","iso-8859-7"],["greek8","iso-8859-7"],["hebrew","iso-8859-8"],["ibm819","windows-1252"],["ibm866","ibm866"],["iso-10646-ucs-2","utf-16le"],["iso-2022-jp","iso-2022-jp"],["iso-8859-1","windows-1252"],["iso-8859-10","iso-8859-10"],["iso-8859-11","windows-874"],["iso-8859-13","iso-8859-13"],["iso-8859-14","iso-8859-14"],["iso-8859-15","iso-8859-15"],["iso-8859-16","iso-8859-16"],["iso-8859-2","iso-8859-2"],["iso-8859-3","iso-8859-3"],["iso-8859-4","iso-8859-4"],["iso-8859-5","iso-8859-5"],["iso-8859-6","iso-8859-6"],["iso-8859-6-e","iso-8859-6"],["iso-8859-6-i","iso-8859-6"],["iso-8859-7","iso-8859-7"],["iso-8859-8","iso-8859-8"],["iso-8859-8-e","iso-8859-8"],["iso-8859-8-i","iso-8859-8-i"],["iso-8859-9","windows-1254"],["iso-ir-100","windows-1252"],["iso-ir-101","iso-8859-2"],["iso-ir-109","iso-8859-3"],["iso-ir-110","iso-8859-4"],["iso-ir-126","iso-8859-7"],["iso-ir-127","iso-8859-6"],["iso-ir-138","iso-8859-8"],["iso-ir-144","iso-8859-5"],["iso-ir-148","windows-1254"],["iso-ir-149","euc-kr"],["iso-ir-157","iso-8859-10"],["iso-ir-58","gbk"],["iso8859-1","windows-1252"],["iso8859-10","iso-8859-10"],["iso8859-11","windows-874"],["iso8859-13","iso-8859-13"],["iso8859-14","iso-8859-14"],["iso8859-15","iso-8859-15"],["iso8859-2","iso-8859-2"],["iso8859-3","iso-8859-3"],["iso8859-4","iso-8859-4"],["iso8859-5","iso-8859-5"],["iso8859-6","iso-8859-6"],["iso8859-7","iso-8859-7"],["iso8859-8","iso-8859-8"],["iso8859-9","windows-1254"],["iso88591","windows-1252"],["iso885910","iso-8859-10"],["iso885911","windows-874"],["iso885913","iso-8859-13"],["iso885914","iso-8859-14"],["iso885915","iso-8859-15"],["iso88592","iso-8859-2"],["iso88593","iso-8859-3"],["iso88594","iso-8859-4"],["iso88595","iso-8859-5"],["iso88596","iso-8859-6"],["iso88597","iso-8859-7"],["iso88598","iso-8859-8"],["iso88599","windows-1254"],["iso_8859-1","windows-1252"],["iso_8859-15","iso-8859-15"],["iso_8859-1:1987","windows-1252"],["iso_8859-2","iso-8859-2"],["iso_8859-2:1987","iso-8859-2"],["iso_8859-3","iso-8859-3"],["iso_8859-3:1988","iso-8859-3"],["iso_8859-4","iso-8859-4"],["iso_8859-4:1988","iso-8859-4"],["iso_8859-5","iso-8859-5"],["iso_8859-5:1988","iso-8859-5"],["iso_8859-6","iso-8859-6"],["iso_8859-6:1987","iso-8859-6"],["iso_8859-7","iso-8859-7"],["iso_8859-7:1987","iso-8859-7"],["iso_8859-8","iso-8859-8"],["iso_8859-8:1988","iso-8859-8"],["iso_8859-9","windows-1254"],["iso_8859-9:1989","windows-1254"],["koi","koi8-r"],["koi8","koi8-r"],["koi8-r","koi8-r"],["koi8-ru","koi8-u"],["koi8-u","koi8-u"],["koi8_r","koi8-r"],["korean","euc-kr"],["ks_c_5601-1987","euc-kr"],["ks_c_5601-1989","euc-kr"],["ksc5601","euc-kr"],["ksc_5601","euc-kr"],["l1","windows-1252"],["l2","iso-8859-2"],["l3","iso-8859-3"],["l4","iso-8859-4"],["l5","windows-1254"],["l6","iso-8859-10"],["l9","iso-8859-15"],["latin1","windows-1252"],["latin2","iso-8859-2"],["latin3","iso-8859-3"],["latin4","iso-8859-4"],["latin5","windows-1254"],["latin6","iso-8859-10"],["logical","iso-8859-8-i"],["mac","macintosh"],["macintosh","macintosh"],["ms932","shift_jis"],["ms_kanji","shift_jis"],["shift-jis","shift_jis"],["shift_jis","shift_jis"],["sjis","shift_jis"],["sun_eu_greek","iso-8859-7"],["tis-620","windows-874"],["ucs-2","utf-16le"],["unicode","utf-16le"],["unicode-1-1-utf-8","utf-8"],["unicode11utf8","utf-8"],["unicode20utf8","utf-8"],["unicodefeff","utf-16le"],["unicodefffe","utf-16be"],["us-ascii","windows-1252"],["utf-16","utf-16le"],["utf-16be","utf-16be"],["utf-16le","utf-16le"],["utf-8","utf-8"],["utf8","utf-8"],["visual","iso-8859-8"],["windows-1250","windows-1250"],["windows-1251","windows-1251"],["windows-1252","windows-1252"],["windows-1253","windows-1253"],["windows-1254","windows-1254"],["windows-1255","windows-1255"],["windows-1256","windows-1256"],["windows-1257","windows-1257"],["windows-1258","windows-1258"],["windows-31j","shift_jis"],["windows-874","windows-874"],["windows-949","euc-kr"],["x-cp1250","windows-1250"],["x-cp1251","windows-1251"],["x-cp1252","windows-1252"],["x-cp1253","windows-1253"],["x-cp1254","windows-1254"],["x-cp1255","windows-1255"],["x-cp1256","windows-1256"],["x-cp1257","windows-1257"],["x-cp1258","windows-1258"],["x-euc-jp","euc-jp"],["x-gbk","gbk"],["x-mac-cyrillic","x-mac-cyrillic"],["x-mac-roman","macintosh"],["x-mac-ukrainian","x-mac-cyrillic"],["x-sjis","shift_jis"],["x-unicode20utf8","utf-8"],["x-user-defined","x-user-defined"],["x-x-big5","big5"]];
+var replacement = ["csiso2022kr","hz-gb-2312","iso-2022-cn","iso-2022-cn-ext","iso-2022-kr","replacement"];
+var bad = [];
+var ws = [' ', '\t', '\n', '\f', '\r'];
+labels.forEach(function(p) {
+  try {
+    var d = new TextDecoder(p[0]);
+    if (d.encoding !== p[1]) bad.push(p[0] + '=>' + d.encoding);
+    if (new TextDecoder(p[0].toUpperCase()).encoding !== p[1]) bad.push('upper:' + p[0]);
+    for (var i = 0; i < ws.length; i++) {
+      if (new TextDecoder(ws[i] + p[0] + ws[i]).encoding !== p[1]) bad.push('ws:' + p[0]);
+    }
+  } catch (e) { bad.push('ERR:' + p[0] + ':' + e.name); }
+});
+var repBad = [];
+replacement.forEach(function(l) {
+  var ok = false;
+  try { new TextDecoder(l); } catch (e) { ok = (e.name === 'RangeError'); }
+  if (!ok) repBad.push(l);
+});
+JSON.stringify([labels.length, bad.length, bad.slice(0, 5), repBad.length]);
+}
+)JS";
+    ASSERT_TRUE(host_value(h, js, &v));
+    if (v.find("nonutf-off") != std::string::npos) {
+        GTEST_SKIP() << "QZ_WITH_NONUTF_ENCODINGS is off";
+    }
+    EXPECT_NE(std::string::npos,
+              v.find("[222,0,[],0]")) << "got: " << v;
+}
+
+/* WHATWG legacy 编码解码：多字节、流式、fatal、EOF、单字节。
+ * 期望值由 WHATWG index-*.txt 与规范解码算法计算得出。 */
+TEST_F(PolyfillTest, TextDecoderLegacyEncodings) {
+    std::string v;
+    const char *js = R"JS(
+var off = false;
+try { new TextDecoder('gbk'); } catch (e) { off = true; }
+if (off) { JSON.stringify('nonutf-off'); } else {
+function cp(s) {
+  return Array.from(s).map(function(c) { return c.codePointAt(0).toString(16); }).join(',');
+}
+var out = [];
+out.push(cp(new TextDecoder('gbk').decode(new Uint8Array([0xD6, 0xD0, 0xB9, 0xFA]))));
+out.push(cp(new TextDecoder('gb18030').decode(new Uint8Array([0x81, 0x30, 0x81, 0x30]))));
+out.push(cp(new TextDecoder('gb18030').decode(new Uint8Array([0x81, 0x35, 0xF4, 0x37]))));
+out.push(cp(new TextDecoder('big5').decode(new Uint8Array([0x88, 0x62]))));
+out.push(cp(new TextDecoder('euc-jp').decode(new Uint8Array([0x8E, 0xA1]))));
+out.push(cp(new TextDecoder('euc-jp').decode(new Uint8Array([0x8F, 0xA2, 0xAF]))));
+out.push(cp(new TextDecoder('iso-2022-jp').decode(new Uint8Array([0x1B, 0x28, 0x4A, 0x5C]))));
+out.push(cp(new TextDecoder('iso-2022-jp').decode(new Uint8Array([0x1B, 0x28, 0x49, 0x21]))));
+out.push(cp(new TextDecoder('shift_jis').decode(new Uint8Array([0x82, 0xA0]))));
+out.push(cp(new TextDecoder('shift_jis').decode(new Uint8Array([0xF0, 0x40]))));
+out.push(cp(new TextDecoder('euc-kr').decode(new Uint8Array([0xB0, 0xA1]))));
+out.push(cp(new TextDecoder('x-user-defined').decode(new Uint8Array([0x80]))));
+out.push(cp(new TextDecoder('windows-1252').decode(new Uint8Array([0x80]))));
+out.push(cp(new TextDecoder('ibm866').decode(new Uint8Array([0x80]))));
+var sd = new TextDecoder('gb18030');
+var s1 = sd.decode(new Uint8Array([0x81, 0x35]), { stream: true });
+var s2 = sd.decode(new Uint8Array([0xF4, 0x37]));
+out.push(cp(s1 + s2));
+var fatal = false;
+try { new TextDecoder('gbk', { fatal: true }).decode(new Uint8Array([0x81, 0x28])); }
+catch (e) { fatal = (e.name === 'TypeError'); }
+out.push(fatal);
+out.push(cp(new TextDecoder('big5').decode(new Uint8Array([0x81]))));
+out.push(cp(new TextDecoder('big5').decode(new Uint8Array([0x81, 0x40]))));
+JSON.stringify(out);
+}
+)JS";
+    ASSERT_TRUE(host_value(h, js, &v));
+    if (v.find("nonutf-off") != std::string::npos) {
+        GTEST_SKIP() << "QZ_WITH_NONUTF_ENCODINGS is off";
+    }
+    EXPECT_NE(std::string::npos,
+              v.find("[\"4e2d,56fd\",\"80\",\"e7c7\",\"ca,304\",\"ff61\",\"2d8\","
+                     "\"a5\",\"ff61\",\"3042\",\"e000\",\"ac00\",\"f780\","
+                     "\"20ac\",\"410\",\"e7c7\",true,\"fffd\",\"fffd,40\"]"))
+        << "got: " << v;
 }
 
 TEST_F(PolyfillTest, UrlSearchParamsEdgeCases) {
@@ -2261,6 +2369,76 @@ TEST_F(PolyfillTest, TextEncoderStreamApi) {
         "  .then(function(x){ var u = x.value; _enc = JSON.stringify([u instanceof Uint8Array, u.length, u[0], u[1], u[2]]); });\n"
         "0", &v));
     ASSERT_TRUE(host_poll_until_value(h, "_enc", "[true,3,104,195,169]", &v)) << "got: " << v;
+}
+
+TEST_F(PolyfillTest, EncodingStreamsSpec) {
+    std::string v;
+
+    /* 1. TextDecoderStream exposes the normalized encoding name and read-only
+       encoding/fatal/ignoreBOM; empty or replacement labels throw RangeError. */
+    ASSERT_TRUE(host_value(h,
+        "function encOf(x) { try { return new TextDecoderStream(x).encoding; } catch (e) { return 'ERR:' + e.name; } }\n"
+        "var d = new TextDecoderStream('utf-16', { fatal: true, ignoreBOM: true });\n"
+        "var a = [d.encoding, d.fatal, d.ignoreBOM];\n"
+        "d.encoding = 'x'; d.fatal = false; d.ignoreBOM = false;\n"
+        "var b = [d.encoding, d.fatal, d.ignoreBOM];\n"
+        "var es = new TextEncoderStream();\n"
+        "es.encoding = 'x';\n"
+        "JSON.stringify([encOf('utf-16'), encOf('ascii'), encOf(''), encOf('replacement'),\n"
+        "  encOf(undefined), a, b, es.encoding,\n"
+        "  typeof Object.getOwnPropertyDescriptor(TextDecoderStream.prototype, 'encoding').get])", &v));
+    EXPECT_NE(std::string::npos, v.find(
+        "[\"utf-16le\",\"windows-1252\",\"ERR:RangeError\",\"ERR:RangeError\",\"utf-8\","
+        "[\"utf-16le\",true,true],[\"utf-16le\",true,true],\"utf-8\",\"function\"]"))
+        << "got: " << v;
+
+    /* 2. TextDecoderStream supports legacy encodings (GBK) end to end. */
+    ASSERT_TRUE(host_eval(h,
+        R"(var _decstream = null;
+        var ds = new TextDecoderStream('gbk');
+        var w = ds.writable.getWriter();
+        var r = ds.readable.getReader();
+        var out = '';
+        w.write(new Uint8Array([0xD6, 0xD0, 0xB9, 0xFA]));
+        w.close();
+        function pump() {
+          r.read().then(function(x){
+            if (x.done) { _decstream = JSON.stringify([out.length, out.charCodeAt(0), out.charCodeAt(1), ds.encoding]); return; }
+            out += x.value;
+            pump();
+          });
+        }
+        pump();
+        0)", &v));
+    ASSERT_TRUE(host_poll_until_value(h, "_decstream", "[2,20013,22269,\"gbk\"]", &v)) << "got: " << v;
+
+    /* 3. TextEncoderStream joins a surrogate pair split across two writes,
+       converts non-string chunks via DOMString conversion, and flushes a
+       trailing lone surrogate as U+FFFD on close. */
+    ASSERT_TRUE(host_eval(h,
+        R"(var _encstream = null;
+        var es = new TextEncoderStream();
+        var w = es.writable.getWriter();
+        var r = es.readable.getReader();
+        var bytes = [];
+        function readAll() {
+          r.read().then(function(x){
+            if (x.done) {
+              _encstream = JSON.stringify(bytes);
+              return;
+            }
+            for (var i = 0; i < x.value.length; i++) bytes.push(x.value[i]);
+            readAll();
+          });
+        }
+        readAll();
+        w.write('\uD83D').then(function(){ return w.write('\uDE00'); })
+         .then(function(){ return w.write(123); })
+         .then(function(){ return w.write('\uD800'); })
+         .then(function(){ return w.close(); });
+        0)", &v));
+    /* 😀 (F0 9F 98 80), '123' (31 32 33), lone surrogate -> EF BF BD */
+    ASSERT_TRUE(host_poll_until_value(h, "_encstream", "[240,159,152,128,49,50,51,239,191,189]", &v)) << "got: " << v;
 }
 
 TEST_F(PolyfillTest, QueuingStrategies) {

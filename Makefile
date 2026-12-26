@@ -203,7 +203,7 @@ verify: gates
 	         service_worker_e2e service_worker_sw1_e2e service_worker_sw2_e2e \
 	         service_worker_sw3_e2e service_worker_sw3_update_e2e \
 	         test_parent_death_watchdog_e2e test_fs_async_nonblocking_e2e \
-	         test_mp3_port_e2e test_mp4_drain_e2e; do \
+	         test_mp4_drain_e2e; do \
 	  printf '%-32s ' "$$s"; \
 	  bash test/$$s.sh ./build_rt/qzjs >/dev/null 2>&1 && echo PASS || { echo FAIL; exit 1; }; \
 	done

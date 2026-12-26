@@ -64,7 +64,8 @@ C moves, encrypts/decrypts and (de)compresses bytes but **does not interpret the
 | `uv_io.c` | async file/HTTP transport primitives + TLS client template; `httpRequestStream` only provides a byte stream |
 | `ext_crypto.c` (mbedTLS binding) | digest/HMAC/AES/ECDSA etc., algorithms only, no protocol |
 | `ext_compress.c` (miniz binding) | gzip/deflate (de)compression, no "when to compress" policy |
-| `ext_textcodec.c` | UTF-8/Base64, pure byte transformation |
+| `ext_textcodec.c` | UTF-8/Base64 helpers, pure byte transformation |
+| `qz_text_encoding.c` | Native TextEncoder/TextDecoder (full WHATWG encoding set; QZ_WITH_NONUTF_ENCODINGS=OFF trims to UTF-8/UTF-16) |
 
 ## Criterion C3: performance-critical with a long-stable interface (dedicated drop-down gate)
 
@@ -125,7 +126,7 @@ Decision points go to JS: auditable (policy in black and white), replaceable (sw
 
 Interfaces with normative text to compare against, that must follow standard evolution and are verified by harness tests -- naturally the JS way of working (gtest + e2e against WHATWG/RFC).
 
-fetch / cache-storage / streams / service-worker / worker / worker-boot / message-channel / broadcast-channel / structured-clone / url / url-pattern / encoding / text-encoding / blob-file-formdata / event-target / event-source / abort / timers / performance / navigator / error-events / console / crypto / crypto-subtle / local-storage / storage / fs etc. (full list in §5).
+fetch / cache-storage / streams / service-worker / worker / worker-boot / message-channel / broadcast-channel / structured-clone / url / url-pattern / encoding / blob-file-formdata / event-target / event-source / abort / timers / performance / navigator / error-events / console / crypto / crypto-subtle / local-storage / storage / fs etc. (full list in §5). TextEncoder/TextDecoder are native C (`src/ext/qz_text_encoding.c`), not JS.
 
 ## Criterion JS4: must be auditable / hot-swappable / upgradable with the polyfill
 
@@ -181,7 +182,8 @@ new capability request
 | worker_boot_default.c | C | worker boot bytecode embedding (C4) |
 | ext_crypto.c | C | mbedTLS binding, algorithm primitives (C2) |
 | ext_compress.c | C | miniz binding, (de)compression primitives (C2) |
-| ext_textcodec.c | C | UTF-8/Base64 byte transformation (C2) |
+| ext_textcodec.c | C | UTF-8/Base64 byte helpers (C2) |
+| qz_text_encoding.c | C | Native TextEncoder/TextDecoder (C2; full WHATWG encoding set, legacy tables trimmed by macro) |
 | ext_wamr.c / ext_wasm3.c | C | wasm engine bindings (C4) |
 | extension.c | C | extension registry (C4) |
 | control.c | C | control plane (C4) |
@@ -210,7 +212,7 @@ new capability request
 | cache-storage.js / local-storage.js / storage.js | JS | storage API surface + persistence policy (JS3) |
 | streams.js | JS | stream primitives (JS3, standard semantics) |
 | structured-clone.js | JS | structuredClone serialization (JS3; bytes into the envelope pass through C) |
-| blob-file-formdata.js / encoding.js / text-encoding.js / url.js / url-pattern.js / event-target.js / event-source.js / abort.js / timers.js / performance.js / navigator.js / error-events.js / console.js / message-channel.js / broadcast-channel.js / crypto.js / crypto-subtle.js / fs.js | JS | WinterTC standard API surface (JS3; the underlying byte I/O of fs.js is in uv_io.c) |
+| blob-file-formdata.js / encoding.js / url.js / url-pattern.js / event-target.js / event-source.js / abort.js / timers.js / performance.js / navigator.js / error-events.js / console.js / message-channel.js / broadcast-channel.js / crypto.js / crypto-subtle.js / fs.js | JS | WinterTC standard API surface (JS3; the underlying byte I/O of fs.js is in uv_io.c) |
 
 > Note: `http2-server.js`/`grpc-server.js` were being written for H4 (Phase 3) (2026-09-09); their entry in the table above reflects their state when landed. They match this standard's prediction: the server-side h2/gRPC semantic layer is still pure JS, C only adds the TLS/ALPN byte surface.
 

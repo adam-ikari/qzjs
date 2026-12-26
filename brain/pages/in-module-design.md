@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [decision, build, wasm, in-module, aot]
 created: "2026-10-13T03:49:29"
-updated: "2026-12-17T17:06:56"
+updated: "2026-12-24T12:54:39"
 ---
 
 <!-- compiled_truth -->
@@ -49,6 +49,12 @@ in-module（qzvm 编到 wasm32 作模块内 guest）设计 = **两部分**：
 M1 qz_t/qz_ctx_t 切分 → M2 context.c 拆分（含边界接线移出）→ M3 tick 上移 → M4 wasm32 工具链 + guest target → M5 guest 跑通（单原语跨界：qz_host_log + fs 读回流）→ M6 宿主去 JS 化（in-module 专属，独立）。
 
 未决：wasi-sdk vs emscripten；quickjs-ng wasm 可编译性；`qz_ext_suspend/resume_all` 无调用者裁决；回流方案选型（M4）。
+
+## 边界更新（2026-12-24）
+- guest 源集以 `src/qzvm/CMakeLists.txt` 为准：`context.c`/`vm_core.c`/`ext_lifecycle.c`/`guest_entry.c` + 共享标准编码实现 `../ext/qz_text_encoding.c`（WASI guest）；no-WASI 的 `qzvm-qzjs-guest` 另加 `guest_qzjs_host.c`。
+- 不含 `src/polyfill` JS bundle、Node 兼容层（node-compat）、wasm 引擎绑定（`ext_wamr`/`ext_wasm3`）、`debugger.c`/`debugger_dap.c`。
+- `qz_text_encoding.c` 是唯一进 guest 的 `src/ext` 文件：纯 QuickJS + libc，无宿主 IO、无 polyfill JS；由 `qz_text_encoding_init(ctx)` 安装 `TextEncoder`/`TextDecoder`。
+- 权威边界表：`docs/architecture/qzvm-qzjs-layering.md` §3.4/§3.5 与 [[qzjs-qzvm-wasm-node-boundary]]。
 
 
 ## Timeline
@@ -239,3 +245,15 @@ M1 qz_t/qz_ctx_t 切分 → M2 context.c 拆分（含边界接线移出）→ M3
   summary: "in-module 蹦床基址必须取宿主 funcref 表的实际长度，INMOD_TABLE_CAP=514 只是拿不到宿主时的兜底快照：表大小随链接内容增长（实测 build-inmod 516、build 522），基址取小会让 table.init 覆盖宿主已有表项，被覆盖项一旦经 call_indirect 调用即 null function or function signature mismatch。m6b e2e 在实例化 libqzvm 后统一传 L.__indirect_function_table.length；e2e_pojo 增加不变量检查（产物不得改动宿主表任意表项）。"
   source: "test/m6b-poc/*.mjs, src/qzvm/aot/emit/layout.js"
   affects: [in-module-design]
+
+- time: 2026-12-24T12:54:39
+  kind: decision
+  summary: "补充 2026-12-24 边界结论（wasm 三义 / guest 源集 / node-compat 不进 guest）"
+  source: "2026-12-24 边界梳理"
+  affects: [in-module-design]
+
+- time: 2026-12-24T12:54:39
+  kind: note
+  summary: "同步 2026-12-24 边界：见 qzjs-qzvm-wasm-node-boundary / architecture/qzvm-qzjs-layering §3.4-§3.5"
+  source: "2026-12-24 边界梳理"
+  affects: [in-module-design, qzjs-qzvm-wasm-node-boundary]

@@ -122,13 +122,13 @@ export function setupStreams(pal) {
   // ================================================================
   // TextEncoderStream / TextDecoderStream
   //
-  // Built on our own TextEncoder/TextDecoder (text-encoding.js); the read/write sides use wsp streams.
+  // Built on the native TextEncoder/TextDecoder; the read/write sides use wsp streams.
   // ================================================================
 
   class TextEncoderStream {
     constructor() {
-      this.encoding = 'utf-8';
-
+      var encoder = new TextEncoder();
+      var pending = '';
       var self = this;
       var readableController;
       self._readable = new ReadableStream({
@@ -137,33 +137,42 @@ export function setupStreams(pal) {
 
       self._writable = new WritableStream({
         write: function (chunk) {
-          if (typeof chunk === 'string') {
-            readableController.enqueue(new TextEncoder().encode(chunk));
-          } else {
-            readableController.enqueue(chunk);
+          /* DOMString 转换（ToString；Symbol 抛 TypeError）*/
+          var s = pending + ('' + chunk);
+          pending = '';
+          if (s.length > 0) {
+            var last = s.charCodeAt(s.length - 1);
+            if (last >= 0xD800 && last <= 0xDBFF) {
+              pending = s.slice(-1);
+              s = s.slice(0, -1);
+            }
           }
+          if (s)
+            readableController.enqueue(encoder.encode(s));
           return Promise.resolve();
         },
         close: function () {
+          if (pending) {
+            readableController.enqueue(encoder.encode(pending));
+            pending = '';
+          }
           readableController.close();
           return Promise.resolve();
         }
       });
     }
 
+    get encoding() { return 'utf-8'; }
     get readable() { return this._readable; }
     get writable() { return this._writable; }
   }
 
   class TextDecoderStream {
     constructor(label, options) {
-      label = label || 'utf-8';
-      options = options || {};
-      this.encoding = label.toLowerCase();
-      this.fatal = options.fatal || false;
-      this.ignoreBOM = options.ignoreBOM || false;
-
-      var decoder = new TextDecoder(label, { fatal: this.fatal, ignoreBOM: this.ignoreBOM });
+      /* 让原生 TextDecoder 做 WebIDL 转换、标签校验（未知/replacement → RangeError）
+       * 与 options 校验；属性读取器直接复用它的规范化结果。 */
+      var decoder = new TextDecoder(label, options);
+      this._decoder = decoder;
       var self = this;
       var readableController;
       self._readable = new ReadableStream({
@@ -202,6 +211,9 @@ export function setupStreams(pal) {
       });
     }
 
+    get encoding() { return this._decoder.encoding; }
+    get fatal() { return this._decoder.fatal; }
+    get ignoreBOM() { return this._decoder.ignoreBOM; }
     get readable() { return this._readable; }
     get writable() { return this._writable; }
   }

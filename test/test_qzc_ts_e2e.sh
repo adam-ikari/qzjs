@@ -318,4 +318,17 @@ fi
 test -f "$work/collide.js"
 printf 'PASS: qzc explicit --wasm/--bytecode modes\n'
 
+# The guest runtime ships the native WHATWG Encoding implementation: legacy labels
+# work through the generated loader and match Node/WHATWG expectations.
+cat > "$work/codec.ts" <<'TS'
+export function main(): void {
+  const gbk = new TextDecoder("gbk").decode(new Uint8Array([0xD6, 0xD0, 0xB9, 0xFA]));
+  const sjis = new TextDecoder("shift_jis").decode(new Uint8Array([0x82, 0xA0]));
+  const enc = new TextEncoder().encode("hé");
+  console.log(gbk + "|" + sjis + "|" + enc.length + "|" + enc[1] + "," + enc[2]);
+}
+TS
+"$build/qzc" "$work/codec.ts" -o "$work/codec" >/dev/null
+test "$(cd "$work" && "$build/qzjs" codec.js)" = "中国|あ|3|195,169"
+
 printf 'PASS: qzc emits loader JS and self-contained wasm\n'

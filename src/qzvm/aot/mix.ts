@@ -390,6 +390,14 @@ function textCodec(): any {
   return bytes.length + "|" + back + "|" + lone.length + "|" + bad;   // V8: 13|héllo 世界|3|a�b
 }
 
+// Legacy encodings: the guest's native TextDecoder implements the full WHATWG encoding set
+// (QZ_WITH_NONUTF_ENCODINGS=ON). The Node host supports the same labels.
+function textCodecLegacy(): any {
+  const gbk: any = new TextDecoder("gbk").decode(new Uint8Array([0xD6, 0xD0, 0xB9, 0xFA]));
+  const sjis: any = new TextDecoder("shift_jis").decode(new Uint8Array([0x82, 0xA0]));
+  return gbk + "|" + sjis;   // V8: 中国|あ
+}
+
 // Builtin globals inside a lambda resolve at call time. They used to be
 // captured into an env cell that the initializer never wrote, so `Math`
 // read back undefined inside the closure.

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-19T04:57:17"
+updated: "2026-12-24T12:54:19"
 ---
 
 <!-- compiled_truth -->
@@ -22,6 +22,12 @@ updated: "2026-12-19T04:57:17"
 同步 fs（用户裁决 2026-12-14）：qzjs 公开同步能力。PAL 提供路径级同步操作（stat/lstat/mkdir/readdir/unlink/rmdir/rename/realpath/chmod/access）与 fd 操作（open 带 flags/mode、read/write、pread/pwrite、ftruncate/fsync/close/fstat），qzjs.fs 的同步面直接映射；Node 的参数与错误语义由兼容层实现。理由：Next standalone 在 require 阶段就调用 readFileSync，而 W3C 面只有 async（sync access handle 的打开本身是 async），兼容层无法从 async 造出同步，也不允许依赖内部 __native__。qzjs 同时公开 qzjs.evalScript(code, filename)，字符串来源的模块代码在栈帧与断点里保留真实文件名。
 
 实测（2026-12-14 更新）：examples/next-app 用 Next 16.5.1 构建出 .next/standalone，esbuild 预打包 server.js 后静态依赖 38 个 Node 内建模块。standalone server 已在 qzjs 上启动：/、/about（预渲染页面）与 /api/hello（动态 route handler）都返回 200。兼容层当前覆盖：Buffer、url、util、assert、string_decoder、os、crypto（含同步 sha1/sha256）、process、fs、stream、http/https、net/tls/vm/v8/inspector/tty/zlib/dns/querystring/async_hooks 形状、OpenTelemetry no-op，以及最小 require。文件/包加载器（node_modules + exports 解析）目前在实验脚手架里，尚未移入兼容层。
+
+## 边界（2026-12-24 明确）
+
+- 不进入 qzjs 内核、`src/polyfill` WinterTC bundle、`src/qzvm` 或 `libqzvm*.wasm` guest，也不是 AOT 目标（详见 [[qzjs-qzvm-wasm-node-boundary]] 与 `docs/dev/node-compat.md`「边界」章节）。
+- 只使用 qzjs 公开 JS API（`globalThis.qzjs`、WinterTC 全局、`Worker`、timer、W3C fs）；不得依赖内部 `__native__`/PAL 或内部头文件；不新增 C 代码。
+- **已知偏差（审计 2026-12-24）**：`examples/node-compat/index.ts` 仍直接读取 `g.__native__`（`pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`、`os.*` 宿主事实、`memoryUsage`/`cpuUsage`/`resourceUsage`、`writeStdout`/`writeStderr`、`execSync`）。待相关能力公开到 `qzjs` JS API 后移除；不得把 `__native__` 升格为公开契约。
 
 
 ## Timeline
@@ -199,3 +205,15 @@ updated: "2026-12-19T04:57:17"
   summary: "模块导出面对照 Node 的巡检方法：逐模块列 Object.keys 差集，只补 Next 产物真实使用的键。本轮证据：undici 解构 events 的 max-listener 静态函数、过滤 crypto.getHashes()；已补齐并加 parity（26a9229a）。"
   source: module surface sweep 2026-12-19
   affects: [node-compat-layer]
+
+- time: 2026-12-24T12:54:19
+  kind: decision
+  summary: "补边界段：node-compat 不进内核/polyfill/qzvm/wasm guest；登记 examples/node-compat 对 __native__ 的已知越界"
+  source: "2026-12-24 边界梳理"
+  affects: [node-compat-layer]
+
+- time: 2026-12-24T12:54:19
+  kind: decision
+  summary: "明确 Node 兼容层边界（不进 qzjs 内核/polyfill/qzvm/wasm guest、非 AOT 目标、只用公开 JS API）；记录 __native__ 依赖为待修偏差"
+  source: "2026-12-24 边界梳理"
+  affects: [node-compat-layer, qzjs-qzvm-wasm-node-boundary]

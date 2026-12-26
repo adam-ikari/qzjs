@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [decision, architecture, qzvm, in-module, boundary]
 created: "2026-10-14T06:35:48"
-updated: "2026-10-15T12:08:36"
+updated: "2026-12-24T12:54:19"
 ---
 
 <!-- compiled_truth -->
@@ -141,4 +141,10 @@ qzjs 分三层，**依赖单向**：宿主 → qzjs 运行时 → qzvm。
   kind: decision
   summary: "约束③ 子项编号 ⑤/⑥ 裁定：⑤=memory_limit（config 字段，与①④同类）、⑥=GC计数/暂停时长（可观测项，与④同类）。旧 handoff 原文是 ⑤=GC计数/⑥=memory_limit，本轮按 coherence 重排后全线自洽（brain truth+timeline、docs 架构文档落地状态+待办#9、CHANGELOG、commit 信息）。用户确认保持现状，不回退。"
   source: "用户裁决"
+  affects: [qzvm-qzjs-layering]
+
+- time: 2026-12-24T12:54:19
+  kind: note
+  summary: "SSOT 文档新增 §0 wasm/node-compat 术语、§3.4 wasm 三义、§3.5 node-polyfill 边界、共享标准编码例外（qz_text_encoding.c 进 guest）及 §6 #10/#11 待办；同步中英文"
+  source: "2026-12-24 边界梳理"
   affects: [qzvm-qzjs-layering]

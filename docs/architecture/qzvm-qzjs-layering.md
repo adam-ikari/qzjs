@@ -15,6 +15,8 @@
 | **host** | **The user of qzjs**: an application that links `libqzjs` / loads the qzjs wasm -- a user C program, a node process, device firmware | ❌ libuv, ❌ WAMR/wasm3, ❌ QuickJS |
 | **qzjs runtime** | **All** implementations shipped by the qzjs project: engine hosting + IO primitives + process orchestration + polyfill + control plane. **Includes libuv and the wasm engine backend** | ❌ application business logic |
 | **qzvm** | The **VM library** inside qzjs: JS engine + `qz.*` primitives + debug core (engine hooks) + extension registration mechanism + wasm engine binding (depends on the build form, see §3.3) | ❌ libuv, ❌ host IO orchestration, ❌ DAP transport layer (stdio/timer) |
+| **wasm** | Three distinct things that must never be conflated (see §3.4): ① qzjs's WebAssembly engine/API (native-form `ext_wamr`/`ext_wasm3`, the JS `WebAssembly` global); ② qzvm's wasm build form (`libqzvm.wasm` / `libqzvm-qzjs.wasm` guest); ③ AOT compiler output (generic TS→wasm from `emitter.js`, `qzc`) | ② has no wasm engine, no polyfill, no Node compat layer; ③ does not bind qzjs/qzvm |
+| **Node compatibility layer (node-polyfill / node-compat)** | Optional replaceable consumer on top of qzjs's public JS API; seed implementation `examples/node-compat/index.ts`, contract `docs/dev/node-compat.md` | ❌ qzjs kernel, ❌ `src/polyfill` WinterTC bundle, ❌ `src/qzvm` / `libqzvm*.wasm` guest, ❌ native addons / N-API |
 
 **Key correction**: libuv and the wasm backend are **qzjs's own responsibility**, not provided by the host. The first `IN_MODULE_DESIGN.md` said "the host is only libuv + WAMR" and "the host does not link QuickJS", mislabelling qzjs's own C layer as "host" and implying "the runtime has no JS" -- a conceptual error, now discarded.
 
@@ -145,13 +147,15 @@ Current split (verified):
 | --- | --- | --- |
 | palette wiring (`js_pal_*`, 43 of them) | `host/bridge.c` | wrappers that take `JSValue`; **serve host IO**, belong to the qzjs boundary |
 | polyfill injection | `host/polyfill_load.c` | host loader + WinterTC bundle |
-| Web API extension content | `src/ext/ext_compress.c` `ext_crypto.c` `ext_textcodec.c` | **Web API capabilities** (CompressionStream/SubtleCrypto/TextCodec), not VM capabilities -- loaded through the registration mechanism, but **the content does not belong to qzvm** |
+| Web API extension content | `src/ext/ext_compress.c` `ext_crypto.c` `ext_textcodec.c` `qz_text_encoding.c` (+ generated `qz_text_encoding_tables.h`) | **Web API capabilities** (CompressionStream/SubtleCrypto/TextCodec, TextEncoder/TextDecoder), not VM capabilities -- loaded through the registration mechanism, but **the content does not belong to qzvm** (the one guest-shared exception is noted below) |
 | IO primitives | `io/uv_io.c` | OS capabilities |
 | process orchestration | `host/worker.c` `ctx_orchestrate.c` | host boundary |
 | control plane / DAP transport | `control/control.c` `host/qzjs.c` `debugger_dap.c` | host infrastructure; **both stdio and timer are OS dependencies**, see constraint ① |
 | libuv event loop | `host/thread.c` | host thread/loop |
 
 **Correction of the old §2.2 claim**: the old document said "`ext_*` has zero uv and can move into the guest painlessly" -- **wrong**. They are not in qzvm, and they are Web API capabilities that should not be mixed into the VM core. They are loaded through the `qz_ext_registry` **registration mechanism** (which belongs to qzvm).
+
+**Shared standard-encoding exception**: `src/ext/qz_text_encoding.c` + generated `src/ext/qz_text_encoding_tables.h` are the only `src/ext` code compiled into the guest source sets. It is a pure QuickJS + libc WHATWG Encoding implementation (no host IO, no libuv, no polyfill JS); each environment calls `qz_text_encoding_init(ctx)` to install the `TextEncoder`/`TextDecoder` globals. It is compiled into both guests so the AOT guest's Encoding API matches the host's full WHATWG coverage (see §4).
 
 ### 3.3 Build form × wasm engine binding
 
@@ -163,6 +167,22 @@ User decision: **under the in-module profile qzvm contains no wasm**.
 | **in-module** | **no** | qzvm itself is wasm (`libqzvm.wasm`); the host is already outside wasm and cannot embed another wasm engine |
 
 That is, with `QZ_PROFILE=in-module`, `QZ_WITH_WAMR=QZ_WITH_WASM3=OFF` (already landed at `CMakeLists.txt:43-48`), and `ext_wamr.c`/`ext_wasm3.c` **do not enter the guest source set**.
+
+### 3.4 "wasm" has three meanings (never interchangeable)
+
+| Meaning | Where it lives | Boundary |
+| --- | --- | --- |
+| **① WebAssembly engine / API exposed to JS** | qzjs native form: `ext_wamr.c` or `ext_wasm3.c` (selected by `QZ_WITH_WAMR`/`QZ_WITH_WASM3`), registering the `WebAssembly` global | User-visible WinterTC/WebAssembly capability of qzjs; not part of the minimal standalone qzvm core; **absent** from the in-module guest |
+| **② qzvm compiled to wasm (guest form)** | `QZ_PROFILE=in-module`: `libqzvm.wasm` (WASI guest) and `libqzvm-qzjs.wasm` (no-WASI, imports only `qz_host.*`) | qzvm's own wasm build form. Contains the VM core + guest entry + shared `qz_text_encoding.c`; contains **no** wasm engine, **no** polyfill, **no** Node compatibility layer; the guest/host boundary is `qz_host.*` imports + exported lifecycle/eval ABI |
+| **③ AOT compiler output** | `src/qzvm/aot/emitter.js` TS→wasm; `qzc` emits JS + wasm | A generic compilation target: the artifact declares standard-wasm imports and does not bind qzjs/qzvm. The host fulfils imports (`qz.*` JS shim or guest internals when in-module merged). DWARF debugging is the compiler/toolchain contract, not a qzvm feature |
+
+### 3.5 Node compatibility layer (`node-polyfill` / `node-compat`) boundary
+
+- **What it is**: an optional, replaceable consumer on top of qzjs — "qzjs + compatibility layer" produces Node compatibility. The seed implementation lives in `examples/node-compat/index.ts`; the contract is `docs/dev/node-compat.md`.
+- **Where it must not live**: **not** in qzjs's kernel (`src/host`, `src/io`, `src/control`, `src/ext`), **not** in the WinterTC polyfill bundle (`src/polyfill/src/**`), **not** in qzvm (`src/qzvm/**`), **not** compiled into `libqzvm.wasm` / `libqzvm-qzjs.wasm`, and **not** an AOT target.
+- **Contract**: uses only qzjs's public JS API (`globalThis.qzjs` such as `fs`/`storage`/`http2`/`evalScript`/`asyncContext`, WinterTC globals, `Worker`, timers, W3C fs); never reads internal `__native__`/PAL objects or internal headers. It adds no C code and does not load `.node`/N-API addons. Node-shaped semantics (arguments, error codes, module resolution) belong to this layer, not qzjs.
+- **Relation to wasm/AOT**: node-compat runs only where qzjs's public JS API surface exists; the AOT guest (which has no WinterTC polyfill) is out of scope unless that public surface is provided.
+- **Known deviation (audit 2026-12-24)**: `examples/node-compat/index.ts` currently reads `g.__native__` directly for `pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`, `os.*` host facts (`cpuCount`/`freemem`/`totalmem`/`uptime`/`machine`/`version`), `memoryUsage`/`cpuUsage`/`resourceUsage`, `writeStdout`/`writeStderr`, and `execSync`. This violates the public-JS-API-only contract. The fix is to expose the needed host capabilities as public `qzjs` JS API (or degrade in the layer); `__native__` must not be promoted to a public contract.
 
 ---
 
@@ -179,7 +199,7 @@ qzjs runtime
   └─ qzvm inside wasm: engine + qz.* (no wasm engine, no libuv, no DAP transport)
 ```
 
-**DAP is not inside the in-module wasm** (verified): the guest source set is four sources `context.c`/`vm_core.c`/`ext_lifecycle.c`/`guest_entry.c`, **not including `debugger.c`/`debugger_dap.c`**; and `QZ_BUILD_DEBUGGER` defaults to OFF. So the in-module form (and even the native default) **has no debugging capability** -- the debug core `debugger.c` is zero-OS and could go into the guest, so this is pending (§6 item #6).
+**DAP is not inside the in-module wasm** (verified): the WASI guest source set is `context.c`/`vm_core.c`/`ext_lifecycle.c`/`guest_entry.c` + the shared standard encoding implementation `../ext/qz_text_encoding.c`; it does **not include `debugger.c`/`debugger_dap.c`, `ext_wamr.c`/`ext_wasm3.c`, any `src/polyfill` JS bundle, or the Node compatibility layer**. The no-WASI `qzvm-qzjs-guest` (`libqzvm-qzjs.wasm`) additionally includes `guest_qzjs_host.c`. `QZ_BUILD_DEBUGGER` defaults to OFF, so the in-module form (and even the native default) **has no debugging capability** -- the debug core `debugger.c` is zero-OS and could go into the guest, so this is pending (§6 item #6).
 
 - qzjs **still owns a JS runtime** -- that `libqzvm.wasm`. A runtime necessarily has a JS engine and is never "without JS".
 - The C layer outside wasm does **not directly** hold a `JSContext` (it lives inside wasm), but it drives JS through `libqzvm.wasm`'s exports -- the JS runtime **belongs to** this process.
@@ -212,3 +232,5 @@ qzjs runtime
    - **JS in native**: `debugger.c` + DAP (current state).
 8. **AOT cannot be source-level debugged**: WAMR `WASM_ENABLE_DEBUG_AOT` (`aot/debug/jit_debug.c`) **only produces jitdump/perf map** (for `perf record`), **no line table, no source mapping** → the **AOT execution form** cannot be stepped. Source-level debugging must use the **bytecode/interp form** + the DWARF sections from #5 + debug-interp (an AOT instance is rejected outright by WAMR when binding a debug instance).
 9. **GC determinism landed (derived from constraint ③, all done)**: ① random seed injection ✅ (engine patch `engine-seed.patch` + `qz_config_t.random_seed` + `QZ_ABI_VERSION` 2 + host argv/CLI wiring + worker derivation), ② explicit GC drive points ✅, ③ wire `JS_SetGCThreshold` ✅, ④ observability (`reclaimed_bytes`/`heap_bytes`) ✅, ⑤ wire `JS_SetMemoryLimit` ✅ (`qz_config_t.memory_limit` + `rt_host` argv + worker inheritance + e2e `test/test_mem_limit_e2e.sh`, `QZ_ABI_VERSION` 2→3), ⑥ GC drive count/pause duration ✅ (single entry `qz_gc_drive` funnels the three call sites; `rt->gc_runs/gc_last_us/gc_total_us` exposed via the `"gc"` op reply and `metrics`) -- see §2 constraint ③ "Landing status". **Incidental finding (fixed)**: engine OOM is an uncatchable error (scripts cannot catch it); previously `qz_js_call_cleanup` silently swallowed unhandled exceptions in inbound dispatch → on over-limit the host only saw a timeout. Now `qz_dispatch_message` detects `JS_IsException` after `JS_Call` → posts a `{"type":"error","error":"dispatch-failed","detail":"..."}` frame (a double failure on OOM falls back to a static `out-of-memory` frame).
+10. **Remove the Node compat layer's internal `__native__` access**: `examples/node-compat/index.ts` reads `g.__native__` for host facts (`pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`, `os.*`, `memoryUsage`/`cpuUsage`/`resourceUsage`, `writeStdout`/`writeStderr`, `execSync`), violating the public-JS-API-only contract (§3.5). Promote those capabilities to public `qzjs` JS API (or degrade in the layer); `__native__` stays internal.
+11. **Keep the guest source-set list current**: update §4 whenever guest inputs change (today: the four VM/guest sources + `../ext/qz_text_encoding.c`; no-WASI adds `guest_qzjs_host.c`).

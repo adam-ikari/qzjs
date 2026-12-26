@@ -22,8 +22,8 @@ runtime.
 | `QZ_WITH_TLS` | ON | mbedTLS for HTTPS. Forces `QZ_WITH_CRYPTO_EXT=ON` — a TLS client without `crypto.subtle` (no cert hashing, no WebCrypto key derivation) is not a complete WinterTC runtime. Disable to remove mbedTLS entirely. |
 | `QZ_WITH_COMPRESS` | ON | miniz compression extension. Adds gzip/zlib/deflate to the JS API. |
 | `QZ_WITH_CRYPTO_EXT` | ON | `crypto.subtle` extension: SHA-256/384/512, HMAC, PBKDF2, AES-GCM via mbedTLS. May be used without TLS (HTTP-only); required by `QZ_WITH_TLS`. When OFF, `crypto.subtle` is `undefined` (no JS fallback). |
-| `QZ_WITH_TEXTCODEC` | ON | UTF-8 and Base64 TextEncoder/TextDecoder. |
-| `QZ_WITH_NONUTF_ENCODINGS` | ON | Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder. |
+| `QZ_WITH_TEXTCODEC` | ON | Native UTF-8/Base64 helpers (`pal.nativeEncodeUtf8`/`nativeBtoa`/`nativeAtob`). TextEncoder/TextDecoder themselves are always native C. |
+| `QZ_WITH_NONUTF_ENCODINGS` | ON | Enable all WHATWG legacy encodings (single-byte, GBK/gb18030, Big5, EUC-JP, ISO-2022-JP, Shift_JIS, EUC-KR, x-user-defined) in native TextDecoder. OFF trims to UTF-8/UTF-16. |
 | `QZ_WITH_WAMR` | ON | WAMR WebAssembly engine (Fast Interpreter + AOT). Default WASM engine. See [AOT Compilation](/guide/aot) for the TypeScript AOT toolchain. |
 | `QZ_WITH_WASM3` | OFF | wasm3 WebAssembly interpreter (alternative, more portable). |
 | `QZ_WITH_SQLITE` | ON | Native SQLite extension (`sqlite` global). The official amalgamation is downloaded at configure time (or taken from `QZ_SQLITE_DIR`); configure fails when it cannot be obtained. |

@@ -3,7 +3,7 @@
 > 定位：**qzjs — 通用嵌入式 JS 运行时（可嵌入 QuickJS）**，非专属应用运行时；为宿主/平台层将其用作"应用运行时引擎"预留灵活接口。
 > libuv-native、WinterTC 兼容、多上下文 + Web Workers、宿主↔运行时消息、
 > 原生扩展（TLS/crypto/compress/WASM）、独立 CLI、服务端能力（serve）。
-> 状态：滚动规划，随实际进展更新。最后更新：2026-09。
+> 状态：滚动规划，随实际进展更新。最后更新：2026-12。
 
 ## 一、现状基线（2026-09）
 
@@ -169,24 +169,29 @@ fetch 拦截 + Cache + update，2026-09 合入 master，见 D6）。
 ## 六、明确不做（边界）
 
 - **不内置**应用层路由 / 静态服务 / 缓存策略（example 演示如何做）。
-- **不做** Node.js 兼容层全量（`process` / `require` / `Buffer` 刻意缺席；按需补 WinterCG 而非 Node API）。
+- **不做** Node.js 兼容层全量：内核不内置 Node API（`process` / `require` / `Buffer` 等刻意缺席）；Node JS API 表面由外部可选兼容层承担（`docs/dev/node-compat.md`、`examples/node-compat/`），只做 JS API 面，不承诺完整 Node，不支持原生 addon。
 - **不复活** uvhttp C 服务器（已被纯 JS serve() 取代；除非性能上 JS 无法满足再评估）。
 - **不引入**系统库依赖（全部 `add_subdirectory` 源码构建，严格 C99）。
 - **不做** 设备原语（GPIO / BLE / serial 类硬件抽象——属宿主层职责，qzjs 聚焦 JS 运行时 + 连接性）
 
-## 七、AOT 实验线（`experiment/aot-v2`）
+## 七、AOT 主线（`src/qzvm/aot`，emitter.js 唯一主线）
 
-> 目标口径见 brain `aot-roadmap`（G1–G5）。**覆盖率只是诊断指标，不是工作目标。**
+> 口径见 brain `aot-roadmap`。**第一要求是完全兼容 TS 代码**；覆盖率只是诊断指标，不是工作目标。
 
-| 目标 | 口径 |
+### 第一要求：完全兼容 TS 代码（2026-12-23 用户裁决）
+
+- 合法 TypeScript（类型剥离后的 JS 语义）在 AOT 下必须与解释器可观察行为一致；async/await、Promise、定时器、续体、模块初始化、异常、闭包、类等任何合法写法不得因未覆盖而拒绝或静默错值。
+- 兼容性是第一道阻塞闸门；语义可由 wasm 或透明 interp 回退交付，但所有合法 TS 必须能正确运行。
+- G1–G5 是兼容性成立之后的第二层优化目标，不得以性能、体积、覆盖率或工期反向缩小 TS 兼容范围；原「收缩为热点计算模块专用、含挂起语义代码永久留 interp」的条款作废。
+
+| 优化目标（第二层，兼容性之后） | 口径 |
 |---|---|
-| G1 热点加速（主指标） | 无挂起语义热点计算路径，C1 Slim 真机相对 interp ≥ 3×（p50） |
+| G1 热点加速 | 无挂起语义热点计算路径，C1 Slim 真机相对 interp ≥ 3×（p50） |
 | G2 翻转准入 | 翻转须带该模块代表性负载前后 p50，≥ 1.5× 才保留，否则回退；只翻热点 top-N 且不含 async/generator |
 | G3 体积预算 | 应用总 JS 载荷（wasm+interpJs）相对 interp-only ≤ +10%（超则须该模块 ≥ 2× 才可例外） |
 | G4 正确性闸门 | glue_audit 5/5、audit_diff 全量 0 diff、clash 绿；双状态 = 发布阻塞 |
 | G5 启动不退化 | 冷启动到首次 JS 执行 ≤ 80ms（基线 60–70ms） |
 
-决策：先做 P2（M4 单模块合并）可行性评估；G1 仍达不到则收缩为「热点计算模块专用」，含挂起语义代码永久留 interp。
 验收台：`bench/aot-product`（zod 校验 / JSON→对象 / 纯计算，输出 p50/p95 + 载荷字节）。
 
 ## 八、参考

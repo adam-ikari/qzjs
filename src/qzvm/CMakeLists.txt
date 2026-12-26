@@ -52,7 +52,8 @@ if(QZ_IN_MODULE)
         ${CMAKE_CURRENT_SOURCE_DIR}/context.c
         ${CMAKE_CURRENT_SOURCE_DIR}/vm_core.c
         ${CMAKE_CURRENT_SOURCE_DIR}/ext_lifecycle.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/guest_entry.c)
+        ${CMAKE_CURRENT_SOURCE_DIR}/guest_entry.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../ext/qz_text_encoding.c)
     # QZ_WITH_* 全 0：内核不引任何扩展符号（qz_default_exts 全 NULL 槽）。
     # QZ_VM_GUEST 下发条件编译；QZ_EXTENSIONS 留默认（QZ_EXT_IF_WITH 解析为
     # NULL 占位，不引用未编入的扩展符号）。
@@ -60,7 +61,7 @@ if(QZ_IN_MODULE)
         QZ_VM_GUEST
         QZ_WITH_WAMR=0 QZ_WITH_WASM3=0
         QZ_WITH_COMPRESS=0 QZ_WITH_CRYPTO_EXT=0 QZ_WITH_TEXTCODEC=0
-        QZ_WITH_TLS=0 QZ_WITH_NONUTF_ENCODINGS=0 QZ_WITH_SQLITE=0
+        QZ_WITH_TLS=0 QZ_WITH_NONUTF_ENCODINGS=1 QZ_WITH_SQLITE=0
         QZ_POLYFILL_MODE=0)
     # include 根：src/（"base/qz_rt.h"）、include/（"qzjs/..."）、
     # deps/quickjs-ng（<quickjs.h>）。QUICKJS_DIR 顶层 add_subdirectory 前设。
@@ -105,12 +106,13 @@ if(QZ_IN_MODULE)
             ${CMAKE_CURRENT_SOURCE_DIR}/vm_core.c
             ${CMAKE_CURRENT_SOURCE_DIR}/ext_lifecycle.c
             ${CMAKE_CURRENT_SOURCE_DIR}/guest_entry.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/guest_qzjs_host.c)
+            ${CMAKE_CURRENT_SOURCE_DIR}/guest_qzjs_host.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../ext/qz_text_encoding.c)
         target_compile_definitions(qzvm-qzjs-guest PRIVATE
             QZ_VM_GUEST QZ_QZJS_GUEST
             QZ_WITH_WAMR=0 QZ_WITH_WASM3=0
             QZ_WITH_COMPRESS=0 QZ_WITH_CRYPTO_EXT=0 QZ_WITH_TEXTCODEC=0
-            QZ_WITH_NONUTF_ENCODINGS=0 QZ_WITH_SQLITE=0 QZ_WITH_TLS=0
+            QZ_WITH_NONUTF_ENCODINGS=1 QZ_WITH_SQLITE=0 QZ_WITH_TLS=0
             QZ_POLYFILL_MODE=0)
         target_include_directories(qzvm-qzjs-guest PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/..

@@ -48,7 +48,7 @@ export function setupWorker(pal) {
   var drainState = null;
   var drainDone = false;
   function drainAck(id) {
-    if (!drainState) return;
+    if (!drainState || !drainState.pending.has(id)) return;
     drainState.pending.delete(id);
     if (drainState.pending.size) return;
     if (drainState.timer !== null) clearTimeout(drainState.timer);
@@ -59,7 +59,9 @@ export function setupWorker(pal) {
     if (drainDone) return true;
     if (drainState) return !!drainState.done;
     var procs = [];
-    workers.forEach(function (w) { if (w && w._proc) procs.push(w); });
+    workers.forEach(function (w) {
+      if (w && w._proc && !w._proc._dead) procs.push(w);
+    });
     if (!procs.length) { drainDone = true; return true; }
     var st = { pending: new Set(), done: false, timer: null };
     drainState = st;
@@ -170,6 +172,9 @@ export function setupWorker(pal) {
            * any other EOF (kill -9 / segfault) = crash → dispatch an error event on the main RT side. */
           var crashed = !w._proc._dead && !w._proc._closing;
           w._proc._dead = true;
+          /* A worker that dies while a shutdown drain is waiting on it can no
+           * longer send its ack; retire it so the drain does not time out. */
+          if (drainState) drainAck(w._proc._id);
           /* §8.2 endpoint-death table cleanup (path-chain identity: this worker's child endpoints). */
           if (globalThis.__qz_endpoint_dead__)
             globalThis.__qz_endpoint_dead__(childPath(w._proc._id));

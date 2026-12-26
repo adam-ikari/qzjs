@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-22T23:16:54.480Z._
+_Auto-generated. Last updated 2026-12-24T04:54:39.425Z._
 
 - [a2-worker-robustness](pages/a2-worker-robustness.md) — category: decision | tags: [worker, suspend, transferable, robustness, gtest] | - **范围**：ROADMAP A2「多上下文 / Worker 健壮性」= 软挂起恢复边界、transferable 泄漏、worker 错误事件流全覆盖，交付 gtest + 压力。
 - [agent-notify-protocol](pages/agent-notify-protocol.md) — category: concept | tags: [agent-ops, protocol] | 汇报协议（用户裁决 2026-11-13，绑定 agent-ops）：
@@ -19,7 +19,7 @@ _Auto-generated. Last updated 2026-12-22T23:16:54.480Z._
 - [aot-perf-memory-baseline](pages/aot-perf-memory-baseline.md) — category: reference | tags: [aot, performance, memory, baseline, ci] | ## 结论
 - [aot-performance-model](pages/aot-performance-model.md) — category: decision | tags: [decision, aot, performance, f64, wasm, numeric] | ## 结论
 - [aot-readiness](pages/aot-readiness.md) — category: decision | tags: [aot, readiness, wamr] | ## 当前状态（2026-11-16 重测）
-- [aot-roadmap](pages/aot-roadmap.md) — category: reference | tags: [aot, roadmap, emitter, reference] | ## 验收口径 G1–G5（2026-11-13 主 agent 定）
+- [aot-roadmap](pages/aot-roadmap.md) — category: reference | tags: [aot, roadmap, emitter, reference] | ## 第一要求：完全兼容 TS 代码（2026-12-23 用户裁决）
 - [aot-runtime-vs-compile-errors](pages/aot-runtime-vs-compile-errors.md) — category: decision | tags: [aot, errors, fail-open, policy] | AOT 编译期只报静态可判的错误：语法、类型、静态可见的非法构造。
 - [aot-shared-state-clash-design](pages/aot-shared-state-clash-design.md) — category: decision | tags: [aot, interp, clash, design] | ## 问题
 - [aot-sort-deterministic-merge](pages/aot-sort-deterministic-merge.md) — category: decision | tags: [aot, sort, audit] | ## 结论
@@ -84,6 +84,7 @@ _Auto-generated. Last updated 2026-12-22T23:16:54.480Z._
 - [qz-extensions-override](pages/qz-extensions-override.md) — category: decision | tags: [build, extensions, cmake] | - QZ_EXTENSIONS 是编译期扩展注册表（include/qzjs/qz_ext_registry.h），值是一个 C 宏表达式，展开成逗号分隔的 `const qz_ext_t *` 列表。
 - [qzc-toolchain](pages/qzc-toolchain.md) — category: decision | tags: [qzc, aot, wasm, qzjs, toolchain] | # qzc TS 工具链
 - [qzjs-aot](pages/qzjs-aot.md) — category: decision | tags: [qzjs, aot, wamr, performance] | ## 决策：AOT = AST 算术子树拆分加速
+- [qzjs-qzvm-wasm-node-boundary](pages/qzjs-qzvm-wasm-node-boundary.md) — category: decision | tags: [qzjs, qzvm, wasm, node-compat, boundary] | # qzjs / qzvm / wasm / node-polyfill 边界（2026-12-24）
 - [qzvm-qzjs-layering](pages/qzvm-qzjs-layering.md) — category: decision | tags: [decision, architecture, qzvm, in-module, boundary] | ## 结论
 - [release-artifact-topology](pages/release-artifact-topology.md) — category: decision | tags: [bytecode, release, artifact, wasm, wintertc, abi] | # 发行产物拓扑
 - [release-v030](pages/release-v030.md) — category: decision | tags: [release, version, milestone] | ## 结论
@@ -97,6 +98,7 @@ _Auto-generated. Last updated 2026-12-22T23:16:54.480Z._
 - [strict-mode-sandbox](pages/strict-mode-sandbox.md) — category: decision | tags: [security, sandbox, P2] | ## 定位裁决
 - [test-file-ctest-audit](pages/test-file-ctest-audit.md) — category: reference | tags: [testing, ctest, audit] | <current best understanding — replace this with the real content>
 - [test262-ctest-fix](pages/test262-ctest-fix.md) — category: decision | tags: [test262, ctest, cmake] | ## 现象
+- [text-decoder-encoding-shim-review](pages/text-decoder-encoding-shim-review.md) — category: decision | tags: [encoding, textdecoder, wintertc, ecma-429, polyfill, shim] | # 完整 WHATWG 编码支持（2026-12-24）
 - [tls-ca-trust-store](pages/tls-ca-trust-store.md) — category: decision | tags: [tls, security, api, mbedtls] | ## 是什么
 - [ts-bytecode-aot-bundle](pages/ts-bytecode-aot-bundle.md) — category: concept | status: draft | tags: [aot, bytecode, ts, experiment] | # 实验方向：TS → 字节码 → AOT wasm + 回落字节码捆绑引擎
 - [url-idl-string-coercion](pages/url-idl-string-coercion.md) — category: decision | tags: [url, polyfill, webidl, browser-parity] | ## URL 构造器与 `href=` 先按 WebIDL 转 USVString

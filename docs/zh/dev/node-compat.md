@@ -14,6 +14,13 @@ qzjs 本身不兼容 Node，也不会兼容 Node。Node 兼容是 **qzjs + 兼�
 - 兼容层不使用内部头文件。
 - 只有 qzjs 的公共 C ABI（`qz_config_t` / `QZ_ABI_VERSION`）有版本承诺；兼容层自己的约定（模块面、事件循环语义）属于兼容层的承诺，与 qzjs 的 ABI 无关。
 
+## 边界
+
+- **不属于 qzjs 内核**：兼容层位于内核（`src/host`、`src/io`、`src/control`、`src/ext`）、WinterTC polyfill bundle（`src/polyfill/src/**`）与 qzvm（`src/qzvm/**`）之外；不新增 C 代码。种子实现是 `examples/node-compat/index.ts`。
+- **不属于 wasm/AOT**：不编入 `libqzvm.wasm` 或 `libqzvm-qzjs.wasm`，也不是 AOT 目标。它只在具备 qzjs 公开 JS API 的环境运行；没有该公开面的 AOT guest 不在范围内。
+- **只用公开 JS API**：可以使用 WinterTC 全局与 `globalThis.qzjs`（`fs`、`storage`、`http2`、`evalScript`、`asyncContext`），不得读取内部 `__native__`/PAL 对象或内部头文件。公开面缺失的宿主事实必须先提升为公开 `qzjs` JS API（或在兼容层降级），不能从内部读取。
+- **已知偏差（审计 2026-12-24）**：`examples/node-compat/index.ts` 当前仍直接读取 `g.__native__`：`pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`、`os.*` 宿主事实（`cpuCount`/`freemem`/`totalmem`/`uptime`/`machine`/`version`）、`memoryUsage`/`cpuUsage`/`resourceUsage`、`writeStdout`/`writeStderr`、`execSync`。这违反上述边界，待这些能力公开到 `qzjs` JS API 后移除。
+
 ## 兼容范围
 
 只兼容 Node 的 **JS API 面**，不承诺完全兼容 Node。判据是 Node 文档里 JS 可见的内建模块与行为：模块导出、参数、返回值、错误码、事件顺序。

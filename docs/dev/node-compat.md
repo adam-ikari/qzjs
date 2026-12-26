@@ -14,6 +14,13 @@ qzjs itself is not Node-compatible, and will not be. Node compatibility is the e
 - The layer does not use internal headers.
 - Only qzjs's public C ABI (`qz_config_t` / `QZ_ABI_VERSION`) carries a version promise; the layer's own conventions (module surface, event-loop semantics) are the layer's promises, unrelated to qzjs's ABI.
 
+## Boundaries
+
+- **Not part of qzjs**: the layer lives outside the kernel (`src/host`, `src/io`, `src/control`, `src/ext`), outside the WinterTC polyfill bundle (`src/polyfill/src/**`), and outside qzvm (`src/qzvm/**`). It adds no C code; the seed implementation is `examples/node-compat/index.ts`.
+- **Not part of wasm/AOT**: it is not compiled into `libqzvm.wasm` or `libqzvm-qzjs.wasm` and is not an AOT target. It runs only where qzjs's public JS API surface exists; an AOT guest without that surface is out of scope.
+- **Public JS API only**: it may use WinterTC globals and `globalThis.qzjs` (`fs`, `storage`, `http2`, `evalScript`, `asyncContext`), never internal `__native__`/PAL objects or internal headers. Host facts missing from the public surface must be promoted to public `qzjs` JS API (or degraded in the layer), not read from internals.
+- **Known deviation (audit 2026-12-24)**: `examples/node-compat/index.ts` still reads `g.__native__` for `pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`, `os.*` host facts (`cpuCount`/`freemem`/`totalmem`/`uptime`/`machine`/`version`), `memoryUsage`/`cpuUsage`/`resourceUsage`, `writeStdout`/`writeStderr`, and `execSync`. This violates the boundary above and will be removed once those capabilities are exposed on the public `qzjs` JS API.
+
 ## Compatibility scope
 
 Only Node's **JS API surface** is compatible; full Node compatibility is not promised. The criterion is the built-in modules and behavior visible to JS in Node's documentation: module exports, arguments, return values, error codes, event ordering.

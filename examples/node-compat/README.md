@@ -3,6 +3,12 @@
 Node.js API compatibility layer for qzjs, implemented on qzjs's public JS API
 (WinterTC globals plus `qzjs.*`), with no native addons.
 
+Boundaries: this is a separate consumer, not qzjs kernel code; it is not part
+of the WinterTC polyfill bundle, `src/qzvm`, the `libqzvm*.wasm` guests, or an
+AOT target. It uses only qzjs's public JS API (`__native__` is internal and
+must not be relied on; see the known-deviation note in
+`docs/dev/node-compat.md`).
+
 Everything is guarded (`if (!g.process)`): when the host already provides an
 API, the host's wins.
 

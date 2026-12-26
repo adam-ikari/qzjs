@@ -74,7 +74,7 @@ option(QZ_WITH_SQLITE "Enable native SQLite extension" ON)
 set(QZ_SQLITE_VERSION "3510100" CACHE STRING "SQLite amalgamation version (3510100 = 3.51.1)")
 set(QZ_SQLITE_URL "https://sqlite.org/2025/sqlite-amalgamation-${QZ_SQLITE_VERSION}.zip" CACHE STRING "SQLite amalgamation URL")
 set(QZ_SQLITE_DIR "" CACHE PATH "Local SQLite amalgamation dir (skips the download)")
-option(QZ_WITH_NONUTF_ENCODINGS "Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder" ON)
+option(QZ_WITH_NONUTF_ENCODINGS "Enable full WHATWG legacy encodings in native TextDecoder (OFF trims to UTF-8/UTF-16)" ON)
 option(QZ_BUILD_EXAMPLES "Build example programs" OFF)
 # 声明在选项区而非文件尾：add_subdirectory(test) 在 CLI target 定义之前执行，
 # 测试侧要用 if(QZ_BUILD_CLI) 门控注册 —— 选项若留在文件尾，首次 configure
@@ -529,7 +529,7 @@ endfunction()
 # target regenerates it when the option is toggled.
 # ============================================================================
 if(QZ_WITH_NONUTF_ENCODINGS)
-    message(STATUS "Non-UTF encoding support ENABLED (Latin-1, replacement)")
+    message(STATUS "Non-UTF encoding support ENABLED (full WHATWG legacy encodings)")
     set(_polyfill_env QZ_WITH_NONUTF_ENCODINGS=1)
 else()
     set(_polyfill_env QZ_WITH_NONUTF_ENCODINGS=0)
@@ -784,6 +784,9 @@ endif()
 if(QZ_WITH_TEXTCODEC)
     list(APPEND _qz_core_sources src/ext/ext_textcodec.c)
 endif()
+# Native TextEncoder/TextDecoder implementation is always compiled
+# (UTF-8/UTF-16; QZ_WITH_NONUTF_ENCODINGS gates all WHATWG legacy encodings).
+list(APPEND _qz_core_sources src/ext/qz_text_encoding.c)
 if(QZ_WITH_SQLITE)
     list(APPEND _qz_core_sources src/ext/ext_sqlite.c)
 endif()
@@ -1270,6 +1273,7 @@ if(QZ_BUILD_CLI)
     file(GLOB_RECURSE QZC_GUEST_DEPS CONFIGURE_DEPENDS
         "${CMAKE_SOURCE_DIR}/src/qzvm/*.c"
         "${CMAKE_SOURCE_DIR}/src/qzvm/*.h"
+        "${CMAKE_SOURCE_DIR}/src/ext/qz_text_encoding.c"
         "${CMAKE_SOURCE_DIR}/include/qzjs/*.h"
         "${CMAKE_SOURCE_DIR}/deps/quickjs-ng/*.c"
         "${CMAKE_SOURCE_DIR}/deps/quickjs-ng/*.h")

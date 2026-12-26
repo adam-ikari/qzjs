@@ -33,6 +33,7 @@
 #include <errno.h>
 #include <cJSON.h>
 #include <sys/socket.h>   /* recv：M-P4 同步 storage RPC 的 poll/recv 等待 */
+#include <sys/eventfd.h>  /* watchdog 退出唤醒 */
 
 /* ── Pipe read state (one pipe per child process — static is fine) ── */
 
@@ -43,29 +44,55 @@ static uv_pipe_t g_parent_pipe;
 static int g_drain_hook_done = 0;
 static int g_drain_timed_out = 0;
 
-/* Parent-death watchdog: a process-lifetime thread, see where it is started. */
-typedef struct { qz_t *rt; int fd; } parent_watch_t;
+/* Parent-death watchdog: a process-lifetime thread, see where it is started.
+ * Poll the parent fd for hangup only (events = 0): asking for POLLIN wakes on
+ * every unread frame and spins while the main reader is stuck in JS. A stop
+ * eventfd lets teardown wake and join the thread before rt is freed. */
+typedef struct { qz_t *rt; int fd; int stop_fd; } parent_watch_t;
+static uv_thread_t g_parent_watch_tid;
+static parent_watch_t *g_parent_watch;
+static int g_parent_watch_started;
+
+static void parent_watch_stop(void)
+{
+    if (!g_parent_watch_started) return;
+    uint64_t one = 1;
+    ssize_t wr = write(g_parent_watch->stop_fd, &one, sizeof(one));
+    (void)wr;
+    uv_thread_join(&g_parent_watch_tid);
+    close(g_parent_watch->stop_fd);
+    free(g_parent_watch);
+    g_parent_watch = NULL;
+    g_parent_watch_started = 0;
+}
+
 static void parent_watch_thread(void *arg)
 {
     parent_watch_t *pw = (parent_watch_t *)arg;
-    struct pollfd pfd;
-    pfd.fd = pw->fd;
-    pfd.events = POLLIN;
-    pfd.revents = 0;
+    struct pollfd pfds[2];
+    pfds[0].fd = pw->stop_fd;
+    pfds[0].events = POLLIN;
+    pfds[0].revents = 0;
+    pfds[1].fd = pw->fd;
+    pfds[1].events = 0;   /* POLLHUP/POLLERR/POLLNVAL are reported regardless */
+    pfds[1].revents = 0;
     for (;;) {
-        int pr = poll(&pfd, 1, 1000);
-        if (pr <= 0) continue;
-        char c;
-        ssize_t n = recv(pw->fd, &c, 1, MSG_PEEK);   /* never consume: the main reader owns the data */
-        if (n > 0) continue;                         /* data pending, not EOF yet */
-        if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
-        break;                                      /* EOF or a hard error: the parent is gone */
+        int pr = poll(pfds, 2, -1);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pfds[0].revents & POLLIN) return;
+        if (pfds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
     }
     __atomic_store_n(&pw->rt->shutting_down, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&pw->rt->ctl_interrupt, 1, __ATOMIC_RELEASE);
-    for (int i = 0; i < 30; i++) {                   /* 3s grace for a graceful teardown */
-        struct timespec ts = { 0, 100 * 1000 * 1000 };
-        nanosleep(&ts, NULL);
+    /* 3s grace for a graceful teardown; a completed teardown signals stop_fd. */
+    for (int i = 0; i < 30; i++) {
+        struct pollfd sp = { .fd = pw->stop_fd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&sp, 1, 100);
+        if (pr > 0 && (sp.revents & POLLIN)) return;
+        if (pr < 0 && errno != EINTR) break;
     }
     _exit(0);                                       /* teardown did not finish */
 }
@@ -986,12 +1013,23 @@ int rt_main_entry(int argc, char **argv)
      * interrupt aborts running JS), then hard-exits if teardown does not finish
      * within the grace period. */
     {
-        parent_watch_t *pw = (parent_watch_t *)malloc(sizeof(*pw));
-        if (pw) {
-            pw->rt = rt;
-            pw->fd = parent_fd;
-            uv_thread_t tid;
-            if (uv_thread_create(&tid, parent_watch_thread, pw) != 0) free(pw);
+        int stop_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        if (stop_fd >= 0) {
+            parent_watch_t *pw = (parent_watch_t *)malloc(sizeof(*pw));
+            if (pw) {
+                pw->rt = rt;
+                pw->fd = parent_fd;
+                pw->stop_fd = stop_fd;
+                if (uv_thread_create(&g_parent_watch_tid, parent_watch_thread, pw) == 0) {
+                    g_parent_watch = pw;
+                    g_parent_watch_started = 1;
+                } else {
+                    free(pw);
+                    close(stop_fd);
+                }
+            } else {
+                close(stop_fd);
+            }
         }
     }
 
@@ -1036,6 +1074,7 @@ int rt_main_entry(int argc, char **argv)
         }
         if (!ready_ok) {
             qz_thread_teardown(rt);
+            parent_watch_stop();
             free(g_rx.buf);
             g_rx.buf = NULL;
             free(rt);
@@ -1128,6 +1167,7 @@ int rt_main_entry(int argc, char **argv)
 
     /* ── Teardown ── */
     qz_thread_teardown(rt);
+    parent_watch_stop();
     free(g_rx.buf);
     g_rx.buf = NULL;
     free(w);
@@ -1142,6 +1182,7 @@ int rt_main_entry(int argc, char **argv)
     return g_drain_timed_out ? 1 : 0;
 
 fail:
+    parent_watch_stop();
     free(bytecode);
     free(script);
     if (g_rx.buf) { free(g_rx.buf); g_rx.buf = NULL; }

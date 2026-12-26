@@ -32,6 +32,7 @@ const LOADS = [
     ['delElemIn', [], 1110],
     ['delInstField', [], 11101],
     ['delAccessor', [], 11],
+    ['textCodecLegacy', [], '中国|あ'],
   ]],
   ['cls.ts', [
     ['dogRun', [], 'hi woof/woof!'],

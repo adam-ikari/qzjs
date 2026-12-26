@@ -190,6 +190,7 @@ async function runTagged() {
     check("mix.immediateValue()", call("immediateValue", []), 1);
     check("mix.perfNow()", call("perfNow", []), "number|true");
     check("mix.textCodec()", call("textCodec", []), "13|héllo 世界|3|a\uFFFDb");
+    check("mix.textCodecLegacy()", call("textCodecLegacy", []), "中国|あ");
     check("mix.builtinCapture(2)", call("builtinCapture", [2]), 3);
     check("mix.builtinCapture(9)", call("builtinCapture", [9]), 9);
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数

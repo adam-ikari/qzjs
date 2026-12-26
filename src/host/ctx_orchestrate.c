@@ -12,6 +12,7 @@
  */
 
 #include "base/qz_rt.h"
+#include "qzjs/ext_textcodec.h"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -86,6 +87,11 @@ int qz_ctx_wire_up(qz_t *rt, qz_ctx_t *ctx)
     }
 
     rt->active_ctx_id = slot;
+
+    /* Native TextEncoder/TextDecoder (UTF-8/UTF-16 always; non-UTF labels
+     * depend on QZ_WITH_NONUTF_ENCODINGS). Installed before the polyfill so
+     * the context snapshot treats them as engine globals. */
+    qz_text_encoding_init(ctx->jsctx);
 
     /* Build the internal pal object and inject it as __native_inject__ so the
      * polyfill bytecode can reach native functions during evaluation. */
