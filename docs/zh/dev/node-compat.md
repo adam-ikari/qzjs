@@ -19,7 +19,7 @@ qzjs 本身不兼容 Node，也不会兼容 Node。Node 兼容是 **qzjs + 兼�
 - **不属于 qzjs 内核**：兼容层位于内核（`src/host`、`src/io`、`src/control`、`src/ext`）、WinterTC polyfill bundle（`src/polyfill/src/**`）与 qzvm（`src/qzvm/**`）之外；不新增 C 代码。种子实现是 `examples/node-compat/index.ts`。
 - **不属于 wasm/AOT**：不编入 `libqzvm.wasm` 或 `libqzvm-qzjs.wasm`，也不是 AOT 目标。它只在具备 qzjs 公开 JS API 的环境运行；没有该公开面的 AOT guest 不在范围内。
 - **只用公开 JS API**：可以使用 WinterTC 全局与 `globalThis.qzjs`（`fs`、`storage`、`http2`、`evalScript`、`asyncContext`），不得读取内部 `__native__`/PAL 对象或内部头文件。
-- **虚拟进程系统**：`process`、`os`、`child_process`、`memoryUsage`/`cpuUsage`/`resourceUsage`、`stdout`/`stderr` 是纯 JS 的模拟系统，基于确定性的虚拟进程表。JS 子进程以公开的 `Worker` 模型为底层；不实现 shell、不调用宿主 `popen`、不执行真实进程。未知命令按 shell 语义返回退出码 127，`process.kill` 只作用于虚拟进程。
+- **虚拟进程系统**：`process`、`os`、`child_process`、`memoryUsage`/`cpuUsage`/`resourceUsage`、`stdout`/`stderr` 是纯 JS 的模拟系统，基于确定性的虚拟进程表。`fork` 通过公开 `Worker` 模型运行自包含 JS 模块（带最小 `process.send`/`message`/`exit` shim），Worker 不可用时回退为虚拟退出码 127；不实现 shell、不调用宿主 `popen`、不执行 shell 命令。未知命令按 shell 语义返回退出码 127，`process.kill` 只作用于虚拟进程。
 
 ## 兼容范围
 

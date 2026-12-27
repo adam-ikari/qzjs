@@ -41,6 +41,15 @@ export function installLazyOn(obj, name, ensure) {
     enumerable: true,
     get() {
       ensure();
+      var d = Object.getOwnPropertyDescriptor(obj, name);
+      if (!d || typeof d.get === 'function') {
+        /* setup did not materialize this name: return undefined as a stable
+         * data property instead of recursing through this getter forever. */
+        Object.defineProperty(obj, name, {
+          value: undefined, writable: true, enumerable: true, configurable: true,
+        });
+        return undefined;
+      }
       return obj[name];
     },
     set(v) {

@@ -19,7 +19,7 @@ qzjs itself is not Node-compatible, and will not be. Node compatibility is the e
 - **Not part of qzjs**: the layer lives outside the kernel (`src/host`, `src/io`, `src/control`, `src/ext`), outside the WinterTC polyfill bundle (`src/polyfill/src/**`), and outside qzvm (`src/qzvm/**`). It adds no C code; the seed implementation is `examples/node-compat/index.ts`.
 - **Not part of wasm/AOT**: it is not compiled into `libqzvm.wasm` or `libqzvm-qzjs.wasm` and is not an AOT target. It runs only where qzjs's public JS API surface exists; an AOT guest without that surface is out of scope.
 - **Public JS API only**: it may use WinterTC globals and `globalThis.qzjs` (`fs`, `storage`, `http2`, `evalScript`, `asyncContext`), never internal `__native__`/PAL objects or internal headers.
-- **Virtual process system**: `process`, `os`, `child_process`, `memoryUsage`/`cpuUsage`/`resourceUsage` and `stdout`/`stderr` are pure-JS simulations over a deterministic process table. JS child processes are intended to run through the public `Worker` model; no shell, host `popen`, or real process execution is used. Unknown commands follow shell-like status 127, and `process.kill` only affects virtual processes.
+- **Virtual process system**: `process`, `os`, `child_process`, `memoryUsage`/`cpuUsage`/`resourceUsage` and `stdout`/`stderr` are pure-JS simulations over a deterministic process table. `fork` runs self-contained JS modules through the public `Worker` model (with a minimal `process.send`/`message`/`exit` shim) and falls back to virtual exit 127 when Worker is unavailable; no shell, host `popen`, or shell command execution is used. Unknown commands follow shell-like status 127, and `process.kill` only affects virtual processes.
 
 ## Compatibility scope
 

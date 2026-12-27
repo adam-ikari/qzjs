@@ -4010,18 +4010,82 @@ if (!g.__nodeBuiltins.http) {
         fork: function (modulePath: any, args?: any, options?: any): any {
             if (args && !Array.isArray(args)) { options = args; args = []; }
             const o = options || {};
-            const proc = g.__qzProcSys.create([String(modulePath)].concat(args || []), { cwd: o.cwd ? String(o.cwd) : undefined, env: o.env });
+            const argv = [String(modulePath)].concat(args || []);
+            const proc = g.__qzProcSys.create(argv, { cwd: o.cwd ? String(o.cwd) : undefined, env: o.env });
             const ev: any = g.EventEmitter ? new g.EventEmitter() : {};
             ev.pid = proc.pid;
-            ev.kill = function (sig?: any): boolean { return g.__qzProcSys.kill(proc.pid, sig === undefined ? "SIGTERM" : sig); };
+            let done = false;
+            const finish = function (code: number, sig: string | null): void {
+                if (done) return;
+                done = true;
+                if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
+                g.__qzProcSys.finish(proc, code, sig);
+                ev.emit("exit", code, sig);
+                ev.emit("close", code, sig);
+            };
+            ev.kill = function (sig?: any): boolean {
+                const name = sig === undefined ? "SIGTERM" : sig;
+                if (done) return false;
+                try { if (worker) worker.terminate(); } catch (e) {}
+                return g.__qzProcSys.kill(proc.pid, name);
+            };
+            let worker: any = null;
+            try {
+                const fsmod: any = g.qzjs && g.qzjs.fs;
+                const abs = path.isAbsolute(String(modulePath)) ? String(modulePath)
+                    : path.resolve(g.process.cwd(), String(modulePath));
+                if (fsmod && typeof fsmod.existsSync === "function" && fsmod.existsSync(abs) &&
+                    typeof g.Worker === "function") {
+                    const wrapper = "/tmp/qzjs-fork-" + g.process.pid + "-" + proc.pid + ".js";
+                    const moduleUrl = "file://" + abs;
+                    const childArgv = [String(g.process.execPath || "qzjs"), abs].concat(args || []);
+                    const childCwd = o.cwd ? String(o.cwd) : g.process.cwd();
+                    const childEnv = o.env !== undefined ? o.env : (g.process.env || {});
+                    const src =
+                        "(function(){\n" +
+                        "var _handlers = [];\n" +
+                        "globalThis.process = {\n" +
+                        "  argv: " + JSON.stringify(childArgv) + ",\n" +
+                        "  cwd: function(){ return " + JSON.stringify(childCwd) + "; },\n" +
+                        "  env: " + JSON.stringify(childEnv || {}) + ",\n" +
+                        "  send: function(m){ postMessage(m); },\n" +
+                        "  on: function(ev, fn){ if (ev === 'message') { _handlers.push(fn); if (typeof onmessage === 'undefined') { onmessage = function(e){ for (var i=0;i<_handlers.length;i++) _handlers[i](e.data); }; } } return this; },\n" +
+                        "  once: function(ev, fn){ return this.on(ev, fn); },\n" +
+                        "  exit: function(code){ postMessage({ __qz_fork_exit__: (code === undefined ? 0 : Number(code)) }); close(); }\n" +
+                        "};\n" +
+                        "globalThis.onmessage = function(e){ for (var i=0;i<_handlers.length;i++) _handlers[i](e.data); };\n" +
+                        "importScripts(" + JSON.stringify(moduleUrl) + ");\n" +
+                        "})();\n";
+                    fsmod.writeFileSync(wrapper, src);
+                    worker = new g.Worker("file://" + wrapper);
+                    try { fsmod.unlinkSync(wrapper); } catch (e) {}
+                    ev.send = function (msg: any): boolean { try { worker.postMessage(msg); return true; } catch (e) { return false; } };
+                    worker.onmessage = function (e: any): void {
+                        const d = e && e.data;
+                        if (d && typeof d === "object" && d.__qz_fork_exit__ !== undefined) {
+                            finish(Number(d.__qz_fork_exit__) || 0, null);
+                            return;
+                        }
+                        ev.emit("message", d);
+                    };
+                    worker.onerror = function (e: any): void {
+                        ev.emit("error", e);
+                        finish(1, null);
+                    };
+                    return ev;
+                }
+            } catch (e) {
+                try { if (worker) worker.terminate(); } catch (e2) {}
+                worker = null;
+            }
+            /* Fallback: no Worker-backed execution available; virtual process exits 127. */
             if (g.EventEmitter) {
                 g.process.nextTick(function (): void {
                     const r = makeSpawnResult(String(modulePath), args || [], o);
-                    g.__qzProcSys.finish(proc, r.status, null);
-                    ev.emit("exit", r.status, null);
-                    ev.emit("close", r.status, null);
+                    finish(r.status, null);
                 });
             }
+            ev.send = function (): boolean { return false; };
             return ev;
         },
     };

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-27T01:04:01"
+updated: "2026-12-28T07:54:15"
 ---
 
 <!-- compiled_truth -->
@@ -222,4 +222,10 @@ updated: "2026-12-27T01:04:01"
   kind: decision
   summary: "node-compat 改用纯 JS 虚拟进程系统：process/os/child_process/资源用量/stdio 均为模拟，不读 __native__；child_process 不调用 shell/真实进程，未知命令退出 127；JS 子进程按 Worker 模型承载；builtin-parity 203 匹配 + 6 已知差异。"
   source: "2026-12-24 实现与 parity 验证"
+  affects: [node-compat-layer, qzjs-qzvm-wasm-node-boundary]
+
+- time: 2026-12-28T07:54:15
+  kind: decision
+  summary: "child_process.fork 接入公开 Worker：临时包装脚本提供最小 process.send/message/exit，退出/kill 时 terminate Worker，不可用时回退虚拟 127。修复 PROCESS worker EOF 未删除 workers 表、Worker.terminate 清理顺序与内部懒加载 getter 递归导致的 drain 超时。"
+  source: "2026-12-24 实现与冒烟"
   affects: [node-compat-layer, qzjs-qzvm-wasm-node-boundary]

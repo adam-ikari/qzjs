@@ -251,3 +251,42 @@ TEST(InternalExposureTest, NativeGlobalAbsent) {
     EXPECT_EQ("0", v);
     qz_destroy(h.rt);
 }
+
+// All sync fs entry points share the strict allowlist: write/open/rename/mkdir pass
+// inside, reject outside, and a symlink escaping the allowlist is rejected.
+TEST_F(StrictModeTest, StrictFsWriteOpenCreateAndSymlinkEscape) {
+    host_destroy(h);
+    std::string allowed = g_sandbox;
+    const char *allow[2] = { allowed.c_str(), nullptr };
+    h = host_create_strict_allow(allow);
+    ASSERT_NE(nullptr, h);
+
+    std::string v;
+    std::string inside = g_sandbox + "/created.txt";
+    std::string outside = g_outside + ".write.txt";
+    std::string newdir = g_sandbox + "/newdir";
+    std::string escaped = g_sandbox + "/escape.txt";
+    ASSERT_EQ(0, symlink(g_outside.c_str(), escaped.c_str()));
+
+    std::string code =
+        "var r=[]; try { qzjs.fs.writeFileSync(" + JSON_string(inside.c_str()) + ",'ok'); r.push('write-ok'); } catch(e) { r.push('write-'+e.name); } "
+        "try { var fd=qzjs.fs.openSync(" + JSON_string(inside.c_str()) + ",'r'); qzjs.fs.closeSync(fd); r.push('open-ok'); } catch(e) { r.push('open-'+e.name); } "
+        "try { qzjs.fs.mkdirSync(" + JSON_string(newdir.c_str()) + "); r.push('mkdir-ok'); } catch(e) { r.push('mkdir-'+e.name); } "
+        "try { qzjs.fs.renameSync(" + JSON_string(inside.c_str()) + "," + JSON_string((g_sandbox + "/renamed.txt").c_str()) + "); r.push('ren-ok'); } catch(e) { r.push('ren-'+e.name); } "
+        "try { qzjs.fs.writeFileSync(" + JSON_string(outside.c_str()) + ",'no'); r.push('outside-write'); } catch(e) { r.push('outside-'+e.name); } "
+        "try { qzjs.fs.openSync(" + JSON_string(outside.c_str()) + ",'r'); r.push('outside-open'); } catch(e) { r.push('outsideopen-'+e.name); } "
+        "try { qzjs.fs.readFileSync(" + JSON_string(escaped.c_str()) + "); r.push('link-read'); } catch(e) { r.push('link-'+e.name); } "
+        "JSON.stringify(r)";
+    ASSERT_TRUE(host_value(h, code.c_str(), &v));
+    EXPECT_NE(std::string::npos, v.find("write-ok")) << v;
+    EXPECT_NE(std::string::npos, v.find("open-ok")) << v;
+    EXPECT_NE(std::string::npos, v.find("mkdir-ok")) << v;
+    EXPECT_NE(std::string::npos, v.find("ren-ok")) << v;
+    EXPECT_NE(std::string::npos, v.find("outside-TypeError")) << v;
+    EXPECT_NE(std::string::npos, v.find("outsideopen-TypeError")) << v;
+    EXPECT_NE(std::string::npos, v.find("link-TypeError")) << v;
+    unlink(escaped.c_str());
+    unlink((g_sandbox + "/renamed.txt").c_str());
+    unlink(inside.c_str());
+    rmdir(newdir.c_str());
+}

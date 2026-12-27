@@ -173,6 +173,10 @@ export function setupWorker(pal) {
            * any other EOF (kill -9 / segfault) = crash → dispatch an error event on the main RT side. */
           var crashed = !w._proc._dead && !w._proc._closing;
           w._proc._dead = true;
+          /* EOF is terminal for this worker: remove it from the live table so
+           * shutdown drain / later idle checks do not wait on it, and so the
+           * Worker object can be collected. */
+          workers.delete(w._proc._id);
           /* A worker that dies while a shutdown drain is waiting on it can no
            * longer send its ack; retire it so the drain does not time out. */
           if (drainState) drainAck(w._proc._id);
@@ -341,13 +345,16 @@ export function setupWorker(pal) {
   };
 
   Worker.prototype.terminate = function () {
-    this._terminate();
-    workers.delete(this._id);
-    /* Explicit termination must clear the endpoint routing table too (the process backend has
-     * a separate EOF path; this covers normal termination of both THREAD and process backends,
-     * and calling twice is idempotent). */
-    if (internal.__qz_endpoint_dead__)
-      internal.__qz_endpoint_dead__(childPath(this._id));
+    try {
+      this._terminate();
+    } finally {
+      workers.delete(this._id);
+      /* Explicit termination must clear the endpoint routing table too (the process backend has
+       * a separate EOF path; this covers normal termination of both THREAD and process backends,
+       * and calling twice is idempotent). */
+      if (internal.__qz_endpoint_dead__)
+        internal.__qz_endpoint_dead__(childPath(this._id));
+    }
   };
 
   /* Liveness ping (parent → sub worker, explicit calls only): detects whether the sub worker event loop
