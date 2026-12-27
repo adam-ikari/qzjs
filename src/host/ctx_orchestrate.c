@@ -99,8 +99,11 @@ int qz_ctx_wire_up(qz_t *rt, qz_ctx_t *ctx)
     if (JS_IsException(pal_obj)) {
         goto fail;
     }
+    /* Temporary global only for the polyfill IIFE evaluation; the object is
+     * retained internally on ctx and is removed from globalThis right after. */
     global = JS_GetGlobalObject(ctx->jsctx);
-    JS_SetPropertyStr(ctx->jsctx, global, "__native_inject__", pal_obj);
+    JS_SetPropertyStr(ctx->jsctx, global, "__native_inject__",
+                      JS_DupValue(ctx->jsctx, pal_obj));
     JS_FreeValue(ctx->jsctx, global);
 
     /* Load and evaluate bytecode */
@@ -120,26 +123,22 @@ int qz_ctx_wire_up(qz_t *rt, qz_ctx_t *ctx)
             }
         }
 
-        /* Remove __native_inject__ from globalThis but keep the native object
-         * accessible as __native__ for extension init hooks to register
-         * functions on it. The polyfill's closures reference the same
-         * object, so extensions adding properties here are visible. */
+        /* Remove the temporary injection global. The internal object lives
+         * on ctx only; it is never exposed as a JS-visible global. */
         global = JS_GetGlobalObject(ctx->jsctx);
         JSAtom inject_atom = JS_NewAtom(ctx->jsctx, "__native_inject__");
-        JSValue pal_ref = JS_GetProperty(ctx->jsctx, global, inject_atom);
         JS_DeleteProperty(ctx->jsctx, global, inject_atom, 0);
         JS_FreeAtom(ctx->jsctx, inject_atom);
-        if (!JS_IsUndefined(pal_ref) && !JS_IsException(pal_ref)) {
-            JS_SetPropertyStr(ctx->jsctx, global, "__native__", pal_ref);
-        } else {
-            JS_FreeValue(ctx->jsctx, pal_ref);
-        }
         JS_FreeValue(ctx->jsctx, global);
 
         if (!bc_ok) {
+            JS_FreeValue(ctx->jsctx, pal_obj);
             goto fail;
         }
     }
+    /* Retain the pal object for extension init / destroy hooks. Polyfill
+     * closures already reference the same object. */
+    ctx->pal_obj = pal_obj;
 
     /* Remove QuickJS built-in WebAssembly - it can parse but not execute
      * WASM, which is misleading. The wasm3 extension registers its own working
@@ -181,6 +180,10 @@ fail:
     rt->contexts[slot] = NULL;
     rt->context_count--;
     qz_ctx_cleanup_resources(rt, ctx);
+    if (!JS_IsUndefined(ctx->pal_obj)) {
+        JS_FreeValue(ctx->jsctx, ctx->pal_obj);
+        ctx->pal_obj = JS_UNDEFINED;
+    }
     JS_FreeContext(ctx->jsctx);
     free(ctx);
     return -1;
@@ -248,9 +251,7 @@ static int qz_ctx_restore_bytes(qz_t *rt, qz_ctx_t *cctx,
 {
     QZ_UNUSED(rt);
     JSContext *ctx = cctx->jsctx;
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue fn = JS_GetPropertyStr(ctx, g, "__qz_ctx_restore__");
-    JS_FreeValue(ctx, g);
+    JSValue fn = qz_ctx_get_internal_fn(ctx, "__qz_ctx_restore__");
     if (!JS_IsFunction(ctx, fn)) {
         JS_FreeValue(ctx, fn);
         return QZ_ERR_NOT_SUPPORTED;
@@ -297,9 +298,7 @@ int qz_ctx_serialize(qz_t *rt, int ctx_id, const char *state_path)
      * extension state persistence) */
     if (qz_ext_suspend_all(rt, cctx) < 0) return QZ_ERR_GENERIC;
     JSContext *ctx = cctx->jsctx;
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue fn = JS_GetPropertyStr(ctx, g, "__qz_ctx_capture__");
-    JS_FreeValue(ctx, g);
+    JSValue fn = qz_ctx_get_internal_fn(ctx, "__qz_ctx_capture__");
     if (!JS_IsFunction(ctx, fn)) {
         JS_FreeValue(ctx, fn);
         return QZ_ERR_NOT_SUPPORTED;

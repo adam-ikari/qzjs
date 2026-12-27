@@ -6,7 +6,7 @@
  * structured-clone bytes and write them to disk (via pal.contextSuspend), then
  * have C destroy that JSContext; resume = C rebuilds the JSContext in the same
  * slot + re-injects polyfills + re-evals the init script, then
- * pal.contextResume triggers __qz_ctx_restore__ to write the state back.
+ * pal.contextResume triggers internal.__qz_ctx_restore__ to write the state back.
  *
  * Key point: only enumerable global keys added after the snapshot are captured
  * (_pristine is taken once all setups finish, before infrastructure is
@@ -21,6 +21,7 @@
  * should only use enumerable string-keyed globals.
  */
 
+import { internal } from './internal.js';
 export function setupContext(pal) {
   /* Snapshot: the enumerable global keys present after all polyfill setups and before this module mounts */
   var _pristine = Object.create(null);
@@ -34,7 +35,7 @@ export function setupContext(pal) {
     qzContext: 1
   };
 
-  globalThis.__qz_ctx_capture__ = function() {
+  internal.__qz_ctx_capture__ = function() {
     var props = Object.create(null);
     var skipped = [];
     var keys = Object.keys(globalThis);
@@ -46,24 +47,24 @@ export function setupContext(pal) {
       try {
         /* F4 audit: props is prototype-less and defineProperty creates own
          * properties, so a '__proto__' key cannot hit a prototype-chain setter. */
-        Object.defineProperty(props, n, { value: __qz_serialize__(v),
+        Object.defineProperty(props, n, { value: internal.__qz_serialize__(v),
           writable: true, enumerable: true, configurable: true });
       } catch (e) {
         skipped.push(n);
       }
     }
-    return __qz_serialize__({ props: props, skipped: skipped });
+    return internal.__qz_serialize__({ props: props, skipped: skipped });
   };
 
-  globalThis.__qz_ctx_restore__ = function(bytes) {
-    var rec = __qz_deserialize__(bytes);
+  internal.__qz_ctx_restore__ = function(bytes) {
+    var rec = internal.__qz_deserialize__(bytes);
     var p = (rec && rec.props) || {};
     var keys = Object.keys(p);
     for (var i = 0; i < keys.length; i++) {
       var n = keys[i];
       if (_infra[n]) continue;
       var v;
-      try { v = __qz_deserialize__(p[n]); } catch (e) { continue; }
+      try { v = internal.__qz_deserialize__(p[n]); } catch (e) { continue; }
       try {
         /* F4 audit: defineProperty creates own data properties, so
          * '__proto__'/'constructor' keys cannot change the prototype or pollute globals. */

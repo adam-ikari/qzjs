@@ -17,7 +17,7 @@ typedef struct qz_t qz_t;
  * by value (qz_create copies the whole struct), so mixing versions would read past the
  * end of the host's struct on its stack; the abi_version gate turns that silent memory
  * unsafety into an explicit qz_create failure plus a diagnostic string. */
-#define QZ_ABI_VERSION 4
+#define QZ_ABI_VERSION 5
 
 /* Runtime ABI version on the library side. Hosts use it to check that "header at
  * compile time" and "library at runtime" are the same version -- with dynamic linking
@@ -83,7 +83,7 @@ typedef struct qz_config_s {
      * NULL + strict → no env injected.
      * Outside strict mode this field is ignored (today the full environ is injected). */
     int strict_mode;                 /* 0 = off (default) | 1 = on */
-    const char *sandbox_root;
+    const char *sandbox_root;        /* legacy root (kept for compatibility; fs uses fs_allowlist) */
     const char *const *env_allowlist;
     /* ── GC policy (deterministic memory, constraint ③ in
      * brain/pages/qzvm-qzjs-layering.md) ──
@@ -160,6 +160,19 @@ typedef struct qz_config_s {
      *     context (slot 0) is still evaluated by the startup path, and is skipped
      *     here so the same bytecode is not evaluated twice. */
     int per_context_bytecode;        /* 0 = main context only (default) | 1 = every context */
+    /* ── Strict-mode fs whitelist ──
+     * NULL-terminated list of absolute paths allowed under strict mode.
+     * Each entry is either a file path (exact match) or an existing directory
+     * (prefix match). Paths are realpath-normalized before comparison; relative
+     * paths and ".." are rejected. NULL or an empty list denies all fs access.
+     * First version uses one list for read and write. The host keeps the array
+     * valid until qz_create() returns (copied internally). */
+    const char *const *fs_allowlist;
+    /* ── navigator.hardwareConcurrency snapshot ──
+     * 0 = auto: read the host CPU count once at runtime creation (Linux
+     * sysconf(_SC_NPROCESSORS_ONLN)); strict mode or failure falls back to 1.
+     * >0 = host-provided value. Read-only from JS. */
+    unsigned hardware_concurrency;
 } qz_config_t;
 
 /* Initialize the ABI-gated fields (struct_size / abi_version) and zero the rest of
@@ -175,6 +188,15 @@ typedef struct qz_config_s {
  * declaration surfaces immediately during development instead of silently running
  * with an old layout). Use qz_config_init to avoid that trap. */
 void qz_config_init(qz_config_t *cfg);
+
+/* Convenience setters for common qz_config_t fields. They only assign fields;
+ * pointed-to strings/arrays remain owned by the caller and must stay valid until
+ * qz_create() returns (same lifetime contract as initial_script/env_allowlist). */
+void qz_config_set_strict(qz_config_t *cfg, int strict_mode);
+void qz_config_set_sandbox_root(qz_config_t *cfg, const char *root);
+void qz_config_set_fs_allowlist(qz_config_t *cfg, const char *const *paths);
+void qz_config_set_env_allowlist(qz_config_t *cfg, const char *const *names);
+void qz_config_set_hardware_concurrency(qz_config_t *cfg, unsigned value);
 
 /* Compile JS source into a bytecode blob. A standalone function (no qz_t/runtime
  * needed).
@@ -452,6 +474,31 @@ int qz_add_ca_pem(qz_t *rt, const char *pem);
  * error, **or another thread is already consuming this rt's mailbox** (see the
  * single-consumer rule above; that case comes with an stderr diagnostic). */
 int qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms);
+
+/* Outbound message provenance. The C layer records these at the send point;
+ * JS cannot forge them. `source` is the trust class, `context` the runtime
+ * instance. */
+typedef enum {
+    QZ_MESSAGE_SOURCE_RUNTIME = 0,  /* qzjs internal reply/event */
+    QZ_MESSAGE_SOURCE_CRASH   = 1,  /* uncaught error / crash report */
+    QZ_MESSAGE_SOURCE_SCRIPT  = 2,  /* user script postMessage (untrusted) */
+} qz_message_source_t;
+
+typedef enum {
+    QZ_MESSAGE_CONTEXT_MAIN   = 0,  /* main runtime */
+    QZ_MESSAGE_CONTEXT_WORKER = 1,  /* worker runtime (worker_id set) */
+} qz_message_context_t;
+
+typedef struct qz_message_meta_s {
+    int source;       /* qz_message_source_t */
+    int context;      /* qz_message_context_t */
+    int worker_id;    /* 0 for main / non-worker */
+} qz_message_meta_t;
+
+/* Same contract as qz_recv_message, also returning the C-layer metadata for
+ * the message. `meta` may be NULL. The JSON payload is unchanged. */
+int qz_recv_message_ex(qz_t *rt, char **json, size_t *len,
+                       qz_message_meta_t *meta, int timeout_ms);
 
 /* Release a message buffer returned by qz_recv_message. NULL-safe. */
 void qz_free_message(void *json);

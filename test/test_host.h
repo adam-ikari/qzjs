@@ -79,6 +79,23 @@ globalThis.onmessage = function (e) {
 };
 )JS";
 
+/* White-box test hook: re-expose the internal pal object as __native__ for
+ * bridge-level gtests that intentionally patch native primitives. Production
+ * runtimes do not expose __native__. */
+static inline void host_test_install_internal_pal(HostCtx *h) {
+#ifdef QZ_USE_MOCK_LIBUV
+    if (!h || !h->rt) return;
+    JSContext *ctx = qz_get_active_jsctx(h->rt);
+    if (!ctx) return;
+    JSValue pal = qz_ctx_get_pal_obj(ctx);
+    if (JS_IsUndefined(pal) || JS_IsException(pal)) return;
+    JSValue g = JS_GetGlobalObject(ctx);
+    JS_SetPropertyStr(ctx, g, "__native__", JS_DupValue(ctx, pal));
+    JS_FreeValue(ctx, g);
+    qz_test_expose_internal(ctx);
+#endif
+}
+
 static inline HostCtx *host_create(const char *script = kTestBootstrap) {
     auto *h = new HostCtx();
     qz_config_t cfg;
@@ -86,6 +103,7 @@ static inline HostCtx *host_create(const char *script = kTestBootstrap) {
     cfg.initial_script = script;
     h->rt = qz_create(&cfg);
     if (!h->rt) { delete h; return nullptr; }
+    host_test_install_internal_pal(h);
     return h;
 }
 
@@ -99,6 +117,7 @@ static inline HostCtx *host_create_seeded(uint64_t seed, const char *script = kT
     cfg.random_seed = seed;
     h->rt = qz_create(&cfg);
     if (!h->rt) { delete h; return nullptr; }
+    host_test_install_internal_pal(h);
     return h;
 }
 
@@ -112,6 +131,33 @@ static inline HostCtx *host_create_limited(size_t limit, const char *script = kT
     cfg.memory_limit = limit;
     h->rt = qz_create(&cfg);
     if (!h->rt) { delete h; return nullptr; }
+    host_test_install_internal_pal(h);
+    return h;
+}
+
+// Create a runtime with an explicit navigator.hardwareConcurrency value.
+static inline HostCtx *host_create_hardware(unsigned value, const char *script = kTestBootstrap) {
+    auto *h = new HostCtx();
+    qz_config_t cfg;
+    qz_config_init(&cfg);
+    cfg.initial_script = script;
+    cfg.hardware_concurrency = value;
+    h->rt = qz_create(&cfg);
+    if (!h->rt) { delete h; return nullptr; }
+    host_test_install_internal_pal(h);
+    return h;
+}
+
+// Create a strict runtime (no fs access) to verify strict-mode snapshots.
+static inline HostCtx *host_create_strict_bare(const char *script = kTestBootstrap) {
+    auto *h = new HostCtx();
+    qz_config_t cfg;
+    qz_config_init(&cfg);
+    cfg.initial_script = script;
+    cfg.strict_mode = 1;
+    h->rt = qz_create(&cfg);
+    if (!h->rt) { delete h; return nullptr; }
+    host_test_install_internal_pal(h);
     return h;
 }
 

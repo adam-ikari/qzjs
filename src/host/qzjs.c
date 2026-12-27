@@ -109,6 +109,38 @@ void qz_config_init(qz_config_t *cfg)
     cfg->abi_version = QZ_ABI_VERSION;
 }
 
+void qz_config_set_strict(qz_config_t *cfg, int strict_mode)
+{
+    if (cfg) cfg->strict_mode = strict_mode ? 1 : 0;
+}
+
+void qz_config_set_sandbox_root(qz_config_t *cfg, const char *root)
+{
+    if (cfg) cfg->sandbox_root = root;
+}
+
+void qz_config_set_fs_allowlist(qz_config_t *cfg, const char *const *paths)
+{
+    if (cfg) cfg->fs_allowlist = paths;
+}
+
+void qz_config_set_env_allowlist(qz_config_t *cfg, const char *const *names)
+{
+    if (cfg) cfg->env_allowlist = names;
+}
+
+void qz_config_set_hardware_concurrency(qz_config_t *cfg, unsigned value)
+{
+    if (cfg) cfg->hardware_concurrency = value;
+}
+
+static void qz_free_cstr_array(char **a)
+{
+    if (!a) return;
+    for (char **p = a; *p; p++) free(*p);
+    free(a);
+}
+
 
 qz_t *qz_create(const qz_config_t *config)
 {
@@ -199,8 +231,7 @@ qz_t *qz_create(const qz_config_t *config)
             for (int i = 0; i < n; i++) {
                 rt->strict_env_allow[i] = strdup(config->env_allowlist[i]);
                 if (!rt->strict_env_allow[i]) {
-                    for (int j = 0; j < i; j++) free(rt->strict_env_allow[j]);
-                    free(rt->strict_env_allow);
+                    qz_free_cstr_array(rt->strict_env_allow);
                     free(rt->strict_root);
                     free((void *)rt->config.initial_script);
                     free((void *)rt->config.initial_bytecode);
@@ -209,6 +240,40 @@ qz_t *qz_create(const qz_config_t *config)
                 }
             }
         }
+        if (config->fs_allowlist) {
+            int n = 0;
+            while (config->fs_allowlist[n]) n++;
+            rt->strict_fs_allow = (char **)calloc((size_t)n + 1, sizeof(char *));
+            if (!rt->strict_fs_allow) {
+                qz_free_cstr_array(rt->strict_env_allow);
+                free(rt->strict_root);
+                free((void *)rt->config.initial_script);
+                free((void *)rt->config.initial_bytecode);
+                free(rt);
+                return NULL;
+            }
+            for (int i = 0; i < n; i++) {
+                rt->strict_fs_allow[i] = strdup(config->fs_allowlist[i]);
+                if (!rt->strict_fs_allow[i]) {
+                    qz_free_cstr_array(rt->strict_fs_allow);
+                    qz_free_cstr_array(rt->strict_env_allow);
+                    free(rt->strict_root);
+                    free((void *)rt->config.initial_script);
+                    free((void *)rt->config.initial_bytecode);
+                    free(rt);
+                    return NULL;
+                }
+            }
+        }
+    }
+    /* navigator.hardwareConcurrency snapshot: strict mode hides host topology. */
+    if (config->strict_mode) {
+        rt->hardware_concurrency = 1;
+    } else if (config->hardware_concurrency > 0) {
+        rt->hardware_concurrency = config->hardware_concurrency;
+    } else {
+        long n = sysconf(_SC_NPROCESSORS_ONLN);
+        rt->hardware_concurrency = n > 0 ? (unsigned)n : 1;
     }
     /* lock-free MPSC queue: head == tail == sentinel (calloc zeroed stub's q.next) */
     rt->msg_head = &rt->msg_stub;
@@ -345,10 +410,8 @@ void qz_destroy(qz_t *rt)
     free((void *)rt->config.initial_script);
     free((void *)rt->config.initial_bytecode);
     free(rt->strict_root);
-    if (rt->strict_env_allow) {
-        for (char **p = rt->strict_env_allow; *p; p++) free(*p);
-        free(rt->strict_env_allow);
-    }
+    qz_free_cstr_array(rt->strict_env_allow);
+    qz_free_cstr_array(rt->strict_fs_allow);
     free(rt);
 #endif
 }
@@ -358,12 +421,17 @@ void qz_destroy(qz_t *rt)
  * ================================================================ */
 
 static int qz_recv_message_inner(qz_t *rt, char **json, size_t *len,
-                                 int timeout_ms)
+                                 qz_message_meta_t *meta, int timeout_ms)
 {
     int64_t deadline = timeout_ms > 0 ? qz_now_ms() + timeout_ms : 0;
     for (;;) {
         qz_msg_t *m = qz_out_pop(rt);
         if (m) {
+            if (meta) {
+                meta->source = m->origin;
+                meta->context = m->context;
+                meta->worker_id = m->worker_id;
+            }
             /* MPSC semantics: the node pop returns has become the new head (a
              * producer may already have linked the chain tail behind it), so it
              * must never be freed here -- the next pop frees the old head.
@@ -423,7 +491,8 @@ static int qz_recv_message_inner(qz_t *rt, char **json, size_t *len,
  * The flag is held while blocking and waiting -- which is what "single consumer"
  * should look like: another thread calling then gets -1 instead of popping the
  * queue concurrently. */
-int qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms)
+int qz_recv_message_ex(qz_t *rt, char **json, size_t *len,
+                       qz_message_meta_t *meta, int timeout_ms)
 {
     if (!rt || rt->magic != QZ_MAGIC || !json) return -1;
     int expected = 0;
@@ -438,9 +507,14 @@ int qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms)
                 "threads rather than sharing it.\n");
         return -1;
     }
-    int rc = qz_recv_message_inner(rt, json, len, timeout_ms);
+    int rc = qz_recv_message_inner(rt, json, len, meta, timeout_ms);
     __atomic_store_n(&rt->out_claim, 0, __ATOMIC_RELEASE);
     return rc;
+}
+
+int qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms)
+{
+    return qz_recv_message_ex(rt, json, len, NULL, timeout_ms);
 }
 
 void qz_free_message(void *json)

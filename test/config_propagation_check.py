@@ -91,17 +91,6 @@ ALLOWLIST = {
         "into rt->config.initial_script (path takes priority), so the path is "
         "meaningless at spawn; what is actually passed is the folded "
         "initial_script (via the --script-stdin pipe).",
-    "sandbox_root":
-        "Passed via the QZ_STRICT_SANDBOX environment variable (same channel "
-        "as strict_mode), but the child stores it in the differently named "
-        "rt->strict_root rather than rt->config.sandbox_root, so this gate's "
-        "'rt->config.<field>' criterion cannot see it. See the "
-        "getenv(\"QZ_STRICT_SANDBOX\") branch in rt_main.c.",
-    "env_allowlist":
-        "As above, passed via the QZ_STRICT_ENV environment variable; the "
-        "child stores it in the differently named rt->strict_env_allow "
-        "(NULL-terminated array). The strict channel has its own e2e "
-        "coverage; it does not rely on this gate.",
 }
 
 

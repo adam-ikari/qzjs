@@ -740,17 +740,8 @@ static int compress_ext_init(qz_ext_t *ext, qz_t *rt)
     JSContext *ctx = qz_get_active_jsctx(rt);
     if (!ctx) return -1;
 
-    JSValue global = JS_GetGlobalObject(ctx);
-
-    JSValue pal = JS_GetPropertyStr(ctx, global, "__native__");
+    JSValue pal = qz_ctx_get_pal_obj(ctx);
     if (JS_IsUndefined(pal) || JS_IsException(pal)) {
-        JS_FreeValue(ctx, pal);
-        pal = JS_GetPropertyStr(ctx, global, "pal");
-    }
-
-    if (JS_IsUndefined(pal) || JS_IsException(pal)) {
-        JS_FreeValue(ctx, pal);
-        JS_FreeValue(ctx, global);
         return -1;
     }
 
@@ -774,9 +765,6 @@ static int compress_ext_init(qz_ext_t *ext, qz_t *rt)
         JS_NewCFunction(ctx, js_pal_inflate_push, "inflatePush", 2));
     JS_SetPropertyStr(ctx, pal, "inflateFree",
         JS_NewCFunction(ctx, js_pal_inflate_free, "inflateFree", 1));
-
-    JS_FreeValue(ctx, pal);
-    JS_FreeValue(ctx, global);
 
     (void)ext;
     return 0;

@@ -36,7 +36,7 @@ function makeHost(memoryRef) {
         fs_read() { return 0; },
         fs_read_sync(ptr, len, out, cap) {
             const path = decode.decode(new Uint8Array(mem().buffer, ptr, len));
-            const data = new TextEncoder().encode(globalThis.__native__.fsReadSync(path));
+            const data = new TextEncoder().encode(globalThis.qzjs.fs.readFileSync(path));
             if (cap > 0) new Uint8Array(mem().buffer, out, cap).set(data.subarray(0, cap));
             return data.length;
         },

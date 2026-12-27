@@ -1229,17 +1229,8 @@ static int crypto_ext_init(qz_ext_t *ext, qz_t *rt)
     JSContext *ctx = qz_get_active_jsctx(rt);
     if (!ctx) return -1;
 
-    JSValue global = JS_GetGlobalObject(ctx);
-
-    JSValue pal = JS_GetPropertyStr(ctx, global, "pal");
+    JSValue pal = qz_ctx_get_pal_obj(ctx);
     if (JS_IsUndefined(pal) || JS_IsException(pal)) {
-        JS_FreeValue(ctx, pal);
-        pal = JS_GetPropertyStr(ctx, global, "__native__");
-    }
-
-    if (JS_IsUndefined(pal) || JS_IsException(pal)) {
-        JS_FreeValue(ctx, pal);
-        JS_FreeValue(ctx, global);
         return -1;
     }
 
@@ -1289,9 +1280,6 @@ static int crypto_ext_init(qz_ext_t *ext, qz_t *rt)
         JS_FreeValue(ctx, ret);
     }
     JS_FreeValue(ctx, installer);
-
-    JS_FreeValue(ctx, pal);
-    JS_FreeValue(ctx, global);
 
     (void)ext;
     return 0;

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [node, compat, next, abi]
 created: "2026-12-14T14:28:50"
-updated: "2026-12-24T12:54:19"
+updated: "2026-12-27T01:04:01"
 ---
 
 <!-- compiled_truth -->
@@ -216,4 +216,10 @@ updated: "2026-12-24T12:54:19"
   kind: decision
   summary: "明确 Node 兼容层边界（不进 qzjs 内核/polyfill/qzvm/wasm guest、非 AOT 目标、只用公开 JS API）；记录 __native__ 依赖为待修偏差"
   source: "2026-12-24 边界梳理"
+  affects: [node-compat-layer, qzjs-qzvm-wasm-node-boundary]
+
+- time: 2026-12-27T01:04:01
+  kind: decision
+  summary: "node-compat 改用纯 JS 虚拟进程系统：process/os/child_process/资源用量/stdio 均为模拟，不读 __native__；child_process 不调用 shell/真实进程，未知命令退出 127；JS 子进程按 Worker 模型承载；builtin-parity 203 匹配 + 6 已知差异。"
+  source: "2026-12-24 实现与 parity 验证"
   affects: [node-compat-layer, qzjs-qzvm-wasm-node-boundary]

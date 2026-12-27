@@ -25,22 +25,23 @@
  *                                 top level; the event's data is
  *                                 {type:'error', error:<message>}.
  *
- * Inbound routing: __qz_dispatch__(data, source). source 0 = host (delegates
+ * Inbound routing: internal.__qz_dispatch__(data, source). source 0 = host (delegates
  * to host-messaging's handler verbatim); source > 0 = THREAD worker id. PROCESS
  * worker inbound arrives via pal.processOnMessage callback directly (per-handle,
  * no source label) and funnels into the same deliverToWorker dispatch.
- * __qz_worker_post__(workerId, bytes) is the unified parent→worker byte
+ * internal.__qz_worker_post__(workerId, bytes) is the unified parent→worker byte
  * channel (both backends) that message-channel.js uses for MessagePort routing.
  *
- * Depends on: MessageEvent (message-channel.js), __qz_serialize__ /
- * __qz_deserialize__ (structured-clone.js), host-messaging.js (invoked after
+ * Depends on: MessageEvent (message-channel.js), internal.__qz_serialize__ /
+ * internal.__qz_deserialize__ (structured-clone.js), host-messaging.js (invoked after
  * it in index.js so the host handler can be captured for delegation).
  */
 
+import { internal } from './internal.js';
 export function setupWorker(pal) {
   var self = globalThis;
   /* ── Shutdown drain (M-P4) ──
-   * The host's graceful close calls __qz_drain_workers__ from the C idle check.
+   * The host's graceful close calls internal.__qz_drain_workers__ from the C idle check.
    * We send a sentinel through each PROCESS worker's normal message path; the
    * worker boot replies with the dispatched count once it reaches the sentinel
    * (FIFO: every earlier message was dispatched). A 5s timer keeps the loop
@@ -55,7 +56,7 @@ export function setupWorker(pal) {
     drainState = null;
     drainDone = true;
   }
-  globalThis.__qz_drain_workers__ = function () {
+  internal.__qz_drain_workers__ = function () {
     if (drainDone) return true;
     if (drainState) return !!drainState.done;
     var procs = [];
@@ -68,7 +69,7 @@ export function setupWorker(pal) {
     st.timer = setTimeout(function () {
       st.timer = null;
       st.done = true;
-      globalThis.__qz_drain_timed_out__ = true;
+      internal.__qz_drain_timed_out__ = true;
       st.pending.clear();   /* the runtime reports the timeout (log + exit code) */
     }, 5000);
     for (var i = 0; i < procs.length; i++) {
@@ -160,7 +161,7 @@ export function setupWorker(pal) {
        * EOF (bytes === null) → mark dead + clear the endpoint routing table (peer ports get an error,
        * later posts are silently dropped); post/terminate stay idempotent and safe.
        * kind=4 (STORAGE, M-P4 §10.2) → this worker's localStorage request (the request half of a
-       * synchronous RPC) → handed to the owner handler (__qz_storage_dispatch__ registered by
+       * synchronous RPC) → handed to the owner handler (internal.__qz_storage_dispatch__ registered by
        * local-storage.js); it does not enter the application message stream.
        * kind=3 (CONTROL) → protocol plane, not the application message stream; the worker's own
        * closing notification is consumed here (the subsequent EOF is then not treated as a crash, §9.3). */
@@ -176,8 +177,8 @@ export function setupWorker(pal) {
            * longer send its ack; retire it so the drain does not time out. */
           if (drainState) drainAck(w._proc._id);
           /* §8.2 endpoint-death table cleanup (path-chain identity: this worker's child endpoints). */
-          if (globalThis.__qz_endpoint_dead__)
-            globalThis.__qz_endpoint_dead__(childPath(w._proc._id));
+          if (internal.__qz_endpoint_dead__)
+            internal.__qz_endpoint_dead__(childPath(w._proc._id));
           if (crashed) w._deliverError('Worker process exited unexpectedly');
           return;
         }
@@ -195,8 +196,8 @@ export function setupWorker(pal) {
            * runtime is a relay node (N-P4) -- it forwards the subtree's request up to the parent, and
            * the owner's reply coming back down the parent channel is paired by corr on the C side
            * (concurrent correlation ids, see ipc_envelope.h). */
-          if (typeof globalThis.__qz_storage_dispatch__ === 'function')
-            globalThis.__qz_storage_dispatch__(bytes, w._proc._id, corr);
+          if (typeof internal.__qz_storage_dispatch__ === 'function')
+            internal.__qz_storage_dispatch__(bytes, w._proc._id, corr);
           else if (typeof pal.storageRelay === 'function')
             pal.storageRelay(bytes, w._proc._id, corr);
           return;
@@ -319,9 +320,9 @@ export function setupWorker(pal) {
           /* §8.2 routing table: this port moved from this runtime to the sub worker (the peer may
            * still send to the old endpoint → when this runtime finds it locally but the port is
            * detached, the table redirects it). */
-          if (globalThis.__qz_port_moved__)
-            globalThis.__qz_port_moved__(t._owner, t._id, childPath(this._id));
-          var peer = globalThis.__qz_lookup_port__(t._peerId, t._owner);
+          if (internal.__qz_port_moved__)
+            internal.__qz_port_moved__(t._owner, t._id, childPath(this._id));
+          var peer = internal.__qz_lookup_port__(t._peerId, t._owner);
           if (peer) peer._peerThread = childPath(this._id);  /* the peer now lives in the sub worker */
         } else {
           abTransfer.push(t);
@@ -329,11 +330,11 @@ export function setupWorker(pal) {
       }
       if (!abTransfer.length) abTransfer = undefined;
     }
-    var dataBytes = __qz_serialize__(value, abTransfer);
+    var dataBytes = internal.__qz_serialize__(value, abTransfer);
     if (ports.length) {
-      var wrapped = __qz_serialize__(
+      var wrapped = internal.__qz_serialize__(
         { __qz_ports: ports, __qz_payload: dataBytes });
-      this._send(globalThis.__qz_port_xfer_frame__(wrapped), 1);
+      this._send(internal.__qz_port_xfer_frame__(wrapped), 1);
     } else {
       this._send(dataBytes);
     }
@@ -345,8 +346,8 @@ export function setupWorker(pal) {
     /* Explicit termination must clear the endpoint routing table too (the process backend has
      * a separate EOF path; this covers normal termination of both THREAD and process backends,
      * and calling twice is idempotent). */
-    if (globalThis.__qz_endpoint_dead__)
-      globalThis.__qz_endpoint_dead__(childPath(this._id));
+    if (internal.__qz_endpoint_dead__)
+      internal.__qz_endpoint_dead__(childPath(this._id));
   };
 
   /* Liveness ping (parent → sub worker, explicit calls only): detects whether the sub worker event loop
@@ -368,21 +369,21 @@ export function setupWorker(pal) {
   }
 
   /* Common inbound dispatch: cloned bytes → deserialize → MessageEvent/port routing/error notification.
-   * Shared by THREAD's __qz_dispatch__ and PROCESS's processOnMessage callback.
+   * Shared by THREAD's internal.__qz_dispatch__ and PROCESS's processOnMessage callback.
    * kind=1 (PORT_TRANSFER) first splits by frame header: op=1 is a port message (deliver or relay
    * by dest endpoint), op=2 is a port transfer list (unpack, rebuild proxies, then dispatch MessageEvent). */
   function deliverToWorker(w, dataBytes, kind) {
     var d;
-    if (kind === 1 && globalThis.__qz_port_frame_op__) {
-      var op = globalThis.__qz_port_frame_op__(dataBytes);
+    if (kind === 1 && internal.__qz_port_frame_op__) {
+      var op = internal.__qz_port_frame_op__(dataBytes);
       if (op === 1) {
-        globalThis.__qz_route_port_message__(dataBytes);
+        internal.__qz_route_port_message__(dataBytes);
         return;   /* a port message belongs to a port, not dispatched to Worker.onmessage */
       }
       if (op !== 2) return;   /* unknown op: not part of the protocol, drop */
-      dataBytes = globalThis.__qz_port_frame_body__(dataBytes);  /* strip the routing header */
+      dataBytes = internal.__qz_port_frame_body__(dataBytes);  /* strip the routing header */
     }
-    try { d = __qz_deserialize__(dataBytes); }
+    try { d = internal.__qz_deserialize__(dataBytes); }
     catch (err) {
       /* Deserialization failed: fire the worker's messageerror event per spec */
       var errEv;
@@ -397,11 +398,11 @@ export function setupWorker(pal) {
       var ports = [];
       try {
         for (var i = 0; i < d.__qz_ports.length; i++) {
-          ports.push(globalThis.__qz_port_from_ref__(d.__qz_ports[i]));
+          ports.push(internal.__qz_port_from_ref__(d.__qz_ports[i]));
         }
       } catch (err) { reportError(err); return; }
       var inner;
-      try { inner = __qz_deserialize__(d.__qz_payload); }
+      try { inner = internal.__qz_deserialize__(d.__qz_payload); }
       catch (err) { reportError(err); return; }
       if (isWorkerError(inner)) { w._deliverError(inner.error); return; }
       var ev2;
@@ -428,7 +429,7 @@ export function setupWorker(pal) {
    * counts as a successful delivery (THREAD's workerPost returns undefined; PROCESS's processPost
    * returning false for a dead handle is silenced here to match THREAD semantics). corr = STORAGE
    * relay correlation id (echoed back in the owner's reply, defaults to undefined → 0). */
-  globalThis.__qz_worker_post__ = function (workerId, bytes, kind, corr) {
+  internal.__qz_worker_post__ = function (workerId, bytes, kind, corr) {
     var w = workers.get(workerId);
     if (!w) return false;
     w._send(bytes, kind, corr);
@@ -438,7 +439,7 @@ export function setupWorker(pal) {
   // Route inbound messages: source 0 = host JSON, > 0 = THREAD worker bytes.
   // (PROCESS worker inbound bypasses this — processOnMessage callback.)
   var hostDispatch = self.__qz_dispatch__;
-  globalThis.__qz_dispatch__ = function (data, source, kind) {
+  internal.__qz_dispatch__ = function (data, source, kind) {
     if (source === 0) {
       /* Nested spawn: this worker also loaded the Worker polyfill → use the overridden dispatch; parent
        * messages (including PORT_TRANSFER frames) must pass kind through to the boot shim for splitting,

@@ -5,9 +5,13 @@ Node.js API compatibility layer for qzjs, implemented on qzjs's public JS API
 
 Boundaries: this is a separate consumer, not qzjs kernel code; it is not part
 of the WinterTC polyfill bundle, `src/qzvm`, the `libqzvm*.wasm` guests, or an
-AOT target. It uses only qzjs's public JS API (`__native__` is internal and
-must not be relied on; see the known-deviation note in
-`docs/dev/node-compat.md`).
+AOT target. It uses only qzjs's public JS API; internal objects such as
+`__native__` are not read.
+
+Process system: `process`, `os`, `child_process` and resource counters are a
+pure-JS virtual system over a deterministic process table. No host shell or
+real process is invoked; unknown commands follow shell-like status 127.
+`process.kill` operates on the virtual process table only.
 
 Everything is guarded (`if (!g.process)`): when the host already provides an
 API, the host's wins.

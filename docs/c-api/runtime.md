@@ -319,9 +319,23 @@ the host drains on its own thread at its own time:
 
 ```c
 int  qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms);
+int  qz_recv_message_ex(qz_t *rt, char **json, size_t *len,
+                        qz_message_meta_t *meta, int timeout_ms);
 void qz_free_message(void *json);
 int  qz_message_fd(qz_t *rt);
 ```
+
+Every outbound message also carries C-layer provenance metadata, recorded at the
+send point (JS cannot set it):
+
+- `source`: `QZ_MESSAGE_SOURCE_RUNTIME` (qzjs internal reply/event),
+  `QZ_MESSAGE_SOURCE_CRASH` (uncaught error/crash report), or
+  `QZ_MESSAGE_SOURCE_SCRIPT` (user script `postMessage`, untrusted).
+- `context`: `QZ_MESSAGE_CONTEXT_MAIN` or `QZ_MESSAGE_CONTEXT_WORKER` (with
+  `worker_id`).
+
+`qz_recv_message_ex` is the same API as `qz_recv_message` and additionally fills
+`qz_message_meta_t`; the JSON payload format is unchanged.
 
 ### `qz_recv_message`
 

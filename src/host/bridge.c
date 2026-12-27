@@ -101,6 +101,7 @@ static JSValue js_pal_fs_lchown_sync(JSContext *ctx, JSValueConst this_val, int 
 static JSValue js_pal_fs_fchown_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_getuid(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_cpu_count(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_pal_hardware_concurrency(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_totalmem(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_freemem(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static JSValue js_pal_uptime(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -349,6 +350,7 @@ static JSValue js_pal_native_eval_script(JSContext *ctx, JSValueConst this_val,
 static JSValue js_pal_async_context_get(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    /* Engine patch stores propagated async contexts on this global slot. */
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue v = JS_GetPropertyStr(ctx, global, "__qz_async_context__");
     JS_FreeValue(ctx, global);
@@ -584,84 +586,74 @@ static JSValue js_pal_timer_start(JSContext *ctx, JSValueConst this_val, int arg
  *   - Null bytes (path truncation attacks)
  *   - Leading "/" is allowed (absolute paths)
  */
+static bool bridge_path_allowed_entry(const char *resolved, const char *entry)
+{
+    if (!resolved || !entry || entry[0] != '/') return false;
+    char ent[PATH_MAX];
+    struct stat st;
+    bool is_dir = false;
+    if (realpath(entry, ent)) {
+        if (stat(ent, &st) == 0 && S_ISDIR(st.st_mode)) is_dir = true;
+    } else {
+        if (snprintf(ent, sizeof ent, "%s", entry) >= (int)sizeof ent) return false;
+        size_t l = strlen(ent);
+        while (l > 1 && ent[l - 1] == '/') ent[--l] = '\0';
+    }
+    if (strcmp(resolved, ent) == 0) return true;
+    size_t n = strlen(ent);
+    /* A directory entry allows its subtree; a file entry allows only itself. */
+    return is_dir && strncmp(resolved, ent, n) == 0 && resolved[n] == '/';
+}
+
 static bool bridge_validate_path(qz_t *rt, const char *path)
 {
     if (!path || !*path) return false;
 
-    /*
-     * Note: a literal null-byte scan (strchr(path, '\0')) is pointless here —
-     * it always finds the C-string terminator and would reject every path.
-     * An embedded NUL is impossible to receive through JS_ToCString (it stops
-     * at the first NUL), so there is nothing to reject on that axis; the
-     * meaningful protection is the ".." component check below.
-     */
-
-    /* Reject "../" and "..\" and trailing ".." */
+    /* Reject "../" and "..\\" and trailing ".." components. */
     const char *p = path;
     while (*p) {
-        /* Check for ".." as a path component */
         if (p[0] == '.' && p[1] == '.') {
             char next = p[2];
-            /* End of string, or followed by path separator */
-            if (next == '\0' || next == '/' || next == '\\') {
+            if (next == '\0' || next == '/' || next == '\\')
                 return false;
-            }
         }
         p++;
     }
 
-    /* ── strict mode: root confinement (brain/pages/strict-mode-sandbox.md) ──
-     * Not strict → allow directly (everything open today, trusted scenarios stay
-     * compatible). Strict but the host configured no sandbox_root → reject all fs
-     * (rather reject than guess: no root means no boundary). */
     if (!rt || !rt->config.strict_mode) return true;
-    if (!rt->strict_root) return false;
-    /* Relative paths are rejected under strict: downstream uv_io_* resolves them
-     * against the process CWD, which is outside the sandbox root (qzjs-rt inherits
-     * the host cwd), so "assuming" root-relative semantics at the validation layer
-     * and allowing them would make validation disagree with actual resolution
-     * (passes the check, can't read the file). Strict's contract is "the caller
-     * passes an absolute path inside sandbox_root" -- explicit, unambiguous, and
-     * consistent with actual resolution. */
+
+    /* Strict mode: fs is a whitelist, not a root subtree. Relative paths are
+     * rejected (downstream uv_io resolves them against the host CWD, outside
+     * the allowlisted paths). */
     if (path[0] != '/') return false;
-
-    char root_real[PATH_MAX];
-    if (!realpath(rt->strict_root, root_real)) return false;
-    size_t root_len = strlen(root_real);
-
-    /* Candidate absolute path (strict accepts only absolute paths, see above). */
-    char cand[PATH_MAX];
-    if (snprintf(cand, sizeof cand, "%s", path) >= (int)sizeof cand) return false;
+    if (!rt->strict_fs_allow || !rt->strict_fs_allow[0]) return false;
 
     char resolved[PATH_MAX];
-    if (realpath(cand, resolved)) {
-        /* Exists: the canonical form must fall inside root. The boundary check
-         * must compare against '/'/'\0' -- a bare prefix compare would let
-         * /sandboxevil pass the /sandbox check. */
-        if (strncmp(resolved, root_real, root_len) != 0) return false;
-        char tail = resolved[root_len];
-        return tail == '/' || tail == '\0';
+    if (!realpath(path, resolved)) {
+        /* Target may not exist yet (write/mkdir): resolve its parent and append
+         * the basename. The ".." components were already rejected above. */
+        char dup[PATH_MAX];
+        if (snprintf(dup, sizeof dup, "%s", path) >= (int)sizeof dup) return false;
+        char *dir = dirname(dup);
+        char parent_real[PATH_MAX];
+        if (!realpath(dir, parent_real)) return false;
+        char base[PATH_MAX];
+        if (snprintf(base, sizeof base, "%s", path) >= (int)sizeof base) return false;
+        char *slash = strrchr(base, '/');
+        const char *name = slash ? slash + 1 : base;
+        if (!*name) return false;
+        size_t plen = strlen(parent_real);
+        if (snprintf(resolved, sizeof resolved, "%s%s%s",
+                     parent_real, plen > 1 ? "/" : "", name) >= (int)sizeof resolved)
+            return false;
     }
 
-    /* Does not exist (fs_write about to create / fs_read would hit ENOENT):
-     * resolve the parent directory. Checking only the parent is enough -- realpath
-     * must fail on the not-yet-existing target, but the parent really exists, and
-     * escape is decided by it. The basename's ".." components were rejected above. */
-    char *dup = strdup(cand);
-    if (!dup) return false;
-    char *dir = dirname(dup);
-    bool ok = false;
-    if (realpath(dir, resolved)) {
-        size_t dlen = strlen(resolved);
-        ok = (strncmp(resolved, root_real, root_len) == 0) &&
-             (resolved[root_len] == '/' || resolved[root_len] == '\0' ||
-              root_len == dlen);
+    for (char *const *e = rt->strict_fs_allow; *e; e++) {
+        if (bridge_path_allowed_entry(resolved, *e)) return true;
     }
-    free(dup);
-    return ok;
-
-    return true;
+    return false;
 }
+
 /* ================================================================
  * Async primitives — direct uv_io_* calls (execution model A)
  *
@@ -1877,6 +1869,15 @@ static JSValue js_pal_cpu_count(JSContext *ctx, JSValueConst this_val, int argc,
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     return JS_NewInt64(ctx, n > 0 ? n : 1);
 }
+/* navigator.hardwareConcurrency snapshot (qz_config_t.hardware_concurrency;
+ * 0 = auto resolved at runtime creation, strict mode = 1). */
+static JSValue js_pal_hardware_concurrency(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    unsigned n = rt && rt->hardware_concurrency ? rt->hardware_concurrency : 1;
+    return JS_NewInt64(ctx, (int64_t)n);
+}
 static JSValue js_pal_totalmem(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
@@ -2401,7 +2402,8 @@ static JSValue js_pal_post_message(JSContext *ctx, JSValueConst this_val,
         return JS_EXCEPTION;
     }
 
-    qz_post_to_host(rt, json, len);
+    qz_post_to_host_ex(rt, json, len,
+                       QZ_MESSAGE_SOURCE_SCRIPT, QZ_MESSAGE_CONTEXT_MAIN, 0);
     JS_FreeCString(ctx, json);
     JS_FreeValue(ctx, str);
     return JS_UNDEFINED;
@@ -2596,6 +2598,9 @@ static JSValue js_pal_local_storage_path(JSContext *ctx, JSValueConst this_val,
     QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv);
     const char *env = getenv("QZ_LOCALSTORAGE_FILE");
     if (env && *env) {
+        qz_t *rt = qz_get_rt_from_ctx(ctx);
+        if (rt && rt->config.strict_mode && !bridge_validate_path(rt, env))
+            return JS_ThrowTypeError(ctx, "localStorage path is outside strict fs_allowlist");
         return JS_NewString(ctx, env);
     }
     const char *home = getenv("HOME");
@@ -2604,10 +2609,18 @@ static JSValue js_pal_local_storage_path(JSContext *ctx, JSValueConst this_val,
         char *buf = (char *)malloc(n);
         if (!buf) return JS_ThrowOutOfMemory(ctx);
         snprintf(buf, n, "%s/.qzjs/localstorage.json", home);
+        qz_t *rt = qz_get_rt_from_ctx(ctx);
+        if (rt && rt->config.strict_mode && !bridge_validate_path(rt, buf)) {
+            free(buf);
+            return JS_ThrowTypeError(ctx, "localStorage path is outside strict fs_allowlist");
+        }
         JSValue ret = JS_NewString(ctx, buf);
         free(buf);
         return ret;
     }
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (rt && rt->config.strict_mode)
+        return JS_ThrowTypeError(ctx, "localStorage path is outside strict fs_allowlist");
     return JS_NewString(ctx, ".qzjs-localstorage.json");
 }
 
@@ -3323,6 +3336,51 @@ static JSValue js_pal_context_destroy(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+/* Trusted host -> runtime configuration channel. Messages of the form
+ * {"qzjs":1,"config":{"hardwareConcurrency":N}} are consumed in C before any
+ * user onmessage handler; user JS never sees the reserved message. */
+static bool qz_apply_host_config(qz_t *rt, JSContext *ctx, JSValueConst data)
+{
+    if (!JS_IsObject(data)) return false;
+    JSValue qz = JS_GetPropertyStr(ctx, data, "qzjs");
+    int32_t flag = 0;
+    int is = JS_IsNumber(qz) && JS_ToInt32(ctx, &flag, qz) == 0 && flag == 1;
+    JS_FreeValue(ctx, qz);
+    if (!is) return false;
+    JSValue cfg = JS_GetPropertyStr(ctx, data, "config");
+    if (!JS_IsObject(cfg)) {
+        JS_FreeValue(ctx, cfg);
+        return false;
+    }
+    unsigned hc = rt->hardware_concurrency;
+    JSValue hcv = JS_GetPropertyStr(ctx, cfg, "hardwareConcurrency");
+    if (JS_IsNumber(hcv)) {
+        int32_t n = 0;
+        if (JS_ToInt32(ctx, &n, hcv) == 0 && n > 0) {
+            hc = (unsigned)n;
+            rt->hardware_concurrency = hc;
+            JSValue g = JS_GetGlobalObject(ctx);
+            JSValue nav = JS_GetPropertyStr(ctx, g, "navigator");
+            if (JS_IsObject(nav)) {
+                JS_DefinePropertyValueStr(ctx, nav, "hardwareConcurrency",
+                                          JS_NewInt64(ctx, (int64_t)hc),
+                                          JS_PROP_CONFIGURABLE);
+            }
+            JS_FreeValue(ctx, nav);
+            JS_FreeValue(ctx, g);
+        }
+    }
+    JS_FreeValue(ctx, hcv);
+    JS_FreeValue(ctx, cfg);
+    char reply[128];
+    int n = snprintf(reply, sizeof reply,
+                     "{\"qzjs\":1,\"config\":{\"ok\":true,\"hardwareConcurrency\":%u}}",
+                     hc);
+    if (n > 0) qz_post_to_host_ex(rt, reply, (size_t)n,
+                                  QZ_MESSAGE_SOURCE_RUNTIME, QZ_MESSAGE_CONTEXT_MAIN, 0);
+    return true;
+}
+
 /* Main context inbound dispatch: host JSON is already parsed into a value;
  * source 0 = host. */
 void qz_dispatch_message(qz_t *rt, qz_msg_t *m)
@@ -3331,9 +3389,7 @@ void qz_dispatch_message(qz_t *rt, qz_msg_t *m)
     qz_ctx_t *cctx = rt->contexts[0];
     if (!cctx || !cctx->jsctx) return;
     JSContext *ctx = cctx->jsctx;
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue fn = JS_GetPropertyStr(ctx, g, "__qz_dispatch__");
-    JS_FreeValue(ctx, g);
+    JSValue fn = qz_ctx_get_internal_fn(ctx, "__qz_dispatch__");
     if (JS_IsFunction(ctx, fn)) {
         JSValue src = JS_NewInt32(ctx, m->source);
         JSValue data;
@@ -3352,7 +3408,15 @@ void qz_dispatch_message(qz_t *rt, qz_msg_t *m)
                 JS_FreeValue(ctx, kind);
                 JS_FreeValue(ctx, fn);
                 static const char *bad = "{\"type\":\"error\",\"error\":\"bad-json\"}";
-                qz_post_to_host(rt, bad, strlen(bad));
+                qz_post_to_host_ex(rt, bad, strlen(bad),
+                                   QZ_MESSAGE_SOURCE_RUNTIME, QZ_MESSAGE_CONTEXT_MAIN, 0);
+                return;
+            }
+            if (qz_apply_host_config(rt, ctx, data)) {
+                JS_FreeValue(ctx, data);
+                JS_FreeValue(ctx, src);
+                JS_FreeValue(ctx, kind);
+                JS_FreeValue(ctx, fn);
                 return;
             }
         } else {
@@ -3397,7 +3461,8 @@ void qz_dispatch_message(qz_t *rt, qz_msg_t *m)
                     size_t slen;
                     const char *s = JS_ToCStringLen(ctx, &slen, j);
                     if (s) {
-                        qz_post_to_host(rt, s, slen);
+                        qz_post_to_host_ex(rt, s, slen,
+                                           QZ_MESSAGE_SOURCE_CRASH, QZ_MESSAGE_CONTEXT_MAIN, 0);
                         JS_FreeCString(ctx, s);
                         posted = true;
                     }
@@ -3410,7 +3475,8 @@ void qz_dispatch_message(qz_t *rt, qz_msg_t *m)
                 /* Double OOM (the envelope object cannot be built) or stringify failed */
                 static const char *oom =
                     "{\"type\":\"error\",\"error\":\"out-of-memory\"}";
-                qz_post_to_host(rt, oom, strlen(oom));
+                qz_post_to_host_ex(rt, oom, strlen(oom),
+                                   QZ_MESSAGE_SOURCE_CRASH, QZ_MESSAGE_CONTEXT_MAIN, 0);
             }
         }
         JS_FreeValue(ctx, ret);
@@ -3497,6 +3563,7 @@ JSValue qz_create_pal_object_ctx(qz_t *rt, qz_ctx_t *ctx)
     JS_SetPropertyStr(jsctx, pal, "execSync", JS_NewCFunction(jsctx, js_pal_exec_sync, "execSync", 1));
     JS_SetPropertyStr(jsctx, pal, "fsStatfsSync", JS_NewCFunction(jsctx, js_pal_fs_statfs_sync, "fsStatfsSync", 1));
     JS_SetPropertyStr(jsctx, pal, "cpuCount", JS_NewCFunction(jsctx, js_pal_cpu_count, "cpuCount", 0));
+    JS_SetPropertyStr(jsctx, pal, "hardwareConcurrency", JS_NewCFunction(jsctx, js_pal_hardware_concurrency, "hardwareConcurrency", 0));
     JS_SetPropertyStr(jsctx, pal, "totalmem", JS_NewCFunction(jsctx, js_pal_totalmem, "totalmem", 0));
     JS_SetPropertyStr(jsctx, pal, "freemem", JS_NewCFunction(jsctx, js_pal_freemem, "freemem", 0));
     JS_SetPropertyStr(jsctx, pal, "uptime", JS_NewCFunction(jsctx, js_pal_uptime, "uptime", 0));

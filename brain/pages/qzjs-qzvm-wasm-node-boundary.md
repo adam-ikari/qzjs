@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [qzjs, qzvm, wasm, node-compat, boundary]
 created: "2026-12-24T12:54:04"
-updated: "2026-12-24T12:54:05"
+updated: "2026-12-28T00:17:43"
 ---
 
 <!-- compiled_truth -->
@@ -55,3 +55,21 @@ SSOT：`docs/architecture/qzvm-qzjs-layering.md`（中英文，§0/§3.2/§3.4/�
   summary: "制定 qzjs / qzvm / wasm / node-polyfill 边界：wasm 三义、guest 源集、共享编码例外、node-compat 仅公开 JS API；记录 __native__ 越界为待修"
   source: "2026-12-24 边界梳理"
   affects: [qzjs-qzvm-wasm-node-boundary, qzvm-qzjs-layering, node-compat-layer, aot-glossary]
+
+- time: 2026-12-27T01:04:01
+  kind: decision
+  summary: "移除 globalThis.__native__/__native_inject__ 的永久暴露：pal 对象存 qz_ctx_t 内部字段，扩展走内部访问函数；CLI/qzc 改用公开 qzjs.evalScript/qzjs.fs；测试构建仅白盒注入。node-compat 改为纯 JS 虚拟进程表，无 shell，child_process 未知命令返回 127。"
+  source: "2026-12-24 实现"
+  affects: [qzjs-qzvm-wasm-node-boundary, node-compat-layer, strict-mode-sandbox]
+
+- time: 2026-12-27T22:23:20
+  kind: decision
+  summary: "出站消息由 C 层标记 source(runtime/crash/script) + context(main/worker, worker_id)，通过 qz_recv_message_ex 暴露；JSON 载荷与 qz_recv_message 契约不变；ISOLATED 复用 MESSAGE 信封 corr 槽位传递元数据。"
+  source: "2026-12-24 实现"
+  affects: [qzjs-qzvm-wasm-node-boundary]
+
+- time: 2026-12-28T00:17:43
+  kind: decision
+  summary: "内部 __qz_* 机制移入 pal 对象上的内部命名空间（不挂 globalThis）；C 侧经 qz_ctx_get_internal_obj/fn 访问，worker boot 经临时内部注入；测试构建以访问器白盒镜像；__qz_sqlite_id 一并移入；__qz_async_context__ 保留为引擎传播槽。"
+  source: "2026-12-24 收口实现"
+  affects: [qzjs-qzvm-wasm-node-boundary]

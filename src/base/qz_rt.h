@@ -120,6 +120,19 @@ qz_t *qz_get_rt_from_jsrt(JSRuntime *jsrt);
 /* bridge.c — recover qz_t* from a JSContext* (non-static so extensions
  * with a JSContext* can use it). Equivalent to qz_get_rt_from_jsrt. */
 qz_t *qz_get_rt_from_ctx(JSContext *ctx);
+#ifndef QZ_VM_GUEST
+/* Internal pal object for the context (borrowed; extensions register hooks on it). */
+JSValue qz_ctx_get_pal_obj(JSContext *ctx);
+/* Internal namespace object / function lookup (never installed on globalThis). */
+JSValue qz_ctx_get_internal_obj(JSContext *ctx);
+JSValue qz_ctx_get_internal_fn(JSContext *ctx, const char *name);
+/* Evaluate the worker boot bytecode with a temporary internal pal injection. */
+int qz_eval_worker_boot(qz_t *rt, char **err);
+#ifdef QZ_USE_MOCK_LIBUV
+/* Test-only: mirror internal namespace members onto globalThis as accessors. */
+void qz_test_expose_internal(JSContext *ctx);
+#endif
+#endif
 void qz_ctx_cleanup_resources(qz_t *rt, qz_ctx_t *ctx);
 
 /* ext_lifecycle.c (src/qzvm) — extension lifecycle hooks */

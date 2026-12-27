@@ -39,6 +39,8 @@
  */
 
 import { pal } from './pal.js';
+import { internal } from './internal.js';
+import { installLazyOn } from './lazy.js';
 import { lazyUnit } from './lazy.js';
 import { setupConsole } from './console.js';
 import { setupPerformance } from './performance.js';
@@ -82,6 +84,10 @@ import { setupGrpcStack } from '@qzjs/grpc-stack';
 
 globalThis.qzjs = {};
 
+/* Internal namespace: C bridge and worker boot reach it through the internal
+ * pal object only; it is never installed on globalThis. */
+pal.__qz_internal = internal;
+
 // 带源名的 eval：字符串来源的代码（模块加载器、CLI eval 通道）需要真实文件
 // 名，栈帧与断点才能精确归属。宿主不提供时省略。
 if (!globalThis.qzjs.evalScript) {
@@ -113,7 +119,7 @@ setupPerformance(pal);
 setupTimers(pal);
 setupURL();
 setupEncoding(pal);
-setupNavigatorReportError();
+setupNavigatorReportError(pal);
 setupCrypto(pal);
 setupHostMessaging(pal);
 setupStructuredClone();
@@ -128,10 +134,10 @@ setupStructuredClone();
 /* M — message-channel（MessageEvent 被 host-messaging dispatch 触发） */
 var ensureM = lazyUnit(
   ['MessageChannel', 'MessagePort', 'MessageEvent',
-   '__qz_lookup_port__', '__qz_port_from_ref__',
-   '__qz_port_frame_op__', '__qz_route_port_message__',
-   '__qz_port_xfer_frame__', '__qz_port_frame_body__',
-   '__qz_endpoint_dead__'],
+   'internal.__qz_lookup_port__', 'internal.__qz_port_from_ref__',
+   'internal.__qz_port_frame_op__', 'internal.__qz_route_port_message__',
+   'internal.__qz_port_xfer_frame__', 'internal.__qz_port_frame_body__',
+   'internal.__qz_endpoint_dead__'],
   [],
   function () { setupMessageChannel(pal); });
 
@@ -159,11 +165,11 @@ lazyUnit(
   function () { ensureS(); ensureB(); setupFetch(pal); });
 
 /* W — worker（级联 M；所有者侧再级联 LS）：PROCESS worker 的 Web Storage
- * 是同步 RPC，所有者侧 __qz_storage_dispatch__ 只在 LS 单元物化时注册；
+ * 是同步 RPC，所有者侧 internal.__qz_storage_dispatch__ 只在 LS 单元物化时注册；
  * 不先物化，worker 的首个 storage 调用会被静默丢弃并永久阻塞。worker 自身
  * （pal.workerId 存在）是中继节点或代理，不需要所有者 dispatch。 */
 var ensureW = lazyUnit(
-  ['Worker', '__qz_worker_post__'],
+  ['Worker', 'internal.__qz_worker_post__'],
   [],
   function () {
     ensureM();
@@ -257,6 +263,19 @@ var ensureLS = lazyUnit(
   ['localStorage', 'sessionStorage'],
   [],
   function () { setupLocalStorage(pal); });
+
+/* Internal lazy surface: modules that need these symbols trigger the same lazy
+ * setup as their user-visible siblings. They are bound on `internal`, not on
+ * globalThis. */
+['__qz_lookup_port__', '__qz_port_from_ref__', '__qz_port_frame_op__',
+ '__qz_route_port_message__', '__qz_port_xfer_frame__', '__qz_port_frame_body__',
+ '__qz_endpoint_dead__', '__qz_port_moved__'].forEach(function (n) {
+  installLazyOn(internal, n, ensureM);
+});
+installLazyOn(internal, '__qz_worker_post__', ensureW);
+installLazyOn(internal, '__qz_storage_dispatch__', ensureLS);
+installLazyOn(internal, '__qz_drain_workers__', ensureW);
+installLazyOn(internal, '__qz_drain_timed_out__', ensureW);
 
 // ================================================================
 // Multi-context + soft suspend/resume（必须最后：_pristine 快照收录全部

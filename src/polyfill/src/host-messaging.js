@@ -1,11 +1,11 @@
 /**
  * qzjs polyfill: host messaging boundary (postMessage / onmessage /
- * __qz_dispatch__)
+ * internal.__qz_dispatch__)
  *
  * W3C worker-style messaging between the host and the qzjs context:
  *   - postMessage(data)      — JS → host. Bridge JSON-serializes data and
  *                              delivers it to the host's message_cb.
- *   - __qz_dispatch__(data, source) — host → JS. Bridge invokes this with
+ *   - internal.__qz_dispatch__(data, source) — host → JS. Bridge invokes this with
  *                              the parsed JSON (source 0 = host) or raw bytes
  *                              (source > 0 = worker). Dispatches a MessageEvent.
  *   - onmessage              — EventTarget-style handler property.
@@ -15,6 +15,7 @@
  * run, so setup order is not a concern here.
  */
 
+import { internal } from './internal.js';
 export function setupHostMessaging(pal) {
   var self = globalThis;
 
@@ -24,7 +25,7 @@ export function setupHostMessaging(pal) {
   };
 
   // host → JS: bridge dispatches inbound messages here; source 0 = host.
-  globalThis.__qz_dispatch__ = function (data, source) {
+  internal.__qz_dispatch__ = function (data, source) {
     self.dispatchEvent(new MessageEvent('message', { data: data }));
   };
 

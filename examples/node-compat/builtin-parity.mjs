@@ -26,6 +26,10 @@ const parityEntry = join(scriptDir, "builtin-parity.cjs");
 const KNOWN = {
     "timers.phase-order": "setImmediate is a zero-delay timeout: the host loop has no check phase, so a timeout queued with it can run first",
     "process.nexttick-before-promise": "a tick queued after a promise reaction runs after it: the host has no hook between microtasks",
+    "child_process.execFileSync": "node-compat simulates processes over a virtual table and never invokes a shell or host process; unknown executables exit 127",
+    "child_process.exec": "node-compat simulates processes over a virtual table and never invokes a shell or host process; unknown executables exit 127",
+    "child_process.spawnSync": "node-compat simulates processes over a virtual table and never invokes a shell or host process; unknown executables exit 127",
+    "child_process.execSync": "node-compat simulates processes over a virtual table and never invokes a shell or host process; unknown executables exit 127",
 };
 
 function fail(message) {
@@ -69,7 +73,8 @@ function cleanStaleParityDirs() {
 
 function run(cmd, args, options = {}) {
     return new Promise((resolveRun) => {
-        const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], ...options });
+        const env = { ...process.env, PWD: process.cwd(), ...(options.env || {}) };
+        const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], ...options, env });
         let output = "";
         child.stdout.on("data", (d) => { output += d; });
         child.stderr.on("data", (d) => { output += d; });

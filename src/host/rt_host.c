@@ -159,7 +159,8 @@ static void host_proc_msg_cb(void *user, int8_t kind, int32_t source,
         if (was_ready && !expected) {
             static const char *kExitErr =
                 "{\"type\":\"error\",\"error\":\"main-runtime-process-exited-unexpectedly\"}";
-            qz_out_push(rt, kExitErr, strlen(kExitErr));
+            qz_out_push_ex(rt, kExitErr, strlen(kExitErr),
+                           QZ_MESSAGE_SOURCE_CRASH, QZ_MESSAGE_CONTEXT_MAIN, 0);
         }
         __atomic_store_n(&rt->shutting_down, 1, __ATOMIC_RELEASE);
         return;
@@ -193,8 +194,18 @@ static void host_proc_msg_cb(void *user, int8_t kind, int32_t source,
     }
 
     /* The payload copy with the same semantics as the thread backend happens inside
-     * qz_out_push (len+1, NUL). */
-    qz_out_push(rt, (const char *)payload, len);
+     * qz_out_push_ex (len+1, NUL). MESSAGE frames carry C-layer provenance packed
+     * into envelope.corr (origin: bits 0-1, context: bit 2, worker id: bits 3+). */
+    if (kind == IPC_ENV_KIND_MESSAGE) {
+        unsigned u = (unsigned)corr;
+        int origin = (int)(u & 3u);
+        int context = (int)((u >> 2) & 1u);
+        int worker_id = (int)(u >> 3);
+        qz_out_push_ex(rt, (const char *)payload, len, origin, context, worker_id);
+    } else {
+        qz_out_push_ex(rt, (const char *)payload, len,
+                       QZ_MESSAGE_SOURCE_RUNTIME, QZ_MESSAGE_CONTEXT_MAIN, 0);
+    }
 }
 
 /* -- Inbound wakeup (host-side thread) --
@@ -330,11 +341,21 @@ int qz_host_start(qz_t *rt)
     ml_arg[0] = '\0';
     if (rt->config.memory_limit > 0)
         snprintf(ml_arg, sizeof ml_arg, "%zu", rt->config.memory_limit);
-    /* argv entries = 6 fixed + optional pairs (script/bytecode/debug/control-plane/
-     * control-pipe/gc/seed/memory-limit) = 6 + 16 = 22, 24 with the NULL terminator.
-     * The old value 16 wrote out of bounds with every optional pair present, and
-     * adding gc/seed made the overflow certain. */
-    char *argv[24];
+    char hc_arg[32];
+    hc_arg[0] = '\0';
+    if (rt->config.hardware_concurrency > 0)
+        snprintf(hc_arg, sizeof hc_arg, "%u", rt->config.hardware_concurrency);
+    int fs_n = 0, env_n = 0;
+    if (rt->config.fs_allowlist)
+        while (rt->config.fs_allowlist[fs_n]) fs_n++;
+    if (rt->config.env_allowlist)
+        while (rt->config.env_allowlist[env_n]) env_n++;
+    size_t argv_cap = 40 + (size_t)(fs_n + env_n) * 2;
+    char **argv = (char **)calloc(argv_cap, sizeof(char *));
+    if (!argv) {
+        qz_close_loop(&rt->loop);
+        return -1;
+    }
     int n = 0;
     argv[n++] = (char *)"qzjs-rt";
     argv[n++] = (char *)"--qzjs-rt-server";
@@ -406,10 +427,30 @@ int qz_host_start(qz_t *rt)
         argv[n++] = (char *)"--memory-limit";
         argv[n++] = ml_arg;
     }
+    if (rt->config.hardware_concurrency > 0) {
+        argv[n++] = (char *)"--hardware-concurrency";
+        argv[n++] = hc_arg;
+    }
+    if (rt->config.strict_mode) {
+        argv[n++] = (char *)"--strict";
+        if (rt->config.sandbox_root) {
+            argv[n++] = (char *)"--sandbox-root";
+            argv[n++] = (char *)rt->config.sandbox_root;
+        }
+        for (int i = 0; i < fs_n; i++) {
+            argv[n++] = (char *)"--fs-allow";
+            argv[n++] = (char *)rt->config.fs_allowlist[i];
+        }
+        for (int i = 0; i < env_n; i++) {
+            argv[n++] = (char *)"--env-allow";
+            argv[n++] = (char *)rt->config.env_allowlist[i];
+        }
+    }
     argv[n] = NULL;
 
     rt->proc = qz_proc_new();
     if (!rt->proc) {
+        free(argv);
         qz_close_loop(&rt->loop);
         /* close-failed: still free rt (uv_loop_t is embedded in it by value) -- see the
      * trade-off note in qz_close_loop. */
@@ -423,6 +464,7 @@ int qz_host_start(qz_t *rt)
                             QZ_IPC_ROLE_MAIN, QZ_IPC_MAIN_ID, 1,
                             script_src, script_len,
                             bytecode_src, bytecode_len);
+    free(argv);
     if (rc != 0) {
         qz_proc_free(rt->proc);
         rt->proc = NULL;
@@ -584,6 +626,10 @@ void qz_host_destroy(qz_t *rt)
     if (rt->strict_env_allow) {
         for (char **p = rt->strict_env_allow; *p; p++) free(*p);
         free(rt->strict_env_allow);
+    }
+    if (rt->strict_fs_allow) {
+        for (char **p = rt->strict_fs_allow; *p; p++) free(*p);
+        free(rt->strict_fs_allow);
     }
     free(rt);
 }

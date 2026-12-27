@@ -2,12 +2,13 @@
  * qzjs worker boot shim -- standalone IIFE compiled to bytecode by build.js with qjsc,
  * injected and executed in every worker thread (no more eval of a C-embedded source string).
  *
- * Dependencies: the worker thread already has the full polyfill injected (the context provides __qz_serialize__ /
- * __qz_deserialize__ / __qz_lookup_port__ / __qz_port_from_ref__ /
+ * Dependencies: the worker thread already has the full polyfill injected (the context provides internal.__qz_serialize__ /
+ * internal.__qz_deserialize__ / internal.__qz_lookup_port__ / internal.__qz_port_from_ref__ /
  * __qz_deliver_port_msg__ / MessageEvent / MessagePort / dispatchEvent),
- * and __native__ (the worker-side pal) has been preserved by the polyfill injection path.
+ * and the C side temporarily injects __native_inject__ (the worker-side pal)
+ * for this evaluation and removes it immediately afterwards.
  *
- * Purpose: override postMessage / __qz_dispatch__ / close / importScripts
+ * Purpose: override postMessage / internal.__qz_dispatch__ / close / importScripts
  * so that postMessage()/onmessage/close() inside the worker script work with worker semantics.
  *
  * Service Worker mode (SW-1, see service-worker.js): the parent thread's first message
@@ -22,10 +23,11 @@
  * headers,body}}. fetch() inside the SW carries a reentrancy flag and is not intercepted recursively.
  */
 (function(pal){
+  var internal = pal.__qz_internal || (pal.__qz_internal = {});
 
   /* SW control channel: send the serialized control message straight to the parent thread (bypassing the user's postMessage) */
   function swEmit(obj){
-    pal.postMessage(__qz_serialize__(obj));
+    pal.postMessage(internal.__qz_serialize__(obj));
   }
 
   /* ExtendableEvent: base class for install/activate events; waitUntil delays the lifecycle */
@@ -81,10 +83,10 @@
     });
   }
   /* Enter SW mode: inject the ServiceWorkerGlobalScope-specific globals.
-   * The __qz_sw_mode__ flag makes fetch() inside the SW thread bypass interception (prevents
+   * The internal.__qz_sw_mode__ flag makes fetch() inside the SW thread bypass interception (prevents
    * self-recursion, design §7.2); qzjs is single-client (main thread), so clients returns constants per design §3.2. */
   function swEnter(msg){
-    globalThis.__qz_sw_mode__ = true;
+    internal.__qz_sw_mode__ = true;
     self.registration = {
       scope: msg.scope != null ? msg.scope : '/',
       scriptURL: msg.url,
@@ -185,46 +187,46 @@
                        peerThread: (t._peerThread === 'local' ? sp : t._peerThread) });
           t._detached = true;
           /* §8.2 routing table: this port moved from this worker to the parent endpoint. */
-          if (globalThis.__qz_port_moved__)
-            globalThis.__qz_port_moved__(t._owner, t._id, sp.slice(0, sp.length - 1));
-          var peer = globalThis.__qz_lookup_port__(t._peerId, t._owner);
+          if (internal.__qz_port_moved__)
+            internal.__qz_port_moved__(t._owner, t._id, sp.slice(0, sp.length - 1));
+          var peer = internal.__qz_lookup_port__(t._peerId, t._owner);
           /* The peer now lives at the parent endpoint = this worker's path minus its last element. */
           if (peer) peer._peerThread = sp.slice(0, sp.length - 1);
         } else { abT.push(t); }
       }
       if (!abT.length) abT = undefined;
     }
-    var db = __qz_serialize__(v, abT);
+    var db = internal.__qz_serialize__(v, abT);
     if (ports.length) {
       /* PORT_TRANSFER frame op=2: 16B header + SC({__qz_ports, __qz_payload}) */
       pal.postMessage(
-        globalThis.__qz_port_xfer_frame__(
-          __qz_serialize__({ __qz_ports: ports, __qz_payload: db })), 1);
+        internal.__qz_port_xfer_frame__(
+          internal.__qz_serialize__({ __qz_ports: ports, __qz_payload: db })), 1);
     } else {
       pal.postMessage(db);
     }
   };
-  globalThis.__qz_dispatch__ = function(data, source, kind){
+  internal.__qz_dispatch__ = function(data, source, kind){
     /* kind=1 (PORT_TRANSFER): split by frame header first, bypassing the SW/ordinary message path */
-    if (kind === 1 && globalThis.__qz_port_frame_op__) {
-      var op = globalThis.__qz_port_frame_op__(data);
+    if (kind === 1 && internal.__qz_port_frame_op__) {
+      var op = internal.__qz_port_frame_op__(data);
       if (op === 1) {                       /* port message: deliver to a port in this runtime or relay */
-        globalThis.__qz_route_port_message__(data);
+        internal.__qz_route_port_message__(data);
         return;
       }
       if (op !== 2) return;                  /* unknown op: drop */
-      data = globalThis.__qz_port_frame_body__(data);   /* strip the routing header */
+      data = internal.__qz_port_frame_body__(data);   /* strip the routing header */
     }
-    var o = __qz_deserialize__(data);
+    var o = internal.__qz_deserialize__(data);
     /* Shutdown drain (M-P4): the parent sends this through the normal message
      * path, so FIFO guarantees every message queued before it was dispatched.
      * Reply with the dispatched count; do not deliver it to the user handler. */
     if (o && typeof o === 'object' && o.__qz_drain__ !== undefined) {
-      pal.postMessage(__qz_serialize__({ __qz_drain_ack__: o.__qz_drain__,
-                                         n: globalThis.__qz_drained__ || 0 }));
+      pal.postMessage(internal.__qz_serialize__({ __qz_drain_ack__: o.__qz_drain__,
+                                         n: internal.__qz_drained__ || 0 }));
       return;
     }
-    globalThis.__qz_drained__ = (globalThis.__qz_drained__ || 0) + 1;
+    internal.__qz_drained__ = (internal.__qz_drained__ || 0) + 1;
     /* SW control messages (parent thread → SW thread), kept out of the user message stream */
     if (o && typeof o === 'object' && o.__qz_sw__ === 'enter') {
       swEnter(o);
@@ -241,9 +243,9 @@
     if (o && typeof o === 'object' && o.__qz_ports) {
       var ports = [];
       for (var i = 0; i < o.__qz_ports.length; i++) {
-        ports.push(globalThis.__qz_port_from_ref__(o.__qz_ports[i]));
+        ports.push(internal.__qz_port_from_ref__(o.__qz_ports[i]));
       }
-      var inner = __qz_deserialize__(o.__qz_payload);
+      var inner = internal.__qz_deserialize__(o.__qz_payload);
       globalThis.dispatchEvent(new MessageEvent('message', {data: inner, ports: ports}));
     } else {
       globalThis.dispatchEvent(new MessageEvent('message', {data: o}));
@@ -259,4 +261,4 @@
       (0, eval)(code);
     }
   };
-})(globalThis.__native__);
+})(globalThis.__native_inject__);

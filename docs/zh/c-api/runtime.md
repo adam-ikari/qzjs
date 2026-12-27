@@ -242,6 +242,8 @@ if (rc == QZ_PING_UNAVAILABLE) {
 
 ```c
 int  qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms);
+int  qz_recv_message_ex(qz_t *rt, char **json, size_t *len,
+                        qz_message_meta_t *meta, int timeout_ms);
 void qz_free_message(void *json);
 int  qz_message_fd(qz_t *rt);
 ```
@@ -251,6 +253,13 @@ int  qz_message_fd(qz_t *rt);
 ```c
 int qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms);
 ```
+
+每条出站消息还带有 C 层在发送点记录的来源元数据（JS 无法伪造）：
+
+- `source`：`QZ_MESSAGE_SOURCE_RUNTIME`（qzjs 内部回执/事件）、`QZ_MESSAGE_SOURCE_CRASH`（未捕获错误/崩溃上报）、`QZ_MESSAGE_SOURCE_SCRIPT`（用户脚本 `postMessage`，不可信）。
+- `context`：`QZ_MESSAGE_CONTEXT_MAIN` 或 `QZ_MESSAGE_CONTEXT_WORKER`（附 `worker_id`）。
+
+`qz_recv_message_ex` 与 `qz_recv_message` 契约相同，额外填充 `qz_message_meta_t`；JSON 载荷格式不变。
 
 取出邮箱中最旧的一条消息。
 

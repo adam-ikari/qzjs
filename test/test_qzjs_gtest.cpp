@@ -190,3 +190,86 @@ TEST(qz_config, memory_limit_fails_oversized_allocation) {
         host_destroy(h);
     }
 }
+
+/* navigator.hardwareConcurrency: standard read-only snapshot. Host value is
+ * honored outside strict mode; strict mode hides topology and returns 1. */
+TEST(qz_config, hardware_concurrency_snapshot_and_strict_downgrade) {
+    std::string v;
+    {
+        HostCtx *h = host_create_hardware(7);
+        ASSERT_NE(nullptr, h);
+        ASSERT_TRUE(host_value(h, "navigator.hardwareConcurrency", &v));
+        EXPECT_EQ("7", v);
+        ASSERT_TRUE(host_value(h,
+            "navigator.hardwareConcurrency = 99; navigator.hardwareConcurrency", &v));
+        EXPECT_EQ("7", v);
+        host_destroy(h);
+    }
+    {
+        HostCtx *h = host_create_strict_bare();
+        ASSERT_NE(nullptr, h);
+        ASSERT_TRUE(host_value(h, "navigator.hardwareConcurrency", &v));
+        EXPECT_EQ("1", v);
+        host_destroy(h);
+    }
+    {
+        HostCtx *h = host_create();
+        ASSERT_NE(nullptr, h);
+        ASSERT_TRUE(host_value(h, "navigator.hardwareConcurrency", &v));
+        EXPECT_TRUE(v == "1" || (v.size() > 0 && v.find_first_not_of("0123456789") == std::string::npos))
+            << "got: " << v;
+        host_destroy(h);
+    }
+}
+
+/* Trusted host -> runtime config over postMessage: reserved qzjs/config
+ * messages are consumed in C and update the read-only navigator snapshot. */
+TEST(qz_config, runtime_config_post_message_updates_hardware_concurrency) {
+    HostCtx *h = host_create_hardware(2);
+    ASSERT_NE(nullptr, h);
+    const char *msg = "{\"qzjs\":1,\"config\":{\"hardwareConcurrency\":5}}";
+    ASSERT_EQ(0, qz_post_message(h->rt, msg, strlen(msg)));
+    std::string m;
+    ASSERT_TRUE(host_wait_msg(h, &m)) << "missing config receipt";
+    EXPECT_NE(std::string::npos, m.find("\"ok\":true")) << "got: " << m;
+    std::string v;
+    ASSERT_TRUE(host_value(h, "navigator.hardwareConcurrency", &v));
+    EXPECT_EQ("5", v);
+    host_destroy(h);
+}
+
+/* Outbound provenance metadata: script postMessage is marked script/main,
+ * runtime receipts are marked runtime/main. */
+TEST(qz_config, outbound_message_source_context_metadata) {
+    {
+        HostCtx *h = new HostCtx();
+        qz_config_t cfg;
+        qz_config_init(&cfg);
+        cfg.initial_script = "postMessage('meta-hello');";
+        h->rt = qz_create(&cfg);
+        ASSERT_NE(nullptr, h->rt);
+        char *json = nullptr; size_t len = 0;
+        qz_message_meta_t meta = { -1, -1, -1 };
+        ASSERT_EQ(0, qz_recv_message_ex(h->rt, &json, &len, &meta, 2000));
+        EXPECT_STREQ("\"meta-hello\"", json);
+        EXPECT_EQ(QZ_MESSAGE_SOURCE_SCRIPT, meta.source);
+        EXPECT_EQ(QZ_MESSAGE_CONTEXT_MAIN, meta.context);
+        EXPECT_EQ(0, meta.worker_id);
+        qz_free_message(json);
+        host_destroy(h);
+    }
+    {
+        HostCtx *h = host_create_hardware(2);
+        ASSERT_NE(nullptr, h);
+        const char *msg = "{\"qzjs\":1,\"config\":{\"hardwareConcurrency\":3}}";
+        ASSERT_EQ(0, qz_post_message(h->rt, msg, strlen(msg)));
+        char *json = nullptr; size_t len = 0;
+        qz_message_meta_t meta = { -1, -1, -1 };
+        ASSERT_EQ(0, qz_recv_message_ex(h->rt, &json, &len, &meta, 2000));
+        EXPECT_NE(std::string::npos, std::string(json ? json : "").find("\"ok\":true"));
+        EXPECT_EQ(QZ_MESSAGE_SOURCE_RUNTIME, meta.source);
+        EXPECT_EQ(QZ_MESSAGE_CONTEXT_MAIN, meta.context);
+        qz_free_message(json);
+        host_destroy(h);
+    }
+}

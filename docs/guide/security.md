@@ -75,7 +75,7 @@ confinement (seccomp, containers, chroot) for high-risk code.
 
 | Capability | Default (trusted script) | Strict mode |
 |---|---|---|
-| Filesystem | any path the host can access (`..` rejected) | confined to `sandbox_root` via `realpath` prefix check; symlinks that escape the root are rejected; relative paths rejected |
+| Filesystem | any path the host can access (`..` rejected) | allowlisted by `fs_allowlist`: file entries exact-match, directory entries allow their subtree after `realpath`; symlink escapes and prefix lookalikes rejected; relative paths rejected; empty list denies all |
 | Process spawn | `pal.processSpawn` → `execv` of any binary JS names | JS-supplied `binary_path` ignored; runtime resolves its own `qzjs-rt` (`/proc/self/exe` sibling, `QZ_RT_SERVER`, or compile-time `QZ_RT_PATH`); nested workers keep working |
 | Environment | full `globalThis.env` (CLI) / none (embedded default) | only `env_allowlist` keys exposed; empty allowlist → `env = {}` |
 
@@ -85,7 +85,7 @@ turn it off on itself):
 ```c
 qz_config_t cfg; qz_config_init(&cfg);
 cfg.strict_mode   = 1;
-cfg.sandbox_root  = "/srv/sandbox";
+cfg.fs_allowlist  = (const char *const[]){"/srv/sandbox", NULL};
 cfg.env_allowlist = (const char *const[]){"PATH","HOME",NULL};
 qz_t *rt = qz_create(&cfg);
 ```

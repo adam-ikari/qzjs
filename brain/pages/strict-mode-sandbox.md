@@ -5,56 +5,47 @@ category: decision
 status: active
 tags: [security, sandbox, P2]
 created: "2026-10-01T06:59:16"
-updated: "2026-10-01T10:57:05"
+updated: "2026-12-28T00:17:43"
 ---
 
 <!-- compiled_truth -->
+# 严格模式（strict mode）——安全运行第三方代码
+
 ## 定位裁决
 
 qzjs 是**引擎，不是沙箱**（qwrt-positioning：机制非政策）。严格模式是**引擎层 mechanism**——一个预设的安全边界开关，启用后可安全跑第三方/不可信 JS 代码。宿主选择是否启用（policy 在宿主），引擎不判断"该用哪档"。
 
-这与评审 P2「权限模型（capability 档位）立项」的第一性推导结论：完整 capability 档位体系（应用权限模型）会违背定位（policy 硬编码进引擎）。真实需求是单一"严格模式"开关——堵住跑第三方代码时的宿主沦陷风险，而非应用层权限。
-
-## 三个代码实证缺口
-
-现状（bridge.c / ipc_process.c / cli.c）：
-
-1. **fs 绝对路径放行**：`bridge_validate_path` 只拒 `..` 逃逸，`/etc/passwd`、`~/.ssh/id_rsa` 完全可读——无根目录/白名单概念。
-2. **processSpawn 任意 execv**：`resolve_binary`（ipc_process.c:197）对 JS 传入的 `binary_path` 直接 strdup 放行 → `execv(path, argv)` 执行任意二进制。
-3. **env 全量注入**：cli.c bootstrap `globalThis.env = %s` 填 `ENV_JSON`，全量 environ 暴露给 JS（含密钥/凭据）。
-
-三者叠加 = 跑半可信 JS 等价宿主沦陷（评审 09-23 §安全）。
-
-## 严格模式行为（启用后）
+## 严格模式行为（2026-12-24 更新）
 
 | 缺口 | strict 行为 |
 |---|---|
-|fs|限根：`sandbox_root` 配置，所有 fs 路径 realpath 解析后必须在前缀内；拒符号链接逃逸；相对路径相对 root 解析|
-|processSpawn|仅允许 qzjs-rt：strict 下忽略 JS 传的任意 binary_path，强制走 `resolve_binary(NULL)`（/proc/self/exe 或 QZ_RT_SERVER）解析 qzjs-rt；保留嵌套 worker 能力，堵任意 execv|
+|fs|白名单：`fs_allowlist`（NULL 结尾绝对路径）命中才放行；文件精确匹配，目录经 realpath 规范化后允许子树；拒绝相对路径、`..`、符号链接逃逸和前綴误匹配；空/NULL 列表拒绝全部 fs；`localStorage` 持久化路径同样校验|
+|processSpawn|仅允许 qzjs-rt（`binary_path` 被忽略）；进程控制只采用 Worker 模型，不实现 shell/execSync|
 |env|白名单：只注入 `env_allowlist` 列出的 env 变量，非全量 environ|
-|localStorage|限到 sandbox_root 内：`QZ_LOCALSTORAGE_FILE` 若配置须在 root 下，否则拒|
+|navigator.hardwareConcurrency|strict 模式返回 1，不暴露宿主拓扑|
 
-不开 strict = 现状全开（兼容 trusted 场景）。
-
-## 配置接口（qz_config_t 扩展）
+## 配置接口（`qz_config_t`，ABI 5）
 
 ```c
-typedef struct qz_config_s {
-    /* ... 现有字段 ... */
-    int strict_mode;              /* 0 = off（默认，现状全开）| 1 = on */
-    const char *sandbox_root;     /* strict 下 fs 限根绝对路径；NULL+strict → 拒所有 fs */
-    const char *const *env_allowlist; /* strict 下 env 注入白名单（NULL 结尾）；NULL+strict → 不注入任何 env */
-} qz_config_t;
+int strict_mode;
+const char *sandbox_root;          /* 兼容字段；fs 以 fs_allowlist 为准 */
+const char *const *env_allowlist;  /* NULL 结尾 env 名列表 */
+const char *const *fs_allowlist;   /* NULL 结尾绝对路径列表 */
+unsigned hardware_concurrency;     /* 0=自动读 CPU 数，strict=1，>0=宿主值 */
 ```
 
-- 一次性配置于 `qz_create`，**运行期不可降级**（防 JS 自关闭）。
-- `rt->config` 持有副本（sandbox_root strdup，allowlist 拷贝）。
+C helper：`qz_config_set_strict`、`qz_config_set_sandbox_root`、`qz_config_set_fs_allowlist`、`qz_config_set_env_allowlist`、`qz_config_set_hardware_concurrency`。
 
-## 范围（首轮）
+- 一次性配置（不可由 JS 放宽）；ISOLATED 经 argv 传给主RT，Worker 继承。
+- 校验在 C 原语入口（`bridge_validate_path`）执行，不能只靠 JS 包装。
+- `localStoragePath()` 的 `QZ_LOCALSTORAGE_FILE`/HOME 路径纳入同一白名单。
 
-- **纳入**：fs 限根、processSpawn 仅 qzjs-rt、env 白名单、localStorage 限根。
-- **不纳入**（YAGNI，后续扩展）：网络出站（tcp/http）限制——先防宿主沦陷，数据外泄另立项。
-- CTL 控制面：已有三档安全模型（OFF/IN_PROC/LOCAL + SO_PEERCRED），不重叠。
+## 范围
+
+- **纳入**：fs 白名单、processSpawn 限制、env 白名单、localStorage 路径、hardwareConcurrency 降级。
+- **不纳入**：出站网络（tcp/http）、完整 shell/进程控制（已明确不实现 shell）。
+- 测试：`test/test_strict_mode_gtest.cpp`（白名单命中/拒绝、文件精确、目录边界、空列表、worker 继承、localStorage、内部全局不存在）。
+
 
 ## Timeline
 
@@ -83,3 +74,27 @@ typedef struct qz_config_s {
   kind: decision
   summary: "严格模式回归测试落地：新增 test/test_strict_mode_gtest.cpp（5 用例，全 mock_libuv 下可测——判定在 bridge_validate_path 纯 realpath 逻辑，越界路径建 Promise 前就 reject，走不到 uv stub）。覆盖：根内绝对路径放行 / 根外绝对路径拒绝 / '..' 逃逸拒绝 / 相对路径拒绝 / 默认（非 strict）模式不误伤。每个 fs 用例配「非 strict 同路径」对照，防门控误伤既有宿主。有效性已用变异测试证明：临时短路 bridge_validate_path 的 strict 检查后 AbsoluteEscapeDenied 立即变红。踩坑：host_poll_until_value 是子串匹配，期望值不能带 JS 单引号（'ok' 应写 ok）——带引号导致全部用例跑满 5s 超时才失败。顺带修 ABI 迁移遗漏：test_host.h + 6 个 gtest 文件的 qz_config_t = {} 零初始化（现在被 ABI 门控拒绝），含 test_queue_gtest 的 new qz_config_t()（C++ value-init，grep = {} 漏掉）。clean rebuild 后 ctest 从 22 failed 修到 29/29。"
   affects: [strict-mode-sandbox]
+
+- time: 2026-12-27T01:04:01
+  kind: decision
+  summary: "严格模式 fs 由 sandbox_root 前缀改为 fs_allowlist 白名单（文件精确/目录子树，realpath，相对路径拒绝，空列表拒绝全部）；localStorage 持久化路径纳入校验；qz_config_t 新增 fs_allowlist + hardware_concurrency（ABI 5）与配置 helper；ISOLATED argv 透传、worker 继承；navigator.hardwareConcurrency 只读快照，strict 返回 1。"
+  source: "2026-12-24 实现与测试"
+  affects: [strict-mode-sandbox, qzvm-qzjs-layering]
+
+- time: 2026-12-27T01:04:01
+  kind: decision
+  summary: "严格模式 fs 改为 fs_allowlist 白名单并纳入 localStorage；新增 hardware_concurrency 配置与 ABI 5；worker/ISOLATED 传播已接"
+  source: "2026-12-24 实现"
+  affects: [strict-mode-sandbox]
+
+- time: 2026-12-27T01:05:40
+  kind: decision
+  summary: "修正重复 Timeline，保留严格模式白名单与配置说明"
+  source: "2026-12-24 文档整理"
+  affects: [strict-mode-sandbox]
+
+- time: 2026-12-28T00:17:43
+  kind: note
+  summary: "内部全局收口完成：__native__/__native_inject__ 与 __qz_* 内部符号从用户全局移除（测试构建白盒镜像；引擎 __qz_async_context__ 例外）。全量离线测试通过。"
+  source: "2026-12-24 收口验证"
+  affects: [strict-mode-sandbox, qzjs-qzvm-wasm-node-boundary]

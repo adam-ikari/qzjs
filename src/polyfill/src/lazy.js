@@ -33,6 +33,24 @@
  * to the trigger) and retryable, matching eager's "startup failure is diagnosable", with no silent
  * half-materialization left behind (surface deleted, done stuck true, later accesses always undefined). */
 
+/* Lazy getter on an internal object (never globalThis). First assignment after
+ * ensure() materializes a normal data property. */
+export function installLazyOn(obj, name, ensure) {
+  Object.defineProperty(obj, name, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      ensure();
+      return obj[name];
+    },
+    set(v) {
+      Object.defineProperty(obj, name, {
+        value: v, writable: true, enumerable: true, configurable: true,
+      });
+    },
+  });
+}
+
 /* Top-level global lazy getter. */
 export function installLazy(name, ensure) {
   Object.defineProperty(globalThis, name, {

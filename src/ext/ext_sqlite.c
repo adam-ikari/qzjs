@@ -48,9 +48,10 @@ static void js_sqlite_db_finalizer(JSRuntime *rt, JSValue val)
 
 static int32_t sqlite_ctx_id(JSContext *ctx)
 {
-    JSValue global = JS_GetGlobalObject(ctx);
-    JSValue idv = JS_GetPropertyStr(ctx, global, "__qz_sqlite_id");
-    JS_FreeValue(ctx, global);
+    JSValue intr = qz_ctx_get_internal_obj(ctx);
+    if (!JS_IsObject(intr)) { JS_FreeValue(ctx, intr); return -1; }
+    JSValue idv = JS_GetPropertyStr(ctx, intr, "__qz_sqlite_id");
+    JS_FreeValue(ctx, intr);
     int32_t id = -1;
     if (!JS_IsUndefined(idv)) JS_ToInt32(ctx, &id, idv);
     JS_FreeValue(ctx, idv);
@@ -295,8 +296,11 @@ static int sqlite_ext_init(qz_ext_t *ext, qz_t *rt)
     JSValue sqlite = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, sqlite, "open", JS_NewCFunction(ctx, js_sqlite_open, "open", 1));
     JS_SetPropertyStr(ctx, global, "sqlite", sqlite);
-    /* This context's class id: a hidden property used by methods/open to fetch opaque. */
-    JS_DefinePropertyValueStr(ctx, global, "__qz_sqlite_id", JS_NewInt32(ctx, (int32_t)class_id), 0);
+    /* This context's class id: stored on the internal namespace, never globalThis. */
+    JSValue intr = qz_ctx_get_internal_obj(ctx);
+    if (JS_IsObject(intr))
+        JS_SetPropertyStr(ctx, intr, "__qz_sqlite_id", JS_NewInt32(ctx, (int32_t)class_id));
+    JS_FreeValue(ctx, intr);
     JS_FreeValue(ctx, global);
     (void)ext;
     return 0;

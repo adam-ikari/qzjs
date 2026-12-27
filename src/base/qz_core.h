@@ -32,6 +32,10 @@ struct qz_ctx_s {
      * 供 polyfill 注入使用。 */
     const uint8_t *polyfill;
     size_t polyfill_len;
+    /* Internal pal object (C side only; never exposed as a global). Extensions
+     * register their native hooks here; the polyfill closures captured the
+     * same object during evaluation. */
+    JSValue pal_obj;
 #endif
 };
 
@@ -133,11 +137,14 @@ struct qz_t {
     /* strict mode 深拷贝（config.sandbox_root/env_allowlist 是宿主缓冲指针，
      * qz_create strdup/深拷贝到这里由 rt 拥有，destroy 释放）。
      * strict_mode==0 时均为 NULL，检查代码直接判 rt->config.strict_mode。 */
-    char *strict_root;          /* sandbox_root 深拷贝 */
+    char *strict_root;          /* sandbox_root 深拷贝（兼容字段） */
     char **strict_env_allow;    /* env 白名单深拷贝（NULL 结尾 char* 数组）*/
+    char **strict_fs_allow;     /* strict fs 白名单深拷贝（NULL 结尾 char* 数组） */
+    unsigned hardware_concurrency;  /* navigator.hardwareConcurrency 快照 */
     /* 内部出站钩子（非公共 API）：仅主RT 子进程由 rt_main.c 挂
      * server_emit_cb → qz_post_to_host 走进程上行；宿主 rt 恒 NULL → 入邮箱。 */
-    void (*host_emit)(qz_t *rt, const char *json, size_t len);
+    void (*host_emit)(qz_t *rt, const char *json, size_t len,
+                      int origin, int context, int worker_id);
     int debug;
 
     /* uv_io.c in-memory storage（storage_get/set/del 的键值区，destroy 回收） */

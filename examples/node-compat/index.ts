@@ -6,6 +6,80 @@ declare const require: (id: string) => unknown;
 
 const g: any = globalThis;
 
+// ── Virtual process system (pure JS; no host internals, no shell) ─────────
+// Node's process/os/child_process surfaces are simulated over a deterministic
+// process table. JS child processes are carried by the public Worker model when
+// available; no real shell or host process is executed.
+if (!g.__qzProcSys) {
+    interface VProc {
+        pid: number; ppid: number; uid: number; gid: number;
+        argv: string[]; cwd: string; env: any;
+        state: "running" | "exited" | "killed";
+        exitCode: number | null; signal: string | null;
+        memory: any; cpu: any; resource: any;
+    }
+    const table = new Map<number, VProc>();
+    let nextPid = 1000;
+    const rootCwd = (g.env && typeof g.env.PWD === "string" && g.env.PWD) || "/";
+    const mkResource = (): any => ({
+        userCPUTime: 0, systemCPUTime: 0, maxRSS: 0, sharedMemorySize: 0,
+        unsharedDataSize: 0, unsharedStackSize: 0, minorPageFault: 0,
+        majorPageFault: 0, swappedOut: 0, fsRead: 0, fsWrite: 0,
+        ipcSent: 0, ipcReceived: 0, signalsCount: 0,
+        voluntaryContextSwitches: 0, involuntaryContextSwitches: 0,
+    });
+    const mkProc = (pid: number, ppid: number, argv: string[], opts?: any): VProc => {
+        const o = opts || {};
+        const p: VProc = {
+            pid, ppid, uid: 1000, gid: 1000, argv,
+            cwd: o.cwd !== undefined ? String(o.cwd) : rootCwd,
+            env: o.env !== undefined ? o.env : (g.env || {}),
+            state: "running", exitCode: null, signal: null,
+            memory: { rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 },
+            cpu: { user: 0, system: 0 },
+            resource: mkResource(),
+        };
+        table.set(pid, p);
+        return p;
+    };
+    const root = mkProc(1, 1, ["qzjs", "/"]);
+    root.memory.heapUsed = 4096;
+    const procSys = {
+        root, table,
+        create: function (argv: string[], opts?: any): VProc {
+            const pid = nextPid++;
+            return mkProc(pid, root.pid, argv, opts);
+        },
+        lookup: function (pid: any): VProc {
+            const p = table.get(Number(pid));
+            if (!p) {
+                const e: any = new Error("kill ESRCH");
+                e.code = "ESRCH";
+                throw e;
+            }
+            return p;
+        },
+        kill: function (pid: any, sig: any): boolean {
+            const p = procSys.lookup(pid);
+            const num = typeof sig === "number" ? sig : _sigNums[String(sig)];
+            if (num === undefined) throw new Error("unknown signal: " + String(sig));
+            if (num === 0) return p.state === "running";
+            if (p.state === "running") {
+                p.state = num === 9 ? "killed" : "killed";
+                p.signal = typeof sig === "string" ? sig : null;
+                p.exitCode = null;
+            }
+            return true;
+        },
+        finish: function (p: VProc, code: number, sig: string | null): void {
+            p.state = sig ? "killed" : "exited";
+            p.exitCode = sig ? null : code;
+            p.signal = sig;
+        },
+    };
+    g.__qzProcSys = procSys;
+}
+
 // Node's global is a self-reference of globalThis.
 if (!g.global) g.global = g;
 
@@ -279,25 +353,16 @@ if (!g.process) {
     g.process = {
         env: g.env || {}, platform: "linux", version: "v22.0.0", versions: { node: "22.0.0" },
         argv: ["qzjs", "/"], argv0: "qzjs",
-        pid: (g.__native__ && typeof g.__native__.pid === "function") ? g.__native__.pid() : 0,
-        ppid: (g.__native__ && typeof g.__native__.getppid === "function") ? g.__native__.getppid() : 0,
-        execPath: (g.__native__ && typeof g.__native__.execPath === "function") ? g.__native__.execPath() : "",
+        pid: g.__qzProcSys.root.pid,
+        ppid: g.__qzProcSys.root.ppid,
+        execPath: "/usr/bin/qzjs",
         kill: function (pid: any, sig?: any): boolean {
-            const nat: any = g.__native__;
             const name = sig === undefined ? "SIGTERM" : sig;
-            const num = typeof name === "number" ? name : _sigNums[String(name)];
-            if (num === undefined) throw new Error("unknown signal: " + String(name));
-            if (!nat || typeof nat.kill !== "function") throw new Error("process.kill unavailable");
-            return nat.kill(Number(pid), num);
+            return g.__qzProcSys.kill(Number(pid), name);
         },
-        getuid: function (): number { return (g.__native__ && typeof g.__native__.getuid === "function") ? g.__native__.getuid() : 0; },
-        getgid: function (): number { return (g.__native__ && typeof g.__native__.getgid === "function") ? g.__native__.getgid() : 0; },
-        // Seed from the host's real cwd when the runtime exposes it (qzjs pal.cwd);
-        // chdir stays virtual inside the compat layer (Next standalone chdirs into
-        // its output directory).
-        cwd: function () {
-            return (g.__native__ && typeof g.__native__.cwd === "function") ? g.__native__.cwd() : "/";
-        },
+        getuid: function (): number { return g.__qzProcSys.root.uid; },
+        getgid: function (): number { return g.__qzProcSys.root.gid; },
+        cwd: function () { return g.__qzProcSys.root.cwd; },
         nextTick: nextTick,
         // process.exit is uncatchable in Node. The runtime has no JS-visible exit, so
         // throw a marker the qzjs CLI recognizes and turns into the real exit code;
@@ -1924,27 +1989,29 @@ StringDecoder.prototype.end = function (chunk: any): string {
 };
 registerBuiltin("string_decoder", { StringDecoder: StringDecoder });
 
-// os additions (host facts come from the PAL when the runtime provides them)
-const _osnat: any = g.__native__;
-const _osHas = function (name: string): boolean { return !!_osnat && typeof _osnat[name] === "function"; };
+// os additions: deterministic simulated host facts (no internal host reads)
 g.os.homedir = function (): string { return (g.process.env && g.process.env.HOME) || "/"; };
 g.os.arch = function (): string { return "x64"; };
 g.os.endianness = function (): string { return "LE"; };
-g.os.availableParallelism = function (): number { return _osHas("cpuCount") ? _osnat.cpuCount() : 1; };
+g.os.availableParallelism = function (): number {
+    const n = g.navigator && typeof g.navigator.hardwareConcurrency === "number"
+        ? g.navigator.hardwareConcurrency : 1;
+    return n > 0 ? n : 1;
+};
 g.os.cpus = function (): any[] {
     const out: any[] = [];
     for (let i = 0, n = g.os.availableParallelism(); i < n; i++)
-        out.push({ model: "", speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } });
+        out.push({ model: "qzjs virtual cpu", speed: 1, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } });
     return out;
 };
-g.os.release = function (): string { return "0.0.0"; };
+g.os.release = function (): string { return "6.0.0-qzjs"; };
 g.os.type = function (): string { return "Linux"; };
 g.os.hostname = function (): string { return "qzjs"; };
-g.os.freemem = function (): number { return _osHas("freemem") ? _osnat.freemem() : 0; };
-g.os.totalmem = function (): number { return _osHas("totalmem") ? _osnat.totalmem() : 0; };
-g.os.uptime = function (): number { return _osHas("uptime") ? _osnat.uptime() : 0; };
-g.os.machine = function (): string { return _osHas("machine") ? _osnat.machine() : "x86_64"; };
-g.os.version = function (): string { return _osHas("version") ? _osnat.version() : "0.0.0"; };
+g.os.freemem = function (): number { return 512 * 1024 * 1024; };
+g.os.totalmem = function (): number { return 1024 * 1024 * 1024; };
+g.os.uptime = function (): number { return 1; };
+g.os.machine = function (): string { return "x86_64"; };
+g.os.version = function (): string { return "6.0.0-qzjs"; };
 g.os.devNull = "/dev/null";
 g.os.constants = g.os.constants || {
     signals: { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGUSR1: 10, SIGUSR2: 12, SIGPIPE: 13,
@@ -1954,7 +2021,7 @@ g.os.constants = g.os.constants || {
     errno: { EPERM: 1, ENOENT: 2, ESRCH: 3, EIO: 5, EBADF: 9, EACCES: 13, EEXIST: 17, ENOTDIR: 20,
         EISDIR: 21, EINVAL: 22, ENOTEMPTY: 39, ETIMEDOUT: 110, ECONNREFUSED: 111 },
 };
-g.os.loadavg = function (): number[] { return _osHas("loadavg") ? _osnat.loadavg() : [0, 0, 0]; };
+g.os.loadavg = function (): number[] { return [0, 0, 0]; };
 
 // crypto: the WebCrypto globals + Node's synchronous helpers.
 // createHash needs a synchronous digest; WebCrypto only has async digest, so
@@ -2243,8 +2310,8 @@ if (!g.process.argv0) g.process.argv0 = "qzjs";
 if (!g.process.execArgv) g.process.execArgv = [];
 if (!g.process.uptime) g.process.uptime = function (): number { return 0; };
 if (!g.process.memoryUsage) g.process.memoryUsage = function (): any {
-    return (g.__native__ && typeof g.__native__.memoryUsage === "function")
-        ? g.__native__.memoryUsage() : { rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 };
+    const m = g.__qzProcSys.root.memory;
+    return { rss: m.rss, heapTotal: m.heapTotal, heapUsed: m.heapUsed, external: m.external, arrayBuffers: m.arrayBuffers };
 };
 // Monotonic clock (performance.now is ms, hrtime is ns); Date.now is not monotonic.
 if (!g.process.hrtime) g.process.hrtime = function (prev?: any): any {
@@ -2262,14 +2329,16 @@ if (!g.process.availableMemory) g.process.availableMemory = function (): number 
 if (!g.process.constrainedMemory) g.process.constrainedMemory = function (): any { return undefined; };   // no cgroup limit is applied
 if (!g.process.getActiveResourcesInfo) g.process.getActiveResourcesInfo = function (): string[] { return []; };
 if (!g.process.resourceUsage) g.process.resourceUsage = function (): any {
-    const nat: any = g.__native__;
-    return (nat && typeof nat.resourceUsage === "function") ? nat.resourceUsage() : {};
+    const r = g.__qzProcSys.root.resource;
+    const out: any = {};
+    for (const k of Object.keys(r)) out[k] = r[k];
+    return out;
 };
 if (!g.process.cpuUsage) g.process.cpuUsage = function (prev?: any): any {
-    const nat: any = g.__native__;
-    const now: any = (nat && typeof nat.cpuUsage === "function") ? nat.cpuUsage() : { user: 0, system: 0 };
-    if (!prev) return now;
-    return { user: now.user - prev.user, system: now.system - prev.system };
+    const now = g.__qzProcSys.root.cpu;
+    const cur = { user: now.user, system: now.system };
+    if (!prev) return cur;
+    return { user: cur.user - prev.user, system: cur.system - prev.system };
 };
 if (!g.process.release) g.process.release = { name: "node", sourceUrl: "", headersUrl: "" };
 if (!g.process.emit) {
@@ -3199,7 +3268,6 @@ if (!g.__nodeBuiltins.stream) {
     // (console.log would add newlines and always go through the console). The
     // early placeholder is replaced here once the stream module exists.
     {
-        const nat: any = g.__native__;
         const makeStdio = function (fd: number, writeFn: any): any {
             const w: any = new rs.Writable({
                 write: function (chunk: any, enc: any, cb: any): void {
@@ -3210,10 +3278,12 @@ if (!g.__nodeBuiltins.stream) {
             w.fd = fd; w.isTTY = false;
             return w;
         };
-        if (nat && typeof nat.writeStdout === "function") {
-            g.process.stdout = makeStdio(1, function (s: string): void { nat.writeStdout(s); });
-            g.process.stderr = makeStdio(2, function (s: string): void { nat.writeStderr(s); });
-        }
+        const writeSim = function (label: string, s: string): void {
+            if (label === "stderr") console.error(s.endsWith("\n") ? s.slice(0, -1) : s);
+            else console.log(s.endsWith("\n") ? s.slice(0, -1) : s);
+        };
+        g.process.stdout = makeStdio(1, function (s: string): void { writeSim("stdout", s); });
+        g.process.stderr = makeStdio(2, function (s: string): void { writeSim("stderr", s); });
     }
     // fs.ReadStream / fs.WriteStream: real readable-stream subclasses. graceful-fs
     // wraps them with `fs$ReadStream.apply(this)` and inherits their prototype, so
@@ -3861,57 +3931,71 @@ if (!g.__nodeBuiltins.http) {
         createServer: function (): any { throw new Error("tls.createServer is not supported (node-compat)"); },
     });
     registerBuiltin("constants", { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2 });
-    // Shell helper shared by execSync and spawnSync (popen in the PAL).
-    function runShellSync(cmd: string, cwd: any): any {
-        const nat: any = g.__native__;
-        if (!nat || typeof nat.execSync !== "function") throw new Error("child_process is not supported (node-compat)");
-        return nat.execSync(cwd !== undefined ? "cd '" + String(cwd).replace(/'/g, "'\\''") + "' && " + cmd : cmd);
-    }
+    // Virtual child_process: virtual process table + no shell. Commands are
+    // looked up in an empty virtual executable table; not found -> exit 127.
+    const makeSpawnResult = function (command: string, args: string[], opts: any): any {
+        const o = opts || {};
+        const argv = [String(command)].concat(args || []);
+        const proc = g.__qzProcSys.create(argv, { cwd: o.cwd ? String(o.cwd) : undefined, env: o.env });
+        const stderrText = "not found: " + String(command) + "\\n";
+        g.__qzProcSys.finish(proc, 127, null);
+        let stdout: any = g.__qzBuffer.alloc(0);
+        let stderr: any = g.__qzBuffer.from(stderrText);
+        if (o.encoding && o.encoding !== "buffer") { stdout = stdout.toString(o.encoding); stderr = stderr.toString(o.encoding); }
+        return {
+            pid: proc.pid, output: [null, stdout, stderr], stdout, stderr,
+            status: 127, signal: null, error: null,
+        };
+    };
     const childProcessMod: any = {
-        spawn: function (): any { throw new Error("child_process.spawn is not supported (node-compat)"); },
-        // spawnSync over the shell: argv is quoted, so a normal command behaves
-        // like execvp. input/env are refused; a missing command reports 127 via
-        // the shell (Node would set error.code = ENOENT).
-        spawnSync: function (command: any, args?: any, options?: any): any {
+        spawn: function (command: any, args?: any, options?: any): any {
             if (args && !Array.isArray(args)) { options = args; args = []; }
             const o = options || {};
-            if (o.input !== undefined) throw new Error("child_process.spawnSync input is not supported (node-compat)");
-            if (o.env !== undefined) throw new Error("child_process.spawnSync env is not supported (node-compat)");
-            const quote = function (x: any): string { return "'" + String(x).replace(/'/g, "'\\''") + "'"; };
-            const cmd = o.shell
-                ? String(command) + (args && args.length ? " " + args.map(String).join(" ") : "")
-                : [command].concat(args || []).map(quote).join(" ");
-            let stdout: any = g.__qzBuffer.alloc(0), stderr: any = g.__qzBuffer.alloc(0), status: any = 0;
-            try { const r: any = runShellSync(cmd, o.cwd); stdout = g.__qzBuffer.from(r.stdout); status = r.status; }
-            catch (e: any) { stdout = e.stdout || stdout; stderr = e.stderr || stderr; status = e.status; }
-            if (o.encoding && o.encoding !== "buffer") { stdout = stdout.toString(o.encoding); stderr = stderr.toString(o.encoding); }
-            return { pid: 0, output: [null, stdout, stderr], stdout: stdout, stderr: stderr, status: status, signal: null, error: status === 127 ? new Error("ENOENT") : null };
+            const proc = g.__qzProcSys.create([String(command)].concat(args || []), { cwd: o.cwd ? String(o.cwd) : undefined, env: o.env });
+            const ev: any = g.EventEmitter ? new g.EventEmitter() : {};
+            ev.pid = proc.pid;
+            ev.kill = function (sig?: any): boolean { return g.__qzProcSys.kill(proc.pid, sig === undefined ? "SIGTERM" : sig); };
+            if (g.EventEmitter) {
+                g.process.nextTick(function (): void {
+                    g.__qzProcSys.finish(proc, 127, null);
+                    ev.emit("exit", 127, null);
+                    ev.emit("close", 127, null);
+                });
+            }
+            return ev;
+        },
+        spawnSync: function (command: any, args?: any, options?: any): any {
+            if (args && !Array.isArray(args)) { options = args; args = []; }
+            return makeSpawnResult(command, args || [], options || {});
         },
         exec: function (command: any, options: any, cb: any): any {
             if (typeof options === "function") { cb = options; options = {}; }
-            g.process.nextTick(function (): void {
-                try { const out = childProcessMod.execSync(command, options); cb(null, out, g.__qzBuffer.alloc(0)); }
-                catch (e: any) { cb(e, e.stdout, e.stderr); }
-            });
-            return { pid: 0 };
+            const o = options || {};
+            const argv = String(command).trim().split(/\s+/).filter(Boolean);
+            const proc = g.__qzProcSys.create(argv, { cwd: o.cwd ? String(o.cwd) : undefined, env: o.env });
+            const stdout = g.__qzBuffer.alloc(0);
+            const stderr = g.__qzBuffer.from("not found: " + String(command) + "\\n");
+            g.__qzProcSys.finish(proc, 127, null);
+            const err: any = new Error("Command failed: " + command);
+            err.status = 127; err.signal = null; err.pid = proc.pid;
+            err.stdout = stdout; err.stderr = stderr;
+            g.process.nextTick(function (): void { if (cb) cb(err, stdout, stderr); });
+            return { pid: proc.pid };
         },
-        // execSync runs through popen in the PAL. Only the shell command is
-        // supported: cwd is applied by the shell, input/env are refused loudly.
         execSync: function (command: any, options: any): any {
             const o = options || {};
-            if (o.input !== undefined) throw new Error("child_process.execSync input is not supported (node-compat)");
-            if (o.env !== undefined) throw new Error("child_process.execSync env is not supported (node-compat)");
-            const r: any = runShellSync(String(command), o.cwd);
-            const out: any = o.encoding ? String(r.stdout) : g.__qzBuffer.from(r.stdout);
-            if (r.status !== 0) {
-                const e: any = new Error("Command failed: " + command);
-                e.status = r.status; e.signal = null; e.pid = 0;
-                e.stdout = out; e.stderr = g.__qzBuffer.alloc(0);
-                throw e;
-            }
-            return out;
+            const argv = String(command).trim().split(/\s+/).filter(Boolean);
+            const proc = g.__qzProcSys.create(argv, { cwd: o.cwd ? String(o.cwd) : undefined, env: o.env });
+            const stderr = g.__qzBuffer.from("not found: " + String(command) + "\\n");
+            g.__qzProcSys.finish(proc, 127, null);
+            const err: any = new Error("Command failed: " + command);
+            err.status = 127; err.signal = null; err.pid = proc.pid;
+            err.stdout = g.__qzBuffer.alloc(0); err.stderr = stderr;
+            throw err;
         },
-        execFile: function (): any { throw new Error("child_process.execFile is not supported (node-compat)"); },
+        execFile: function (file: any, args?: any, options?: any, cb?: any): any {
+            return childProcessMod.spawn(file, args, options, cb);
+        },
         execFileSync: function (file: any, args?: any, options?: any): any {
             if (args && !Array.isArray(args)) { options = args; args = []; }
             const r: any = childProcessMod.spawnSync(file, args || [], options || {});
@@ -3923,7 +4007,23 @@ if (!g.__nodeBuiltins.http) {
             }
             return r.stdout;
         },
-        fork: function (): any { throw new Error("child_process.fork is not supported (node-compat)"); },
+        fork: function (modulePath: any, args?: any, options?: any): any {
+            if (args && !Array.isArray(args)) { options = args; args = []; }
+            const o = options || {};
+            const proc = g.__qzProcSys.create([String(modulePath)].concat(args || []), { cwd: o.cwd ? String(o.cwd) : undefined, env: o.env });
+            const ev: any = g.EventEmitter ? new g.EventEmitter() : {};
+            ev.pid = proc.pid;
+            ev.kill = function (sig?: any): boolean { return g.__qzProcSys.kill(proc.pid, sig === undefined ? "SIGTERM" : sig); };
+            if (g.EventEmitter) {
+                g.process.nextTick(function (): void {
+                    const r = makeSpawnResult(String(modulePath), args || [], o);
+                    g.__qzProcSys.finish(proc, r.status, null);
+                    ev.emit("exit", r.status, null);
+                    ev.emit("close", r.status, null);
+                });
+            }
+            return ev;
+        },
     };
     registerBuiltin("child_process", childProcessMod);
     // v8's heap statistics deliberately carry no real data; shape only, memory monitors read 0.

@@ -14,10 +14,10 @@
  *        temp file + rename) —— localStorage 仅；sessionStorage 不持久化
  *      - quota: 5 MiB (key + value UTF-16 code units) → DOMException
  *        'QuotaExceededError'（两域同 QUOTA）
- *      - 额外注册 __qz_storage_dispatch__：处理 PROCESS worker 经
+ *      - 额外注册 internal.__qz_storage_dispatch__：处理 PROCESS worker 经
  *        kind=STORAGE 信封路由来的 store 操作（payload = structured clone
  *        {op,key,value?,storageDomain}），按 storageDomain 路由到
- *        localStorage/sessionStorage 独立区执行后经 __qz_worker_post__
+ *        localStorage/sessionStorage 独立区执行后经 internal.__qz_worker_post__
  *        (source, replyBytes, kind=4) 回发结果。
  *
  *   B. PROCESS worker（pal.workerId 存在 且 pal.workerBackend()==='process'）
@@ -49,6 +49,7 @@
  * 接口方法挂在 target 的原型（proto）上：named keys 之外的一切属性访问
  * （getItem/setItem/length…）走原型链，Object.keys/JSON.stringify 只反映
  * ownKeys（条目），与 Chromium 观察一致。 */
+import { internal } from './internal.js';
 function buildStorageObject(impl, name) {
   var proto = {};
   Object.defineProperties(proto, {
@@ -146,10 +147,10 @@ export function setupLocalStorage(pal) {
    * 'sessionStorage'，owner 按域路由到独立区。 */
   if (isWorker) {
     function request(op, key, value, storageDomain) {
-      var req = __qz_serialize__({ op: op, key: key, value: value,
+      var req = internal.__qz_serialize__({ op: op, key: key, value: value,
                                      storageDomain: storageDomain || 'localStorage' });
       var rep = pal.storageSync(req);   /* Uint8Array；所有者死亡 → 抛 InternalError */
-      var r = __qz_deserialize__(rep);
+      var r = internal.__qz_deserialize__(rep);
       if (r && r.e) {
         var name = String(r.e.name || 'Error');
         var msg = String(r.e.message != null ? r.e.message : r.e);
@@ -353,9 +354,9 @@ var ssArea = createArea(null);       /* sessionStorage：纯内存（runtime 会
    * 到对应区（'sessionStorage' → ssArea，其余 → lsArea），对区 map/persist
    * 执行，异常（配额/落盘）原样封装成 {e:{name,message}} 回发，代理侧据此
    * 重建 DOMException，同步 API 语义跨进程保持一致。 */
-  globalThis.__qz_storage_dispatch__ = function (bytes, source, corr) {
+  internal.__qz_storage_dispatch__ = function (bytes, source, corr) {
     var o;
-    try { o = __qz_deserialize__(bytes); } catch (err) { return; }
+    try { o = internal.__qz_deserialize__(bytes); } catch (err) { return; }
     if (!o || typeof o !== 'object') return;
     var area = (o.storageDomain === 'sessionStorage') ? ssArea : lsArea;
     var reply;
@@ -378,9 +379,9 @@ var ssArea = createArea(null);       /* sessionStorage：纯内存（runtime 会
                                 ? String(err.message) : String(err) } };
     }
     var rep;
-    try { rep = __qz_serialize__(reply); } catch (err) { return; }
-    if (typeof globalThis.__qz_worker_post__ === 'function')
-      globalThis.__qz_worker_post__(source, rep, 4, corr);  /* kind=STORAGE */
+    try { rep = internal.__qz_serialize__(reply); } catch (err) { return; }
+    if (typeof internal.__qz_worker_post__ === 'function')
+      internal.__qz_worker_post__(source, rep, 4, corr);  /* kind=STORAGE */
   };
 
   /* Storage 接口实例：方法/访问器均不可枚举（Object.keys(x) 为空）。 */

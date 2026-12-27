@@ -96,6 +96,9 @@ qz_ctx_t *qz_ctx_create_at(qz_t *rt, int slot)
 
     /* Initialize context fields */
     ctx->context_id = slot;
+#ifndef QZ_VM_GUEST
+    ctx->pal_obj = JS_UNDEFINED;
+#endif
     /* Extensions: point at the compile-time QZ_EXTENSIONS table (no per-context
      * heap allocation). NULL slots (disabled built-ins) are skipped at init. */
     ctx->extensions = qz_default_exts;
@@ -130,6 +133,12 @@ void qz_ctx_destroy(qz_t *rt, qz_ctx_t *ctx)
         JS_DrainPendingJobsForContext(rt->jsrt, ctx->jsctx);
     }
     if (ctx->jsctx) {
+#ifndef QZ_VM_GUEST
+        if (!JS_IsUndefined(ctx->pal_obj)) {
+            JS_FreeValue(ctx->jsctx, ctx->pal_obj);
+            ctx->pal_obj = JS_UNDEFINED;
+        }
+#endif
         JS_FreeContext(ctx->jsctx);
         ctx->jsctx = NULL;
     }

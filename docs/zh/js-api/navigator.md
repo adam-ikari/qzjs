@@ -17,10 +17,12 @@ WinterTC `navigator` 全局对象，提供运行时标识和硬件并发数。�
 
 ### `navigator.hardwareConcurrency`
 
-目前恒为 `1`：该值在 polyfill（`src/polyfill/src/navigator.js`）中硬编码，尚未查询操作系统。
+宿主 CPU 数的只读快照。Linux 上默认在运行时创建时读取一次
+`_SC_NPROCESSORS_ONLN`；宿主可通过 `qz_config_t.hardware_concurrency`
+覆盖（0 = 自动）。严格模式返回 `1`。
 
 ```js
-console.log('CPU 核心数:', navigator.hardwareConcurrency); // 1
+console.log('CPU 核心数:', navigator.hardwareConcurrency); // 例如 12
 ```
 
 用于确定工作线程池的大小：
@@ -71,5 +73,5 @@ try {
 
 ## 注意事项
 
-- `hardwareConcurrency` 是硬编码的 `1`，不从操作系统读取
+- `hardwareConcurrency` 只读；严格模式返回 `1`
 - 不支持 `navigator.sendBeacon()` —— 请手动使用 `fetch()` 实现 `keepalive` 语义

@@ -19,6 +19,7 @@
  * Depends on: EventTarget (must be loaded after event-target.js).
  */
 
+import { internal } from './internal.js';
 export function setupMessageChannel(pal) {
   if (typeof globalThis.EventTarget !== 'function') {
     throw new Error('MessagePort requires EventTarget to be loaded first');
@@ -84,7 +85,7 @@ export function setupMessageChannel(pal) {
   var redirects = new Map();
   /* Transfer hook: a port moved from this runtime to destPath (called by
    * worker.js / boot shim) */
-  globalThis.__qz_port_moved__ = function (owner, id, destPath) {
+  internal.__qz_port_moved__ = function (owner, id, destPath) {
     redirects.set(portKey(toPath(owner), id), toPath(destPath));
   };
   function pathKey(p) { return p.join(','); }
@@ -152,8 +153,8 @@ export function setupMessageChannel(pal) {
   function forwardFrame(bytes, destPath) {
     if (pathIsPrefix(ownerSelf, destPath)) {
       var next = destPath[ownerSelf.length];
-      if (globalThis.__qz_worker_post__)
-        globalThis.__qz_worker_post__(next, bytes, 1);
+      if (internal.__qz_worker_post__)
+        internal.__qz_worker_post__(next, bytes, 1);
       return true;
     }
     if (inWorker) { pal.postMessage(bytes, 1); return true; }
@@ -286,7 +287,7 @@ export function setupMessageChannel(pal) {
         });
       } else {
         /* Cross-thread: serialize the message (including transfer) → wrap → send */
-        var bytes = __qz_serialize__(message, transfer);
+        var bytes = internal.__qz_serialize__(message, transfer);
         this._sendRemote(bytes);
       }
     }
@@ -294,7 +295,7 @@ export function setupMessageChannel(pal) {
     /* Inbound: receive a cross-thread port message (payload is serialized bytes) */
     _deliverRemote(payloadBytes) {
       var v;
-      try { v = __qz_deserialize__(payloadBytes); }
+      try { v = internal.__qz_deserialize__(payloadBytes); }
       catch (err) {
         var errEvent = new MessageEvent('messageerror', { data: err });
         this.dispatchEvent(errEvent);
@@ -349,22 +350,22 @@ export function setupMessageChannel(pal) {
     get port1() { return this._port1; }
     get port2() { return this._port2; }
   }
-  globalThis.__qz_port_xfer_frame__ = portXferFrame;
-  globalThis.__qz_port_frame_body__ = portFrameBody;
+  internal.__qz_port_xfer_frame__ = portXferFrame;
+  internal.__qz_port_frame_body__ = portFrameBody;
   globalThis.MessageChannel = MessageChannel;
   globalThis.MessagePort = MessagePort;
   globalThis.MessageEvent = MessageEvent;
 
   /* For worker.js / boot shim to look up a local port (updating the peer endpoint on
    * transfer) */
-  globalThis.__qz_lookup_port__ = lookupPort;
+  internal.__qz_lookup_port__ = lookupPort;
 
   /* ================================================================
    * Cross-process routing helpers (used by worker.js / boot shim dispatch)
    * ================================================================ */
   /* The op of a PORT_TRANSFER frame (0 = not a port frame). The receiver checks
    * kind=1 + op first: op=1 goes endpoint routing, op=2 is a port transfer list. */
-  globalThis.__qz_port_frame_op__ = function (bytes) {
+  internal.__qz_port_frame_op__ = function (bytes) {
     var u8;
     try { u8 = toU8(bytes); } catch (e) { return 0; }
     if (u8.length < PORT_HDR_MIN) return 0;
@@ -383,7 +384,7 @@ export function setupMessageChannel(pal) {
    *     direction flips at the LCA).
    * Returns true when consumed. Target endpoint dead / no such port → drop silently
    * (no throw). */
-  globalThis.__qz_route_port_message__ = function (bytes) {
+  internal.__qz_route_port_message__ = function (bytes) {
     var h = portFrameHeader(bytes);
     if (!h) return false;
     var u8 = toU8(bytes);
@@ -417,7 +418,7 @@ export function setupMessageChannel(pal) {
    *     (repeated death notifications have no effect).
    * owner is the §8.2 path chain (array; a number is normalized to a one-element
    * path). */
-  globalThis.__qz_endpoint_dead__ = function (owner) {
+  internal.__qz_endpoint_dead__ = function (owner) {
     var op = toPath(owner);
     /* That endpoint is dead → routing entries landing on it are stale (re-aim
      * target unreachable). */
@@ -466,7 +467,7 @@ export function setupMessageChannel(pal) {
    * sides _peerThread='local' + _entangledPort pointing at each other), after
    * which the two ports dispatch locally and directly; otherwise the peer is at
    * another endpoint and remote routing follows info.peerThread. */
-  globalThis.__qz_port_from_ref__ = function (info) {
+  internal.__qz_port_from_ref__ = function (info) {
     if (!info || info.id === undefined || info.id === null) {
       throw new DOMException('invalid MessagePort reference', 'DataCloneError');
     }

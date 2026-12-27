@@ -1,29 +1,23 @@
 "use strict";
 const Buffer = require("./qzc_buffer_shim.js");
 
-function pal() {
-    const native = globalThis.__native__ || globalThis.__native_inject__;
-    if (!native) throw new Error("qzc filesystem shim requires native PAL");
-    return native;
-}
-
 function readFileSync(path, options) {
-    const text = pal().fsReadSync(String(path));
+    const text = globalThis.qzjs.fs.readFileSync(String(path));
     const encoding = typeof options === "string" ? options : options && options.encoding;
     return encoding ? text : Buffer.from(text);
 }
 
 function existsSync(path) {
-    try { pal().fsReadSync(String(path)); return true; } catch (_) { return false; }
+    try { globalThis.qzjs.fs.readFileSync(String(path)); return true; } catch (_) { return false; }
 }
 
 function statSync(path) {
-    const text = pal().fsReadSync(String(path));
+    const text = globalThis.qzjs.fs.readFileSync(String(path));
     return { size: text.length, isFile: () => true, isDirectory: () => false };
 }
 
 function writeFileSync(path, data) {
-    pal().fsWriteSync(String(path), typeof data === "string" ? data : Buffer.from(data).toString("utf8"));
+    globalThis.qzjs.fs.writeFileSync(String(path), typeof data === "string" ? data : Buffer.from(data).toString("utf8"));
 }
 
 function readdirSync() { return []; }

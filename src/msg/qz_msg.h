@@ -52,6 +52,10 @@ typedef struct qz_msg_s {
     size_t len;
     int source;
     uint8_t flags;        /* QZ_MSG_FLAG_* */
+    /* Outbound metadata (C-layer provenance; never set from JS). */
+    uint8_t origin;       /* qz_message_source_t */
+    uint8_t context;      /* qz_message_context_t */
+    int worker_id;
 } qz_msg_t;
 
 /* Lock-free MPSC container (msgq.c algorithm reused verbatim): tail is
@@ -73,6 +77,8 @@ void qz_msg_free(qz_msg_t *m);
 
 void qz_out_mq_init(qz_t *rt);                  /* initialize the mailbox at create time */
 int  qz_out_push(qz_t *rt, const char *json, size_t len); /* enqueue + eventfd write */
+int  qz_out_push_ex(qz_t *rt, const char *json, size_t len,
+                    int origin, int context, int worker_id);
 /* Test hook: force the main allocation of the next N qz_out_push calls to fail
  * (N=0 disables), used to directly verify "on OOM the host sees the marker
  * frame in the stream". Always 0 in production, so the branch never taken.
@@ -84,6 +90,8 @@ void qz_test_mailbox_fault(qz_t *rt, int n);
 qz_msg_t *qz_out_pop(qz_t *rt);                 /* host recv thread (single consumer) */
 int  qz_out_has_pending(qz_t *rt);
 void qz_post_to_host(qz_t *rt, const char *json, size_t len); /* the single outbound funnel */
+void qz_post_to_host_ex(qz_t *rt, const char *json, size_t len,
+                        int origin, int context, int worker_id);
 void qz_mailbox_teardown(qz_t *rt); /* drain the mailbox + close out_efd (idempotent; qzjs.c, called after join) */
 
 #ifdef __cplusplus

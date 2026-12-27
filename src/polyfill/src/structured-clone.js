@@ -3,7 +3,7 @@
  *
  * Deep clone is delegated to @ungap/structured-clone (the StructuredSerialize/
  * Deserialize algorithm), while qzjs extension semantics keep hand-written branches:
- *   - MessagePort: transfer only (when in the list → __qz_port_from_ref__ rebuilds
+ *   - MessagePort: transfer only (when in the list → internal.__qz_port_from_ref__ rebuilds
  *     the entangled port)
  *   - ArrayBuffer: transfer → detach immediately; not transferred → copy contents
  *   - DataView: keeps byteOffset/byteLength (@ungap delegation loses both)
@@ -21,11 +21,12 @@
  * only records the subtree-root mapping; sharing/cycles inside a subtree are kept by
  * @ungap's reference table, sharing across delegated subtrees by the outer seen.
  *
- * Byte serialization (__qz_serialize__ / __qz_deserialize__) is the private ABI
+ * Byte serialization (internal.__qz_serialize__ / internal.__qz_deserialize__) is the private ABI
  * shared by cross-thread worker transport and suspend/resume, kept as-is and out of
  * the replacement scope.
  */
 
+import { internal } from './internal.js';
 import { serialize, deserialize } from '@ungap/structured-clone';
 
 export function setupStructuredClone() {
@@ -158,11 +159,11 @@ export function setupStructuredClone() {
         ts.delete(value);
         /* Transfer: the original port is detached; return a new usable proxy
          * (entangled with the original peer on the same thread). Reuses
-         * message-channel's __qz_port_from_ref__. */
-        if (globalThis.__qz_port_from_ref__) {
+         * message-channel's internal.__qz_port_from_ref__. */
+        if (internal.__qz_port_from_ref__) {
           var peer = value._entangledPort;
           value._detached = true;
-          var pr = globalThis.__qz_port_from_ref__(
+          var pr = internal.__qz_port_from_ref__(
             { id: value._id, peerId: value._peerId, owner: value._owner,
               peerThread: 'local' });
           if (peer && pr) pr._entangledPort = peer;
@@ -267,7 +268,7 @@ export function setupStructuredClone() {
    * serializeToBytes(value) -> ArrayBuffer, deserializeFromBytes(buf) -> value.
    * Custom tag stream (LE byte order), supports cyclic references and TypedArray/ArrayBuffer/Blob etc.;
    * function/symbol → DataCloneError. v1 has no transferables.
-   * Exposed as globalThis.__qz_serialize__ / __qz_deserialize__.
+   * Exposed as internal.__qz_serialize__ / internal.__qz_deserialize__.
    * ================================================================ */
 
   var TA_CTORS = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
@@ -674,11 +675,11 @@ export function setupStructuredClone() {
             catch (e) { throw new DOMException('Bad serialized data', 'DataCloneError'); }
           }
           if (tag === 0x20) {
-            /* MessagePort reference: __qz_port_from_ref__ creates/reuses the local proxy */
+            /* MessagePort reference: internal.__qz_port_from_ref__ creates/reuses the local proxy */
             var pid = r.u32(), ppeer = r.u32(), powner = readPath(r), pth = readPeerThread(r);
             var portRef;
-            if (globalThis.__qz_port_from_ref__) {
-              portRef = globalThis.__qz_port_from_ref__(
+            if (internal.__qz_port_from_ref__) {
+              portRef = internal.__qz_port_from_ref__(
                 { id: pid, peerId: ppeer, owner: powner, peerThread: pth });
             } else {
               throw new DOMException('MessagePort reference requires message-channel', 'DataCloneError');
@@ -694,6 +695,6 @@ export function setupStructuredClone() {
     return rd();
   }
 
-  globalThis.__qz_serialize__ = serializeToBytes;
-  globalThis.__qz_deserialize__ = deserializeFromBytes;
+  internal.__qz_serialize__ = serializeToBytes;
+  internal.__qz_deserialize__ = deserializeFromBytes;
 }

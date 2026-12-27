@@ -18,8 +18,8 @@ qzjs 本身不兼容 Node，也不会兼容 Node。Node 兼容是 **qzjs + 兼�
 
 - **不属于 qzjs 内核**：兼容层位于内核（`src/host`、`src/io`、`src/control`、`src/ext`）、WinterTC polyfill bundle（`src/polyfill/src/**`）与 qzvm（`src/qzvm/**`）之外；不新增 C 代码。种子实现是 `examples/node-compat/index.ts`。
 - **不属于 wasm/AOT**：不编入 `libqzvm.wasm` 或 `libqzvm-qzjs.wasm`，也不是 AOT 目标。它只在具备 qzjs 公开 JS API 的环境运行；没有该公开面的 AOT guest 不在范围内。
-- **只用公开 JS API**：可以使用 WinterTC 全局与 `globalThis.qzjs`（`fs`、`storage`、`http2`、`evalScript`、`asyncContext`），不得读取内部 `__native__`/PAL 对象或内部头文件。公开面缺失的宿主事实必须先提升为公开 `qzjs` JS API（或在兼容层降级），不能从内部读取。
-- **已知偏差（审计 2026-12-24）**：`examples/node-compat/index.ts` 当前仍直接读取 `g.__native__`：`pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`、`os.*` 宿主事实（`cpuCount`/`freemem`/`totalmem`/`uptime`/`machine`/`version`）、`memoryUsage`/`cpuUsage`/`resourceUsage`、`writeStdout`/`writeStderr`、`execSync`。这违反上述边界，待这些能力公开到 `qzjs` JS API 后移除。
+- **只用公开 JS API**：可以使用 WinterTC 全局与 `globalThis.qzjs`（`fs`、`storage`、`http2`、`evalScript`、`asyncContext`），不得读取内部 `__native__`/PAL 对象或内部头文件。
+- **虚拟进程系统**：`process`、`os`、`child_process`、`memoryUsage`/`cpuUsage`/`resourceUsage`、`stdout`/`stderr` 是纯 JS 的模拟系统，基于确定性的虚拟进程表。JS 子进程以公开的 `Worker` 模型为底层；不实现 shell、不调用宿主 `popen`、不执行真实进程。未知命令按 shell 语义返回退出码 127，`process.kill` 只作用于虚拟进程。
 
 ## 兼容范围
 
@@ -117,7 +117,7 @@ build/qzjs examples/node-compat/stack-depth-probe.js   # r(1200): ok / max depth
 - `examples/next-app` 用 Next 16.5.1 构建出 `.next/standalone`。
 - 可重复回归入口：`QZJS=build_rt/qzjs node examples/node-compat/next-standalone-smoke.mjs`（需要真实 I/O 的构建：mock-libuv 版没有 `serve()`/TCP；esbuild 打包 + 在 qzjs 上启动，`/`、`/about`、`/api/hello`、动态路由 `/greet/qz`（params 为 promise）、流式页 `/stream`（Suspense）、`/inspect`（请求级 `cookies()` / `headers()`）、`/search?q=hi`（searchParams 为 promise）、`/redirect`（服务端重定向，跟随到 `/about`）、`/meta`（`generateMetadata`）、`/counter`（客户端组件在服务端渲染）、流式 route handler `/api/stream` 、`/mw`（middleware，按响应头 `x-mw` 检查）与 `/isr`（增量缓存，按 `x-nextjs-cache: HIT` 检查）全部返回 200 且正文含预期文本，`/nope` 与 `/notfound`（页面内 `notFound()`）返回 404、`/boom` 返回 500 错误页，五个并发的 `/greet/qz` 渲染大小一致，POST `/api/echo` 返回收到的 JSON body、server action 表单提交最终落在 `/about?n=42`，`/api/big` 的 1 MiB 二进制 body 原样返回，`/` 引用的第一个 `/_next/static` chunk 也返回 200 才通过；失败打印第一处错误与诊断）。`SMOKE_ROUTES` 可覆盖要检查的路由；`SMOKE_ORACLE=1` 还会在 Node 上跑同一 standalone 入口，要求所有 GET 正文一致（引擎相关的错误 digest 会被归一化，见下）；脚本按部署方式同步 `.next/static` 到 `server.js` 旁。
 - 只测兼容层的回归：`node examples/node-compat/selftest.mjs` 把 `selftest.cjs` 与兼容层一起打包后在 qzjs 上运行（nextTick 实参透传、Writable finish、PassThrough 管道、目录 require、Buffer 编码、fs 回调）。不需要 Next 构建，mock-libuv 的 qzjs 也能跑。
-- 与 Node 对拍的回归：`node examples/node-compat/builtin-parity.mjs` 在 Node 与 qzjs 上跑同一组用例并逐行比较（path、url、querystring、string_decoder、util、events、assert、buffer）。它与兼容层自测都已注册为 ctest 目标（`node_compat_builtin-parity`、`node_compat_selftest`，找到 Node 时）；没有 esbuild 时以 77 退出，ctest 记为 skipped。 同一组驱动也可以在真实 I/O 的 ISOLATED 构建上跑：`QZJS=build_rt/qzjs`（204 条对拍与 Node 一致、2 条已知差异；自测输出 `node-compat-selftest: OK`）。
+- 与 Node 对拍的回归：`node examples/node-compat/builtin-parity.mjs` 在 Node 与 qzjs 上跑同一组用例并逐行比较（path、url、querystring、string_decoder、util、events、assert、buffer）。它与兼容层自测都已注册为 ctest 目标（`node_compat_builtin-parity`、`node_compat_selftest`，找到 Node 时）；没有 esbuild 时以 77 退出，ctest 记为 skipped。 同一组驱动也可以在真实 I/O 的 ISOLATED 构建上跑：`QZJS=build_rt/qzjs`（203 条对拍与 Node 一致、6 条已知差异；自测输出 `node-compat-selftest: OK`）。
 - 兼容层与 Next 的加载顺序已固定：`require` 在兼容层最前面安装，readable-stream 推迟到 stream 段加载（它在加载期 require buffer/events/string_decoder/process/stream）。
 - standalone server 已在 qzjs 上启动：`/`、`/about`（预渲染页面）与 `/api/hello`（动态 route handler）都返回 200。剩余缺口按同一产物继续回归。
 - 兼容层已覆盖：Buffer（hex/base64/latin1）、path、url、util、assert、string_decoder、os、timers、module、process 事件与流字段、fs 同步与异步面、stream、http/https、net/tls/vm/v8/inspector/tty/dns/querystring/async_hooks 形状、流式 zlib、OpenTelemetry no-op，以及最小 require。

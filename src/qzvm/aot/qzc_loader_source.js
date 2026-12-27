@@ -72,7 +72,7 @@ module.exports = String.raw`(async function () {
         },
         fs_read_sync(ptr, len, out, cap) {
             const path = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
-            const data = utf8.encode(globalThis.__native__.fsReadSync(path));
+            const data = utf8.encode(globalThis.qzjs.fs.readFileSync(path));
             if (cap > 0) new Uint8Array(memory.buffer, out, cap).set(data.subarray(0, cap));
             return data.length;
         },

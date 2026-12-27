@@ -74,6 +74,124 @@ int qz_eval_bytecode_internal(qz_t *rt, const uint8_t *code, size_t len,
     return 0;
 }
 
+#ifndef QZ_VM_GUEST
+/* Internal pal object for the context owning `ctx` (borrowed value). */
+JSValue qz_ctx_get_pal_obj(JSContext *ctx)
+{
+    qz_t *rt = qz_get_rt_from_ctx(ctx);
+    if (!rt) return JS_UNDEFINED;
+    for (int i = 0; i < QZ_MAX_CONTEXTS; i++) {
+        qz_ctx_t *c = rt->contexts[i];
+        if (c && c->jsctx == ctx) return c->pal_obj;
+    }
+    return JS_UNDEFINED;
+}
+
+/* Internal namespace object held on the pal object (never globalThis). */
+JSValue qz_ctx_get_internal_obj(JSContext *ctx)
+{
+    JSValue pal = qz_ctx_get_pal_obj(ctx);
+    if (!JS_IsObject(pal)) return JS_UNDEFINED;
+    return JS_GetPropertyStr(ctx, pal, "__qz_internal");
+}
+
+JSValue qz_ctx_get_internal_fn(JSContext *ctx, const char *name)
+{
+    JSValue intr = qz_ctx_get_internal_obj(ctx);
+    if (!JS_IsObject(intr)) { JS_FreeValue(ctx, intr); return JS_UNDEFINED; }
+    JSValue fn = JS_GetPropertyStr(ctx, intr, name);
+    JS_FreeValue(ctx, intr);
+    return fn;
+}
+#endif
+
+#ifdef QZ_USE_MOCK_LIBUV
+#ifndef QZ_VM_GUEST
+static JSValue qz_test_internal_get(JSContext *ctx, JSValueConst this_val,
+                                    int argc, JSValueConst *argv, int magic,
+                                    JSValueConst *func_data)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(argc); QZ_UNUSED(argv); QZ_UNUSED(magic);
+    const char *name = JS_ToCString(ctx, func_data[1]);
+    if (!name) return JS_EXCEPTION;
+    JSValue v = JS_GetPropertyStr(ctx, func_data[0], name);
+    JS_FreeCString(ctx, name);
+    return v;
+}
+
+static JSValue qz_test_internal_set(JSContext *ctx, JSValueConst this_val,
+                                    int argc, JSValueConst *argv, int magic,
+                                    JSValueConst *func_data)
+{
+    QZ_UNUSED(this_val); QZ_UNUSED(magic);
+    if (argc < 1) return JS_UNDEFINED;
+    const char *name = JS_ToCString(ctx, func_data[1]);
+    if (!name) return JS_EXCEPTION;
+    JS_SetPropertyStr(ctx, func_data[0], name, JS_DupValue(ctx, argv[0]));
+    JS_FreeCString(ctx, name);
+    return JS_UNDEFINED;
+}
+
+/* Test-only: mirror internal namespace members onto globalThis as accessors so
+ * legacy white-box tests that call/patch __qz_* keep working. Production never
+ * installs these globals. */
+void qz_test_expose_internal(JSContext *ctx)
+{
+    static const char *names[] = {
+        "__qz_dispatch__", "__qz_serialize__", "__qz_deserialize__",
+        "__qz_port_moved__", "__qz_port_xfer_frame__", "__qz_port_frame_body__",
+        "__qz_lookup_port__", "__qz_port_frame_op__", "__qz_route_port_message__",
+        "__qz_endpoint_dead__", "__qz_port_from_ref__", "__qz_storage_dispatch__",
+        "__qz_worker_post__", "__qz_drain_workers__", "__qz_drain_timed_out__",
+        "__qz_drained__", "__qz_ctx_capture__", "__qz_ctx_restore__",
+        "__qz_sw_mode__", NULL
+    };
+    JSValue intr = qz_ctx_get_internal_obj(ctx);
+    if (!JS_IsObject(intr)) { JS_FreeValue(ctx, intr); return; }
+    JSValue g = JS_GetGlobalObject(ctx);
+    for (int i = 0; names[i]; i++) {
+        JSValue data[2] = { JS_DupValue(ctx, intr), JS_NewString(ctx, names[i]) };
+        JSValue get = JS_NewCFunctionData(ctx, qz_test_internal_get, 0, 0, 2, data);
+        JSValue set = JS_NewCFunctionData(ctx, qz_test_internal_set, 1, 0, 2, data);
+        JS_FreeValue(ctx, data[0]);
+        JS_FreeValue(ctx, data[1]);
+        JSAtom atom = JS_NewAtom(ctx, names[i]);
+        JS_DefinePropertyGetSet(ctx, g, atom, get, set,
+                                JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, atom);
+    }
+    JS_FreeValue(ctx, intr);
+    JS_FreeValue(ctx, g);
+}
+#endif
+#endif
+
+#ifndef QZ_VM_GUEST
+/* Evaluate the worker boot bytecode with the context's internal pal object
+ * temporarily reachable as __native_inject__, then remove the global again.
+ * Worker-boot is internal code; users never see __native__ / __native_inject__. */
+int qz_eval_worker_boot(qz_t *rt, char **err)
+{
+    qz_ctx_t *cctx = rt && rt->contexts[rt->active_ctx_id >= 0 ? rt->active_ctx_id : 0]
+                         ? rt->contexts[rt->active_ctx_id >= 0 ? rt->active_ctx_id : 0]
+                         : NULL;
+    if (!cctx || !cctx->jsctx) return -1;
+    JSContext *ctx = cctx->jsctx;
+    JSValue g = JS_GetGlobalObject(ctx);
+    JS_SetPropertyStr(ctx, g, "__native_inject__",
+                      JS_DupValue(ctx, cctx->pal_obj));
+    JS_FreeValue(ctx, g);
+    int rc = qz_eval_bytecode_internal(rt, qz_default_worker_boot,
+                                       qz_default_worker_boot_len, err);
+    g = JS_GetGlobalObject(ctx);
+    JSAtom atom = JS_NewAtom(ctx, "__native_inject__");
+    JS_DeleteProperty(ctx, g, atom, 0);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, g);
+    return rc;
+}
+#endif
+
 qz_t *qz_get_rt_from_ctx(JSContext *ctx)
 {
     if (!ctx) {

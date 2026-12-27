@@ -14,6 +14,7 @@
  * Depends on: DOMException (from abort.js)
  */
 
+import { internal } from './internal.js';
 export function setupFetch(pal) {
   'use strict';
 
@@ -945,7 +946,7 @@ export function setupFetch(pal) {
     var swBypassed = false;
     function swDispatch(bytes, onFallback) {
       if (swBypassed) return false;
-      if (globalThis.__qz_sw_mode__) return false; /* no recursive interception inside the SW thread */
+      if (internal.__qz_sw_mode__) return false; /* no recursive interception inside the SW thread */
       var svc = globalThis.navigator && globalThis.navigator.serviceWorker;
       if (!svc || typeof svc.__qz_sw_intercept__ !== 'function') return false;
       var settleHook = null;

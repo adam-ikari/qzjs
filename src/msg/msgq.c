@@ -63,6 +63,9 @@ int qz_msg_push(qz_t *rt, const char *data, size_t len, int source, int flags)
     m->len = len;
     m->source = source;
     m->flags = (uint8_t)flags;
+    m->origin = 0;
+    m->context = 0;
+    m->worker_id = 0;
 
     /* Publish the node, then link it after the previous tail (ACQ_REL so the
      * consumer's acquire sees all fields written before the exchange).
@@ -197,7 +200,8 @@ void qz_test_mailbox_fault(qz_t *rt, int n)
     __atomic_store_n(&rt->out_fault, n > 0 ? n : 0, __ATOMIC_RELAXED);
 }
 
-int qz_out_push(qz_t *rt, const char *json, size_t len)
+int qz_out_push_ex(qz_t *rt, const char *json, size_t len,
+                   int origin, int context, int worker_id)
 {
     if (len > (size_t)-1 - sizeof(qz_msg_t) - 1) return -1;
     /* On an injection hit, take the OOM marker path (rt->out_fault is set by
@@ -227,8 +231,16 @@ int qz_out_push(qz_t *rt, const char *json, size_t len)
     m->len = len;
     m->source = 0;
     m->flags = 0;
+    m->origin = (uint8_t)origin;
+    m->context = (uint8_t)context;
+    m->worker_id = worker_id;
     qz_out_link(rt, m);
     return 0;
+}
+
+int qz_out_push(qz_t *rt, const char *json, size_t len)
+{
+    return qz_out_push_ex(rt, json, len, 0 /* runtime */, 0 /* main */, 0);
 }
 
 qz_msg_t *qz_out_pop(qz_t *rt)
@@ -257,9 +269,15 @@ int qz_out_has_pending(qz_t *rt)
  *     waiting for the host's qz_recv_message.
  * The library never calls host code directly: host_emit is the library's own
  * internal hook (inside the subprocess). */
+void qz_post_to_host_ex(qz_t *rt, const char *json, size_t len,
+                        int origin, int context, int worker_id)
+{
+    if (rt->host_emit) { rt->host_emit(rt, json, len, origin, context, worker_id); return; }
+    if (rt->worker_self) return;   /* a worker has no host visibility */
+    qz_out_push_ex(rt, json, len, origin, context, worker_id);
+}
+
 void qz_post_to_host(qz_t *rt, const char *json, size_t len)
 {
-    if (rt->host_emit) { rt->host_emit(rt, json, len); return; }
-    if (rt->worker_self) return;   /* a worker has no host visibility */
-    qz_out_push(rt, json, len);
+    qz_post_to_host_ex(rt, json, len, 0 /* runtime */, 0 /* main */, 0);
 }

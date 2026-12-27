@@ -17,10 +17,12 @@ WinterTC `navigator` global providing runtime identification and hardware concur
 
 ### `navigator.hardwareConcurrency`
 
-Currently always `1`: the value is hardcoded in the polyfill (`src/polyfill/src/navigator.js`) and does not yet query the OS.
+A read-only snapshot of the host CPU count. By default the runtime reads
+`_SC_NPROCESSORS_ONLN` once at creation on Linux; the host can override it
+through `qz_config_t.hardware_concurrency` (0 = auto). Strict mode returns `1`.
 
 ```js
-console.log('CPU cores:', navigator.hardwareConcurrency); // 1
+console.log('CPU cores:', navigator.hardwareConcurrency); // e.g. 12
 ```
 
 Use this for sizing worker pools:
@@ -71,5 +73,5 @@ These are present: `navigator.language` (`'en-US'`), `navigator.platform` (`'win
 
 ## Notes
 
-- `hardwareConcurrency` is a hardcoded `1`, not read from the OS
+- `hardwareConcurrency` is read-only; strict mode returns `1`
 - There is no `navigator.sendBeacon()` — use `fetch()` with `keepalive` semantics manually

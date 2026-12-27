@@ -290,9 +290,8 @@ static const char *kCliBootstrap =
     "  var d = e.data;\n"
     "  if (d && d.cmd === 'eval') {\n"
     "    try {\n"
-    "      var nat = typeof __native__ !== 'undefined' ? __native__ : null;\n"
-    "      var r = d.file && nat && nat.nativeEvalScript\n"
-    "        ? nat.nativeEvalScript(d.code, d.file) : (0, eval)(d.code);\n"
+    "      var r = d.file && globalThis.qzjs && typeof globalThis.qzjs.evalScript === 'function'\n"
+    "        ? globalThis.qzjs.evalScript(d.code, d.file) : (0, eval)(d.code);\n"
     // A late rejection from an async IIFE never comes back to the eval envelope:
     // attach a rejection handler, turn it into an error frame, and the CLI exits
     // with code 1 on its final drain (the engine does not dispatch
@@ -535,8 +534,11 @@ static const char *const *strict_env_allow(void) {
  * by each entry point). */
 static void apply_strict_mode(qz_config_t *cfg) {
     if (!g_strict_root) return;
+    static const char *strict_fs[2] = { NULL, NULL };
+    strict_fs[0] = g_strict_root;
     cfg->strict_mode = 1;
     cfg->sandbox_root = g_strict_root;
+    cfg->fs_allowlist = (const char *const *)strict_fs;
     cfg->env_allowlist = strict_env_allow();
     /* Under ISOLATED, JS runs in the qzjs-rt subprocess (exec rebuilds the rt
      * itself and does not inherit the parent cfg) — so it is passed via

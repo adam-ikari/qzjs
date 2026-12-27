@@ -54,19 +54,32 @@ void rm_sandbox() {
     g_outside.clear();
 }
 
-// Create a strict (sandbox_root non-empty) or default (nullptr) runtime.
-HostCtx *host_create_strict(const char *sandbox_root) {
+// Create a strict runtime with an explicit fs allowlist (NULL/empty denies all).
+HostCtx *host_create_strict_allow(const char *const *allowlist) {
     auto *h = new HostCtx();
     qz_config_t cfg;
     qz_config_init(&cfg);
     cfg.initial_script = kTestBootstrap;
-    if (sandbox_root) {
-        cfg.strict_mode = 1;
-        cfg.sandbox_root = sandbox_root;
-    }
+    cfg.strict_mode = 1;
+    cfg.fs_allowlist = allowlist;
     h->rt = qz_create(&cfg);
     if (!h->rt) { delete h; return nullptr; }
     return h;
+}
+
+// Create a strict (sandbox_root non-empty) or default (nullptr) runtime.
+HostCtx *host_create_strict(const char *sandbox_root) {
+    if (!sandbox_root) {
+        auto *h = new HostCtx();
+        qz_config_t cfg;
+        qz_config_init(&cfg);
+        cfg.initial_script = kTestBootstrap;
+        h->rt = qz_create(&cfg);
+        if (!h->rt) { delete h; return nullptr; }
+        return h;
+    }
+    const char *allow[2] = { sandbox_root, nullptr };
+    return host_create_strict_allow(allow);
 }
 
 // Issue one readFile(path) and wait for it to settle into the expected class. 'ok' = passed fs validation
@@ -157,4 +170,84 @@ TEST_F(StrictModeTest, DefaultModeUnaffected) {
     ASSERT_NE(nullptr, h);
     ASSERT_TRUE(fs_read_expect(h, g_outside, "ok"))
         << "default mode must not gate fs";
+}
+
+// A file entry allows only that exact file, not siblings in the same directory.
+TEST_F(StrictModeTest, FileAllowlistExactOnly) {
+    host_destroy(h);
+    std::string allowed = g_sandbox + "/inside.txt";
+    const char *allow[2] = { allowed.c_str(), nullptr };
+    h = host_create_strict_allow(allow);
+    ASSERT_NE(nullptr, h);
+    ASSERT_TRUE(fs_read_expect(h, g_sandbox + "/inside.txt", "ok"));
+    ASSERT_TRUE(fs_read_expect(h, g_sandbox + "/worker.js", "rej"));
+}
+
+// A directory entry allows its subtree, not siblings and not prefix lookalikes.
+TEST_F(StrictModeTest, DirectoryAllowlistBoundary) {
+    mkdir((g_sandbox + "/sub").c_str(), 0700);
+    FILE *f = fopen((g_sandbox + "/sub/nested.txt").c_str(), "w");
+    if (f) { fputs("nested\n", f); fclose(f); }
+    host_destroy(h);
+    std::string allowed = g_sandbox + "/sub";
+    const char *allow[2] = { allowed.c_str(), nullptr };
+    h = host_create_strict_allow(allow);
+    ASSERT_NE(nullptr, h);
+    ASSERT_TRUE(fs_read_expect(h, g_sandbox + "/sub/nested.txt", "ok"));
+    ASSERT_TRUE(fs_read_expect(h, g_sandbox + "/inside.txt", "rej"));
+    unlink((g_sandbox + "/sub/nested.txt").c_str());
+}
+
+// No fs_allowlist means deny-all in strict mode (not "allow the old sandbox_root").
+TEST_F(StrictModeTest, EmptyAllowlistDeniesAll) {
+    host_destroy(h);
+    h = host_create_strict_allow(nullptr);
+    ASSERT_NE(nullptr, h);
+    ASSERT_TRUE(fs_read_expect(h, g_sandbox + "/inside.txt", "rej"));
+}
+
+// localStorage persistence path follows the same strict fs allowlist.
+TEST_F(StrictModeTest, LocalStoragePathAllowlisted) {
+    host_destroy(h);
+    std::string allowed = g_sandbox;
+    std::string lsfile = g_sandbox + "/localstorage.json";
+    const char *allow[2] = { allowed.c_str(), nullptr };
+    setenv("QZ_LOCALSTORAGE_FILE", lsfile.c_str(), 1);
+    h = host_create_strict_allow(allow);
+    ASSERT_NE(nullptr, h);
+    std::string v;
+    ASSERT_TRUE(host_value(h, "typeof localStorage", &v));
+    unsetenv("QZ_LOCALSTORAGE_FILE");
+    EXPECT_EQ("object", v);
+    unlink(lsfile.c_str());
+}
+
+TEST_F(StrictModeTest, LocalStoragePathOutsideDenied) {
+    host_destroy(h);
+    std::string allowed = g_sandbox;
+    const char *allow[2] = { allowed.c_str(), nullptr };
+    setenv("QZ_LOCALSTORAGE_FILE", g_outside.c_str(), 1);
+    h = host_create_strict_allow(allow);
+    ASSERT_NE(nullptr, h);
+    std::string v;
+    ASSERT_TRUE(host_value(h, "typeof localStorage", &v));
+    unsetenv("QZ_LOCALSTORAGE_FILE");
+    EXPECT_EQ("undefined", v);
+}
+
+// Production runtimes must not expose the internal pal object.
+TEST(InternalExposureTest, NativeGlobalAbsent) {
+    HostCtx h;
+    qz_config_t cfg;
+    qz_config_init(&cfg);
+    cfg.initial_script = kTestBootstrap;
+    h.rt = qz_create(&cfg);
+    ASSERT_NE(nullptr, h.rt);
+    std::string v;
+    ASSERT_TRUE(host_value(&h, "typeof __native__ + ',' + typeof __native_inject__", &v));
+    EXPECT_EQ("undefined,undefined", v);
+    ASSERT_TRUE(host_value(&h,
+        "Object.getOwnPropertyNames(globalThis).filter(function(n){ return n.indexOf('__qz_') === 0; }).length", &v));
+    EXPECT_EQ("0", v);
+    qz_destroy(h.rt);
 }

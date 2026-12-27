@@ -45,9 +45,7 @@ void qz_worker_dispatch(qz_t *rt, qz_msg_t *m)
     qz_ctx_t *cctx = rt->contexts[0];
     if (!cctx || !cctx->jsctx) return;
     JSContext *ctx = cctx->jsctx;
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue fn = JS_GetPropertyStr(ctx, g, "__qz_dispatch__");
-    JS_FreeValue(ctx, g);
+    JSValue fn = qz_ctx_get_internal_fn(ctx, "__qz_dispatch__");
     if (JS_IsFunction(ctx, fn)) {
         JSValue data = JS_NewArrayBufferCopy(ctx, (const uint8_t *)m->data, m->len);
         JSValue src = JS_NewInt32(ctx, QZ_MSG_SRC_HOST);
@@ -152,8 +150,7 @@ static void qz_worker_thread_main(void *arg)
             rt->ready_err = -1;
         } else {
             char *err = NULL;
-            if (qz_eval_bytecode_internal(rt, qz_default_worker_boot,
-                                            qz_default_worker_boot_len, &err) != 0) {
+            if (qz_eval_worker_boot(rt, &err) != 0) {
                 qz_worker_notify_error(rt, err ? err : "worker boot failed");
                 free(err);
             } else if (qz_eval_internal(rt, w->script, &err) != 0) {
@@ -210,6 +207,10 @@ static void qz_worker_release_runtime(qz_worker_t *w)
 {
     if (w->self) {
         free(w->self->strict_root);   /* inherited strict-mode copy (qz_worker_create) */
+        if (w->self->strict_fs_allow) {
+            for (char **p = w->self->strict_fs_allow; *p; p++) free(*p);
+            free(w->self->strict_fs_allow);
+        }
         free(w->self);
         w->self = NULL;
     }
@@ -356,6 +357,7 @@ qz_worker_t *qz_worker_create(qz_t *parent, const char *script, int *out_err)
      * not inherited because workers get no globalThis.env injection -- the
      * CLI bootstrap fills only the runtime it creates. */
     self->config.strict_mode = parent->config.strict_mode;
+    self->hardware_concurrency = parent->hardware_concurrency;
     if (parent->strict_root) {
         self->strict_root = strdup(parent->strict_root);
         if (!self->strict_root) {
@@ -364,6 +366,32 @@ qz_worker_t *qz_worker_create(qz_t *parent, const char *script, int *out_err)
             free(w);
             if (out_err) *out_err = QZ_ERR_NO_MEMORY;
             return NULL;
+        }
+    }
+    if (parent->strict_fs_allow) {
+        int n = 0;
+        while (parent->strict_fs_allow[n]) n++;
+        self->strict_fs_allow = (char **)calloc((size_t)n + 1, sizeof(char *));
+        if (!self->strict_fs_allow) {
+            free(self->strict_root);
+            free(w->script);
+            free(self);
+            free(w);
+            if (out_err) *out_err = QZ_ERR_NO_MEMORY;
+            return NULL;
+        }
+        for (int i = 0; i < n; i++) {
+            self->strict_fs_allow[i] = strdup(parent->strict_fs_allow[i]);
+            if (!self->strict_fs_allow[i]) {
+                for (int j = 0; j < i; j++) free(self->strict_fs_allow[j]);
+                free(self->strict_fs_allow);
+                free(self->strict_root);
+                free(w->script);
+                free(self);
+                free(w);
+                if (out_err) *out_err = QZ_ERR_NO_MEMORY;
+                return NULL;
+            }
         }
     }
 
