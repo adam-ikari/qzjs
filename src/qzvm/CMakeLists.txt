@@ -58,6 +58,7 @@ if(QZ_IN_MODULE)
     # QZ_VM_GUEST 下发条件编译；QZ_EXTENSIONS 留默认（QZ_EXT_IF_WITH 解析为
     # NULL 占位，不引用未编入的扩展符号）。
     target_compile_definitions(qzvm-guest PRIVATE
+        _POSIX_C_SOURCE=200809L
         QZ_VM_GUEST
         QZ_WITH_WAMR=0 QZ_WITH_WASM3=0
         QZ_WITH_COMPRESS=0 QZ_WITH_CRYPTO_EXT=0 QZ_WITH_TEXTCODEC=0
@@ -113,6 +114,7 @@ if(QZ_IN_MODULE)
             ${CMAKE_CURRENT_SOURCE_DIR}/guest_qzjs_host.c
             ${CMAKE_CURRENT_SOURCE_DIR}/../ext/qz_text_encoding.c)
         target_compile_definitions(qzvm-qzjs-guest PRIVATE
+            _POSIX_C_SOURCE=200809L
             QZ_VM_GUEST QZ_QZJS_GUEST
             QZ_WITH_WAMR=0 QZ_WITH_WASM3=0
             QZ_WITH_COMPRESS=0 QZ_WITH_CRYPTO_EXT=0 QZ_WITH_TEXTCODEC=0
