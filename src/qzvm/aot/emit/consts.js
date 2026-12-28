@@ -96,6 +96,8 @@ const QZ = {
   neg:  { params: ["i64"], results: ["i64"] },   // unary -: negate after ToNumber (object valueOf / string parse)
   // ?? test: a == null || a == undefined (including the host-side standalone null handle) -> i32(0/1)
   is_nullish: { params: ["i64"], results: ["i32"] },
+  // IsObject(v) (objects/functions; null and primitives false) -> i32(0/1)
+  is_object: { params: ["i64"], results: ["i32"] },
   // loose equality == / inequality !=: JS coercion (ToPrimitive/ToNumber; 1=="1"=true, null==undefined=true)
   eq:  { params: ["i64", "i64"], results: ["i64"] },
   ne:  { params: ["i64", "i64"], results: ["i64"] },
@@ -178,14 +180,14 @@ const QZ = {
 
 // JS builtin globals (unimplemented; on a hit, give a clear error instead of the misleading "undefined captured variable/function").
 const BUILTIN_GLOBALS = new Set(["Math", "JSON", "Array", "Object", "String", "Number", "Boolean", "Date",
-    "Function", "RegExp", "Map", "Set", "WeakMap", "WeakSet", "Promise", "Symbol", "BigInt", "Error", "TypeError",
+    "Function", "RegExp", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Promise", "Symbol", "BigInt", "Error", "TypeError",
     "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "Reflect", "Proxy",
     "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURIComponent", "decodeURIComponent", "queueMicrotask",
     "encodeURI", "decodeURI", "structuredClone", "globalThis", "Intl", "Atomics", "SharedArrayBuffer",
     "atob", "btoa"]);
 // Builtin classes usable as `new X(...)` targets (host-constructed; matches qzvm BUILTIN_CTORS).
 const EMITTER_BUILTIN_CTORS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError",
-    "EvalError", "URIError", "Map", "Set", "WeakMap", "WeakSet", "Date", "Array", "Object", "RegExp", "Promise", "Proxy",
+    "EvalError", "URIError", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Date", "Array", "Object", "RegExp", "Promise", "Proxy",
     "Uint8Array", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "ArrayBuffer", "DataView", "URL", "URLSearchParams", "File", "Blob", "TextEncoder", "TextDecoder"]);
 // Register qz.* imports. only = the collected "actually used" set (Set<"qz.<name>">); omitted/undefined
 // registers everything (backward compatible). Registering on demand is required by brain [[aot-generic-compiler-target]]:

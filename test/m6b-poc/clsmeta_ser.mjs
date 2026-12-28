@@ -4,6 +4,7 @@
 //   item data packed back to back:
 //     [clsId:i32][parent:i32(-1)][instSize:i32][ctorSlot:i32(-1)]
 //     [nMethods:i32][nStatics:i32][nAccessors:i32][nStaticAccessors:i32][nStaticFields:i32]
+//     [builtinParentStrId:i32(-1)]
 //     methods          × nMethods        : [nameStrId:i32][slot:i32][n:i32][rest:i8][pad×3]
 //     statics          × nStatics        : [nameStrId:i32][slot:i32][n:i32]
 //     accessors        × nAccessors      : [nameStrId:i32][getSlot:i32][setSlot:i32]
@@ -28,7 +29,7 @@ export function serializeClassMeta(L, mem, classMeta) {
       getSlot: (c.staticGetters[name] || {}).slot ?? -1,
       setSlot: (c.staticSetters[name] || {}).slot ?? -1
     }));
-    const hdr = 36;
+    const hdr = 40;
     const staticFields = Object.values(c.staticFields || {}).map(f => ({ nameStrId: f.nameStrId }));
     const methodsBytes = methods.length * 16;
     const staticsBytes = statics.length * 12;
@@ -58,7 +59,8 @@ export function serializeClassMeta(L, mem, classMeta) {
     v.setUint32(cur + 24, it.accessors.length, true);
     v.setUint32(cur + 28, it.staticAccessors.length, true);
     v.setUint32(cur + 32, it.staticFields.length, true);
-    let q = cur + 36;
+    v.setInt32(cur + 36, c.builtinParentStrId ?? -1, true);
+    let q = cur + 40;
     for (const m of it.methods) {
       v.setUint32(q, m.nameStrId, true);
       v.setInt32(q + 4, m.slot, true);
@@ -124,16 +126,18 @@ export function serializeLamSynth(L, mem, lamMeta, trampSlots) {
   for (const [fname, slot] of trampSlots) {
     const base = fname.replace(/\$t$/, '');
     const meta = Object.values(lamMeta).find(m => m && m.name === base);
-    if (meta && meta.synthThis) rows.push([slot, 1]);
+    if (meta && meta.synthThis) rows.push([slot, meta.n, meta.rest ? 1 : 0]);
   }
   if (!rows.length) return 0;
-  const base = L.alloc(8 + rows.length * 8 + 16);
+  const base = L.alloc(8 + rows.length * 16 + 16);
   const v = new DataView(mem.buffer);
   v.setInt32(base, 0, true);
   v.setInt32(base + 4, rows.length, true);
-  rows.forEach(([s, y], i) => {
-    v.setInt32(base + 8 + i * 8, s, true);
-    v.setInt32(base + 12 + i * 8, y, true);
+  rows.forEach(([s, n, rest], i) => {
+    v.setInt32(base + 8 + i * 16, s, true);
+    v.setInt32(base + 12 + i * 16, 1, true);
+    v.setInt32(base + 16 + i * 16, n, true);
+    v.setInt32(base + 20 + i * 16, rest, true);
   });
   L.__set_lamsynth(base, rows.length);
   return base;

@@ -1204,13 +1204,29 @@ Emitter.prototype.emitTaggedExpr = function (e) {
     if (ts.isCallExpression(e) && ts.isSuperKeyword(e.expression)) {
         if (!this._curClassObj) throw new Error("[tagged] super() 仅在构造器内可用");
         const par = this._curClassObj.parent;
-        if (par && !this.classes.has(par)) {                  // 父类为内建（Error 族…）→ 写 message/name 字段
+        if (par && !this.classes.has(par)) {                  // 父类为内建（Error 族…）→ 写 message/name(/cause) 字段
             const M2 = this.m;
+            const hasOpt = !!(e.arguments && e.arguments.length >= 2);
+            const optT = hasOpt ? this._expEnter() : null;
+            if (hasOpt) { this.emitTaggedExpr(e.arguments[1]); M2.localSet(optT.v); }
             M2.localGet(0); M2.i32WrapI64();
             if (e.arguments && e.arguments.length) this.emitTaggedExpr(e.arguments[0]); else this._emitUndefined();
             M2.i64Store(3, this._fieldIndex("message"));
             M2.localGet(0); M2.i32WrapI64(); this._emitStrLitHandle(par);
             M2.i64Store(3, this._fieldIndex("name"));
+            if (hasOpt && /^(Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError)$/.test(par)) {
+                // Error(msg, options)：options 是对象且 HasProperty("cause") 时定义自有 cause（ES2023）。
+                M2.localGet(optT.v); M2.call("qz.is_object");
+                M2.ifBlock("void");
+                this._emitStrLitHandle("cause"); M2.localGet(optT.v); M2.call("qz.in_op"); M2.call("qz.truthy");
+                M2.ifBlock("void");
+                M2.localGet(0); M2.i32WrapI64();
+                M2.localGet(optT.v); M2.i32Const(this._strId("cause")); M2.call("qz.prop_get");
+                M2.i64Store(3, this._fieldIndex("cause"));
+                M2.end();
+                M2.end();
+            }
+            if (hasOpt) this._expLeave();
             this._emitFieldDefaults(this._curClassObj);
             return;
         }
@@ -2945,7 +2961,7 @@ Emitter.prototype.emitTaggedBinary = function (e) {
         let right = e.right;
         while (right && (ts.isParenthesizedExpression(right) || ts.isAsExpression(right) || ts.isNonNullExpression(right)
             || ts.isTypeAssertionExpression(right) || ts.isSatisfiesExpression(right))) right = right.expression;   // d instanceof (Animal as any)
-        if (ts.isIdentifier(right) && /^(Array|Object|String|Number|Boolean|Function|Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|RegExp|Date|Map|Set|Promise|WeakMap|WeakSet|Proxy|File|Blob|URL|URLSearchParams|ArrayBuffer|SharedArrayBuffer|DataView|Uint8Array|Int8Array|Uint16Array|Int16Array|Uint32Array|Int32Array|Float32Array|Float64Array|BigInt64Array|BigUint64Array|FormData|AbortController|AbortSignal|ReadableStream|WritableStream|TransformStream)$/.test(right.text)
+        if (ts.isIdentifier(right) && /^(Array|Object|String|Number|Boolean|Function|Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|RegExp|Date|Map|Set|Promise|WeakMap|WeakSet|WeakRef|FinalizationRegistry|Proxy|File|Blob|URL|URLSearchParams|ArrayBuffer|SharedArrayBuffer|DataView|Uint8Array|Int8Array|Uint16Array|Int16Array|Uint32Array|Int32Array|Float32Array|Float64Array|BigInt64Array|BigUint64Array|FormData|AbortController|AbortSignal|ReadableStream|WritableStream|TransformStream)$/.test(right.text)
             && !this.classes.has(this._className(right.text)) && this._isBuiltinIdent(right)) {   // a shadowing local -> dynamic
             // 内建类：宿主按 tag/物化判定（Array/Object/String/Number/Boolean/Function…）
             this.emitTaggedExpr(e.left);
