@@ -9,7 +9,7 @@
 // Flow — two real sources plus one never-loaded file that is set then cleared:
 //   1. setBreakpoints(SRC,    [line 3])   inside f()
 //   2. setBreakpoints(HELPER, [line 1])   helper's only line (real file name
-//                                         via __native__.nativeEvalScript)
+//                                         via qzjs.evalScript)
 //   3. setBreakpoints(OTHER,  [line 1])   other file, never loads
 //   4. setBreakpoints(OTHER,  [])         clear OTHER only
 // After configurationDone: entry stop → SRC:3 → HELPER:1 → terminated.
@@ -91,7 +91,7 @@ const src = [
   // Eval a second source under its own real file name: a breakpoint set on
   // HELPER must fire when this runs. (No module loader in qzjs; this is the
   // supported way to get a second real filename on a frame.)
-  '__native__.nativeEvalScript("const h = 1;\\nif (h) { h; }", "' + HELPER + '");',
+  'qzjs.evalScript("const h = 1;\\nif (h) { h; }", "' + HELPER + '");',
   'console.log("result", r);',
   '',
 ].join('\n');

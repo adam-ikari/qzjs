@@ -33,7 +33,7 @@ The WinterCG-compatible subset of Web APIs qzjs implements.
 |-----|--------|
 | [console](/js-api/console) | `console` |
 | [performance](/js-api/performance) | `performance` |
-| [timers](/js-api/timers) | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval` |
+| [timers](/js-api/timers) | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `setImmediate`, `clearImmediate`, `requestAnimationFrame`, `cancelAnimationFrame` |
 | [EventTarget](/js-api/events) | `EventTarget`, `Event`, `CustomEvent`, `ErrorEvent` |
 | [AbortController](/js-api/abort) | `AbortController`, `AbortSignal`, `DOMException` |
 | [URL](/js-api/url) | `URL`, `URLSearchParams`, `URLPattern` |

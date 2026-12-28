@@ -93,6 +93,10 @@ qz_t *rt = qz_create(&cfg);
 CLI: `qzjs --strict-sandbox=/srv/sandbox script.js` (allowlist defaults to
 `PATH,HOME,LANG`; override with `QZ_STRICT_ENV=KEY1,KEY2`).
 
+The same fields have convenience setters in `qzjs.h`: `qz_config_set_strict`,
+`qz_config_set_sandbox_root`, `qz_config_set_fs_allowlist`,
+`qz_config_set_env_allowlist` and `qz_config_set_hardware_concurrency`.
+
 **Not covered by strict mode** (still need OS-level confinement):
 outbound network access (tcp/http), the DAP debugger surface, the CTL control
 plane endpoint (use its own `LOCAL` + `SO_PEERCRED` tier for that).

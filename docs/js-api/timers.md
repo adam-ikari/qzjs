@@ -15,6 +15,9 @@ Standard `setTimeout` / `setInterval` with millisecond resolution. Backed by lib
 | `clearTimeout(id)` | Cancel a timeout |
 | `setInterval(callback, delay, ...args)` | Run `callback` every `delay` ms |
 | `clearInterval(id)` | Cancel an interval |
+| `setImmediate(callback, ...args)` | Run `callback` after the current poll phase (zero-delay timer on the host loop) |
+| `clearImmediate(id)` | Cancel a pending `setImmediate` |
+| `requestAnimationFrame(callback)` / `cancelAnimationFrame(id)` | Schedule or cancel a next-frame callback (backed by the runtime timer loop) |
 
 ## setTimeout
 

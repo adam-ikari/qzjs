@@ -112,7 +112,7 @@ CMAKE_OPT_RE = [
 ]
 # Build-internal variables: not required to be in user docs.
 CMAKE_INTERNAL = {
-    "QZ_PROFILE_LAST", "QZ_IN_MODULE", "QZ_QZJS_GUEST", "QZ_EXTRA_SOURCES",
+    "QZ_PROFILE_LAST", "QZ_IN_MODULE", "QZ_EXTRA_SOURCES",
     "QZ_EXTRA_HEADERS", "QZ_EXTRA_CFLAGS", "QZ_LIBUV_C99_PATCH", "QZ_QUICKJS_C99_PATCH",
     "QZ_POLYFILL_GEN_DIR", "QZ_POLYFILL_FILE",
 }
@@ -280,7 +280,7 @@ def check_api_coverage():
 
     # reverse direction: subtract the ECMAScript standard globals (including
     # shipped proposals); whatever remains is provided by qzjs and must be documented.
-    host = {g for g in runtime - ES_GLOBALS if not g.startswith("__")}
+    host = {g for g in runtime - ES_GLOBALS if not g.startswith("__") and not g.startswith("internal.")}
     js_docs = "".join(read(f) for f in md_files("docs/js-api") + md_files("docs/guide")
                       if "/zh/" not in "/" + rel(f))
     bad += [f"js-undocumented:{g}" for g in sorted(host)
