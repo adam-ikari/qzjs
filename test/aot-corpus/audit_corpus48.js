@@ -190,4 +190,30 @@ module.exports = [
   return o.m() + "|" + fn.call({ k: 9 }) + "|" + (fn() === undefined);
 }`,
   },
+  {
+    name: "es2023-explicit-undefined", fn: "f", ts: `export function f(): any {
+  const out: any = [];
+  const o: any = { a: 1, b: undefined };
+  out.push(Object.keys(o).join(","), Object.getOwnPropertyNames(o).join(","));
+  out.push(Object.hasOwn(o, "b") ? 1 : 0, "b" in o ? 1 : 0, o.b === undefined ? 1 : 0);
+  out.push(Object.getOwnPropertyDescriptor(o, "b") ? 1 : 0, Object.getOwnPropertyDescriptors(o).b ? 1 : 0);
+  out.push(JSON.stringify(o), Object.keys({ ...o }).join(","));
+  const z: any = { z: 2 };
+  out.push(Object.keys({ ...z, ...o }).join(","));
+  o.c = undefined;
+  out.push(Object.keys(o).join(","), o.hasOwnProperty("c") ? 1 : 0);
+  delete o.a;
+  out.push(Object.keys(o).join(","), Object.hasOwn(o, "a") ? 1 : 0);
+  const fr: any = Object.freeze({ x: 1, y: undefined });
+  const sp: any = { ...fr };
+  const sl: any = Object.seal({ p: undefined });
+  out.push(Object.keys(fr).join(","), Object.hasOwn(fr, "y") ? 1 : 0);
+  out.push(Object.keys(sp).join(","), Object.hasOwn(sp, "y") ? 1 : 0, Object.isFrozen(sp) ? 1 : 0);
+  out.push(Object.keys(sl).join(","), Object.hasOwn(sl, "p") ? 1 : 0);
+  class E extends Error { constructor() { super("m", { cause: undefined } as any); } }
+  const e: any = new E();
+  out.push(Object.hasOwn(e, "cause") ? 1 : 0, "cause" in e ? 1 : 0, e.cause === undefined ? 1 : 0);
+  return out.join("|");
+}`,
+  },
 ];

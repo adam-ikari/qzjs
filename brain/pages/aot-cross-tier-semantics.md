@@ -4,12 +4,10 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-11-06T03:21:36"
+updated: "2026-12-28T20:18:46"
 ---
 
 <!-- compiled_truth -->
-## 结论
-
 AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须**语义等价**，差异只允许在「实现载体」。判据是 `audit_corpus*.js` 的 wasm-vs-js 输出对比：**任何 diff 都是缺陷**，除非是 loud 报错（显式抛错）。静默错值不可接受。
 
 ## 已修的静默错值类别
@@ -28,7 +26,7 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - emitter 给部分方法名加 in-module 特化后缀（`"reduce$i"`）。C 侧 strcmp 前必须按 `$` 截断，否则整段回调路径被跳过。
 - **静态成员捕获的 env 必须用 `class_env_get_static` 读取**：静态方法/getter/setter 的 self 是**类值**（宿主档 ctor 句柄带 `__qzClsId`；C 档 `0x7FFE|clsId`，低 32 位即 clsId、无实例内存），不能复用按实例内存首 4 字节取 clsId 的 `class_env_get`。宿主档把静态访问器装到类对象上（`const C = mk(); C.g` / `C.g = v` 可动态读写）；C 档按 clsId 反查 classMeta + `g_statics`，静态方法/getter/setter/字段读写/字段删除均已支持。
 - **`0x7FFE` 一名两值：类实例（低 32 位 = 线性内存 offset）与类值（低 32 位 = clsId）**。凡发射内存快路径（字段直读/直写、`++/--`、delete 槽写）必须先过**量级门**：`u32 < 本档 arena 基址` 即类值 → 交宿主。界取 in-module `INMOD_HOST_LIMIT`(12MiB)、独立档 8（那边类值是 `0x7FFD` 宿主句柄）。不做门，`C.tag = 9` 会拿 clsId 当基址 `i64.store`，**静默写坏 libqzvm 数据段**；宿主侧对应物是 `qz_clsvalue_of`（动态或静态类值），`prop_delete`/`in_op`/`to_string`/`spread_order`/`obj_assign`/`builtin(Object.*)`/`get_index`/`set_index`/`delete_index` 都必须先分流——类值物化即读垃圾。守卫要放在任何 `qz_tojs` 之前。
-- **in-module 档的「接收者当对象」原语一律在宿主层写内存，不写物化副本**：POJO 无回写通道（只有数组有 `qz_arr_writeback`），`qz_tojs` 出来的是副本 → `delete o.x`/`delete a[i]`/`prop_set` 落副本就是静默 no-op。正确形态：属性名经 `qz_field_index_named` → 槽 `(i+1)*8` 写值或 undefined 句柄（`qz_pojo_materialize` 把 undefined 槽当非自有属性跳过 ⇒ `in`/`keys`/JSON 自动跟上）；数组元素写 undefined 句柄 + `qz_arr_fill` 见句柄即 `JS_DeleteProperty` 造真洞。表示边界：「已删除/从未赋值」与「显式 `= undefined`」同形（只有跳过洞的遍历可观测）；`delete` 恒返回 true（emitter 硬编码，且 delete 不调 `prot_check`）→ 非 configurable/freeze 接收者无从拒绝。
+- **in-module 档的「接收者当对象」原语一律在宿主层写内存，不写物化副本**：POJO 无回写通道（只有数组有 `qz_arr_writeback`），`qz_tojs` 出来的是副本 → `delete o.x`/`delete a[i]`/`prop_set` 落副本就是静默 no-op。正确形态：属性名经 `qz_field_index_named` → 槽 `(i+1)*8` 写值或 undefined 句柄（`qz_pojo_materialize` 按显式键名单决定字段存在性：名单内 undefined 槽写自有属性 undefined，名单外未赋值槽跳过 ⇒ `in`/`keys`/JSON 自动跟上）；显式键名单位于 host `orderMap` / guest 对象私有 Symbol 隐藏数组（JS 反射不可见；旧字符串 `__qz_keys` 会泄漏到 `getOwnPropertyNames`），`usesKeyOrder` 必须覆盖 `in`/`hasOwn`/`getOwnPropertyDescriptor(s)`/`Reflect.ownKeys`/`hasOwnProperty` 等存在性观察；guest 展开槽复制从偏移 16 起（跳过偏移 8 的 `__cls` 写保护标记，否则冻结源展开把冻结标抄进 dst）；冻结/密封 POJO 也缓存，用 state+sig 判 arena 同位复用；换模块字段表 `__set_fields` 清 POJO 缓存（bump 地址跨模块复用）；数组元素写 undefined 句柄 + `qz_arr_fill` 见句柄即 `JS_DeleteProperty` 造真洞。`delete` 恒返回 true（emitter 硬编码，且 delete 不调 `prot_check`）→ 非 configurable/freeze 接收者无从拒绝。
 - **契约面签名核对只比参数个数是盲区**：wasm 类型段不经 JS API 暴露，结果类型不符只在**产物真 import 该原语时**由引擎拒绝（`imported function does not match the expected type`，整模块实例化失败）。`obj_accessor` 曾 C 侧返回 i64 / 契约 void ⇒ 任何含字面量访问器的产物在 C 档起不来，而 125 项签名核对全绿。新增/改动原语时结果类型必须与 `consts.js` 逐字对齐；调用点丢弃返回值的，C 侧就写 `void`。
 - **`g_accs`（运行期访问器表）以（对象句柄, nameId）为键 → 句柄跨调用回收即串味**：C 档不能把 wasm 闭包包成 JS 函数，访问器只能登记在宿主表里由 `prop_get`/`prop_set` 分派；同一形状第二次调用会命中陈旧条目（实测 `delete o.gv` 后 `o.gv = 9` 读回 undefined）。字面量方法（`object_set_method`/`object_set_method_key`）在 C 档无承载 → 构造期 loud。
 - **`super.v` 走原型语义**：数据字段只存在实例上、不在原型链 → 读为 undefined；父 getter 照常调用；父方法作值 loud。动态父（运行期解析的 `class extends B`）的 `super.v` 读/写 loud，`super.m()` 走 `super_method_dyn` 按 home 的运行时父链派发。
@@ -167,4 +165,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: note
   summary: "更正上一条 note（反引号被 shell 吃掉，条目残缺）——本轮登记的表示边界与欠账：(1) delete 恒返回 true 且不调 prot_check（emit/tagged.js:1416 硬编码），非 configurable / 已 freeze 的接收者无从拒绝，两档同；(2) 「已删除/从未赋值」与「显式赋 undefined」同形（POJO 字段槽与数组元素槽共用），只有 map/forEach 这类跳过洞的遍历可观测；(3) 类值的反射面仍 loud：下标键 C[k]、k in C、String(C)/模板插值、展开类值、Object.keys/freeze/assign；(4) g_accs 以对象句柄为键、句柄跨调用回收 → 字面量访问器同一形状第二次调用丢写，delAccessor 探针因此只钉到「摘除访问器」；(5) 字面量方法在 C 档无承载 → object_set_method/object_set_method_key 改构造期 loud；(6) const K = class 别名捕获外层局部（emitter 编译期拒绝）与 C 档闭包内 arguments（宿主写不了产物 __args）仍是欠账。"
   source: "src/qzvm/guest_entry.c (qz_slot_delete/qz_arr_fill/qz_acc_delete_named) + src/qzvm/aot/emit/tagged.js"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-28T20:18:46
+  kind: decision
+  summary: "推翻旧表示边界②：显式 undefined 自有属性由显式键名单承载（host orderMap / guest 私有 Symbol 隐藏数组，修掉 __qz_keys 反射泄漏）；usesKeyOrder 覆盖 in/hasOwn/descriptor/ownKeys；spread 槽复制跳过 __cls 偏移并补冻结/密封缓存 state+sig；换字段表清 POJO 缓存；e2e_esemantics(16 例) 接入 m6b 与 CI in-module job"
+  source: "src/qzvm/aot/qzvm.js + emit/compile-ts.js + emit/tagged.js + guest_entry.c + test/aot-corpus/audit_corpus48.js + test/m6b-poc/e2e_esemantics.mjs"
   affects: [aot-cross-tier-semantics]
