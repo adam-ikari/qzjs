@@ -1,6 +1,6 @@
-// 差分审计语料：每条独立编译。name / fn / args / ts。
+// Differential audit corpus: each entry compiles independently. name / fn / args / ts。
 module.exports = [
-  // ---------- 数字 / 字符串转换 ----------
+  // ---------- number / string conversion ----------
   { name: "num-str-cases", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push(String(0.1 + 0.2));
@@ -61,7 +61,7 @@ module.exports = [
   out.push(NaN | 0);
   return out.join("|");
 }` },
-  // ---------- 字符串 ----------
+  // ---------- strings ----------
   { name: "str-methods", fn: "f", ts: `export function f(): any {
   const s = "Hello, World";
   const out: any = [];
@@ -114,7 +114,7 @@ module.exports = [
   out.push("5" - 1);
   return out.join("|");
 }` },
-  // ---------- 数组 ----------
+  // ---------- arrays ----------
   { name: "arr-methods", fn: "f", ts: `export function f(): any {
   const a = [3, 1, 2];
   const out: any = [];
@@ -157,7 +157,7 @@ module.exports = [
   out.push(b.length);
   return out.join("|");
 }` },
-  // ---------- 对象 ----------
+  // ---------- objects ----------
   { name: "obj-keys", fn: "f", ts: `export function f(): any {
   const o: any = { b: 2, a: 1, c: 3 };
   const out: any = [];
@@ -205,7 +205,7 @@ module.exports = [
   const b = JSON.parse(s);
   return s + "||" + b.a[2].b + "|" + b.t + "|" + b.n + "|" + b.a.length;
 }` },
-  // ---------- 控制流 ----------
+  // ---------- control flow ----------
   { name: "switch-fallthrough", fn: "f", ts: `export function f(x: any): any {
   let out = "";
   switch (x) {
@@ -273,7 +273,7 @@ module.exports = [
   out.push(null === undefined ? 1 : 0);
   return out.join("|");
 }` },
-  // ---------- 闭包 / 函数 ----------
+  // ---------- closures / functions ----------
   { name: "closure-counter", fn: "f", ts: `export function f(): any {
   function make() { let n = 0; return function () { n++; return n; }; }
   const c1 = make(), c2 = make();
@@ -315,7 +315,7 @@ module.exports = [
   return out.join("|");
   function f2(p: any, q: any) { return q === undefined ? "undef" : p + q; }
 }`, args: [1] },
-  // ---------- 类 ----------
+  // ---------- classes ----------
   { name: "class-inherit-super", fn: "f", ts: `class A { x: any = 1; constructor(a: any) { this.x = a; } m(): any { return "A" + this.x; } }
 class B extends A { y: any; constructor(a: any, b: any) { super(a); this.y = b; } m(): any { return "B" + super.m() + this.y; } }
 export function f(): any {
@@ -344,7 +344,7 @@ export function f(): any {
   const c = new Counter();
   return c.add(1).add(2).get();
 }` },
-  // ---------- 解构 / 展开 ----------
+  // ---------- destructuring / spread ----------
   { name: "destructure", fn: "f", ts: `export function f(): any {
   const [a, b, ...rest] = [1, 2, 3, 4];
   const { x, y: z } = { x: 10, y: 20 };
@@ -365,7 +365,7 @@ export function f(): any {
   const o2: any = { ...o, r: 3 };
   return g(1, ...[2, 3]) + "|" + JSON.stringify(o2) + "|" + [0, ...a, 4].join(",");
 }` },
-  // ---------- 其它 ----------
+  // ---------- misc ----------
   { name: "try-catch", fn: "f", ts: `export function f(): any {
   const out: any = [];
   try { throw new Error("boom"); } catch (e: any) { out.push("caught:" + e.message); }
@@ -417,7 +417,7 @@ export function f(): any {
   { name: "very-deep-call", fn: "f", ts: `export function f(): any {
   function go(n: any): any { return n <= 0 ? 0 : 1 + go(n - 1); }
   return go(200);
-}`, envdiff: "wasm↔宿主闭包递归每层要 2 层宿主 JS 栈帧：qzjs(quickjs-ng) 默认栈容量实测上界 ~140–150 层（140 过、150 溢出），200 层必 RangeError；V8  oracle 可达。容量差异，非语义差异（同一 shape 在 HEAD 基线同样失败，非本批改动引入）" },
+}`, envdiff: "wasm<->host closure recursion needs 2 host JS stack frames per level: the measured upper bound of qzjs(quickjs-ng)'s default stack capacity is ~140-150 levels (140 passes, 150 overflows), so 200 levels is necessarily a RangeError; the V8 oracle can reach it. A capacity difference, not a semantic one (the same shape also fails on the HEAD baseline, not introduced by this batch)" },
   { name: "global-ish-builtins", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push(isNaN(1 as any) ? 1 : 0);
@@ -499,4 +499,9 @@ export function f(): any {
   for (const v of a) t += v;
   return s + "|" + t + "|" + a.length;
 }` },
+  // Regression: a class field initialized with an array literal used to crash
+  // the pure-wasm audit path ("Cannot convert undefined to a BigInt") while the
+  // same wasm ran correctly through AOT (READINESS.md, 2026-10-30 note).
+  { name: "class-field-array-literal", fn: "f", ts: `class C { content: string[] = []; add(s: string) { this.content.push(s); } }
+export function f() { const c = new C(); c.add("a"); return c.content.join("|"); }` },
 ];

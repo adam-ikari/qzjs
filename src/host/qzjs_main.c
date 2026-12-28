@@ -1,11 +1,12 @@
 /*
- * qzjs 单入口 —— qz_cli（CLI 交互/脚本）与 qz_rt（多进程 worker/主RT server）
- * 合并为一个 ELF，按 argv 分发：
- *   --qzjs-worker / --qzjs-rt-server  → rt_main_entry（M-P1/M-P2 进程模式）
- *   其他                               → cli_main（脚本/REPL/-e）
+ * qzjs single entry -- qz_cli (CLI interactive/script) and qz_rt (multi-process
+ * worker/main RT server) merged into one ELF, dispatched by argv:
+ *   --qzjs-worker / --qzjs-rt-server  → rt_main_entry (M-P1/M-P2 process mode)
+ *   anything else                     → cli_main (script/REPL/-e)
  *
- * 合并原因：两个入口产生两个 ELF（qzjs + qzjs-rt），宿主连接逻辑分散；统一单
- * 二进制，argv 决定运行形态。rt_main 需要 real-libuv pipe（仅非 test 构建）。
+ * Why merged: two entries produced two ELFs (qzjs + qzjs-rt) and scattered the
+ * host connection logic; one binary with argv deciding the run mode. rt_main needs
+ * a real-libuv pipe (non-test builds only).
  */
 
 #include <string.h>
@@ -19,7 +20,7 @@ int rt_main_entry(int argc, char **argv);
 int main(int argc, char **argv)
 {
 #ifdef QZ_WITH_RT_MAIN
-    /* RT 进程模式（父进程 spawn 的子进程）：--qzjs-worker / --qzjs-rt-server */
+    /* RT process mode (child spawned by the parent): --qzjs-worker / --qzjs-rt-server */
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--qzjs-worker") == 0 ||
             strcmp(argv[i], "--qzjs-rt-server") == 0) {
@@ -27,6 +28,6 @@ int main(int argc, char **argv)
         }
     }
 #endif
-    /* 默认：CLI 交互/脚本/-e/REPL */
+    /* Default: CLI interactive/script/-e/REPL */
     return cli_main(argc, argv);
 }

@@ -1,4 +1,4 @@
-// 差分审计语料（第三十批）：mixin（类表达式 + extends）、ES2023 数组方法、Object.getOwnPropertyDescriptors、私有品牌检查、描述符/冻结深、静态初始化序、自定义迭代器协议、嵌套箭头 this、JSON 边界、错误子类 instanceof、柯里化类工厂。
+// Differential audit corpus (batch 30): mixins (class expressions + extends), ES2023 array methods, Object.getOwnPropertyDescriptors, private brand checks, descriptor/freeze depth, static initialization order, custom iterator protocols, nested arrow this, JSON edges, error subclass instanceof, curried class factories.
 module.exports = [
   { name: "mixin-class-factory", fn: "f", ts: `class Base { hello(): any { return "base"; } }
 const Tagged = (Base2: any) => class extends Base2 { tag(): any { return "tagged"; } };
@@ -268,7 +268,7 @@ export function f(): any {
   out.push(rows.map((r: any) => r.name.length).join(""), rows.reduce((a: any, r: any) => a + r.tags.length, 0));
   return out.join("|");
 }` },
-  { name: "try-catch-finallly-realistic", fn: "f", ts: `const parse = (s: any): any => { try { const v: any = JSON.parse(s); return { ok: true, v }; } catch (e: any) { return { ok: false, err: e instanceof SyntaxError ? "syntax" : "other" }; } finally { /* 清理 */ } };
+  { name: "try-catch-finallly-realistic", fn: "f", ts: `const parse = (s: any): any => { try { const v: any = JSON.parse(s); return { ok: true, v }; } catch (e: any) { return { ok: false, err: e instanceof SyntaxError ? "syntax" : "other" }; } finally { /* cleanup */ } };
 export function f(): any {
   const out: any = [];
   out.push(JSON.stringify(parse('{"a":1}')), JSON.stringify(parse("{bad}")));

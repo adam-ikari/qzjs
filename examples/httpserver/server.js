@@ -1,31 +1,32 @@
 /* qzjs example: full-featured HTTP server
  *
- * 演示在应用层用 qzjs 提供的能力搭建一个完整的 HTTP 服务器
- * （qzjs 只提供监听/回复、读文件、压缩的能力，其余由应用层实现）：
+ * Demonstrates building a complete HTTP server in the application layer on
+ * the capabilities qzjs provides (qzjs only provides listen/respond, file
+ * reading and compression; everything else is implemented by the app):
  *
- *   1. 路由    — 手动 path 匹配（/api/* JSON 路由 + 静态文件）
- *   2. 静态文件 — MIME 类型表 + 从 STATIC_ROOT 读文件 + index.html 默认页
- *   3. 缓存    — 内存 LRU 缓存 + ETag 协商（304 Not Modified）
- *   4. 压缩    — gzip 大文本响应（Content-Encoding: gzip + Vary）
- *   5. 安全    — 路径穿越防护 + 404 / 500 处理
+ *   1. routing     — manual path matching (/api/* JSON routes + static files)
+ *   2. static files — MIME type table + reading files from STATIC_ROOT + index.html default page
+ *   3. caching     — in-memory LRU cache + ETag negotiation (304 Not Modified)
+ *   4. compression — gzip for large text responses (Content-Encoding: gzip + Vary)
+ *   5. security    — path traversal protection + 404 / 500 handling
  *
- * 运行：
+ * Run:
  *   ./build/qzjs examples/httpserver/server.js
  *
- * 依赖的能力（qzjs 内置）：
- *   serve({port}, handler)            — HTTP 监听 + 回复
- *   qzjs.fs.readFileBinary(path)      — 二进制读文件
- *   CompressionStream('gzip')         — 压缩
+ * Required capabilities (built into qzjs):
+ *   serve({port}, handler)            — HTTP listen + respond
+ *   qzjs.fs.readFileBinary(path)      — binary file reading
+ *   CompressionStream('gzip')         — compression
  */
 
 var PORT = 18080;
-var STATIC_ROOT = 'examples/httpserver/public';   // 静态目录（相对进程 cwd）
-var CACHE_MAX = 128;      // LRU 缓存条目上限
-var GZIP_MIN = 1024;      // 小于该字节数的响应不压缩
+var STATIC_ROOT = 'examples/httpserver/public';   // static directory (relative to process cwd)
+var CACHE_MAX = 128;      // max LRU cache entries
+var GZIP_MIN = 1024;      // responses below this size are not compressed
 var GZIP_TYPES = ['text/', 'application/json', 'application/javascript',
                   'application/xml', 'image/svg+xml'];
 
-/* ── MIME 类型表 ── */
+/* ── MIME type table ── */
 var MIME = {
   '.html': 'text/html; charset=utf-8',
   '.htm':  'text/html; charset=utf-8',
@@ -52,13 +53,13 @@ var MIME = {
   '.bin':  'application/octet-stream',
 };
 
-/* ── 内存 LRU 缓存：path -> {data, gz: Uint8Array|null, type, etag} ── */
+/* ── in-memory LRU cache: path -> {data, gz: Uint8Array|null, type, etag} ── */
 var cache = new Map();
 
 function cacheGet(path) {
   var entry = cache.get(path);
   if (entry) {
-    /* LRU：命中刷新到最尾（Map 迭代序 = 插入序） */
+    /* LRU: on hit, refresh to the end (Map iteration order = insertion order) */
     cache.delete(path);
     cache.set(path, entry);
   }
@@ -69,7 +70,7 @@ function cachePut(path, entry) {
   cache.delete(path);
   cache.set(path, entry);
   while (cache.size > CACHE_MAX) {
-    /* 删除最早插入的（LRU 最旧） */
+    /* evict the earliest inserted (LRU oldest) */
     var oldest = cache.keys().next().value;
     cache.delete(oldest);
   }
@@ -77,7 +78,7 @@ function cachePut(path, entry) {
 
 function cacheClear() { cache.clear(); }
 
-/* ── gzip 压缩（CompressionStream 标准 API）── */
+/* ── gzip compression (standard CompressionStream API) ── */
 function gzipBytes(data) {
   return new Promise(function(resolve, reject) {
     var cs = new CompressionStream('gzip');
@@ -106,7 +107,7 @@ function gzipBytes(data) {
   });
 }
 
-/* ── ETag：FNV-1a 简单哈希（用于缓存协商，非加密）── */
+/* ── ETag: simple FNV-1a hash (for cache negotiation, not cryptographic) ── */
 function etagFor(data) {
   var h = 0x811c9dc5;
   for (var i = 0; i < data.length; i++) {
@@ -116,13 +117,13 @@ function etagFor(data) {
   return '"' + h.toString(16) + '-' + data.length + '"';
 }
 
-/* ── 扩展名 → MIME ── */
+/* ── extension → MIME ── */
 function extname(path) {
   var i = path.lastIndexOf('.');
   return i < 0 ? '' : path.substring(i).toLowerCase();
 }
 
-/* ── 读取文件（带 LRU 缓存）── */
+/* ── read a file (with LRU cache) ── */
 function loadFile(filePath) {
   var cached = cacheGet(filePath);
   if (cached) return Promise.resolve(cached);
@@ -139,7 +140,7 @@ function loadFile(filePath) {
   });
 }
 
-/* ── JSON 响应工具 ── */
+/* ── JSON response helper ── */
 function jsonResponse(obj, status) {
   return new Response(JSON.stringify(obj), {
     status: status || 200,
@@ -147,9 +148,9 @@ function jsonResponse(obj, status) {
   });
 }
 
-/* ── 路径穿越防护 ── */
+/* ── path traversal protection ── */
 function safePath(pathname) {
-  /* 拒绝包含 .. 或反斜杠的路径，归一化重复斜杠 */
+  /* reject paths containing .. or a backslash, normalize duplicate slashes */
   if (pathname.indexOf('..') !== -1) return null;
   if (pathname.indexOf('\\') !== -1) return null;
   if (pathname.indexOf('\0') !== -1) return null;
@@ -157,14 +158,14 @@ function safePath(pathname) {
   return parts.join('/');
 }
 
-/* ── 静态文件服务 ── */
+/* ── static file serving ── */
 function serveStatic(pathname, req) {
   var rel = safePath(pathname);
   if (rel === null) {
     return jsonResponse({ error: 'forbidden' }, 403);
   }
   if (rel === '') rel = 'index.html';       // '/' → index.html
-  if (rel.indexOf('.') === -1) rel += '/index.html';  // 目录 → index.html
+  if (rel.indexOf('.') === -1) rel += '/index.html';  // directory → index.html
 
   var filePath = STATIC_ROOT + '/' + rel;
   return loadFile(filePath).then(function(entry) {
@@ -174,13 +175,14 @@ function serveStatic(pathname, req) {
       'ETag': entry.etag,
     };
 
-    /* 缓存协商：If-None-Match → 304 */
+    /* cache negotiation: If-None-Match → 304 */
     if (req.headers['if-none-match'] === entry.etag) {
       return new Response(null, { status: 304, headers: { 'ETag': entry.etag } });
     }
 
-    /* 压缩：客户端接受 gzip + 可压缩类型 + 足够大；结果缓存进 entry.gz,
-     * 重复请求不再重复压缩（C3 压缩缓存） */
+    /* compression: client accepts gzip + compressible type + large enough;
+     * the result is cached in entry.gz so repeated requests are not recompressed
+     * (C3 compression cache) */
     var body = entry.data;
     var acceptEnc = (req.headers['accept-encoding'] || '').toLowerCase();
     if (acceptEnc.indexOf('gzip') !== -1 &&
@@ -211,7 +213,7 @@ function isCompressible(type) {
   return false;
 }
 
-/* ── 启动 ── */
+/* ── startup ── */
 console.log('qzjs example http server starting on http://127.0.0.1:' + PORT);
 console.log('  static root : ' + STATIC_ROOT);
 console.log('  try:  curl http://127.0.0.1:' + PORT + '/');
@@ -222,7 +224,7 @@ var srv = serve({ port: PORT }, async function(req) {
   var u = new URL(req.url, 'http://x');
   var pathname = decodeURIComponent(u.pathname);
 
-  /* ── 路由：API ── */
+  /* ── routing: API ── */
   if (pathname === '/api/hello') {
     return jsonResponse({ message: 'hello from qzjs', method: req.method });
   }
@@ -249,6 +251,6 @@ var srv = serve({ port: PORT }, async function(req) {
     }
   }
 
-  /* ── 路由：静态文件（含路由、缓存、压缩）── */
+  /* ── routing: static files (routing, caching, compression) ── */
   return serveStatic(pathname, req);
 });

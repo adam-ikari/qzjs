@@ -1,6 +1,7 @@
-/* SW-3 e2e service worker — 版本 B（更新后）：/who → 'B'。
- * activate 顶部 postMessage('B-activate') 给主线程显式信号（I4），waitUntil 挂起
- * 到主线程回 'go' 才放行 activate_done——观察窗口由信号驱动而非墙钟，CI 负载无关。 */
+/* SW-3 e2e service worker - version B (after update): /who -> 'B'.
+ * postMessage('B-activate') at the top of activate gives the main thread an explicit signal (I4);
+ * waitUntil suspends until the main thread replies 'go', only then activate_done - the observation
+ * window is signal-driven, not wall-clock, so CI load is irrelevant. */
 self.addEventListener('install', function () {
   console.log('SW3-B install');
 });

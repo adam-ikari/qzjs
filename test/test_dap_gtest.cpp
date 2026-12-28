@@ -697,19 +697,19 @@ TEST(DapDebugger, PerFileBreakpointScope) {
     }
 }
 
-/* ---- M-R1 §13.2/§13.4：DAP stdio 单通道约束 ----
- * 同进程第二个 runtime 缺省 stdio attach（QZ_DEBUG=1 auto-attach）必须
- * 显式失败（qz_dap_attach -2 → ready_err → qz_create NULL），不静默
- * 共享 stdin/stdout。attach 冲突释放后（第一实例 detach）再 attach 成功。
+/* ---- M-R1 §13.2/§13.4: the DAP stdio single-channel constraint ----
+ * A second runtime in the same process attaching to stdio by default (QZ_DEBUG=1 auto-attach) must
+ * fail explicitly (qz_dap_attach -2 -> ready_err -> qz_create NULL) rather than silently
+ * sharing stdin/stdout. Once the attach conflict is released (the first instance detaches), attaching succeeds again.
  *
- * child 编排（单线程，阻塞点即握手点）：
- *   rt1 = qz_create   ← 等父 configurationDone(1)
- *   rt2 = qz_create   ← stdio 已被 rt1 认领 → NULL（断言！rc=2 表明守卫失效）
- *   qz_destroy(rt1)   ← 等父 continue(1)（rt1 停在 entry）→ detach 释放认领
- *   rt3 = qz_create   ← 重新认领成功 → 等父 configurationDone(2)
- *   _exit(0)            ← rt3 留活（进程退出收尾）
+ * child choreography (single-threaded, each blocking point is a handshake point):
+ *   rt1 = qz_create   <- waits for parent configurationDone(1)
+ *   rt2 = qz_create   <- stdio already claimed by rt1 -> NULL (assert! rc=2 means the guard failed)
+ *   qz_destroy(rt1)   <- waits for parent continue(1) (rt1 stopped at entry) -> detach releases the claim
+ *   rt3 = qz_create   <- reclaims successfully -> waits for parent configurationDone(2)
+ *   _exit(0)            <- rt3 left alive (the process exit wraps up)
  *
- * 父端驱动两轮 configure（rt1 / rt3），每轮 initialize → configurationDone
+ * The parent drives two configure rounds (rt1 / rt3), each initialize -> configurationDone
  * → stopped(entry) → continue。 */
 static const char *kJsTrivial = "1;\n";
 
@@ -726,22 +726,22 @@ static int child_conflict_main(int in_fd, int out_fd) {
     qz_t *rt1 = qz_create(&cfg);
     if (!rt1) return 1;
 
-    /* 第二实例：auto-attach 命中 stdio 认领 → attach -2 → ready_err → NULL。
-     * 返回非 NULL = 守卫失效（两 runtime 抢同一 stdin/stdout）。 */
+    /* Second instance: auto-attach hits the stdio claim -> attach -2 -> ready_err -> NULL.
+     * A non-NULL return = the guard failed (two runtimes fighting over the same stdin/stdout). */
     qz_t *rt2 = qz_create(&cfg);
     if (rt2) return 2;
 
-    /* 释放后可再认领：detach rt1（父已 continue，其线程不在 on_stopped 阻塞）
-     * → rt3 缺省 attach 成功。失败 = 认领未随 detach 释放。 */
+    /* Reclaimable after release: detach rt1 (the parent already continued, its thread is not blocked in on_stopped)
+     * -> rt3 attaches by default successfully. A failure = the claim was not released on detach. */
     qz_destroy(rt1);
     qz_t *rt3 = qz_create(&cfg);
     if (!rt3) return 3;
 
-    return 0;   /* rt3 留活：进程退出收尾 */
+    return 0;   /* rt3 left alive: the process exit wraps up */
 }
 
-/* 驱动一轮 configure：initialize → configurationDone → 等 stopped(entry)
- * → continue。返回 0 成功。 */
+/* Drive one configure round: initialize -> configurationDone -> wait for stopped(entry)
+ * -> continue. Returns 0 on success. */
 static int drive_one_session(int child_in_fd, FILE *from_child, int seq_base) {
     char req[256];
     char *msg;
@@ -767,7 +767,7 @@ static int drive_one_session(int child_in_fd, FILE *from_child, int seq_base) {
         "{\"type\":\"request\",\"seq\":%d,\"command\":\"configurationDone\","
         "\"arguments\":{}}", seq_base + 1);
     dap_write(child_in_fd, req);
-    /* configurationDone 响应之后等 entry stopped */
+    /* after the configurationDone response, wait for entry stopped */
     int got_cfgdone = 0, got_stopped = 0;
     for (int tries = 0; tries < 6 && !(got_cfgdone && got_stopped); tries++) {
         msg = dap_read(from_child);
@@ -805,7 +805,7 @@ static int conflict_parent_main(int child_out_fd, int child_in_fd, pid_t pid) {
         return rc;
     }
 
-    /* rt3 仍在跑（child _exit 前不 destroy）——排空到 EOF */
+    /* rt3 is still running (not destroyed before the child's _exit) -- drain to EOF */
     char *msg;
     while ((msg = dap_read(from_child)) != nullptr) free(msg);
     fclose(from_child);

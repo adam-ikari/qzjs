@@ -1,19 +1,19 @@
-// test_http_inflight_teardown_gtest.cpp — 非流式 HTTP 在途请求销毁回归
+// test_http_inflight_teardown_gtest.cpp -- regression for destroying with a non-streaming HTTP request in flight
 //
-// 背景:c1425f9「qz_destroy 在有 in-flight 请求时崩溃」只覆盖了流式一半。
-// 非流式路径(uv_io_http_request,即 polyfill fetch 在 streaming 不可用时的
-// 回退路径)此前:
-//   1. 不把自己注册进 rt->http_ops、不设 rt->active_stream;
-//   2. teardown 的守卫是 `if (rt->active_stream)`,故 uv_io_http_abort 根本
-//      不会被调用;
-//   3. 于是 op->cb(bridge_io_done) 不触发 → qz_free_cb_data 不执行 →
-//      alloc_cb_data 持有的 promise resolve/reject 两个 JSValue 泄漏 →
-//      JS_FreeRuntime 在非空 gc_obj_list 上断言
+// Background: c1425f9 "qz_destroy crashes with an in-flight request" only covered the streaming half.
+// The non-streaming path (uv_io_http_request, i.e. the polyfill fetch fallback when streaming is
+// unavailable) previously:
+//   1. did not register itself in rt->http_ops and did not set rt->active_stream;
+//   2. teardown's guard was `if (rt->active_stream)`, so uv_io_http_abort was never
+//      called at all;
+//   3. so op->cb(bridge_io_done) never fired -> qz_free_cb_data never ran ->
+//      the two JSValues held by alloc_cb_data (promise resolve/reject) leaked ->
+//      JS_FreeRuntime asserted on a non-empty gc_obj_list
 //      `list_empty(&rt->gc_obj_list)' failed。
 //
-// 断言就是「不崩」。配套的 DestroyAfterCompletedRequestBaseline 是必需的:
-// 若对照组(请求正常完成后再销毁)也崩,那说明问题在 harness 而非在途路径,
-// 本文件就测不到它声称的东西。
+// The assertion is simply "does not crash". The accompanying DestroyAfterCompletedRequestBaseline is essential:
+// if the control group (destroy after the request completes normally) also crashes, the problem is in the harness, not the in-flight path,
+// and this file would not be testing what it claims.
 
 #include "test_host.h"
 #include "mock_libuv.h"
@@ -22,8 +22,8 @@
 
 namespace {
 
-/* 发起请求。url_resp 为预注册的 canned 响应;传 nullptr 则请求永远停在
-   in-flight(没有任何对端数据)。 */
+/* Issue a request. url_resp is a pre-registered canned response; nullptr leaves the request stuck
+   in-flight (no peer data at all). */
 static void launch_http(HostCtx *h, const char *url) {
     std::string code = std::string("var _r=null;\n"
                                    "__native__.httpRequest('") + url +
@@ -40,12 +40,12 @@ class InflightTeardownTest : public ::testing::Test {
 protected:
     HostCtx *h = nullptr;
     void SetUp() override { h = host_create(); ASSERT_NE(nullptr, h); }
-    /* 用例自己在需要时提前销毁并置空;否则这里兜底。 */
+    /* The case destroys early and nulls it when needed; otherwise this is the fallback. */
     void TearDown() override { if (h) { host_destroy(h); h = nullptr; } }
 };
 
 TEST_F(InflightTeardownTest, DestroyWithInflightPlainRequestDoesNotCrash) {
-    /* 不预注册响应 → 请求停在 in-flight。 */
+    /* No pre-registered response -> the request stays in-flight. */
     launch_http(h, "http://example.test/hang");
     for (int i = 0; i < 30; i++) host_poll_sleep();
 
@@ -75,7 +75,7 @@ TEST_F(InflightTeardownTest, DestroyAfterCompletedRequestBaseline) {
     launch_http(h, "http://example.test/done");
     std::string v;
     ASSERT_TRUE(host_poll_until_value(h, "_r", "\"status\":200", &v))
-        << "baseline: 请求未正常完成,后续断言无意义";
+        << "baseline: the request did not complete normally, later assertions are meaningless";
 
     host_destroy(h);
     h = nullptr;

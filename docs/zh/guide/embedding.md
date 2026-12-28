@@ -16,7 +16,8 @@ description: 在 C 应用程序中嵌入 qzjs 的模式 — 邮箱消费、自�
 #include <stdio.h>
 
 int main(void) {
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script = "postMessage({hello: 'world'});";
     qz_t *rt = qz_create(&cfg);          // 无回调、无 loop 注入
     if (!rt) return 1;
@@ -86,7 +87,8 @@ static int my_ext_init(qz_ext_t *ext, qz_t *rt) {
 
 ```c
 // 引导一个处理结构化数据的 onmessage 处理器
-qz_config_t cfg = {0};
+qz_config_t cfg;
+qz_config_init(&cfg);
 cfg.initial_script =
     "globalThis.onmessage = function (e) {"
     "  var d = e.data;"
@@ -137,8 +139,12 @@ static void host_drain(qz_t *rt, const char *label, int timeout_ms) {
     }
 }
 
-qz_config_t cfg1 = { .initial_script = "postMessage('rt1');" };
-qz_config_t cfg2 = { .initial_script = "postMessage('rt2');" };
+qz_config_t cfg1;
+qz_config_init(&cfg1);
+cfg1.initial_script = "postMessage('rt1');";
+qz_config_t cfg2;
+qz_config_init(&cfg2);
+cfg2.initial_script = "postMessage('rt2');";
 
 qz_t *rt1 = qz_create(&cfg1);
 qz_t *rt2 = qz_create(&cfg2);

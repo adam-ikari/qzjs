@@ -1,15 +1,15 @@
-// test_multi_instance_gtest.cpp — M-R1 多实例生命周期回归（§13/§13.4）
+// test_multi_instance_gtest.cpp -- M-R1 multi-instance lifecycle regression (§13/§13.4)
 //
-// 一个宿主进程内 N 个 qz_t 并存（各自 qz_create/destroy 独立生命周期，
-// 互不知晓）。M-R1 不是新机制，是审计 + 约束声明 + 回归证明：
-//   1. 双实例交错 eval/postMessage 互不串扰；一个 destroy 后另一个继续收发。
-//   2. wait_idle → destroy 序列不重 join 已退出的线程（双重 pthread_join UB；
-//      M-R1 G2 修复：thread_joined 跟踪）。
-//   3. port id 跨实例全局唯一（进程级原子计数器，bridge.c g_qz_next_port_id）。
-//   4. 全局状态审计表见 src/base/qz_rt.h（M-R1 §13.2）。
+// N qz_t live in one host process (each with its own qz_create/destroy lifecycle,
+// unaware of each other). M-R1 is not a new mechanism but an audit + constraint statement + regression proof:
+//   1. two instances interleave eval/postMessage without crosstalk; after one is destroyed the other keeps sending and receiving.
+//   2. the wait_idle -> destroy sequence does not re-join an already exited thread (a double pthread_join is UB;
+//      M-R1 G2 fix: thread_joined tracking).
+//   3. port ids are globally unique across instances (a process-level atomic counter, bridge.c g_qz_next_port_id).
+//   4. the global state audit table is in src/base/qz_rt.h (M-R1 §13.2).
 //
-// DAP stdio 单通道约束的第二实例拒绝回归在 test_dap_gtest.cpp
-// （DapDebugger.StdioConflictSecondInstanceRejected，随 QZ_BUILD_DEBUGGER 构建）。
+// The regression for rejecting a second instance under the DAP stdio single-channel constraint is in test_dap_gtest.cpp
+// (DapDebugger.StdioConflictSecondInstanceRejected, built with QZ_BUILD_DEBUGGER).
 #include "test_host.h"
 
 #ifdef QZ_USE_MOCK_LIBUV
@@ -17,36 +17,36 @@
 #endif
 #include <string>
 
-// 1) 双实例交错 eval（eval 即 postMessage→message_cb 通路）：各自的
-//    globalThis 独立；一个 destroy 后另一个继续收发。
+// 1) two instances interleaving eval (eval is the postMessage->message_cb path): each one's
+//    globalThis is independent; after one is destroyed the other keeps sending and receiving.
 TEST(multi_instance, interleaved_lifecycle_no_crosstalk)
 {
     HostCtx *a = host_create();
     HostCtx *b = host_create();
     ASSERT_NE(nullptr, a);
     std::string va, vb;
-    // 各自的全局状态互不可见（独立 JSRuntime）
+    // their global states are mutually invisible (independent JSRuntimes)
     ASSERT_TRUE(host_value(a, "globalThis.__mri__ = 1; globalThis.__mri__", &va));
     ASSERT_TRUE(host_value(b, "globalThis.__mri__ = 2; globalThis.__mri__", &vb));
     EXPECT_EQ("1", va);
     EXPECT_EQ("2", vb);
 
-    // 交错推进，状态各自单调
+    // interleaved progress, each state monotonic
     ASSERT_TRUE(host_value(a, "++globalThis.__mri__", &va));
     ASSERT_TRUE(host_value(b, "++globalThis.__mri__", &vb));
     EXPECT_EQ("2", va);
     EXPECT_EQ("3", vb);
 
-    // 销毁 a，b 继续正常收发（§13.4：一个 destroy 后另一个继续）
+    // destroy a, b keeps working normally (§13.4: one destroyed, the other continues)
     host_destroy(a);
     ASSERT_TRUE(host_value(b, "globalThis.__mri__ * 10", &vb));
     EXPECT_EQ("30", vb);
     host_destroy(b);
 }
 
-// 2) wait_idle → destroy：join 恰好一次。修复前 destroy 会对已 join 的
-//    句柄再跑一次 uv_thread_join（裸 pthread_join，UB——glibc 上通常表现为
-//    ESRCH/EINVAL，句柄内存可能已随线程描述符释放）。
+// 2) wait_idle -> destroy: exactly one join. Before the fix, destroy would run
+//    uv_thread_join again on an already joined handle (bare pthread_join, UB -- on glibc usually showing up as
+//    ESRCH/EINVAL, the handle memory may already be freed with the thread descriptor).
 TEST(multi_instance, wait_idle_then_destroy_joins_once)
 {
     HostCtx *h = host_create();
@@ -54,15 +54,15 @@ TEST(multi_instance, wait_idle_then_destroy_joins_once)
     ASSERT_TRUE(host_value(h, "40+2", &v));
     EXPECT_EQ("42", v);
 
-    qz_wait_idle(h->rt);   // 线程 idle 自退 + join
+    qz_wait_idle(h->rt);   // the thread exits on idle + join
 #ifdef QZ_USE_MOCK_LIBUV
     EXPECT_EQ(1, __atomic_load_n(&h->rt->thread_joined, __ATOMIC_ACQUIRE));
 #endif
-    host_destroy(h);         // 修复前：对已退出线程二次 join（UB）
+    host_destroy(h);         // before the fix: a second join on an exited thread (UB)
 }
 
-// 3) port id 跨实例全局唯一：分配器是进程级原子计数器，多实例并发
-//    portCreate 不得撞号（id 撞号 = 消息路由错投）。
+// 3) port ids are globally unique across instances: the allocator is a process-level atomic counter, and concurrent
+//    portCreate across instances must not collide (a collision = messages routed to the wrong place).
 TEST(multi_instance, port_ids_unique_across_instances)
 {
     HostCtx *a = host_create();
@@ -75,7 +75,7 @@ TEST(multi_instance, port_ids_unique_across_instances)
     ASSERT_TRUE(host_value(b, "globalThis.__native__.portCreate().id1", &vb));
     EXPECT_FALSE(va.empty());
     EXPECT_FALSE(vb.empty());
-    EXPECT_NE(va, vb);   // 全局唯一
+    EXPECT_NE(va, vb);   // globally unique
 
     host_destroy(a);
     host_destroy(b);

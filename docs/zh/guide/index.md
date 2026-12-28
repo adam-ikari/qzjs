@@ -15,10 +15,12 @@ C 应用想把一部分逻辑放进 JavaScript 的话，qzjs 提供运行时；�
 一律进入每运行时一条的 FIFO 邮箱，宿主在自己的线程上、自选时机经
 `qz_recv_message` 消费。
 
+## 宿主如何融入
+
 ![qzjs 架构图](../../assets/qzjs-arch.svg)
 
 - **基于消息的宿主边界** — `qz_post_message`（入）/ FIFO 邮箱经 `qz_recv_message` 消费（出），双向 JSON
-- **隔离运行时模型** — 每个实例在自己的内部线程上运行 JS；内部锁与原子操作协调线程、宿主与 worker 边界，从不参与 JS 执行
+- **隔离运行时模型** — 默认 ISOLATED 模型下 JS 跑在独立的主RT 进程（`qzjs-rt`）里，THREAD 模型下跑在实例内部的 qzjs 线程上；内部锁与原子操作协调进程/线程、宿主与 worker 边界，从不参与 JS 执行
 - **ECMAScript 引擎（ES2023）** — 完整 ES2023 支持，启动快，内存占用低
 - **WinterTC 兼容运行时** — `fetch`、`console`、`crypto.subtle`、`ReadableStream`、定时器、`fs`、`URL`、`TextEncoder`、WebSocket、`serve()` 等（见 [JS API](/zh/js-api/) 索引）
 - **原生扩展** — 压缩（miniz）、加密（mbedTLS）、文本编解码、WebAssembly（WAMR，可选 wasm3）

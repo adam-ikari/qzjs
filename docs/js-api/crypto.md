@@ -32,7 +32,7 @@ crypto.getRandomValues(ints);
 let id = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 ```
 
-Supported array types: `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`.
+Supported array types: `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `BigInt64Array`, `BigUint64Array`.
 
 Throws `QuotaExceededError` if more than 65536 bytes requested.
 
@@ -216,5 +216,5 @@ When `QZ_WITH_CRYPTO_EXT=OFF`, only `crypto.getRandomValues()` is available. `cr
 ## Notes
 
 - Keys are `extractable: false` by default; pass `extractable: true` to `generateKey`/`importKey` to enable `exportKey`/`wrapKey`
-- `ECDH`/`ECDSA` (asymmetric) are not yet supported
+- `ECDSA` (P-256/P-384/P-521) supports `generateKey`/`importKey`/`exportKey`/`sign`/`verify`; `ECDH` supports `generateKey`/`importKey`/`exportKey`/`deriveBits`/`deriveKey`
 - `crypto.randomUUID()` is available (RFC 4122 v4, built on `getRandomValues`)

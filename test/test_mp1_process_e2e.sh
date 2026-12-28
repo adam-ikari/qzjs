@@ -14,8 +14,9 @@ AM="${1:-./build_e2e/qzjs}"
 DIR="$(cd "$(dirname "$0")/mp1-e2e" && pwd)"
 export QZ_WORKER_BACKEND=process
 
-# main-mp1*.js 内的 worker URL 是同仓绝对路径（历史遗留）——CI checkout 不在该
-# 路径下，故按本仓根替换到临时副本再跑（fixture 本身不动）。
+# main-mp1*.js worker URLs are repo-absolute paths (historical) -- CI's checkout is
+# not at that path, so rewrite them to this repo root in a temp copy (the fixture
+# itself is untouched).
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FIX="$(mktemp -d)"
 trap 'rm -rf "$FIX"' EXIT
@@ -29,8 +30,9 @@ if [ ! -x "$AM" ]; then
   exit 1
 fi
 
-# 契约锁：worker/主RT 启动源码经管道传递（--script-stdin），全程不落盘。
-# 这两个前缀若出现即为回归（有人改回了写临时文件）。
+# Contract lock: worker/mainRT startup source goes over a pipe (--script-stdin),
+# never touching disk. Either prefix appearing means a regression (someone went
+# back to writing temp files).
 rm -f /tmp/qzjs-worker-* /tmp/qzjs-rt-script-*
 
 # ── Phase 1: graceful round-trip + terminate ──
@@ -60,9 +62,10 @@ for i in $(seq 1 50); do
   grep -q '^READY$' "$TMP" 2>/dev/null && break
   sleep 0.1
 done
-# 按 argv 定位 worker 进程（`--qzjs-worker`）且限在本测试进程组内（setsid
-# 后 PGID=PARENT；主RT 与 worker 同组，组内只有本测试的 qzjs-rt）——不再
-# 用全机 pgrep -f 匹配，避免命中并行 e2e / 无关 qzjs-rt。
+# Locate the worker process by argv (`--qzjs-worker`) restricted to this test's
+# process group (after setsid PGID=PARENT; mainRT and worker share the group, which
+# holds only this test's qzjs-rt) -- no machine-wide pgrep -f that could hit a
+# parallel e2e / unrelated qzjs-rt.
 CHILD="$(pgrep -g "$PARENT" -f -- '--qzjs-worker' | head -1)"
 if [ -z "$CHILD" ]; then
   echo "FAIL: phase 2 — no qzjs-rt child found under parent $PARENT"
@@ -89,10 +92,11 @@ if pgrep -g "$PARENT" qzjs-rt >/dev/null; then
   exit 1
 fi
 
-# 零落盘契约检查：启动源码走管道（--script-stdin + opts.source），不写临时
-# 脚本文件。任一前缀有残留即说明传输方式回退（哪怕进程都已退出）。
-# 用 compgen -G 逐个 glob 判定——`ls g1 g2` 在任一 glob 不匹配时退出码非零，
-# 会让「另一个 glob 命中」的真实回归被吞掉。
+# Zero-write contract check: startup source goes over the pipe (--script-stdin +
+# opts.source), no temp script file is written. Any leftover prefix means the
+# transport regressed (even if the processes already exited).
+# Judge each glob with compgen -G -- `ls g1 g2` exits nonzero when any glob does not
+# match, which would swallow the real regression where "the other glob matches".
 if compgen -G "/tmp/qzjs-worker-*" >/dev/null \
    || compgen -G "/tmp/qzjs-rt-script-*" >/dev/null; then
   echo "FAIL: temp script file left on disk (source must go over the pipe):"

@@ -9,13 +9,14 @@
 // Flow — two real sources plus one never-loaded file that is set then cleared:
 //   1. setBreakpoints(SRC,    [line 3])   inside f()
 //   2. setBreakpoints(HELPER, [line 1])   helper's only line (real file name
-//                                         via __native__.nativeEvalScript)
+//                                         via qzjs.evalScript)
 //   3. setBreakpoints(OTHER,  [line 1])   other file, never loads
 //   4. setBreakpoints(OTHER,  [])         clear OTHER only
 // After configurationDone: entry stop → SRC:3 → HELPER:1 → terminated.
 // Under whole-table clearing, step 3 (or 4) wipes 1+2 and neither breakpoint
 // ever hits.
 import { EventEmitter } from 'node:events';
+import { runtimeExecutable } from './lib/runtime.mjs';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { QzjsDebugSession } from '../out/adapter/qzjsDebugSession.js';
@@ -39,9 +40,7 @@ const cfg = {
   request: 'launch',
   name: 'breakpoint-scope',
   program: SRC,
-  runtimeExecutable:
-    process.env.QZJS_RUNTIME ||
-    fileURLToPath(new URL('../../../build_dbg/qzjs', import.meta.url)),
+  runtimeExecutable,
   runtimeArgs: [],
   env: {},
 };
@@ -92,14 +91,14 @@ const src = [
   // Eval a second source under its own real file name: a breakpoint set on
   // HELPER must fire when this runs. (No module loader in qzjs; this is the
   // supported way to get a second real filename on a frame.)
-  '__native__.nativeEvalScript("const h = 1;\\nif (h) { h; }", "' + HELPER + '");',
+  'qzjs.evalScript("const h = 1;\\nif (h) { h; }", "' + HELPER + '");',
   'console.log("result", r);',
   '',
 ].join('\n');
 writeFileSync(SRC, src);
 // The adapter's verified:false reports against the file on disk — and in real
 // sessions the source VS Code sends breakpoints for always is one. Materialize
-// HELPER too (its eval'd contents match the nativeEvalScript string above).
+// HELPER too (its eval'd contents match the qzjs.evalScript string above).
 writeFileSync(HELPER, 'const h = 1;\nif (h) { h; }\n');
 
 let failed = 0;

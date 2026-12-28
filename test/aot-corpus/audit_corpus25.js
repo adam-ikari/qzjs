@@ -1,4 +1,4 @@
-// 差分审计语料（第二十五批）：Math 扩展 / 数字判型 / 正则 lastIndex / split 捕获组 / 展开字符串与 Set / 整数键对象 / 稀疏数组方法。
+// Differential audit corpus (batch 25): Math extensions / number type checks / regexp lastIndex / split capture groups / spread strings and Set / integer-keyed objects / sparse array methods.
 module.exports = [
   { name: "math-extra-functions", fn: "f", ts: `export function f(): any {
   const out: any = [];

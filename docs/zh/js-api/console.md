@@ -27,7 +27,7 @@ console.log({ key: 'value' });  // 对象会被序列化
 
 ### `console.info(...args)`
 
-`console.log` 的别名。
+与 `console.log` 输出相同（都用 INFO 级别）。
 
 ```js
 console.info('服务器已在端口 8080 上启动');
@@ -35,16 +35,15 @@ console.info('服务器已在端口 8080 上启动');
 
 ### `console.warn(...args)`
 
-记录警告消息。在输出中带有 `[WARN]` 前缀。
+记录警告消息（写入 stderr）。
 
 ```js
 console.warn('调用了已弃用的 API');
-console.warn('内存使用:', process.memoryUsage());
 ```
 
 ### `console.error(...args)`
 
-记录错误消息。在输出中带有 `[ERROR]` 前缀。
+记录错误消息（写入 stderr）。
 
 ```js
 console.error('连接数据库失败');
@@ -53,7 +52,7 @@ console.error('错误详情:', err.message, err.stack);
 
 ### `console.debug(...args)`
 
-记录调试消息。在输出中带有 `[DEBUG]` 前缀。
+记录调试消息。
 
 ```js
 console.debug('请求头:', JSON.stringify(headers));
@@ -61,7 +60,7 @@ console.debug('请求头:', JSON.stringify(headers));
 
 ## 日志级别
 
-每个方法映射到一个包含在输出前缀中的数字日志级别：
+每个方法映射到一个数字日志级别，只用于选择输出流（`>= 2` → stderr）；级别本身不会打印：
 
 | 方法 | 级别 | 值 |
 |--------|-------|-------|
@@ -72,15 +71,18 @@ console.debug('请求头:', JSON.stringify(headers));
 
 ## 实现
 
-`console.*` 运行在运行时自有的 loop 上（ISOLATED 为 `qzjs-rt` 进程，THREAD 为内部 `qzjs` 线程），并写入标准错误，格式为 `[qzjs:<level>] <message>`。console 没有宿主回调 — 输出直接进入 stderr。
+`console.*` 通过运行时的 `pal.log(level, message)` 原语输出：`log` / `info` / `debug` 写入标准输出，`warn` / `error` 写入标准错误，每条一行且不带级别前缀（与 node/deno 输出一致）。console 没有宿主回调。
 
 ## 格式化
 
-参数通过 `String()` 转换为字符串。使用 `JSON.stringify` 序列化的对象可能会截断循环引用。复杂对象最好逐个属性记录。
+Logger 操作遵循 Console 标准。第一个参数是含格式说明符的字符串时，按后续参数替换：`%s`（字符串）、`%d` / `%i`（数字 / 整数）、`%f`（浮点）、`%o`（详细对象）、`%O`（对象）、`%c`（消耗参数，不输出）和 `%%`。没有剩余参数时说明符原样输出。其余参数用空格连接追加。
+
+值使用紧凑的 inspect 形式而不是 JSON：`{a: 1, b: 'x'}`、`[1, 2]`、`Map(1) {'k' => 1}`、`Set(2) {1, 2}`、`Uint8Array(2) [1, 2]`、`[Function: fn]`、循环引用 `[Circular *1]`，错误打印 `Error: message` 加堆栈。嵌套超过两层（`dir()` 和 `%O` 为三层）打印 `[Object]` / `[Array]`。
 
 ## 注意事项
 
-- **不支持** `console.table()`、`console.group()`、`console.time()`、`console.trace()`
-- **不支持** `console.assert()` —— 请使用 `if` 守卫配合 `console.error`
-- `console.error` 的堆栈跟踪不会自动包含——请显式传递 `err.stack`
-- 日志级别前缀由运行时固定，无法从 JS 配置
+- 完整方法集：`log`、`info`、`debug`、`warn`、`error`、`assert`、`clear`、`count`、`countReset`、`dir`、`dirxml`、`group`、`groupCollapsed`、`groupEnd`、`table`、`time`、`timeLog`、`timeEnd`、`trace`。
+- `group` / `groupCollapsed` 会缩进其后的输出直到 `groupEnd`；`table` 渲染对齐的表格；`trace` 输出 `Trace:` 前缀。
+- `clear()` 是空操作：文本流无法清空。
+- `time` / `timeLog` / `timeEnd` 按 label 共享计时器，缺失时告警；同一 label 再次 `time` 保留第一次的起点。
+- 日志级别是内部的：输出不带 `[WARN]` / `[ERROR]` / `[DEBUG]` 前缀。Node 的 `Console` 类不属于这个命名空间，由 node-compat 层提供。

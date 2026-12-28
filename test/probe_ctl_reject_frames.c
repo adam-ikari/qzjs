@@ -1,24 +1,34 @@
 /*
- * CTL-2 端点**拒收路径**的帧级探针：每一条收到的帧都用真 JSON 解析器解析。
+ * Frame-level probe of the CTL-2 endpoint's **reject path**: every received frame is
+ * parsed with a real JSON parser.
  *
- * 为什么必须用真解析器：这一批给端点加了两条拒收回帧（缺 correl / 保留命名
- * 空间），而第一版写出来的 -3 帧是**非法 JSON**——C 源码里写 \"qzjs\" 只让字符
- * 串里出现一个裸引号，拼进 JSON 就在第 53 列截断 error 串。整帧不可机读，客户端
- * 拿到的是解析异常而不是诊断。而 `qzjs-ctl` 一直没能发现它：ctl_cli.c 用
- * `strstr(resp, "\"ok\":true")` 判断成败，压根不解析 JSON。用 strstr 写的断言
- * 永远抓不到「JSON 非法」这一类——所以这里逐帧 cJSON_Parse，解析失败即红。
+ * Why a real parser is mandatory: this batch added two rejection reply frames to the
+ * endpoint (missing correl / reserved namespace), and the first version's -3 frame was
+ * **invalid JSON** -- writing \"qzjs\" in C source only puts a bare quote into the
+ * string, and splicing it into JSON truncated the error string at column 53. The whole
+ * frame was unreadable by machine, so clients got a parse exception instead of a
+ * diagnostic. And `qzjs-ctl` never noticed: ctl_cli.c judges success with
+ * `strstr(resp, "\"ok\":true")`, without parsing JSON at all. Assertions written with
+ * strstr can never catch "invalid JSON" -- so here every frame is cJSON_Parse'd and a
+ * parse failure turns red.
  *
- * 顺带锁住同源的另外三条（第一版都踩了）：
- *   · 帧尾**不能**自带 \n：qz_ctl_conn_write 无条件再补一个，于是多出一个**空
- *     帧**，按行分帧的客户端会读成零长帧然后 json.loads("") 抛异常。→ 断言
- *     读完预期帧之后连接上不再有多余字节。
- *   · path 前投到不存在的槽位必须**当场**回 NOT_FOUND：第一版直接 return rc，
- *     既没 ctl_unregister（回执条目赖到超时 reap）也没任何回执，客户端干等到超时。
- *   · `interrupt` 不带 correl 必须仍然生效：它是唯一不依赖回执配对的命令，早先
- *     correl 守卫排在原子标志置位之前，等于「不传 correl 连标志都置不上」。
+ * It also pins three more issues of the same origin (all hit by the first version):
+ *   - the frame must **not** end with \n itself: qz_ctl_conn_write unconditionally
+ *     appends one, producing an extra **empty frame** that a line-framing client reads
+ *     as a zero-length frame and then json.loads("") throws on. -> assert that no
+ *     extra bytes remain on the connection after reading the expected frame.
+ *   - forwarding path to a nonexistent slot must reply NOT_FOUND **on the spot**: the
+ *     first version just did `return rc`, with neither ctl_unregister (the receipt
+ *     entry lingered until the timeout reaper) nor any receipt, so the client waited
+ *     for the timeout.
+ *   - `interrupt` without correl must still take effect: it is the only command not
+ *     relying on receipt pairing, and the correl guard used to run before the atomic
+ *     flag was set -- i.e. "no correl, not even the flag gets set".
  *
- * 判据用「一连接一条命令」，这也让「读完没有多余字节」这件事可判定。
- * 仅诊断用，不参与 ctest（需要真实 ISOLATED/THREAD 运行时才有端点）。
+ * The criterion is "one command per connection", which also makes "no extra bytes
+ * after reading" decidable.
+ * Diagnostic only, not part of ctest (it needs a real ISOLATED/THREAD runtime for the
+ * endpoint to exist).
  */
 
 #include <qzjs/qzjs.h>
@@ -35,8 +45,8 @@
 #include <time.h>
 #include <unistd.h>
 
-/* 缓冲必须 ≤ sizeof(sun.sun_path)（108），否则 snprintf 到 sun_path 会触发
- * -Werror=format-truncation。 */
+/* The buffer must be <= sizeof(sun.sun_path) (108), or snprintf into sun_path trips
+ * -Werror=format-truncation. */
 #define ENDPOINT_FMT "/tmp/qzjs-ctlreject-%d.sock"
 
 static int g_fail;
@@ -78,7 +88,7 @@ static int send_all(int fd, const char *s) {
     return 0;
 }
 
-/* 读一帧（到 \n 为止），顺带把 out 后面可能存在的多余字节数量报出来。 */
+/* Read one frame (up to \n), and report how many extra bytes may sit after it in out. */
 static int read_frame(int fd, char *out, size_t cap, int wait_ms,
                       int *extra_bytes) {
     size_t used = 0;
@@ -88,55 +98,57 @@ static int read_frame(int fd, char *out, size_t cap, int wait_ms,
         int pr = poll(&pfd, 1, wait_ms);
         if (pr <= 0 || !(pfd.revents & POLLIN)) return used ? 0 : -1;
         if (used + 1 >= cap) return -1;
-        /* 必须**逐字节**读。原来是一次 read() 一把取走、在第一个 \n 处返回：同一个
-         * tick 里写出的两帧（NOT_FOUND + INTERNAL）会被一次读完放进缓冲区，返回时
-         * 缓冲区里其实已经有第二帧，而调用方只看到 strlen 到第一个 \n —— 尾部被
-         * 消费掉了，后面那个「读完还有没有多余字节」的检查于是**永远看不到第二帧**。
-         * 这就是为什么「非 path 远端返回两帧」那个负控一度是绿的。 */
+        /* Must read **byte by byte**. It used to do one read() taking everything and
+         * returning at the first \n: two frames written in the same tick (NOT_FOUND +
+         * INTERNAL) arrived in one read into the buffer, and the caller only saw up to
+         * the first \n -- the tail was consumed, so the later "any extra bytes after
+         * reading?" check could **never see the second frame**. That is why the "non-path
+         * remote returns two frames" negative control was once green. */
         ssize_t n = read(fd, out + used, 1);
         if (n < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
-        if (n == 0) return used ? 0 : -1;      /* 对端关闭 */
+        if (n == 0) return used ? 0 : -1;      /* peer closed */
         used += 1;
         out[used] = '\0';
-        if (memchr(out, '\n', used)) return 0;   /* 一帧齐了 */
+        if (memchr(out, '\n', used)) return 0;   /* one frame complete */
     }
 }
 
-/* 发一条命令、读一帧、逐项核对。label 只用于报错定位。 */
-/* want_correl 非 NULL = 该帧必须回显**这个** correl（比对具体值，不只是「非空」：
- * 客户端是按 correl 配对的，回一个错的 correl 和没有一样无用——第一版只验非空，
- * 于是把回显换成任意字符串的负控照样绿）。NULL = 该帧不该有可用 correl。 */
+/* Send one command, read one frame, check it item by item. label is only for locating errors. */
+/* want_correl non-NULL = the frame must echo **that** correl (compare the concrete value, not just "non-empty":
+ * clients pair by correl, and a wrong correl is as useless as none -- the first version only checked non-empty,
+ * so a negative control that replaced the echo with any string stayed green). NULL = the frame should have no usable correl. */
 static void expect_frame(const char *path, const char *label, const char *cmd,
                          const char *want_code, const char *want_correl,
                          int allow_extra_bytes) {
     char raw[1024];
     int extra = -1;
     int fd = connect_endpoint(path);
-    if (fd < 0) { fail(label, "connect 失败"); return; }
-    if (send_all(fd, cmd) != 0) { fail(label, "write 失败"); close(fd); return; }
+    if (fd < 0) { fail(label, "connect failed"); return; }
+    if (send_all(fd, cmd) != 0) { fail(label, "write failed"); close(fd); return; }
     if (read_frame(fd, raw, sizeof raw, 3000, &extra) != 0) {
-        fail(label, "3s 内没收到任何帧（静默失败——正是要消灭的形态）");
+        fail(label, "no frame within 3s (silent failure -- exactly the shape to eliminate)");
         close(fd);
         return;
     }
-    /* 注意：close 必须在下面「多余字节」检查**之后**。原来它排在前面，于是那个检查
-     * 作用在一个已关闭的 fd 上——poll 只回 POLLNVAL、`revents & POLLIN` 恒假，
-     * `fd >= 0` 也恒真，整块是死代码：把帧尾的 \n 加回去探针照样全绿。而它恰恰是
-     * 「帧尾多带 \n 会多出空帧」这条的唯一断言。 */
+    /* Note: close must come **after** the "extra bytes" check below. It used to come first, so that check
+     * ran on an already closed fd -- poll only returns POLLNVAL, `revents & POLLIN` is always false and
+     * `fd >= 0` always true, so the whole block was dead code: adding the trailing \n back to the frame
+     * would still leave the probe green. Yet it is the only assertion for "a trailing \n produces an extra
+     * empty frame". */
     if (raw[0] == '\0' || raw[0] == '\n') {
-        fail(label, "收到**空帧**（帧尾多带了一个 \\n，qz_ctl_conn_write 会再补一个）");
+        fail(label, "got an **empty frame** (the frame ends with an extra \\n, and qz_ctl_conn_write appends another)");
         close(fd);
         return;
     }
 
-    /* 关键：必须能被真解析器吃下去。 */
+    /* Key point: a real parser must accept it. */
     cJSON *j = cJSON_Parse(raw);
     if (!j) {
         char why[256];
-        snprintf(why, sizeof why, "非法 JSON，客户端拿到的是解析异常而非诊断: %.180s",
+        snprintf(why, sizeof why, "invalid JSON, the client gets a parse exception instead of a diagnostic: %.180s",
                  raw);
         fail(label, why);
         close(fd);
@@ -145,14 +157,14 @@ static void expect_frame(const char *path, const char *label, const char *cmd,
     cJSON *code = cJSON_GetObjectItemCaseSensitive(j, "code");
     cJSON *ok = cJSON_GetObjectItemCaseSensitive(j, "ok");
     if (!cJSON_IsString(code) || !code->valuestring) {
-        fail(label, "帧里没有字符串 code 字段");
+        fail(label, "frame has no string code field");
         cJSON_Delete(j);
         close(fd);
         return;
     }
     if (strcmp(code->valuestring, want_code) != 0) {
         char why[256];
-        snprintf(why, sizeof why, "code 期望 %s，实得 %s: %.140s", want_code,
+        snprintf(why, sizeof why, "code expected %s, got %s: %.140s", want_code,
                  code->valuestring, raw);
         fail(label, why);
         cJSON_Delete(j);
@@ -160,7 +172,7 @@ static void expect_frame(const char *path, const char *label, const char *cmd,
         return;
     }
     if (!cJSON_IsFalse(ok)) {
-        fail(label, "ok 字段不是 false（拒收/失败的帧必须显式 ok:false）");
+        fail(label, "ok field is not false (a reject/failure frame must say ok:false explicitly)");
         cJSON_Delete(j);
         close(fd);
         return;
@@ -168,34 +180,35 @@ static void expect_frame(const char *path, const char *label, const char *cmd,
     if (want_correl) {
         cJSON *co = cJSON_GetObjectItemCaseSensitive(j, "correl");
         if (!cJSON_IsString(co) || !co->valuestring) {
-            fail(label, "帧里没有字符串 correl 字段（客户端无从配对）");
+            fail(label, "frame has no string correl field (client cannot pair it)");
         } else if (strcmp(co->valuestring, want_correl) != 0) {
             char why[256];
-            snprintf(why, sizeof why, "correl 期望 %s，实得 %s", want_correl,
+            snprintf(why, sizeof why, "correl expected %s, got %s", want_correl,
                      co->valuestring);
             fail(label, why);
         }
     } else {
-        /* 缺 correl 的那条：字段应显式为 null，而不是省略——省略会让客户端分不清
-         * 「这帧没有配对键」与「这帧格式坏了」。 */
+        /* The missing-correl case: the field must be explicitly null rather than omitted --
+         * omission leaves the client unable to tell "no pairing key in this frame" from
+         * "this frame is malformed". */
         cJSON *co = cJSON_GetObjectItemCaseSensitive(j, "correl");
         if (!cJSON_IsNull(co)) {
-            fail(label, "缺 correl 的帧应带 \"correl\":null，实际不是");
+            fail(label, "a frame missing correl should carry \"correl\":null, but does not");
         }
     }
     cJSON_Delete(j);
 
     if (!allow_extra_bytes) {
-        /* 再等一会儿看还有没有别的字节。空帧就是靠这条抓到的。 */
+        /* Wait a little longer for any other bytes. This is how an empty frame gets caught. */
         struct pollfd pfd = { .fd = fd, .events = POLLIN };
         if (poll(&pfd, 1, 200) > 0 && (pfd.revents & POLLIN)) {
             char junk[512];
-            ssize_t n = read(fd, junk, sizeof junk);
+            ssize_t n = read(fd, junk, sizeof junk - 1);
             if (n > 0) {
-                char why[320];
+                junk[n] = '\0';
+                char why[512];
                 snprintf(why, sizeof why,
-                         "读完预期帧后连接上还有 %zd 字节（同一命令收到多帧，或帧尾多余"
-                         "的 \\n 造成的空帧）: %.180s", n, junk);
+                         "there are still %zd bytes on the connection after the expected frame (multiple frames for one command, or an empty frame caused by a trailing \\n): %.180s", n, junk);
                 fail(label, why);
             }
         }
@@ -209,102 +222,102 @@ int main(void) {
     snprintf(path, sizeof path, ENDPOINT_FMT, (int)getpid());
     unlink(path);
 
-    /* setInterval 保住主RT，否则 idle 自退、端点随之消失。 */
+    /* setInterval keeps mainRT alive, or it goes idle and exits, taking the endpoint with it. */
     qz_config_t cfg;
     qz_config_init(&cfg);
     cfg.initial_script = "setInterval(function () {}, 1000);";
     cfg.control_plane = QZ_CONTROL_LOCAL;
     cfg.control_pipe_path = path;
     qz_t *rt = qz_create(&cfg);
-    if (!rt) { fprintf(stderr, "FAIL: qz_create 失败\n"); return 1; }
+    if (!rt) { fprintf(stderr, "FAIL: qz_create failed\n"); return 1; }
 
     for (int i = 0; i < 100 && access(path, F_OK) != 0; i++) nap_ms(20);
     if (access(path, F_OK) != 0) {
-        fprintf(stderr, "FAIL: 端点没在 %s 建起来\n", path);
+        fprintf(stderr, "FAIL: endpoint was not created at %s\n", path);
         qz_destroy(rt);
         return 1;
     }
 
-    /* 1. 缺 correl → -2 → INVALID_ARG，correl 显式为 null（无从回显）。 */
-    expect_frame(path, "缺 correl", "{\"op\":\"eval\",\"script\":\"'x'\"}\n",
+    /* 1. missing correl -> -2 -> INVALID_ARG, correl explicitly null (nothing to echo). */
+    expect_frame(path, "missing correl", "{\"op\":\"eval\",\"script\":\"'x'\"}\n",
                  "INVALID_ARG", NULL, 0);
 
-    /* 2. 带 correl 但用了保留的数字 qzjs 命名空间 → -3 → INVALID_ARG。
-     *    这一帧第一版是**非法 JSON**（裸引号截断 error 串），所以这里必须靠
-     *    cJSON_Parse 才抓得到。 */
-    /* 2. 带 correl 但用了保留的数字 qzjs 命名空间 → -3 → INVALID_ARG。
-     *    这一帧第一版是**非法 JSON**（裸引号截断 error 串），所以这里必须靠
-     *    cJSON_Parse 才抓得到。
-     *    want_correl_echo=1：这条命令的 correl 是拿得到的（先校验它非空、再判命名
-     *    空间），而协议按 correl 配对——一帧不带 correl 的拒收回执对客户端毫无用处。 */
-    expect_frame(path, "保留命名空间",
+    /* 2. has correl but uses the reserved numeric qzjs namespace -> -3 -> INVALID_ARG.
+     *    The first version emitted **invalid JSON** for this frame (a bare quote truncated
+     *    the error string), so only cJSON_Parse catches it here.
+     *    want_correl_echo=1: this command's correl is available (it is validated non-empty
+     *    first, then the namespace is judged), and the protocol pairs by correl -- a
+     *    rejection receipt without correl is useless to the client. */
+    expect_frame(path, "reserved namespace",
                  "{\"op\":\"eval\",\"correl\":\"rev3\",\"qzjs\":1,"
                  "\"script\":\"'x'\"}\n",
                  "INVALID_ARG", "rev3", 0);
 
-    /* 3. target_path 指向不存在的槽位 → 当场 NOT_FOUND（带 correl 可配对），
-     *    而不是干等到 5s 后的 TIMEOUT。 */
-    expect_frame(path, "前投无此槽位",
+    /* 3. target_path points at a nonexistent slot -> NOT_FOUND on the spot (with correl,
+     *    pairable), not a wait until the 5s TIMEOUT. */
+    expect_frame(path, "forward to no such slot",
                  "{\"op\":\"eval\",\"correl\":\"nf1\","
                  "\"target_path\":[1001,1001],\"script\":\"'x'\"}\n",
                  "NOT_FOUND", "nf1", 0);
 
-    /* 3b. 非 path 的远端 target（不是 target_path）指向不存在的槽位：同样当场
-     * NOT_FOUND，且**只此一帧**。这里锁的是 S2：那个分支原先在写了 NOT_FOUND 之后
-     * `return rc`（= -1），端点的兜底分支于是再发一帧 INTERNAL——客户端对同一条
-     * 命令收到两帧，而契约表里 -5 写的是「已写出、别再发」。 */
-    expect_frame(path, "非 path 远端无此槽位",
+    /* 3b. a non-path remote target (target, not target_path) at a nonexistent slot: likewise
+     * NOT_FOUND on the spot, and **only that one frame**. This pins S2: the branch used to
+     * `return rc` (= -1) after writing NOT_FOUND, so the endpoint's fallback branch sent an
+     * extra INTERNAL frame -- the client got two frames for one command, while the contract
+     * table says -5 means "already written, do not send another". */
+    expect_frame(path, "non-path remote no such slot",
                  "{\"op\":\"eval\",\"correl\":\"np1\",\"target\":9999,"
                  "\"script\":\"'x'\"}\n",
                  "NOT_FOUND", "np1", 0);
 
-    /* 4. interrupt 不带 correl：不得被拒，而且**自己不得产出任何帧**。
+    /* 4. interrupt without correl: must not be rejected, and **must produce no frame itself**.
      *
-     *    这条断言分两半，缺一不可：
-     *      (a) 不被拒 —— 随后的正常命令要能回 ok:true。
-     *      (b) 不产 correl="" 的孤儿回执 —— 「correl 必填」那道守卫存在的全部
-     *          理由。interrupt 无 correl 时若继续往下走（登记空键条目 + 入队），
-     *          dispatch 的 interrupt 分支会产一条 correl="" 的回执投进宿主邮箱。
-     *          早先只验了 (a)：那时 (b) 其实是坏的，探针却绿着。
-     *    判据 (b)：把邮箱彻底读干净，再等一会儿（跨过 reaper 的 reap 周期），
-     *    期间**一帧都不该出现**。 */
+     *    This assertion has two halves, both required:
+     *      (a) not rejected -- a following normal command must still answer ok:true.
+     *      (b) no orphan receipt with correl="" -- the entire reason the "correl required"
+     *          guard exists. If interrupt without correl kept going (registering an
+     *          empty-key entry + enqueueing), dispatch's interrupt branch would send a
+     *          correl="" receipt into the host mailbox. Only (a) was checked earlier:
+     *          (b) was actually broken then, yet the probe stayed green.
+     *    Criterion for (b): drain the mailbox completely, then wait a while (past the
+     *    reaper's reap period); **no frame may appear** in the meantime. */
     {
         char raw[1024];
         int extra = -1;
         int fd = connect_endpoint(path);
         if (fd < 0) {
-            fail("interrupt 无 correl", "connect 失败");
+            fail("interrupt no correl", "connect failed");
         } else {
             if (send_all(fd, "{\"op\":\"interrupt\"}\n") != 0)
-                fail("interrupt 无 correl", "write 失败");
-            /* interrupt 不该回任何东西；留 800ms 窗口就是为了把它的帧等出来。 */
+                fail("interrupt no correl", "write failed");
+            /* interrupt should reply with nothing; the 800ms window exists to catch its frame. */
             if (read_frame(fd, raw, sizeof raw, 800, &extra) == 0) {
                 char why[256];
                 snprintf(why, sizeof why,
-                         "interrupt 不该产出回执，却收到一帧: %.140s", raw);
-                fail("interrupt 无 correl", why);
+                         "interrupt should produce no receipt, but got a frame: %.140s", raw);
+                fail("interrupt no correl", why);
             }
             close(fd);
 
-            /* 后续正常命令照常回执 → 运行时没被 interrupt 搞坏。 */
+            /* A following normal command still gets a receipt -> interrupt did not break the runtime. */
             fd = connect_endpoint(path);
             if (fd < 0) {
-                fail("interrupt 无 correl", "第二次 connect 失败");
+                fail("interrupt no correl", "second connect failed");
             } else {
                 if (send_all(fd, "{\"op\":\"eval\",\"correl\":\"ok1\","
                                   "\"script\":\"'fine'\"}\n") != 0 ||
                     read_frame(fd, raw, sizeof raw, 3000, &extra) != 0) {
-                    fail("interrupt 无 correl",
-                         "后续正常命令没回执（interrupt 把连接/运行时搞坏了？）");
+                    fail("interrupt no correl",
+                         "following normal command got no receipt (did interrupt break the connection/runtime?)");
                 } else {
                     cJSON *j = cJSON_Parse(raw);
                     cJSON *ok = j ? cJSON_GetObjectItemCaseSensitive(j, "ok") : NULL;
                     if (!j || !cJSON_IsTrue(ok))
-                        fail("interrupt 无 correl",
-                             "后续命令回的不是 ok:true（说明 interrupt 被当成拒收）");
+                        fail("interrupt no correl",
+                             "following command did not reply ok:true (interrupt was treated as a rejection)");
                     else
-                        printf("  ok  %-22s 未被拒收、未产孤儿回执\n",
-                               "interrupt 无 correl");
+                        printf("  ok  %-22s not rejected, no orphan receipt\n",
+                               "interrupt no correl");
                     if (j) cJSON_Delete(j);
                 }
                 close(fd);
@@ -315,9 +328,9 @@ int main(void) {
     unlink(path);
     qz_destroy(rt);
     if (g_fail) {
-        fprintf(stderr, "probe: 有 %d 项不符\n", g_fail);
+        fprintf(stderr, "probe: %d mismatch(es)\n", g_fail);
         return 1;
     }
-    printf("probe: 拒收路径的帧全部合法且可配对\n");
+    printf("probe: every reject-path frame is valid and pairable\n");
     return 0;
 }

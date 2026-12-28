@@ -99,6 +99,27 @@ int qz_compile(const char *source, size_t len, const char *filename,
 `SyntaxError: invalid version` 失败。请分发源码并在部署环境按目标构建编译。
 见[字节码编译](/zh/guide/bytecode)。
 
+## `qz_add_ca_pem`
+
+```c
+int qz_add_ca_pem(qz_t *rt, const char *pem);
+```
+
+把 PEM CA 证书追加到本运行时的信任库。系统 CA 仍会加载；该库在系统 CA
+**之后**解析，因此只增加信任根，绝不替换或削弱系统信任。证书校验本身不变：
+始终 `VERIFY_REQUIRED` 加主机名校验，没有跳过校验的开关。可对多张证书重复
+调用；PEM 会被拷贝。成功返回 `0`，参数非法或 OOM 返回 `-1`。
+
+- 在 `qz_create` 之后、启动脚本运行之前调用：该函数无锁，握手进行中的并发
+  调用不受保护。
+- **ISOLATED**（默认）：宿主与主运行时是两个进程。在宿主侧 `qz_t` 上调用，
+  写入的是*宿主*进程的信任库，而 TLS 握手发生在 `qzjs-rt` 子进程里，子进程
+  的库仍为空——调用会静默失效，`fetch` 以 `X509 verification failed` 失败。
+  请用 `QZ_CA_FILE` 环境变量把根证书传给子进程（值为 PEM 文件路径；
+  `qzjs --ca` 是它的 CLI 前端）。
+- **THREAD**：直接生效，无需环境变量。
+- `QZ_WITH_TLS=OFF` 时调用仍成功；只是没有消费者。
+
 ## 消息
 
 ### `qz_post_message`
@@ -221,6 +242,8 @@ if (rc == QZ_PING_UNAVAILABLE) {
 
 ```c
 int  qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms);
+int  qz_recv_message_ex(qz_t *rt, char **json, size_t *len,
+                        qz_message_meta_t *meta, int timeout_ms);
 void qz_free_message(void *json);
 int  qz_message_fd(qz_t *rt);
 ```
@@ -230,6 +253,13 @@ int  qz_message_fd(qz_t *rt);
 ```c
 int qz_recv_message(qz_t *rt, char **json, size_t *len, int timeout_ms);
 ```
+
+每条出站消息还带有 C 层在发送点记录的来源元数据（JS 无法伪造）：
+
+- `source`：`QZ_MESSAGE_SOURCE_RUNTIME`（qzjs 内部回执/事件）、`QZ_MESSAGE_SOURCE_CRASH`（未捕获错误/崩溃上报）、`QZ_MESSAGE_SOURCE_SCRIPT`（用户脚本 `postMessage`，不可信）。
+- `context`：`QZ_MESSAGE_CONTEXT_MAIN` 或 `QZ_MESSAGE_CONTEXT_WORKER`（附 `worker_id`）。
+
+`qz_recv_message_ex` 与 `qz_recv_message` 契约相同，额外填充 `qz_message_meta_t`；JSON 载荷格式不变。
 
 取出邮箱中最旧的一条消息。
 

@@ -1,6 +1,6 @@
-// test_fetch_stream_gtest.cpp — fetch 流式路径（执行模型 A / mock_libuv）
-// fetch 内部走 pal.httpRequestStream：onHeaders resolve fetch promise（Response
-// 带 ReadableStream body），onData enqueue，onEnd(0) 关流 → resp.text() 完成。
+// test_fetch_stream_gtest.cpp -- fetch streaming path (execution model A / mock_libuv)
+// fetch internally goes through pal.httpRequestStream: onHeaders resolves the fetch promise (a Response
+// with a ReadableStream body), onData enqueues, onEnd(0) closes the stream -> resp.text() completes.
 #include "test_host.h"
 #include <cstring>
 
@@ -66,11 +66,11 @@ TEST_F(FetchStreamTest, TextReadsFullStreamingBody) {
 }
 
 // ================================================================
-// fetch redirect 语义（redirect:'error' / 'manual' / 'follow'）
+// fetch redirect semantics (redirect:'error' / 'manual' / 'follow')
 // ================================================================
 
 TEST_F(FetchStreamTest, RedirectErrorRejects) {
-    /* redirect:'error'：遇到 3xx 必须 reject，绝不返回 response */
+    /* redirect:'error': a 3xx must reject, never return a response */
     const char *resp =
         "HTTP/1.1 302 Found\r\n"
         "Location: http://test.local/other\r\n"
@@ -88,12 +88,12 @@ TEST_F(FetchStreamTest, RedirectErrorRejects) {
 
     std::string v;
     ASSERT_TRUE(host_poll_until_value(h, "_redirect_err", "rejected", &v, 30000));
-    /* 不能 resolve */
+    /* must not resolve */
     EXPECT_NE(std::string::npos, v.find("rejected")) << "got: " << v;
 }
 
 TEST_F(FetchStreamTest, RedirectManualStatusZero) {
-    /* redirect:'manual'：返回 status=0 的空 Response（opaqueredirect），不跟随 */
+    /* redirect:'manual': returns an empty Response with status=0 (opaqueredirect), no following */
     const char *resp =
         "HTTP/1.1 302 Found\r\n"
         "Location: http://test.local/other\r\n"
@@ -115,7 +115,7 @@ TEST_F(FetchStreamTest, RedirectManualStatusZero) {
 }
 
 TEST_F(FetchStreamTest, RedirectFollow) {
-    /* redirect:'follow'（默认）：跟随 Location 重新请求，最终拿到 200 body */
+    /* redirect:'follow' (default): follows Location and re-requests, finally getting the 200 body */
     const char *resp302 =
         "HTTP/1.1 302 Found\r\n"
         "Location: http://test.local/final\r\n"
@@ -144,9 +144,9 @@ TEST_F(FetchStreamTest, RedirectFollow) {
 }
 
 // ================================================================
-// fetch 请求体（serializeBody + whenBodyReady 链路）：
-// body 统一序列化为字节（Uint8Array）传给 pal.httpRequestStream，
-// stream body 异步读取完成后再发请求。
+// fetch request body (serializeBody + whenBodyReady chain):
+// the body is uniformly serialized to bytes (Uint8Array) and passed to pal.httpRequestStream;
+// for a stream body the request is sent only after the async read completes.
 // ================================================================
 
 TEST_F(FetchStreamTest, PostStringBody) {
@@ -193,7 +193,7 @@ TEST_F(FetchStreamTest, PostUint8ArrayBody) {
 }
 
 TEST_F(FetchStreamTest, PostReadableStreamBody) {
-    /* stream body：serializeBody 异步读取全部 chunk 后再发请求 */
+    /* stream body: serializeBody reads all chunks asynchronously before sending the request */
     const char *resp =
         "HTTP/1.1 200 OK\r\n"
         "Content-Length: 2\r\n"
@@ -218,7 +218,7 @@ TEST_F(FetchStreamTest, PostReadableStreamBody) {
 }
 
 TEST_F(FetchStreamTest, PostStreamErrorRejects) {
-    /* stream 读取失败 → whenBodyReady 的 reject 分支 */
+    /* stream read failure -> the reject branch of whenBodyReady */
     const char *resp =
         "HTTP/1.1 200 OK\r\n"
         "Content-Length: 2\r\n"
@@ -239,4 +239,82 @@ TEST_F(FetchStreamTest, PostStreamErrorRejects) {
 
     std::string v;
     ASSERT_TRUE(host_poll_until_value(h, "_post", "rejected", &v, 30000));
+}
+
+// Incoming request bodies are streams: consuming them must read the stream,
+// not stringify it ("[object Object]"). A Node Readable passed by a compat
+// layer has no getReader, only Symbol.asyncIterator.
+TEST_F(FetchStreamTest, RequestTextConsumesStreamBody) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _req_text = null;\n"
+        "var _rs = new ReadableStream({\n"
+        "  start: function(c){ c.enqueue(new TextEncoder().encode('hel'));\n"
+        "                       c.enqueue(new TextEncoder().encode('lo')); c.close(); }\n"
+        "});\n"
+        "new Request('http://x/', {method:'POST', body:_rs}).text()\n"
+        "  .then(function(t){ _req_text = t; })\n"
+        "  .catch(function(e){ _req_text = 'error:' + e.message; });\n"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_req_text", "hello", &v, 30000));
+}
+
+TEST_F(FetchStreamTest, RequestJsonConsumesAsyncIterableBody) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _req_json = null;\n"
+        "function makeIt(){\n"
+        "  var parts = [new TextEncoder().encode('{\"a\":'), '1}'];\n"
+        "  var i = 0;\n"
+        "  var it = {};\n"
+        "  it[Symbol.asyncIterator] = function(){ return this; };\n"
+        "  it.next = function(){ return i < parts.length\n"
+        "    ? Promise.resolve({done:false, value:parts[i++]}) : Promise.resolve({done:true}); };\n"
+        "  return it;\n"
+        "}\n"
+        "new Request('http://x/', {method:'POST', body:makeIt()}).json()\n"
+        "  .then(function(j){ _req_json = 'a:' + j.a; })\n"
+        "  .catch(function(e){ _req_json = 'error:' + e.message; });\n"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_req_json", "a:1", &v, 30000));
+}
+
+// arrayBuffer used to go through text(), i.e. UTF-8 decode + encode, which
+// corrupts binary bodies.
+TEST_F(FetchStreamTest, RequestArrayBufferKeepsBytes) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _req_ab = null;\n"
+        "new Request('http://x/', {method:'POST', body:new Uint8Array([255, 0, 128])}).arrayBuffer()\n"
+        "  .then(function(b){ _req_ab = Array.from(new Uint8Array(b)).join(','); })\n"
+        "  .catch(function(e){ _req_ab = 'error:' + e.message; });\n"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_req_ab", "255,0,128", &v, 30000));
+}
+
+// A byte Response body stays bytes: body/arrayBuffer used to go through
+// consumeBody + stringToUint8Array (UTF-8 decode/encode), which replaced
+// invalid sequences with U+FFFD and grew the payload.
+TEST_F(FetchStreamTest, ResponseBodyKeepsBinaryBytes) {
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _resp_bin = null;\n"
+        "var _resp = new Response(new Uint8Array([255, 0, 128]));\n"
+        "_resp.arrayBuffer().then(function(b){\n"
+        "  _resp_bin = Array.from(new Uint8Array(b)).join(',');\n"
+        "}).catch(function(e){ _resp_bin = 'error:' + e.message; });\n"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_resp_bin", "255,0,128", &v, 30000));
+
+    ASSERT_TRUE(host_eval(h,
+        "var _resp_body = null;\n"
+        "new Response(new Uint8Array([255, 0, 128])).body.getReader().read().then(function(r){\n"
+        "  _resp_body = Array.from(r.value).join(',');\n"
+        "}).catch(function(e){ _resp_body = 'error:' + e.message; });\n"
+        "0", &out));
+    ASSERT_TRUE(host_poll_until_value(h, "_resp_body", "255,0,128", &v, 30000));
 }

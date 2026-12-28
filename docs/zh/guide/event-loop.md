@@ -52,7 +52,8 @@ static void host_drain(qz_t *rt, int timeout_ms) {
 }
 
 int main(void) {
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script =
         "globalThis.onmessage = function (e) { postMessage('pong'); };";
 

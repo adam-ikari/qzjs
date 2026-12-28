@@ -1,16 +1,19 @@
 /*
- * qzjs Control Plane — 本地端点（CTL-2, §2.3）
+ * qzjs Control Plane -- local endpoint (CTL-2, §2.3)
  *
- * config.control_plane=LOCAL 时 runtime 在本机监听一个 uv_pipe（AF_UNIX）：
- * 外部控制器（qzjs-ctl）连上后按「一行一条命令」发 JSON，回执按 correl 配对
- * 写回同一连接。端点只是生产者——收到的字节走 qz_control_sink 同一入口，
- * 不引入第二执行路径（与 qz_control 共用登记/派发/回执机制）。
+ * With config.control_plane=LOCAL the runtime listens on a local uv_pipe
+ * (AF_UNIX): an external controller (qzjs-ctl) connects and sends JSON "one
+ * command per line", and receipts are written back to the same connection paired
+ * by correl. The endpoint is only a producer -- received bytes go through the same
+ * qz_control_sink entry, no second execution path is introduced (registration/
+ * dispatch/receipt mechanics are shared with qz_control).
  *
- * 认证（§4.2）：unix pipe 文件权限即认证——socket 0600 + SO_PEERCRED 校验
- * peer uid 与 owner 一致，异 uid connect 直接断。首版无 token、无 ACL。
+ * Authentication (§4.2): the unix pipe file permissions are the authentication --
+ * socket 0600 plus SO_PEERCRED verifying the peer uid matches the owner; a connect
+ * from another uid is dropped. The first version has no token, no ACL.
  *
- * 设计：docs/plans/2026-09-04-control-plane-design.md §2.3、§4.2、§6 CTL-2。
- * 仅真实 libuv 构建编入（mock 构建无 uv_pipe；见 CMakeLists）。
+ * Design: docs/plans/2026-09-04-control-plane-design.md §2.3, §4.2, §6 CTL-2.
+ * Compiled only in real libuv builds (mock builds have no uv_pipe; see CMakeLists).
  */
 
 #include "base/qz_rt.h"
@@ -23,9 +26,10 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 
-/* struct ucred / SO_PEERCRED 是 Linux 内核 ABI。<sys/socket.h> 只在
- * _GNU_SOURCE 下暴露该结构，而本项目编译带 _POSIX_C_SOURCE（严格 C99），
- * 故此处按内核 ABI 本地声明（layout 稳定；端点本就 Linux-only，§7）。 */
+/* struct ucred / SO_PEERCRED is a Linux kernel ABI. <sys/socket.h> exposes that
+ * struct only under _GNU_SOURCE, and this project compiles with _POSIX_C_SOURCE
+ * (strict C99), so it is declared locally per the kernel ABI (stable layout; the
+ * endpoint is Linux-only anyway, §7). */
 #ifndef SO_PEERCRED
 #define SO_PEERCRED 17
 #endif
@@ -35,25 +39,26 @@ struct qz_peercred {
     gid_t gid;
 };
 
-/* 缺省端点路径序号（进程内唯一，供 /tmp/qzjs-<pid>-<n>.ctl）。 */
+/* Sequence for default endpoint paths (unique within the process, for
+ * /tmp/qzjs-<pid>-<n>.ctl). */
 static unsigned g_ctl_seq;
 
 struct qz_ctl_conn_s {
     uv_pipe_t pipe;
     qz_t   *rt;
-    char     *buf;              /* 换行分帧累积缓冲 */
+    char     *buf;              /* accumulator for newline-delimited framing */
     size_t    len;
     size_t    cap;
     int       closed;
     struct qz_ctl_conn_s *next;
 };
 
-/* ── 回执写回（loop 线程独占） ── */
+/* ── Receipt write-back (loop thread exclusive) ── */
 
 static void conn_write_cb(uv_write_t *req, int status)
 {
     QZ_UNUSED(status);
-    free(req->data);            /* uv_buf_t.base（malloc 缓冲） */
+    free(req->data);            /* uv_buf_t.base (malloc'd buffer) */
     free(req);
 }
 
@@ -64,7 +69,7 @@ void qz_ctl_conn_write(void *conn_v, const char *json, size_t len)
     char *out = (char *)malloc(len + 2);
     if (!out) return;
     memcpy(out, json, len);
-    out[len] = '\n';            /* 换行分帧：一行一条回执 */
+    out[len] = '\n';            /* newline framing: one receipt per line */
     uv_write_t *req = (uv_write_t *)malloc(sizeof *req);
     if (!req) { free(out); return; }
     req->data = out;
@@ -75,7 +80,7 @@ void qz_ctl_conn_write(void *conn_v, const char *json, size_t len)
     }
 }
 
-/* ── 连接生命周期 ── */
+/* ── Connection lifecycle ── */
 
 static void conn_unlink(qz_t *rt, struct qz_ctl_conn_s *c)
 {
@@ -98,7 +103,8 @@ static void conn_close(struct qz_ctl_conn_s *c)
     if (c->closed) return;
     c->closed = 1;
     uv_read_stop((uv_stream_t *)&c->pipe);
-    /* 清理其名下未完成回执条目：条目 sink 悬垂会导致回执写 UAF。 */
+    /* Clear its outstanding receipt entries: a dangling entry sink would make
+     * receipt writes a UAF. */
     qz_ctl_conn_drop(c->rt, c);
     conn_unlink(c->rt, c);
     c->pipe.data = c;
@@ -116,7 +122,7 @@ static void conn_alloc_cb(uv_handle_t *h, size_t suggested, uv_buf_t *b)
 static void conn_read_cb(uv_stream_t *s, ssize_t nread, const uv_buf_t *b)
 {
     struct qz_ctl_conn_s *c = (struct qz_ctl_conn_s *)s->data;
-    if (nread < 0) {            /* EOF/错误：客户端断开 */
+    if (nread < 0) {            /* EOF/error: the client disconnected */
         free(b->base);
         conn_close(c);
         return;
@@ -136,36 +142,47 @@ static void conn_read_cb(uv_stream_t *s, ssize_t nread, const uv_buf_t *b)
     c->len += (size_t)nread;
     free(b->base);
 
-    /* 换行分帧：完整行 → 端点命令入口（同一执行路径 + target 树路由）。 */
+    /* Newline framing: complete lines → the endpoint command entry (same execution
+     * path + target tree routing). */
     size_t start = 0;
     for (size_t i = 0; i < c->len; i++) {
         if (c->buf[i] != '\n') continue;
         size_t llen = i - start;
         if (llen > 0) {
-            /* 拒收（缺 correl / 保留命名空间）必须回一句话，不能默默吞掉。
-             * 同一个文件里的兄弟分支对「无此 target」是会写 NOT_FOUND 回执的，
-             * 两处自相矛盾；而「没有回执、没有错误帧、连接也不关」正是这批改动
-             * 要消灭的静默失败——客户端只会一直等到自己超时。
+            /* Rejections (missing correl / reserved namespace) must say
+             * something, never be swallowed silently. The sibling branch in the
+             * same file writes a NOT_FOUND receipt for "no such target", which
+             * contradicts this; and "no receipt, no error frame, connection stays
+             * open" is exactly the silent failure this batch of changes aims to
+             * eliminate -- the client would just wait for its own timeout.
              *
-             * 只为**专用拒收码**回帧（-2 缺 correl / -3 保留命名空间）。别的非零
-             * 码不是拒收：path 前投的 ctl_forward 对「无此槽位」也返回 -1，那条
-             * 路由 qz_control_endpoint_cmd 内部自己回 NOT_FOUND（见 control.c），
-             * 这里再发一条就成了误导。
+             * Frames are sent only for the **dedicated reject codes** (-2 missing
+             * correl / -3 reserved namespace). Other non-zero codes are not
+             * rejections: ctl_forward in path forwarding also returns -1 for "no
+             * such slot", and that route already replies NOT_FOUND inside
+             * qz_control_endpoint_cmd (see control.c), so another frame here would
+             * be misleading.
              *
-             * 两条纪律，都是被实测打出来的：
-             *  · **不带尾 \n**。qz_ctl_conn_write 无条件在末尾补一个 \n（换行分
-             *    帧）。字面量里再带一个就多出一个**空帧**，按行分帧的客户端会把它
-             *    读成一条零长帧，然后 json.loads("") 抛异常。同文件 control.c 的
-             *    NOT_FOUND 帧用 snprintf、不带尾换行，就是这个约定。
-             *  · **纯 ASCII，且 JSON 转义层数要对**。C 源码里写 \" 只让字符串里
-             *    出现一个裸 "，拼进 JSON 会在此处截断 error 串——整帧变成非法
-             *    JSON，客户端拿到的是解析异常而不是诊断（这正是第一版写错的地方：
-             *    json.loads 在第 53 列就失败）。嵌引号在 C 记法里要写 \\\"，
-             *    即 JSON 层面的 \"。非 ASCII（em-dash）也换成 ASCII：裸 UTF-8 在
-             *    JSON 串里虽合法，但对端按 Latin-1 解码就是乱码。
-             *  · -3 的 correl 是拿得到的（control.c 先校验它非空、再判命名空间），
-             *    所以经 correl_out 出参取出来、回显在帧里；-2 取不到，帧里写
-             *    "correl":null，让客户端分得清「这帧没有配对键」与「这帧格式坏了」。 */
+             * Two rules, both learned from real failures:
+             *  · **No trailing \n**. qz_ctl_conn_write unconditionally appends a
+             *    \n (newline framing). Another one in the literal creates an extra
+             *    **empty frame**, which a line-framing client reads as a zero-length
+             *    frame and then json.loads("") throws. The NOT_FOUND frame in
+             *    control.c uses snprintf without a trailing newline for this reason.
+             *  · **Pure ASCII, and the JSON escaping levels must be right**. In C
+             *    source \" puts a bare " in the string, which truncates the error
+             *    string when spliced into JSON -- the whole frame becomes invalid
+             *    JSON and the client gets a parse error instead of the diagnostic
+             *    (this is exactly what the first version got wrong: json.loads failed
+             *    at column 53). An embedded quote is written \\\" in C, i.e. \" at
+             *    the JSON level. Non-ASCII (em-dash) is replaced with ASCII too: raw
+             *    UTF-8 is legal in a JSON string, but a peer decoding as Latin-1 sees
+             *    mojibake.
+             *  · -3's correl is available (control.c validates it non-empty first,
+             *    then checks the namespace), so it is taken through the correl_out
+             *    out-param and echoed in the frame; -2 has none, so the frame writes
+             *    "correl":null, letting the client tell "this frame has no pairing
+             *    key" apart from "this frame is malformed". */
             char *rej_correl = NULL;
             int r = qz_control_endpoint_cmd(c->rt, c->buf + start, llen, c,
                                              &rej_correl);
@@ -192,19 +209,23 @@ static void conn_read_cb(uv_stream_t *s, ssize_t nread, const uv_buf_t *b)
                                     "(correl len=%zu)\n",
                             rej_correl ? strlen(rej_correl) : (size_t)0);
             } else if (r == -4) {
-                /* 命令没能进队列 ⇒ 不会有回执。不说，客户端就干等到超时。
-                 * 这条与「转发失败会回 NOT_FOUND」是同一类问题：早先这里对 -1
-                 * 全部静默，于是同一个函数里转发失败有回执、入队失败没回执。 */
+                /* The command never entered the queue ⇒ no receipt will come.
+                 * Saying nothing leaves the client waiting for its timeout. Same
+                 * class of problem as "forward failure replies NOT_FOUND": earlier
+                 * this was fully silent for -1, so within the same function a
+                 * forward failure had a receipt but an enqueue failure had none. */
                 static const char kEnq[] =
                     "{\"ctl\":true,\"ok\":false,"
                     "\"error\":\"command could not be enqueued; no receipt will "
                     "come for it\",\"code\":\"INTERNAL\"}";
                 qz_ctl_conn_write(c, kEnq, sizeof kEnq - 1);
             } else if (r == -5) {
-                /* 前投失败：NOT_FOUND 帧已由 qz_control_endpoint_cmd 写出。 */
+                /* Forwarding failed: the NOT_FOUND frame was already written by
+                 * qz_control_endpoint_cmd. */
             } else if (r != 0) {
-                /* 其余 -1（rt/magic 非法、control_plane 非 LOCAL、malloc 失败）。
-                 * 也要说话：同文件兄弟分支从不沉默，没有理由这里例外。 */
+                /* The rest (-1: bad rt/magic, control_plane not LOCAL, malloc
+                 * failure). It must speak up too: sibling branches in this file
+                 * never stay silent, there is no reason for an exception here. */
                 static const char kInternal[] =
                     "{\"ctl\":true,\"ok\":false,"
                     "\"error\":\"control command could not be accepted\","
@@ -221,7 +242,7 @@ static void conn_read_cb(uv_stream_t *s, ssize_t nread, const uv_buf_t *b)
     }
 }
 
-/* ── 接受连接（loop 线程） ── */
+/* ── Accepting connections (loop thread) ── */
 
 static int conn_peer_uid(uv_pipe_t *p, uid_t *out)
 {
@@ -251,7 +272,8 @@ static void listener_cb(uv_stream_t *s, int status)
         uv_close((uv_handle_t *)&c->pipe, conn_close_cb);
         return;
     }
-    /* 认证：SO_PEERCRED uid 必须与端点 owner 一致，否则直接断（§4.2）。 */
+    /* Authentication: the SO_PEERCRED uid must match the endpoint owner, otherwise
+     * drop it (§4.2). */
     uid_t puid = (uid_t)-1;
     if (conn_peer_uid(&c->pipe, &puid) != 0 || puid != getuid()) {
         uv_close((uv_handle_t *)&c->pipe, conn_close_cb);
@@ -262,7 +284,7 @@ static void listener_cb(uv_stream_t *s, int status)
     uv_read_start((uv_stream_t *)&c->pipe, conn_alloc_cb, conn_read_cb);
 }
 
-/* ── 端点生命周期 ── */
+/* ── Endpoint lifecycle ── */
 
 int qz_ctl_endpoint_init(qz_t *rt)
 {
@@ -276,8 +298,9 @@ int qz_ctl_endpoint_init(qz_t *rt)
     else
         snprintf(path, sizeof path, "%s", cfg);
 
-    /* 缺省路径下清理上次崩溃残留的 socket（bind 对已存在路径返回 EADDRINUSE）；
-     * 显式路径归调用方管理，自动 unlink 会误删别人的端点。 */
+    /* For default paths, clean up the socket left by a previous crash (bind returns
+     * EADDRINUSE on an existing path); explicit paths are the caller's to manage,
+     * an automatic unlink would delete someone else's endpoint. */
     if (defaulted) unlink(path);
 
     rt->ctl_pipe_path = strdup(path);
@@ -290,7 +313,7 @@ int qz_ctl_endpoint_init(qz_t *rt)
     }
     rt->ctl_listener.data = rt;
     if (uv_pipe_bind(&rt->ctl_listener, path) != 0) goto fail;
-    /* 端点权限 0600：unix pipe 权限即认证（§4.2）。 */
+    /* Endpoint permissions 0600: unix pipe permissions are the authentication (§4.2). */
     if (chmod(path, 0600) != 0) goto fail;
     if (uv_listen((uv_stream_t *)&rt->ctl_listener, 16, listener_cb) != 0)
         goto fail;
@@ -298,7 +321,7 @@ int qz_ctl_endpoint_init(qz_t *rt)
     return 0;
 
 fail:
-    uv_close((uv_handle_t *)&rt->ctl_listener, NULL);   /* rt 内嵌，无需释放 */
+    uv_close((uv_handle_t *)&rt->ctl_listener, NULL);   /* embedded in rt, nothing to free */
     unlink(path);
     free(rt->ctl_pipe_path);
     rt->ctl_pipe_path = NULL;

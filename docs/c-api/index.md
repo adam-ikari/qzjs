@@ -21,7 +21,8 @@ qzjs exposes a small, focused C API surface. Every function operates on an opaqu
 #include <stdio.h>
 
 int main(void) {
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script = "globalThis.onmessage = function (e) { postMessage(e.data); };";
     qz_t *rt = qz_create(&cfg);
     if (!rt) { fprintf(stderr, "create failed\n"); return 1; }

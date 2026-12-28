@@ -1,13 +1,14 @@
 /*
- * qzjs — wasm: 在 qzjs 里执行 WebAssembly
+ * qzjs — wasm: executing WebAssembly in qzjs
  *
- * qzjs 的定位是 JS + Wasm 双引擎。本示例把一个手写的最小 WASM 模块
- * （导出 add(i32, i32) -> i32）喂给 WebAssembly.instantiate，然后调用它。
+ * qzjs is positioned as a dual JS + Wasm engine. This example feeds a
+ * hand-written minimal WASM module (exporting add(i32, i32) -> i32) to
+ * WebAssembly.instantiate, then calls it.
  *
- * 运行：
+ * Run:
  *   ./build/qzjs examples/wasm/wasm.js
- * 或（REPL 等价）：
- *   ./build/qzjs -e 'WebAssembly'           # 应打印函数
+ * or (REPL equivalent):
+ *   ./build/qzjs -e 'WebAssembly'           # should print a function
  */
 (async () => {
 const bytes = new Uint8Array([
@@ -19,13 +20,13 @@ const bytes = new Uint8Array([
   0x6a, 0x0b, // code: local.get 0, local.get 1, i32.add, end
 ]);
 
-console.log('WebAssembly 可用:', typeof WebAssembly !== 'undefined');
+console.log('WebAssembly available:', typeof WebAssembly !== 'undefined');
 
 const { instance } = await WebAssembly.instantiate(bytes);
 console.log('wasm add(2, 3) =', instance.exports.add(2, 3));
 console.log('wasm add(-1, 1) =', instance.exports.add(-1, 1));
 
-// 动态实例化（从服务端拉模块也同理：fetch → arrayBuffer → instantiate）
+// Dynamic instantiation (pulling a module from a server works the same way: fetch → arrayBuffer → instantiate)
 const again = await WebAssembly.instantiate(bytes.buffer);
 console.log('reinstantiate add(40, 2) =', again.instance.exports.add(40, 2));
 })();

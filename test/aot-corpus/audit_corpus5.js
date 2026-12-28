@@ -1,6 +1,6 @@
-// 差分审计语料（第五批）：容器深用 / 展开位置 / 类静态继承 / 错误传播 / JSON 边界 / 数字格式 / 求值顺序。
+// Differential audit corpus (batch 5): deep container use / spread positions / class static inheritance / error propagation / JSON edges / number formatting / evaluation order.
 module.exports = [
-  // ---------- 容器深用 ----------
+  // ---------- deep container use ----------
   { name: "map-ops", fn: "f", ts: `export function f(): any {
   const m: any = new Map();
   m.set(1, "a"); m.set(2, "b");
@@ -44,7 +44,7 @@ module.exports = [
   got.push(3);
   return JSON.stringify(m.get("k")) + "|" + arr.length + "|" + m.size;
 }` },
-  // ---------- 展开位置 ----------
+  // ---------- spread positions ----------
   { name: "spread-in-array-nested", fn: "f", ts: `export function f(): any {
   const a: any = [1, 2];
   const b: any = [...a, ...[3, 4], 5];
@@ -67,7 +67,7 @@ module.exports = [
   out.push(g(...[], 9));
   return out.join("|");
 }` },
-  // ---------- 类静态继承 / 求值顺序 ----------
+  // ---------- class static inheritance / evaluation order ----------
   { name: "static-inherit-chain", fn: "f", ts: `class A { static v: any = 1; static get v2(): any { return this === undefined ? -1 : A.v * 2; } static m(): any { return "A"; } }
 class B extends A { static m(): any { return "B" + A.m(); } }
 class C extends B { }
@@ -99,7 +99,7 @@ export function f(): any {
   const v = o.a[i++] + o.a[i++] * 10;
   return v + "|" + i + "|" + o.a.length;
 }` },
-  // ---------- 错误传播 ----------
+  // ---------- error propagation ----------
   { name: "error-propagate-nested", fn: "f", ts: `export function f(): any {
   function inner() { throw new Error("deep"); }
   function middle() { inner(); }
@@ -126,7 +126,7 @@ export function f(): any {
   }
   return out.join("|");
 }` },
-  // ---------- JSON / 物化 ----------
+  // ---------- JSON / materialization ----------
   { name: "json-array-objects", fn: "f", ts: `class R { id: any; tags: any; constructor(i: any, t: any) { this.id = i; this.tags = t; } }
 export function f(): any {
   const rows: any = [new R(1, ["a"]), new R(2, [])];
@@ -159,7 +159,7 @@ export function f(): any {
   out.push(JSON.stringify(p));
   return out.join("|");
 }` },
-  // ---------- 数字 / 字符串格式 ----------
+  // ---------- number / string formatting ----------
   { name: "num-format-more", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push((1234.5678).toFixed(0));

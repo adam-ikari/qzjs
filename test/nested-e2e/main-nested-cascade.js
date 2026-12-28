@@ -1,5 +1,5 @@
-/* 嵌套 spawn e2e：主RT 脚本，起 worker→孙 且监听 worker 的 error（§9.3）。
- * 用于死亡级联用例：worker 被杀时主RT 须 dispatch onerror 且自身存活。 */
+/* Nested spawn e2e: main RT script, starts worker->grandchild and listens for the worker's error (section 9.3).
+ * Used by the death-cascade case: when the worker is killed, the main RT must dispatch onerror and stay alive. */
 var keep = setInterval(function () {}, 100);
 var w = new Worker('file:///home/gem/project/qzjs/test/nested-e2e/worker_spawn_child_hold.js');
 w.onerror = function (e) {

@@ -1,4 +1,4 @@
-/* 嵌套 storage e2e：主RT（owner）。 */
+/* Nested storage e2e: main RT (owner). */
 var keep = setInterval(function () {}, 50);
 localStorage.clear();
 localStorage.setItem('gk1', 'gv1');

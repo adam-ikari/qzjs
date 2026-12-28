@@ -1,7 +1,8 @@
 #!/bin/bash
-# SW-2 e2e — Cache API 集成：install pre-cache（addAll）命中 / 未命中网络
-# 回填 put / 回填后缓存命中（serve 计数不涨）/ 放行请求证明计数。
-# 期望输出逐行匹配。用法: bash test/service_worker_sw2_e2e.sh <path-to-qzjs>
+# SW-2 e2e - Cache API integration: install pre-cache (addAll) hit / miss goes
+# to network and back-fills with put / cached hit after back-fill (serve count
+# unchanged) / passthrough request proves the count.
+# Expected output is matched line by line. Usage: bash test/service_worker_sw2_e2e.sh <path-to-qzjs>
 set -u
 AM="${1:-./build_grpc2/qzjs}"
 DIR="$(cd "$(dirname "$0")/sw-e2e" && pwd)"

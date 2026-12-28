@@ -112,13 +112,13 @@ identity:
 #include <qzjs/qzjs.h>
 #include "base/qz_types.h" /* QZ_UNUSED */
 
-/* 扩展自己的东西：qzjs 不提供任何 per-runtime 宿主数据通道。 */
+/* Extension-owned data: qzjs provides no per-runtime host data channel. */
 typedef struct { int refcount; } my_state_t;
 
 #define MAX_INSTANCES 64
 typedef struct { qz_t *rt; my_state_t *state; } ext_instance_t;
 
-static ext_instance_t instances[MAX_INSTANCES];   /* 或按 rt 索引的哈希表 */
+static ext_instance_t instances[MAX_INSTANCES];   /* or a hash table indexed by rt */
 
 static ext_instance_t *find_or_create_instance(ext_instance_t *tab, size_t cap,
                                               qz_t *rt) {
@@ -131,7 +131,7 @@ static ext_instance_t *find_or_create_instance(ext_instance_t *tab, size_t cap,
             return &tab[i];
         }
     }
-    return NULL;   /* 表满：显式失败，不静默复用别人的槽 */
+    return NULL;   /* table full: fail explicitly, do not silently reuse someone else's slot */
 }
 
 static my_state_t *my_per_rt_state_new(void) { return calloc(1, sizeof(my_state_t)); }

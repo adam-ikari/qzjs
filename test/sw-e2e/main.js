@@ -1,7 +1,7 @@
-/* SW-0 e2e — 4 场景顺序覆盖：①register→activated ②install→activate 顺序
- * ③postMessage 往返 ④同 URL 重注册（SW-3：字节未变 → 不触发 install、不替换）。
- * keepalive interval 必需：CLI eval 返回后 wait_idle 需要 loop 上有活动
- * handle，纯 promise 链会被判 idle 提前 teardown。 */
+/* SW-0 e2e - 4 scenarios in order: 1) register->activated 2) install->activate order
+ * 3) postMessage round trip 4) re-register same URL (SW-3: bytes unchanged -> no install, no replacement).
+ * keepalive interval required: after CLI eval returns, wait_idle needs an active
+ * handle on the loop, otherwise a pure promise chain is judged idle and torn down early. */
 var SW_URL = 'file://__SW_DIR__/sw.js';
 var keepalive = setInterval(function () {}, 50);
 var ccCount = 0;

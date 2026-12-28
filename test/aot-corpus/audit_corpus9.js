@@ -1,6 +1,6 @@
-// 差分审计语料（第九批）：ES2023/2024 新 API / super / ToPrimitive 强制转换 / delete·in / 迭代器·Map·Set / 类深水。
+// Differential audit corpus (batch 9): ES2023/2024 new APIs / super / ToPrimitive coercion / delete·in / iterators·Map·Set / class deep water.
 module.exports = [
-  // ---------- ES2023 数组新 API ----------
+  // ---------- ES2023 new array APIs ----------
   { name: "arr-tosorted-toreversed-with", fn: "f", ts: `export function f(): any {
   const a: any = [3, 1, 2];
   const out: any = [];
@@ -10,7 +10,7 @@ module.exports = [
   out.push(a.toSpliced ? a.toSpliced(0, 1).join(",") : "na");
   out.push(a.findLast((x: any) => x > 1));
   out.push(a.findLastIndex((x: any) => x > 1));
-  out.push(a.join(","));                      // 原数组不变
+  out.push(a.join(","));                      // the original array is unchanged
   return out.join("|");
 }` },
   // ---------- ES2024 Object.groupBy / Map.groupBy ----------
@@ -28,7 +28,7 @@ module.exports = [
   } else out.push("na");
   return out.join("|");
 }` },
-  // ---------- Object.hasOwn / 迭代器辅助 ----------
+  // ---------- Object.hasOwn / iterator helpers ----------
   { name: "obj-hasown", fn: "f", ts: `export function f(): any {
   const o: any = { a: 1 };
   const out: any = [];
@@ -41,7 +41,7 @@ module.exports = [
   out.push(o.hasOwnProperty("a") ? 1 : 0);
   return out.join("|");
 }` },
-  // ---------- 类深水：继承 + super 属性 + 静态继承 ----------
+  // ---------- class deep water: inheritance + super properties + static inheritance ----------
   { name: "class-super-prop", fn: "f", ts: `class A { x: any = 1; get y(): any { return 10; } set y(v: any) { this.x = v; } m(): any { return "A"; } }
 class B extends A { x: any = 2; get z(): any { return this.x + super.y; } m(): any { return "B" + super.m(); } }
 export function f(): any {
@@ -65,7 +65,7 @@ export function f(): any {
   out.push(B.v, A.v);
   return out.join("|");
 }` },
-  // ---------- ToPrimitive 强制转换 ----------
+  // ---------- ToPrimitive coercion ----------
   { name: "toprimitive-tostring-valueof", fn: "f", ts: `class Money { n: any; constructor(n: any) { this.n = n; } toString(): any { return "$" + this.n; } valueOf(): any { return this.n; } }
 class OnlyStr { toString(): any { return "S"; } }
 export function f(): any {
@@ -110,7 +110,7 @@ export function f(): any {
   out.push(a[1] === undefined ? 1 : 0);
   return out.join("|");
 }` },
-  // ---------- 迭代器 / Map / Set ----------
+  // ---------- iterators / Map / Set ----------
   { name: "map-set-iteration", fn: "f", ts: `export function f(): any {
   const m: any = new Map([["a", 1], ["b", 2]]);
   const out: any = [];
@@ -153,7 +153,7 @@ export function f(): any {
   out.push(Math.hypot(...[3, 4]));
   return out.join("|");
 }` },
-  // ---------- 字符串新 API ----------
+  // ---------- new string APIs ----------
   { name: "str-replaceall-at-raw", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push("a-b-c".replaceAll("-", "+"));
@@ -178,7 +178,7 @@ export function f(): any {
   out.push("B".localeCompare("A"));
   return out.join("|");
 }` },
-  // ---------- 数字 / 解析 ----------
+  // ---------- numbers / parsing ----------
   { name: "num-big-ints-boundary", fn: "f", ts: `export function f(): any {
   const out: any = [];
   out.push(Number.MAX_SAFE_INTEGER);
@@ -208,7 +208,7 @@ export function f(): any {
   out.push("12" | 0);
   return out.join("|");
 }` },
-  // ---------- 闭包 / 作用域深水 ----------
+  // ---------- closures / scope deep water ----------
   { name: "closure-loop-let-nested", fn: "f", ts: `export function f(): any {
   const fns: any = [];
   for (let i = 0; i < 3; i++) {
@@ -248,7 +248,7 @@ export function f(): any {
   const c = new C();
   return c.m() + "|" + c.n();
 }` },
-  // ---------- try/catch/finally 与返回值 ----------
+  // ---------- try/catch/finally and return values ----------
   { name: "finally-overrides-return", fn: "f", ts: `export function f(): any {
   function a(): any { try { return 1; } finally { return 2; } }
   function b(): any { try { return 1; } catch (e: any) { return 2; } finally { } }
@@ -269,7 +269,7 @@ export function f(): any {
   out.push(r.name);
   return out.join("|");
 }` },
-  // ---------- 泛型/类型擦除边界（语义上应与 JS 一致） ----------
+  // ---------- generics/type-erasure edges (semantics should match JS) ----------
   { name: "ts-erased-generics", fn: "f", ts: `export function f(): any {
   function id<T>(x: T): T { return x; }
   const out: any = [];

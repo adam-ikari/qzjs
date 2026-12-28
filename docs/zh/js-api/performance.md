@@ -31,11 +31,10 @@ console.log(`操作耗时 ${elapsed.toFixed(3)}ms`);
 
 ## performance.timeOrigin
 
-qzjs 运行时创建时的 Unix 时间戳（毫秒）。
+在 qzjs 中恒为 `0`：`now()` 本身已相对于运行时高分辨率时钟的原点，且不跟踪墙钟纪元。
 
 ```js
-let now = performance.timeOrigin + performance.now();
-// 等价于 Date.now()
+performance.timeOrigin + performance.now(); // 不等价于 Date.now()
 ```
 
 ## performance.mark(name)
@@ -60,13 +59,15 @@ performance.mark('a');
 performance.mark('b');
 
 let measure = performance.measure('work', 'a', 'b');
-console.log('持续时间:', measure.duration, 'ms');
+console.log('持续时间:', performance.getEntriesByName('work')[0].duration, 'ms');
 
 // 不带标记：测量自 timeOrigin 以来的时间
 let fullTime = performance.measure('total');
 ```
 
 ### measure() 返回值
+
+`measure()` 返回 `undefined`。记录下来的条目会保留，可用 `performance.getEntriesByName('work')` 取回：
 
 ```js
 {
@@ -103,9 +104,9 @@ console.log(`${result.opsPerSec.toFixed(0)} 次/秒`);
 
 ## 注意事项
 
-- 使用平台的高分辨率单调时钟
-- 分辨率：Linux 上为纳秒级（CLOCK_MONOTONIC），ESP32 上为毫秒级
-- `performance.now()` 保证单调递增（永不倒退）
-- 不支持 `PerformanceObserver` API
-- 不支持 `performance.getEntries()`、`performance.getEntriesByName()`、`performance.clearMarks()`
-- 不支持 `performance.memory` 或 `performance.timing`（浏览器专用）
+- 使用平台的高分辨率单调时钟（`pal.hrtime`），不可用时回退到毫秒级 `pal.timeNow()`
+- `now()` 返回双精度毫秒数，有 `hrtime` 时保留亚毫秒精度
+- `performance.now()` 单调递增（永不倒退）
+- 已实现 `mark()`、`measure()`、`getEntries()`、`getEntriesByName()`、`getEntriesByType()`、`clearMarks()`、`clearMeasures()`
+- `PerformanceObserver` 存在，但同步派发（在 `mark()`/`measure()` 调用内送达，而非微任务）
+- 不支持 `performance.clearResourceTimings()`、`performance.toJSON()`、`performance.memory`、`performance.timing`

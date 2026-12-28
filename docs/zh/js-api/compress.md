@@ -57,11 +57,28 @@ await rs
 let text = new TextDecoder().decode(out[0]); // "hello world"
 ```
 
-不支持的格式名抛 `Error: CompressionStream: unsupported format`。
+不支持的格式名抛 `Error: CompressionStream: unsupported format: <fmt>`（`DecompressionStream:` 同理）。
+
+## 与 HTTP 管道配合
+
+典型用法是压缩 fetch 响应体：
+
+```js
+let res = await fetch('https://example.com/big.json');
+let decompressed = res.body.pipeThrough(new DecompressionStream('gzip'));
+let text = await new Response(decompressed).text();
+```
+
+## 构建选项
+
+压缩功能要求构建时 `QZ_WITH_COMPRESS=ON`（默认）。关闭时这些类仍存在，但可读侧会报 `TypeError: Native compression extension not available`。见[构建选项](/zh/guide/build-options)。
 
 ## 说明
 
-- 原生实现是 `miniz`；构建时需 `QZ_WITH_COMPRESS=ON`（默认开）。
+- 原生实现是 `miniz`。
+- 输入分块应为 `Uint8Array` 或 `ArrayBuffer`（其它类型经 `new Uint8Array(...)` 转换）。
+- 一次性处理：流关闭前完整输入都留在内存里，因此超大流不受内存上限约束。
+- 畸形的、截断的或空的 DEFLATE 输入会让可读侧报错（有迭代次数上限），而不是产出部分输出或永久挂起。
 - `serve()` 的 HTTP handler 可用 `CompressionStream` 生成 `Content-Encoding: gzip`
   响应（见 [serve](/zh/js-api/serve) 与
   [httpserver 示例](https://github.com/adam-ikari/qzjs/tree/master/examples/httpserver)）。

@@ -15,6 +15,8 @@
 | **宿主（host）** | **qzjs 的使用者**：链接 `libqzjs` / 加载 qzjs wasm 的应用——用户 C 程序、node 进程、设备固件 | ❌ libuv、❌ WAMR/wasm3、❌ QuickJS |
 | **qzjs 运行时** | qzjs 项目交付的**全部**实现：引擎托管 + IO 原语 + 进程编排 + polyfill + 控制面。**含 libuv、含 wasm 引擎后端** | ❌ 应用业务逻辑 |
 | **qzvm** | qzjs 内部的**VM 库**：JS 引擎 + `qz.*` 原语 + 调试核（引擎 hook）+ 扩展注册机制 + wasm 引擎绑定（构建形态而定，见 §3.3） | ❌ libuv、❌ 宿主 IO 编排、❌ DAP 传输层（stdio/timer） |
+| **wasm** | 三个不得混用的含义（见 §3.4）：① qzjs 的 WebAssembly 引擎/API（native 形态 `ext_wamr`/`ext_wasm3`，JS 可见的 `WebAssembly` 全局）；② qzvm 的 wasm 构建形态（`libqzvm.wasm` / `libqzvm-qzjs.wasm` guest）；③ AOT 编译器产物（`emitter.js` 的通用 TS→wasm，`qzc`） | ② 无 wasm 引擎、无 polyfill、无 Node 兼容层；③ 不绑定 qzjs/qzvm |
+| **Node 兼容层（node-polyfill / node-compat）** | qzjs 公开 JS API 之上的可选可替换消费者；种子实现 `examples/node-compat/index.ts`，契约见 `docs/dev/node-compat.md` | ❌ qzjs 内核、❌ `src/polyfill` WinterTC bundle、❌ `src/qzvm` / `libqzvm*.wasm` guest、❌ 原生 addon / N-API |
 
 **关键更正**：libuv 与 wasm 后端是 **qzjs 自己的责任**，不是宿主提供的。初版 `IN_MODULE_DESIGN.md` 说「宿主只剩 libuv + WAMR」「host 不链 QuickJS」，把 qzjs 自身的 C 层误称为"宿主"，并暗示"运行时没有 JS"——概念错误，已废。
 
@@ -145,13 +147,15 @@
 | --- | --- | --- |
 | palette 接线（`js_pal_*` 43 个） | `host/bridge.c` | 收 `JSValue` 的包装；**服务宿主 IO**，属 qzjs 边界 |
 | polyfill 注入 | `host/polyfill_load.c` | 宿主加载器 + WinterTC bundle |
-| Web API 扩展内容 | `src/ext/ext_compress.c` `ext_crypto.c` `ext_textcodec.c` | **Web API 能力**（CompressionStream/SubtleCrypto/TextCodec），非 VM 能力——经注册机制装入，但**内容不属 qzvm** |
+| Web API 扩展内容 | `src/ext/ext_compress.c` `ext_crypto.c` `ext_textcodec.c` `qz_text_encoding.c`（+ 生成的 `qz_text_encoding_tables.h`） | **Web API 能力**（CompressionStream/SubtleCrypto/TextCodec，TextEncoder/TextDecoder），非 VM 能力——经注册机制装入，但**内容不属 qzvm**（唯一进 guest 的共享例外见下） |
 | IO 原语 | `io/uv_io.c` | OS 能力 |
 | 进程编排 | `host/worker.c` `ctx_orchestrate.c` | 宿主边界 |
 | 控制面 / DAP 传输层 | `control/control.c` `host/qzjs.c` `debugger_dap.c` | 宿主基础设施；**stdio + timer 皆 OS 依赖**，见约束① |
 | libuv 事件循环 | `host/thread.c` | 宿主线程/loop |
 
 **更正 §2.2 旧说法**：旧文档称「`ext_*` 零 uv，可无痛进 guest」——**错**。它们不在 qzvm，且是 Web API 能力，不应混入 VM 内核。它们通过 `qz_ext_registry` **注册机制**（属 qzvm）被装入。
+
+**共享标准编码例外**：`src/ext/qz_text_encoding.c` + 生成的 `src/ext/qz_text_encoding_tables.h` 是唯一编入 guest 源集的 `src/ext` 代码。它是纯 QuickJS + libc 的 WHATWG Encoding 实现（无宿主 IO、无 libuv、无 polyfill JS）；每个环境各自调用 `qz_text_encoding_init(ctx)` 安装 `TextEncoder`/`TextDecoder` 全局。两档 guest 都编译它，使 AOT guest 的 Encoding API 与宿主的完整 WHATWG 覆盖一致（见 §4）。
 
 ### 3.3 构建形态 × wasm 引擎绑定
 
@@ -163,6 +167,22 @@
 | **in-module** | **不含** | qzvm 自身即 wasm（`libqzvm.wasm`）；宿主已在 wasm 外，无法再嵌 wasm 引擎 |
 
 即 `QZ_PROFILE=in-module` 时 `QZ_WITH_WAMR=QZ_WITH_WASM3=OFF`（已在 `CMakeLists.txt:43-48` 落地），且 `ext_wamr.c`/`ext_wasm3.c` **不进 guest 源集**。
+
+### 3.4 "wasm" 的三个含义（不得互换）
+
+| 含义 | 位置 | 边界 |
+| --- | --- | --- |
+| **① 暴露给 JS 的 WebAssembly 引擎 / API** | qzjs native 形态：`ext_wamr.c` 或 `ext_wasm3.c`（由 `QZ_WITH_WAMR`/`QZ_WITH_WASM3` 选择），注册 `WebAssembly` 全局 | qzjs 面向用户的 WinterTC/WebAssembly 能力；不属于 qzvm 独立最小核；in-module guest **不含** |
+| **② qzvm 编成 wasm（guest 形态）** | `QZ_PROFILE=in-module`：`libqzvm.wasm`（WASI guest）与 `libqzvm-qzjs.wasm`（no-WASI，只 import `qz_host.*`） | qzvm 自身的 wasm 构建形态。含 VM 内核 + guest 入口 + 共享 `qz_text_encoding.c`；**不含** wasm 引擎、**不含** polyfill、**不含** Node 兼容层；guest/host 边界 = `qz_host.*` imports + 导出的生命周期/eval ABI |
+| **③ AOT 编译器产物** | `src/qzvm/aot/emitter.js` TS→wasm；`qzc` 产出 JS + wasm | 通用编译目标：产物只声明标准 wasm imports，不绑定 qzjs/qzvm。imports 由所在宿主兑现（`qz.*` JS shim，或在 in-module 合并时由 guest 内部兑现）。DWARF 调试属编译器/工具链契约，不是 qzvm 能力 |
+
+### 3.5 Node 兼容层（`node-polyfill` / `node-compat`）边界
+
+- **是什么**：qzjs 之上的可选可替换消费者——由「qzjs + 兼容层」产生 Node 兼容效果。种子实现在 `examples/node-compat/index.ts`，契约在 `docs/dev/node-compat.md`。
+- **不得在哪**：**不**在 qzjs 内核（`src/host`、`src/io`、`src/control`、`src/ext`），**不**在 WinterTC polyfill bundle（`src/polyfill/src/**`），**不**在 qzvm（`src/qzvm/**`），**不**编进 `libqzvm.wasm` / `libqzvm-qzjs.wasm`，也**不是** AOT 目标。
+- **契约**：只用 qzjs 公开 JS API（`globalThis.qzjs` 的 `fs`/`storage`/`http2`/`evalScript`/`asyncContext`、WinterTC 全局、`Worker`、timer、W3C fs）；不得读内部 `__native__`/PAL 对象或内部头文件；不加 C 代码，不加载 `.node`/N-API addon。Node 形状的语义（参数、错误码、模块解析）属于该层，不属于 qzjs。
+- **与 wasm/AOT 的关系**：node-compat 只在具备 qzjs 公开 JS API 的环境运行；AOT guest（无 WinterTC polyfill）不在此范围，除非该公开面被提供。
+- **已知偏差（审计 2026-12-24）**：`examples/node-compat/index.ts` 当前仍直接读取 `g.__native__`：`pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`、`os.*` 宿主事实（`cpuCount`/`freemem`/`totalmem`/`uptime`/`machine`/`version`）、`memoryUsage`/`cpuUsage`/`resourceUsage`、`writeStdout`/`writeStderr`、`execSync`。这违反「只用公开 JS API」契约。修法：把所需宿主能力提升为公开 `qzjs` JS API（或在兼容层降级）；不得把 `__native__` 升格为公开契约。
 
 ---
 
@@ -179,7 +199,7 @@ qzjs 运行时
   └─ wasm 内的 qzvm：引擎 + qz.*（无 wasm 引擎，无 libuv，无 DAP 传输层）
 ```
 
-**DAP 不在 in-module 的 wasm 内**（已核实）：guest 源集 = `context.c`/`vm_core.c`/`ext_lifecycle.c`/`guest_entry.c` 四源，**不含 `debugger.c`/`debugger_dap.c`**；且 `QZ_BUILD_DEBUGGER` 默认 OFF。故 in-module 形态（乃至 native 缺省）**无调试能力**——调试核 `debugger.c` 零 OS、本可进 guest，属待补（§6 待办 #6）。
+**DAP 不在 in-module 的 wasm 内**（已核实）：WASI guest 源集 = `context.c`/`vm_core.c`/`ext_lifecycle.c`/`guest_entry.c` + 共享标准编码实现 `../ext/qz_text_encoding.c`；**不含 `debugger.c`/`debugger_dap.c`、`ext_wamr.c`/`ext_wasm3.c`、任何 `src/polyfill` JS bundle，也不含 Node 兼容层**。no-WASI 的 `qzvm-qzjs-guest`（`libqzvm-qzjs.wasm`）另加 `guest_qzjs_host.c`。`QZ_BUILD_DEBUGGER` 默认 OFF，故 in-module 形态（乃至 native 缺省）**无调试能力**——调试核 `debugger.c` 零 OS、本可进 guest，属待补（§6 待办 #6）。
 
 - qzjs **仍持有 JS 运行时**——就是那块 `libqzvm.wasm`。运行时必然有 JS 引擎，永不"没有 JS"。
 - wasm 外的 C 层**不直接**持 `JSContext`（JSContext 在 wasm 内），但它通过 `libqzvm.wasm` 的导出驱动 JS——JS 运行时**属于**这个进程。
@@ -212,3 +232,5 @@ qzjs 运行时
    - **native 内 JS**：走 `debugger.c` + DAP（现状）。
 8. **AOT 不可源码级调试**：WAMR `WASM_ENABLE_DEBUG_AOT`（`aot/debug/jit_debug.c`）**只产 jitdump/perf map**（`perf record` 用），**无行表、无源码映射** → **AOT 执行形态**不可步进。源码级调试须走 **bytecode/interp 形态** + 上面 #5 的 DWARF 段 + debug-interp（AOT 实例被 WAMR 直接拒绝绑调试实例）。
 9. **GC 确定性落地（约束③派生，全部完成）**：① 随机种子注入 ✅（引擎 patch `engine-seed.patch` + `qz_config_t.random_seed` + `QZ_ABI_VERSION` 2 + 宿主 argv/CLI 接线 + worker 派生）、② 显式 GC 驱动点 ✅、③ 接线 `JS_SetGCThreshold` ✅、④ 可观测（`reclaimed_bytes`/`heap_bytes`）✅、⑤ 接线 `JS_SetMemoryLimit` ✅（`qz_config_t.memory_limit` + `rt_host` argv + worker 继承 + e2e `test/test_mem_limit_e2e.sh`，`QZ_ABI_VERSION` 2→3）、⑥ GC 驱动计数/暂停时长 ✅（唯一入口 `qz_gc_drive` 收口三处调用点；`rt->gc_runs/gc_last_us/gc_total_us` 经 `"gc"` op 回执与 `metrics` 暴露）—— 详见 §2 约束③「落地状态」。**附带发现（已修）**：引擎 OOM 是 uncatchable error（脚本捕不到），此前 `qz_js_call_cleanup` 会静默吞掉入站派发里未处理的异常 → 超限时宿主只见超时。现 `qz_dispatch_message` 在 `JS_Call` 后检测 `JS_IsException` → 投递 `{"type":"error","error":"dispatch-failed","detail":"..."}` 帧（OOM 双重失败退静态 `out-of-memory` 帧）。
+10. **移除 Node 兼容层对内部 `__native__` 的访问**：`examples/node-compat/index.ts` 读取 `g.__native__` 获取宿主事实（`pid`/`ppid`/`execPath`/`kill`/`getuid`/`getgid`/`cwd`、`os.*`、`memoryUsage`/`cpuUsage`/`resourceUsage`、`writeStdout`/`writeStderr`、`execSync`），违反「只用公开 JS API」契约（§3.5）。修法：把所需能力提升为公开 `qzjs` JS API（或在兼容层降级）；`__native__` 保持内部。
+11. **保持 guest 源集清单同步**：guest 输入变化时回改 §4（当前 = 四个 VM/guest 源 + `../ext/qz_text_encoding.c`；no-WASI 另加 `guest_qzjs_host.c`）。

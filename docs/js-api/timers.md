@@ -15,6 +15,9 @@ Standard `setTimeout` / `setInterval` with millisecond resolution. Backed by lib
 | `clearTimeout(id)` | Cancel a timeout |
 | `setInterval(callback, delay, ...args)` | Run `callback` every `delay` ms |
 | `clearInterval(id)` | Cancel an interval |
+| `setImmediate(callback, ...args)` | Run `callback` after the current poll phase (zero-delay timer on the host loop) |
+| `clearImmediate(id)` | Cancel a pending `setImmediate` |
+| `requestAnimationFrame(callback)` / `cancelAnimationFrame(id)` | Schedule or cancel a next-frame callback (backed by the runtime timer loop) |
 
 ## setTimeout
 
@@ -33,13 +36,13 @@ setTimeout((name, age) => {
 clearTimeout(id);
 ```
 
-### Minimum Delay
+### Delay Range
 
-Delays are clamped to a minimum of **4ms** for nested timeouts (browser convention). Values less than 0 are treated as 0 (execute ASAP).
+The delay is clamped to `0..2147483647`: negative values and non-numbers are treated as 0 (execute ASAP). There is no browser-style **4ms nesting clamp**, so a chain of `setTimeout(cb, 0)` calls does not slow down with depth.
 
 ### Return Value
 
-`setTimeout` and `setInterval` return numeric handles (not objects). These handles are per-context and reused after clearing.
+`setTimeout` and `setInterval` return numeric handles (not objects). `setTimeout` handles are per-context slot indices (`0` is a valid handle) and are reused after clearing or firing; `setInterval` handles are negative numbers handed out monotonically and never reused. The two ranges never collide, and `clearTimeout` / `clearInterval` accept either.
 
 ## setInterval
 
@@ -87,11 +90,10 @@ For `setInterval`, the uv timer repeats; each fire re-runs the callback until it
 
 ## Max Timers
 
-Each context supports up to `QZ_MAX_HANDLES` (256) total handles across all handle types (timers + filesystem + HTTP). Creating a timer when the table is full returns `0` (invalid handle), and the callback is never called.
+Each context supports up to `QZ_MAX_HANDLES` (256) concurrent timer handles. Creating a timer when the table is full throws `RangeError: too many timers` instead of returning a handle, so the callback is never called. A one-shot timer releases its slot when it fires or is cleared.
 
 ## Notes
 
 - Timer precision is libuv's (~1ms)
 - There is no `queueMicrotask` wrapper needed — it's available as `globalThis.queueMicrotask`
-- Nested `setTimeout` calls deeper than 5 levels are clamped to 4ms minimum delay
 - `setTimeout(cb, 0)` executes on the next event loop tick, not immediately

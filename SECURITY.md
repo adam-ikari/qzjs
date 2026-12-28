@@ -58,11 +58,11 @@ For workloads that load **untrusted or third-party** script (user plugins,
 remote-supplied code), qzjs provides a **strict mode** — a single host-side
 switch that confines three capabilities the default configuration leaves open:
 
-- **fs is root-confined** to `sandbox_root`: paths resolve via `realpath`
-  and must fall inside the root (symlinks that escape are rejected);
-  relative paths are rejected (the downstream I/O layer resolves them
-  against the process CWD, so root-relative semantics in the validator
-  would silently mismatch).
+- **fs is allowlisted** by `fs_allowlist`: only absolute paths matching an
+  entry are allowed (a file entry exact-matches, a directory entry allows its
+  subtree after `realpath` normalization; symlink escapes and prefix
+  lookalikes are rejected). Relative paths are rejected; an empty or NULL
+  list denies all fs access. The same check covers `localStorage` persistence.
 - **process spawn is pinned to qzjs-rt**: the `binary_path` argument JS
   passes to `pal.processSpawn` is ignored and the runtime resolves its own
   binary (`/proc/self/exe` sibling `qzjs-rt`, the `QZ_RT_SERVER` env var,
@@ -76,13 +76,14 @@ cannot turn it off on itself):
 ```c
 qz_config_t cfg; qz_config_init(&cfg);
 cfg.strict_mode  = 1;
-cfg.sandbox_root = "/srv/sandbox";
+cfg.fs_allowlist = (const char *const[]){"/srv/sandbox", NULL};
 cfg.env_allowlist = (const char *const[]){"PATH","HOME",NULL};
 qz_t *rt = qz_create(&cfg);
 ```
 
-Or on the CLI: `qzjs --strict-sandbox=/srv/sandbox script.js` (the env
-allowlist defaults to `PATH,HOME,LANG`; override with `QZ_STRICT_ENV`).
+Or on the CLI: `qzjs --strict-sandbox=/srv/sandbox script.js` (the directory
+is used as the fs allowlist entry; the env allowlist defaults to
+`PATH,HOME,LANG`; override with `QZ_STRICT_ENV`).
 
 Strict mode is an **engine-layer mechanism**, not a full sandbox: it blocks
 the three host-takeover vectors above. It does **not** confine outbound

@@ -63,6 +63,10 @@ endif()
 add_qz_gtest(test_bridge_stream_gtest)
 add_qz_gtest(test_fetch_stream_gtest)
 add_qz_gtest(test_polyfill_gtest)
+add_qz_gtest(test_cache_storage_gtest)
+add_qz_gtest(test_crypto_random_gtest)
+add_qz_gtest(test_blob_formdata_gtest)
+add_qz_gtest(test_console_gtest)
 add_qz_gtest(test_polyfill_lazy_gtest)
 add_qz_gtest(test_host_messaging_gtest)   # host-messaging 边界直接测试（P2-10）
 add_qz_gtest(test_ipc_envelope_gtest)
@@ -81,6 +85,7 @@ add_qz_gtest(test_queue_gtest)
 # 拒绝、默认模式不误伤。判定在 bridge_validate_path（纯 realpath，不依赖 uv），
 # 故 mock_libuv 构建下可测——越界路径在建 Promise 前就拒，走不到 uv stub。
 add_qz_gtest(test_strict_mode_gtest)
+target_compile_definitions(test_strict_mode_gtest PRIVATE TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_qz_gtest(test_context_worker_composition_gtest)   # M-R2 §14.3 组合语义（contexts × workers）
 target_compile_definitions(test_context_worker_composition_gtest PRIVATE TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -108,6 +113,12 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
     add_test(NAME test_qzc_instruction_split
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_qzc_instruction_split.sh
                 $<TARGET_FILE_DIR:qz_qzc>)
+    add_test(NAME test_qzc_guest_serve_errors
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_qzc_guest_serve_errors.sh
+                $<TARGET_FILE_DIR:qz_qzc>)
+    add_test(NAME test_aot_stdout_flush
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_aot_stdout_flush.sh
+                $<TARGET_FILE_DIR:qz_qzc>)
     add_test(NAME test_encoder_kernel_equivalence
         COMMAND ${CMAKE_COMMAND} -E env NODE_PATH=${CMAKE_SOURCE_DIR}/node_modules
                 node ${CMAKE_CURRENT_SOURCE_DIR}/test_encoder_kernel_equivalence.cjs)
@@ -121,10 +132,33 @@ if(QZ_BUILD_CLI AND QZ_QZC_TS)
     if(WASM_MERGE)
         list(APPEND _qzc_test_env "WASM_MERGE=${WASM_MERGE}")
     endif()
+    if(QZ_POLYFILL_MODE STREQUAL "external")
+        list(APPEND _qzc_test_env
+            "QZ_POLYFILL_FILE=${CMAKE_BINARY_DIR}/generated/polyfill/polyfill_default.polyfill")
+    endif()
     set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e test_qzc_instruction_split
+        test_qzc_guest_serve_errors test_aot_stdout_flush
         test_encoder_kernel_equivalence test_encoder_kernel_aot test_encoder_kernel_module
         PROPERTIES LABELS "offline" TIMEOUT 600
         ENVIRONMENT "${_qzc_test_env}")
+    # qzc 产出可执行 AOT 模块时必须合并 guest 与 emitter wasm（wasm-merge）。
+    # 没有 Binaryen 的机器上这些用例本就无法验证，标 SKIP 并给原因，而不是
+    # 让 `ctest -L offline` 失败（同 ipc_envelope_fbcheck 的缺依赖惯例）。
+    if(NOT WASM_MERGE)
+        set_tests_properties(test_qzc_guest_contract test_qzc_ts_e2e
+            test_qzc_instruction_split test_qzc_guest_serve_errors
+            test_aot_stdout_flush
+            test_encoder_kernel_aot test_encoder_kernel_module
+            PROPERTIES SKIP_REGULAR_EXPRESSION
+            "wasm-merge not found|wasm-merge is required")
+        message(STATUS "wasm-merge (Binaryen) missing — qzc AOT tests will be skipped")
+    endif()
+    # serve_errors 还要真实监听端口：QZ_BUILD_TESTS=ON 的 CLI 是 mock-libuv（网络
+    # 被 stub），脚本自检后打印 SKIP 并退出 0。这里把它标成 Skipped 而不是 Passed，
+    # 并且覆盖上面缺 wasm-merge 时的单条模式（两种跳过原因都要保留）。
+    set_tests_properties(test_qzc_guest_serve_errors PROPERTIES
+        SKIP_REGULAR_EXPRESSION
+        "mock-libuv build|wasm-merge not found|wasm-merge is required")
 endif()
 
 # IPC Envelope wire-format cross-verification (M-P0): the CLI helper is pure
@@ -233,4 +267,44 @@ add_test(NAME test262_quickjs
 set_tests_properties(test262_quickjs PROPERTIES LABELS "test262")
 else()
 message(STATUS "test262 suite not found, skipping test262_quickjs")
+endif()
+
+# Node compatibility layer differential tests: each script runs the same cases on
+# Node (the oracle) and on qzjs through the layer, then diffs them. They need Node
+# and esbuild; without esbuild the script exits 77, which ctest reports as skipped.
+find_program(QZ_NODE_EXECUTABLE node)
+if(QZ_NODE_EXECUTABLE)
+    add_test(NAME test_polyfill_native_precedence
+      COMMAND ${QZ_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_polyfill_native_precedence.mjs)
+    set_tests_properties(test_polyfill_native_precedence PROPERTIES LABELS "offline")
+endif()
+# add_subdirectory(test) runs before the CLI target is defined, so guard on the
+# option; $<TARGET_FILE:qz_cli> is resolved at generate time, when it exists.
+if(QZ_NODE_EXECUTABLE AND QZ_BUILD_CLI)
+    set(_node_compat_env "QZJS=$<TARGET_FILE:qz_cli>")
+    if(NOT QZ_WITH_CRYPTO_EXT OR NOT QZ_WITH_COMPRESS OR NOT QZ_WITH_TEXTCODEC)
+        list(APPEND _node_compat_env "QZ_LEAN=1")
+    endif()
+    # external polyfill mode: qzjs loads the polyfill from this file at runtime.
+    if(QZ_POLYFILL_MODE STREQUAL "external")
+        list(APPEND _node_compat_env
+            "QZ_POLYFILL_FILE=${CMAKE_BINARY_DIR}/generated/polyfill/polyfill_default.polyfill")
+    endif()
+    foreach(node_compat_script builtin-parity selftest exit-check)
+        add_test(NAME node_compat_${node_compat_script}
+          COMMAND ${QZ_NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/examples/node-compat/${node_compat_script}.mjs)
+        set_tests_properties(node_compat_${node_compat_script} PROPERTIES
+            LABELS "offline;node-compat"
+            SKIP_RETURN_CODE 77
+            ENVIRONMENT "${_node_compat_env}")
+    endforeach()
+endif()
+
+# AOT differential harness: compiles the TS corpus with the in-tree emitter and
+# runs the wasm on Node's WebAssembly (no wamrc needed). Needs Node and the
+# typescript package installed in src/qzvm/aot/node_modules.
+if(QZ_NODE_EXECUTABLE AND EXISTS "${PROJECT_SOURCE_DIR}/src/qzvm/aot/node_modules/typescript")
+    add_test(NAME test_aot
+      COMMAND ${QZ_NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/src/qzvm/aot/test_aot.js)
+    set_tests_properties(test_aot PROPERTIES LABELS "offline;aot")
 endif()

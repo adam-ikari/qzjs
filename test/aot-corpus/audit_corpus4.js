@@ -1,6 +1,6 @@
-// 差分审计语料（第四批）：容器/类细节/可选调用/强制转换/错误/数字字符串边界。
+// Differential audit corpus (batch 4): containers/class details/optional calls/coercion/errors/numeric string edges.
 module.exports = [
-  // ---------- 容器（宿主内建） ----------
+  // ---------- containers (host builtins) ----------
   { name: "map-basic", fn: "f", ts: `export function f(): any {
   const m: any = new Map();
   m.set("a", 1); m.set("b", 2);
@@ -57,7 +57,7 @@ export function f(): any {
   try { throw new MyErr("x1"); } catch (e: any) { out.push(e.message); out.push(e.name); }
   return out.join("|");
 }` },
-  // ---------- 类细节 ----------
+  // ---------- class details ----------
   { name: "class-private-field", fn: "f", ts: `class C { #v: any = 1; get v(): any { return this.#v; } inc(): any { this.#v++; return this.#v; } }
 export function f(): any { const c = new C(); return c.v + "|" + c.inc() + "|" + c.v; }` },
   { name: "class-static-block", fn: "f", ts: `class C { static v: any = 1; static { C.v = 7; } }
@@ -76,7 +76,7 @@ export function f(): any { return A.kind() + "|" + B.kind(); }` },
   { name: "class-super-prop", fn: "f", ts: `class A { x: any = 1; get v(): any { return 10; } }
 class B extends A { x: any = 2; get v(): any { return super.v + this.x; } }
 export function f(): any { const b = new B(); return b.v + "|" + b.x; }` },
-  // ---------- 可选调用 / 展开 ----------
+  // ---------- optional calls / spread ----------
   { name: "opt-call-fn2", fn: "f", ts: `export function f(o: any): any {
   const out: any = [];
   out.push(typeof o?.cb);
@@ -105,7 +105,7 @@ export function f(): any {
   const base: any = { a: 1 };
   return g({ ...base, b: 2 });
 }` },
-  // ---------- 强制转换 / 数字字符串 ----------
+  // ---------- coercion / numeric strings ----------
   { name: "coerce-obj-primitive", fn: "f", ts: `export function f(): any {
   const o: any = { a: 1 };
   const out: any = [];
@@ -257,8 +257,8 @@ export function f(): any { const c = new C(); return c.make() + "|" + c.make2();
   const d: any = { ...b, ...a };
   const k = (o: any) => Object.keys(o).sort().map((n: any) => n + "=" + o[n]).join(",");\n  return k(c) + "|" + k(d) + "|" + c.y + "|" + d.y;
 }` },
-  // 累加器原地追加的边界：只有「函数末尾纯返回」才可原地追加；
-  // 别名/自拼接/循环内提前 return/多 return 分支必须走复制（否则改到别处引用或已返回的缓冲区）。
+  // In-place accumulator append edge: append in place only for a "pure return at the end of the function";
+  // aliasing/self-concatenation/early return inside a loop/multiple return branches must copy (otherwise you mutate another reference or an already returned buffer).
   { name: "str-acc-alias", fn: "f", ts: `export function f(): any {
   let s = "a"; const a = s; s = s + "b";
   return a + "|" + s;
@@ -292,8 +292,8 @@ export function f(): any { const c = new C(); return c.make() + "|" + c.make2();
   for (let i = 0; i < n; i++) s = s + i;
   return s;
 }` },
-  // 循环 arena 回滚的安全边界：不安全（对象逃逸出迭代）时绝不能复位 bump，
-  // 否则后续迭代会覆盖仍被引用的对象 → 悬空/串值。
+  // Safety edge of loop arena rollback: never reset the bump when it is unsafe (an object escapes the iteration),
+  // or later iterations would overwrite still-referenced objects -> dangling/corrupted values.
   { name: "loop-alloc-escape-array", fn: "f", ts: `export function f(): any {
   const keep: any = [];
   for (let i = 0; i < 5; i++) { const r = { id: i, sq: i * i }; keep.push(r); }
@@ -323,7 +323,7 @@ export function f(): any { const c = new C(); return c.make() + "|" + c.make2();
   for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) { const r = { v: i * j }; t = t + r.v; } }
   return t;
 }` },
-  // while / do-while 与 for 同享循环级 arena 回滚（三形态都必须触发，否则等价写法行为不一致）。
+  // while / do-while share loop-level arena rollback with for (all three forms must trigger it, or equivalent code would behave differently).
   { name: "loop-alloc-while-safe", fn: "f", ts: `export function f(): any {
   let t = 0, i = 0;
   while (i < 5) { const r = { id: i, sq: i * i }; t = t + r.id + r.sq; i = i + 1; }
@@ -339,7 +339,7 @@ export function f(): any { const c = new C(); return c.make() + "|" + c.make2();
   while (i < 5) { const r = { id: i }; keep.push(r); i = i + 1; }
   return keep.map((x: any) => x.id).join(",");
 }` },
-  // 判定边界的「保守拒绝」：这些场景对象可能被外部持有，必须不复位。
+  // Conservative rejection at the decision edge: in these scenarios the object may be held externally, so it must not be reset.
   { name: "loop-alloc-host-call", fn: "f", ts: `export function f(): any {
   let t = 0;
   for (let i = 0; i < 5; i++) { const r = { id: i }; t = t + JSON.stringify(r).length; }
@@ -360,8 +360,8 @@ export function f(): any { const c = new C(); return c.make() + "|" + c.make2();
   for (let i = 0; i < 3; i++) { const r = { id: i }; for (let j = 0; j < 2; j++) { const q = { v: j }; keep.push(q); } }
   return keep.length + keep[5].v;
 }` },
-  // 函数级 arena 回滚：函数内造临时对象、只读字段、返回标量 → 返回前复位 bump。
-  // 关键前提是返回类型标注为标量（编译期可证返回值不是句柄）。
+  // Function-level arena rollback: build a temporary object inside the function, read its fields, return a scalar -> reset the bump before returning.
+  // The key precondition is that the return type is annotated as a scalar (so compile time can prove the return value is not a handle).
   { name: "fn-alloc-numeric-ret", fn: "f", ts: `export function f(): any {
   let t = 0;
   for (let i = 0; i < 5; i++) t = t + mk(i);
@@ -374,26 +374,26 @@ function mk(a: number): number { const p = { x: a, sq: a * a }; return p.x + p.s
   return t;
 }
 function g(a: number): number { const p = { v: a, w: a + 1 }; const q = { z: p.v }; return q.z + p.w; }` },
-  // 保守拒绝：返回类型是 any（可能是对象句柄）→ 绝不复位。
+  // Conservative rejection: the return type is any (it may be an object handle) -> never reset.
   { name: "fn-alloc-any-ret-reject", fn: "f", ts: `export function f(): any {
   const o = h(3);
   return o.v;
 }
 function h(a: number): any { const p = { v: a }; return p; }` },
-  // 保守拒绝：返回对象本身 → 句柄逃出，复位会悬空。
+  // Conservative rejection: returning the object itself -> the handle escapes, and resetting would dangle.
   { name: "fn-alloc-obj-ret-reject", fn: "f", ts: `export function f(): any {
   const o = k(4);
   return o.v + o.w;
 }
 function k(a: number): any { const p = { v: a, w: a + 1 }; return p; }` },
-  // 返回对象本身 → 句柄逃出函数，无论分配方式是 new 还是字面量都拒绝。
+  // Returning the object itself -> the handle escapes the function, rejected whether it was allocated with new or a literal.
   { name: "fn-alloc-new-ret-reject", fn: "f", ts: `export function f(): any {
   const a = n(2);
   return a.v;
 }
 class Box { v: number = 7; w: number = 1; }
 function n(a: number): any { const b = new Box(); return b; }` },
-  // new 实例、只读字段、返回标量，且构造体只写 this.field → 可回收。
+  // A new instance, read-only fields, a scalar return, and a constructor body that only writes this.field -> reclaimable.
   { name: "fn-alloc-new-ok", fn: "f", ts: `export function f(): any {
   let t = 0;
   for (let i = 0; i < 5; i++) t = t + mk(i);
@@ -401,7 +401,7 @@ function n(a: number): any { const b = new Box(); return b; }` },
 }
 class Box { v: number = 0; w: number = 0; }
 function mk(a: number): number { const b = new Box(); b.v = a; b.w = a * a; return b.v + b.w; }` },
-  // 构造体把 this 交给外部（存静态数组）→ 复位会让该引用悬空，必须拒绝。
+  // The constructor body hands this to the outside (stores it in a static array) -> resetting would dangle that reference, so reject.
   { name: "fn-alloc-ctor-leak-reject", fn: "f", ts: `export function f(): any {
   const o = mk(3);
   return o.v;
@@ -410,7 +410,7 @@ class C { v: number = 0; }
 const kept: any[] = [];
 class D { v: number = 0; constructor() { kept.push(this); } }
 function mk(a: number): number { const d = new D(); d.v = a; return d.v; }` },
-  // 数组字面量局部、只读下标、返回标量 → 可回收。
+  // Array literal local, read-only indexing, scalar return -> reclaimable.
   { name: "fn-alloc-array-ok", fn: "f", ts: `export function f(): any {
   let t = 0;
   for (let i = 0; i < 5; i++) t = t + mk(i);

@@ -1,16 +1,16 @@
-# hello — 最简嵌入示例
+# hello — minimal embedding example
 
-创建运行时 → 执行 JS → 宿主与 JS 双向收发消息 → 销毁。整个示例只有一个
-C 文件，是把 qzjs 嵌进宿主程序的最小可运行形态。
+Create a runtime → execute JS → exchange messages both ways between host and JS → destroy. The whole example is a single
+C file, the smallest runnable form for embedding qzjs into a host program.
 
-演示的核心契约：**宿主与运行时只经 JSON 消息通信**。
+The core contract it demonstrates: **the host and the runtime communicate only through JSON messages**.
 
-- 宿主 → JS：`qz_post_message(rt, json, len)`（线程安全）
-- JS → 宿主：`postMessage(value)` 落进 per-rt **邮箱**（FIFO），宿主用
-  `qz_recv_message(rt, &json, &len, timeout_ms)` 消费——库不调用宿主任何
-  回调，消费线程与时机完全由宿主自选（两个进程模型同一契约）
+- Host → JS: `qz_post_message(rt, json, len)` (thread-safe)
+- JS → host: `postMessage(value)` lands in a per-rt **mailbox** (FIFO), which the host consumes with
+  `qz_recv_message(rt, &json, &len, timeout_ms)` — the library never calls any host
+  callback, so the consuming thread and timing are entirely up to the host (the same contract in both process models)
 
-## 构建与运行
+## Building and running
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DQZ_BUILD_EXAMPLES=ON
@@ -18,34 +18,35 @@ cmake --build build --target qz_hello
 ./build/examples/hello/qz_hello
 ```
 
-## 期望输出
+## Expected output
 
 ```
 hello from qzjs!
-JS 收到宿主消息: {"cmd":"ping"}
-[host] 收到 JS 消息: {"greeting":"hello from JS","ts":...}
-[host] 发消息给 JS: {"cmd":"ping"}
-[host] 收到 JS 消息: {"reply":"pong"}
-[host] 已销毁 runtime
+JS received host message: {"cmd":"ping"}
+[host] received JS message: {"greeting":"hello from JS","ts":...}
+[host] sending message to JS: {"cmd":"ping"}
+[host] received JS message: {"reply":"pong"}
+[host] runtime destroyed
 ```
 
-## 要点
+## Key points
 
-- `qz_config_init(&cfg)` 初始化（它填 ABI 门控字段 `struct_size` /
-  `abi_version`，零初始化 `= {0}` 会被 `qz_create` 以 ABI mismatch 拒绝——
-  让「忘了声明版本」在开发期立即暴露）；配置里没有任何回调字段——出站消息走
-  邮箱，`qz_recv_message` 是唯一消费入口（配套 `qz_free_message` 释放、
-  `qz_message_fd` 拿唤醒 fd）。
-- `cfg.initial_script` 是启动即执行的 JS；`onmessage` 是 JS 侧的收信入口。
-- 示例以最简的「定时 `qz_recv_message`」排干邮箱（内部经 poll 唤醒，不烧
-  CPU）。宿主若本就有事件循环，把 `qz_message_fd(rt)` 返回的 fd 挂进去、
-  按头文件注释的三步消费协议取件即可，无需额外线程。
-- `qz_create` 失败返回 `NULL`；示例按契约检查。
-- 用 `QZ_RT_SERVER_PATH`（构建系统注入）告诉示例去哪找 `qzjs-rt`；默认
-  进程模型是 ISOLATED，运行时跑在独立进程里。
+- `qz_config_init(&cfg)` initializes (it fills the ABI-gating fields `struct_size` /
+  `abi_version`; a zero-initialized `= {0}` is rejected by `qz_create` as an ABI mismatch —
+  making "forgot to declare the version" fail immediately during development); the config has no callback fields at all
+  — outbound messages go through the mailbox, and `qz_recv_message` is the only consumption entry point (paired with
+  `qz_free_message` to free and `qz_message_fd` to get the wakeup fd).
+- `cfg.initial_script` is JS executed at startup; `onmessage` is the JS-side receive entry point.
+- The example drains the mailbox with the simplest approach, polling
+  `qz_recv_message` on a timer (it wakes via poll internally, so it does not burn
+  CPU). If the host already has an event loop, plug in the fd returned by `qz_message_fd(rt)` and
+  consume using the three-step protocol described in the header file comments; no extra thread is needed.
+- `qz_create` returns `NULL` on failure; the example checks this per the contract.
+- Use `QZ_RT_SERVER_PATH` (injected by the build system) to tell the example where to find `qzjs-rt`; the default
+  process model is ISOLATED, with the runtime running in a separate process.
 
-## 相关文档
+## Related docs
 
-- [Quick Start](/guide/quickstart) — 从零构建并嵌入
-- [Host Integration](/guide/host-integration) — 消息契约与双端事件分发
-- [Runtime Lifecycle](/guide/lifecycle) — `qz_create` / `qz_destroy` 语义
+- [Quick Start](/guide/quickstart) — build and embed from scratch
+- [Host Integration](/guide/host-integration) — message contract and event dispatch on both sides
+- [Runtime Lifecycle](/guide/lifecycle) — `qz_create` / `qz_destroy` semantics

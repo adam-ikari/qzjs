@@ -651,10 +651,8 @@ function utf8(s) {
 /* Install the h2 client into the global namespace (bundle wiring). */
 export function setupHttp2(pal) {
   _pal = pal;
-  if (typeof pal.tcpConnect === 'function') {
-    globalThis.qzjs = globalThis.qzjs || {};
-    globalThis.qzjs.http2 = { HTTP2Client: HTTP2Client };
-  }
+  globalThis.qzjs = globalThis.qzjs || {};
+  globalThis.qzjs.http2 = { HTTP2Client: HTTP2Client };
 }
 
 export { FRAME, FLAG, SETTING, ERR, PREFACE, InputBuf, frame, settingsPayload,

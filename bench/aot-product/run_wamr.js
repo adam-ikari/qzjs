@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// bench/aot-product/run_wamr.js — 同负载六档：qzjs-interp / node-JS / tsc-wasm-interp /
-// tsc-wasm-AOT / qzc-wasm-interp / qzc-wasm-AOT。
+// bench/aot-product/run_wamr.js — 同负载多档：qzjs-interp / node-JS / bun /
+// bun-compile / quickjs / tsc-wasm-interp / tsc-wasm-AOT / qzc-wasm-interp /
+// qzc-wasm-AOT。
 // WAMR 经 qzjs ext_wamr（fast-interp + AOT）。tsc 档是 emitter 产品 + libqzvm.wasm
 // 经 wasm-merge 合并；qzc 档是 qzc 自己产出的 JS+wasm（已内嵌 qzc.meta）。
 //
 // 测量协议（brain aot-roadmap, 2026-11-25）：wasm JIT 与 AOT 必须分别测，每档都要同时
-// 与 qzjs 纯解释和 node 比较。本脚本覆盖 tsc-wasm 与 qzc-wasm 的 interp/AOT 四档 +
-// qzjs/node 两个 JS 对照；wasm-JIT 档（node WebAssembly / V8 TurboFan）由
+// 与 qzjs 纯解释、node、bun 比较。BUN 非空时追加 bun 与 bun --compile 两档；
+// QJS 非空时追加 QuickJS 对照。wasm-JIT 档（node WebAssembly / V8 TurboFan）由
 // run_inmod.mjs 单独提供，不混为一档。
-// Usage: QZC=/path/to/qzjs/.worktrees/qzc-toolchain/build-qzc/qzc node bench/aot-product/run_wamr.js
+// Usage: QZC=... QJS=... BUN=... node bench/aot-product/run_wamr.js [--json out.json]
 const { readFileSync, writeFileSync, statSync, mkdirSync, rmSync, existsSync } = require('fs');
 const { spawnSync } = require('child_process');
 const { fileURLToPath } = require('url');
@@ -19,6 +20,11 @@ const QZC = process.env.QZC || '';   // 空值时跳过 qzc 两档，保持旧�
 const WAMRC = process.env.WAMRC || ROOT + 'deps/wamr/wamr-compiler/build/wamrc';
 const MERGE_BIN = process.env.WASM_MERGE || '/home/gem/emsdk/upstream/bin/wasm-merge';
 const QJS = process.env.QJS || '';   // 裸 QuickJS（deps/quickjs-ng 的 qjs）：隔离 qzjs 宿主开销
+const BUN = process.env.BUN || '';   // Bun：同时跑源码与 bun build --compile 两档
+const JSON_OUT = (() => {
+  const i = process.argv.indexOf('--json');
+  return i >= 0 ? process.argv[i + 1] : (process.env.AOT_JSON_OUT || '');
+})();
 const SRC = __dirname + '/workloads/aotp.ts';
 // 生成物不进源码树：编译产物写到 build/aot-product/（QZ_OUT_DIR 可覆盖）。
 const OUT_DIR = process.env.QZ_OUT_DIR || __dirname + '/../../build/aot-product';
@@ -70,14 +76,15 @@ if (wamrcR.status !== 0) {
   console.error('aot:', statSync(AOT).size, 'bytes');
 }
 // 构建期维度：耗时 + 产物大小（与运行时 p50/p95 一起进 artifact）。
-console.error('SUMMARY build_ms:', JSON.stringify({ compile: compileMs, merge: mergeMs, wamrc: aotMs }));
-console.error('SUMMARY sizes:', JSON.stringify({
+const buildSizes = {
   product_wasm: statSync(PROD).size,
   libqzvm_wasm: statSync(LIB).size,
   merged_wasm: statSync(MERGED).size,
   aot: existsSync(AOT) ? statSync(AOT).size : 0,
   interp_js: (info.interpJs || '').length,
-}));
+};
+console.error('SUMMARY build_ms:', JSON.stringify({ compile: compileMs, merge: mergeMs, wamrc: aotMs }));
+console.error('SUMMARY sizes:', JSON.stringify(buildSizes));
 
 // 用 fork+wait4 拿子进程峰值 RSS（spawnSync 拿不到 ru_maxrss），与 baseline_ci.mjs 同法。
 function runPeak(cmd, args, cwd) {
@@ -206,6 +213,29 @@ function runNode(jsCode, tag) {
   return attachPeak(JSON.parse(m[1]), peak);
 }
 
+// Bun 对照：同一份 interpSrc 跑源码（bun）或 bun build --compile 单文件（bun-compile）。
+function runBunEngine(jsCode, tag, compile) {
+  const f = '/tmp/aotp_' + tag + '.js';
+  writeFileSync(f, jsCode);
+  let bin = BUN, args = [f];
+  if (compile) {
+    const out = '/tmp/aotp_bun_compiled';
+    rmSync(out, { force: true });
+    const b = spawnSync(BUN, ['build', f, '--compile', '--outfile', out], {
+      encoding: 'utf8', timeout: 600000, cwd: ROOT,
+    });
+    if (b.status !== 0 || !existsSync(out)) {
+      console.error(tag, 'bun build failed:', (b.stderr || b.stdout || '').slice(-300));
+      return [];
+    }
+    bin = out; args = [];
+  }
+  const peak = runPeak(bin, args, ROOT);
+  const m = (peak.child_stdout || '').match(/RESULT (\[.*\]|\{.*\})/);
+  if (!m) { console.error(tag, 'no RESULT. stderr:', (peak.child_stderr || '').slice(0, 200)); return []; }
+  return attachPeak(JSON.parse(m[1]), peak).map(row => ({ ...row, tag }));
+}
+
 // 裸 QuickJS 对照：同一份 interpSrc 直接跑在 qjs 上，不经过 qzjs 宿主。
 // qjs 没有 performance 全局，补一个 Date.now 垫片（精度毫秒，够对照用）。
 function runQjsEngine(jsCode, tag) {
@@ -322,6 +352,10 @@ const interpRes = runQzjs(interpSrc(LOADS), 'interp');
 console.error('=== running node-JS (V8 JS reference) ===');
 const nodeRes = runNode(interpSrc(LOADS), 'node-js');
 
+console.error('=== running bun / bun --compile (JSC reference) ===');
+const bunRes = BUN ? runBunEngine(interpSrc(LOADS), 'bun', false) : [];
+const bunCompileRes = BUN ? runBunEngine(interpSrc(LOADS), 'bun-compile', true) : [];
+
 console.error('=== running quickjs (reference interpreter) ===');
 const quickjsRes = QJS ? runQjsEngine(interpSrc(LOADS), 'quickjs') : [];
 
@@ -343,6 +377,7 @@ const qzcTiers = runQzcTiers();
 const tiers = [
   { tag: 'qzjs-interp', data: interpRes },
   { tag: 'node-JS', data: nodeRes },
+  ...(BUN ? [{ tag: 'bun', data: bunRes }, { tag: 'bun-compile', data: bunCompileRes }] : []),
   ...(QJS ? [{ tag: 'quickjs', data: quickjsRes }] : []),
   { tag: 'tsc-wasm-interp', data: tscInterpRes },
   { tag: 'tsc-wasm-AOT', data: tscAotRes },
@@ -350,7 +385,7 @@ const tiers = [
   { tag: 'qzc-wasm-AOT', data: qzcTiers.aot },
 ];
 const loads = LOADS.map(([n]) => n);
-console.log('\n=== 8 负载 × 6 档 (qzjs / node / tsc-wasm / qzc-wasm, interp + AOT) ===');
+console.log(`\n=== 8 负载 × ${tiers.length} 档 (${tiers.map(t => t.tag).join(' / ')}) ===`);
 const rows = [];
 for (const load of loads) {
   for (const tier of tiers) {
@@ -379,7 +414,7 @@ for (const load of loads) {
   };
   const ip = interpRes.find(x => x.load === load)?.p50_ms;
   const np = nodeRes.find(x => x.load === load)?.p50_ms;
-  const names = ['node-JS', ...(QJS ? ['quickjs'] : []), 'tsc-wasm-interp', 'tsc-wasm-AOT', 'qzc-wasm-interp', 'qzc-wasm-AOT'];
+  const names = ['node-JS', ...(BUN ? ['bun', 'bun-compile'] : []), ...(QJS ? ['quickjs'] : []), 'tsc-wasm-interp', 'tsc-wasm-AOT', 'qzc-wasm-interp', 'qzc-wasm-AOT'];
   const parts = names.map(name => {
     const v = find(name)?.p50_ms;
     return `${name} ${ip&&v?(ip/v).toFixed(2):'—'}×`;
@@ -395,4 +430,32 @@ for (const load of loads) {
     const v = name === 'qzjs-interp' ? ip : find(name)?.p50_ms;
     return `${name} ${qp&&v?(qp/v).toFixed(2):'—'}×`;
   }).join('  ')})`);
+}
+
+if (JSON_OUT) {
+  const ratios = {};
+  for (const load of loads) {
+    const ip = interpRes.find(x => x.load === load)?.p50_ms;
+    ratios[load] = {};
+    for (const tier of tiers) {
+      if (tier.tag === 'qzjs-interp') continue;
+      const row = tier.data.find(x => x.load === load);
+      ratios[load][tier.tag] = ip && row?.p50_ms ? +(ip / row.p50_ms).toFixed(3) : null;
+    }
+  }
+  const summary = {
+    aot_cross_runtime: true,
+    run: {
+      date: new Date().toISOString(),
+      node: process.version,
+      qzjs: QZJS, qzc: QZC, wamrc: WAMRC, qjs: QJS, bun: BUN,
+      commit: spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(),
+    },
+    build: { compile_ms: compileMs, merge_ms: mergeMs, wamrc_ms: aotMs, sizes: buildSizes },
+    loads: LOADS.map(([name, N, mode]) => ({ name, N, mode })),
+    rows,
+    ratios_vs_qzjs_interp: ratios,
+  };
+  writeFileSync(JSON_OUT, JSON.stringify(summary, null, 2) + '\n');
+  console.error('wrote', JSON_OUT);
 }

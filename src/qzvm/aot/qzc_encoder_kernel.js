@@ -36,7 +36,7 @@ function makeHost(memoryRef) {
         fs_read() { return 0; },
         fs_read_sync(ptr, len, out, cap) {
             const path = decode.decode(new Uint8Array(mem().buffer, ptr, len));
-            const data = new TextEncoder().encode(globalThis.__native__.fsReadSync(path));
+            const data = new TextEncoder().encode(globalThis.qzjs.fs.readFileSync(path));
             if (cap > 0) new Uint8Array(mem().buffer, out, cap).set(data.subarray(0, cap));
             return data.length;
         },
@@ -47,6 +47,12 @@ function makeHost(memoryRef) {
             return 0;
         },
         fd_close() { return 0; },
+        // The kernel wasm's fixed qz_host import set includes sqlite; the encoder itself should
+        // never use a database, so fail loudly if it is actually called rather than silently
+        // returning wrong data.
+        sqlite_open() { throw new Error("sqlite is not available in the qzc encoder kernel"); },
+        sqlite_call() { throw new Error("sqlite is not available in the qzc encoder kernel"); },
+        sqlite_close() { throw new Error("sqlite is not available in the qzc encoder kernel"); },
         fd_write(fd, iovs, count, written) {
             const view = new DataView(mem().buffer);
             let size = 0;

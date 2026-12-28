@@ -1,7 +1,7 @@
-// QZ 契约面签名核对：src/qzvm/aot/emitter.js 的 QZ 表 ↔ libqzvm.wasm 实际导出。
-// 参数个数错配只会在链接期炸（Import ... does not match the expected type），
-// 且仅当产物真的 import 了该原语才炸——纯静态核对能提前抓全。
-// 用法：node test/m6b-poc/check_qz_signatures.mjs --libqzvm <libqzvm.wasm>
+// QZ contract-surface signature check: QZ table in src/qzvm/aot/emitter.js vs actual exports of libqzvm.wasm.
+// A parameter-count mismatch only blows up at link time (Import ... does not match the expected type),
+// and only if the artifact really imports that primitive - a purely static check catches them all early.
+// Usage: node test/m6b-poc/check_qz_signatures.mjs --libqzvm <libqzvm.wasm>
 import { readFileSync } from 'node:fs';
 import { WASI } from 'node:wasi';
 
@@ -26,10 +26,10 @@ for (const m of qzBlock.matchAll(/^\s*(\w+)\s*:\s*\{\s*params:\s*\[([^\]]*)\],\s
   const results = m[3].trim() ? m[3].split(',').map(s => JSON.parse(s.trim())) : [];
   n++;
   const fn = L[name];
-  if (typeof fn !== 'function') { errs.push(`${name}: 未导出`); continue; }
+  if (typeof fn !== 'function') { errs.push(`${name}: not exported`); continue; }
   if (fn.length !== params.length)
-    errs.push(`${name}: 契约 ${params.length} 参 (${params.join(',')}) vs 实际 ${fn.length}`);
-  // 结果类型无法从 JS 侧静态读（wasm 类型段未暴露），故只核对参数个数——
-  // 结果错配会在真产物 import 时由引擎直接拒绝，e2e 已覆盖。
+    errs.push(`${name}: contract ${params.length} params (${params.join(',')}) vs actual ${fn.length}`);
+  // Result types cannot be read statically from JS (the wasm type section is not exposed), so only param counts are checked -
+  // a result mismatch is rejected by the engine when the real artifact imports it, already covered by e2e.
 }
-console.log(`PASS: QZ 契约面 ${n} 项签名与 libqzvm 导出匹配`);
+console.log(`PASS: QZ contract surface, ${n} signatures match libqzvm exports`);

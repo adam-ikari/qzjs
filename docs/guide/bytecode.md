@@ -26,8 +26,8 @@ From C:
 ```c
 #include <qzjs/qzjs.h>
 
-const char *source = "1 + 1";   /* 你的 JS 源码 */
-size_t source_len = 5;          /* 不含结尾 NUL */
+const char *source = "1 + 1";   /* your JS source */
+size_t source_len = 5;          /* excluding the trailing NUL */
 
 char *err = NULL;
 uint8_t *bc = NULL;

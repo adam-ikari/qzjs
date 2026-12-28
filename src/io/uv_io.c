@@ -1,8 +1,9 @@
 /*
- * qzjs libuv I/O（执行模型 A）
+ * qzjs libuv I/O (execution model A)
  *
- * 直接调 libuv：I/O 回调在 qzjs 自持线程的 loop 上触发、直接进入 JS（无 deferred
- * 队列中转）。保留既有修复：chunked 解码、destroy 泄漏、double-free、UAF。
+ * Calls libuv directly: I/O callbacks fire on the loop of the thread owned by qzjs and
+ * enter JS directly (no deferred queue hop). Keeps existing fixes: chunked decoding,
+ * destroy leak, double-free, UAF.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -229,20 +230,26 @@ typedef struct uv_io_http_op_t {
  * ================================================================ */
 
 #if QZ_WITH_TLS
-/* 把 rt->ca_pem（宿主经 qz_add_ca_pem 追加的信任根）解析进 chain。
+/* Parse rt->ca_pem (trust roots the host appended via qz_add_ca_pem) into the chain.
  *
- * mbedtls_x509_crt_parse 追加到已有链，所以这是**在系统 CA 之后补充**信任，
- * 不是替换系统信任 —— 自建 CA 与公有 CA 同时有效。
- * ca_pem_len 不含末尾 NUL，故传 +1（含终止符），同 tcp_io.c 的 PEM 路径。
+ * mbedtls_x509_crt_parse appends to the existing chain, so this **supplements** trust
+ * after the system CAs rather than replacing system trust -- private and public CAs are
+ * both valid at once.
+ * ca_pem_len excludes the trailing NUL, so we pass +1 (including the terminator), as the
+ * PEM path in tcp_io.c does.
  *
- * 返回 0 = 成功（或本来就没有额外 CA）；-1 = 有额外 CA 但解析失败。
- * 解析失败必须出声：静默忽略会让宿主以为私有 CA 已生效，实际握手却因
- * 「未知颁发机构」失败，而诊断指向网络而非证书 —— 与同期修掉的
- * 「OOM 报成 connect failed」是同一类张冠李戴。
+ * Returns 0 = success (or there were no extra CAs); -1 = extra CAs present but parsing
+ * failed.
+ * A parse failure must be noisy: silently ignoring it would make the host believe its
+ * private CA is in effect while the handshake actually fails with
+ * "unknown issuer" -- and the diagnosis points at the network rather than the
+ * certificate, the same kind of misattribution as the "OOM reported as connect failed"
+ * fixed around the same time.
  *
- * 独立成函数（而非内联在 tls_init_op）是为了让回归测试**调用生产代码**，
- * 而不是把 mbedtls parse 在测试里复现一遍 —— 复现版测不到真实的长度约定，
- * 而长度约定正是这里唯一的 off-by-one 风险点。 */
+ * Kept as a separate function (rather than inlined into tls_init_op) so regression tests
+ * **call production code** instead of re-implementing the mbedtls parse in the test --
+ * a re-implementation can't exercise the real length contract, and that length contract
+ * is the only off-by-one risk here. */
 int uv_io_tls_load_host_ca(qz_t *rt, mbedtls_x509_crt *chain)
 {
     if (rt->ca_pem_len == 0) return 0;
@@ -302,18 +309,21 @@ static int tls_init_op(uv_io_http_op_t *op) {
     if (ca_loaded || ca_extra_ok) {
         mbedtls_ssl_conf_ca_chain(&op->ssl_conf, &op->ca_certs, NULL);
     }
-    /* 恒为 VERIFY_REQUIRED:证书验证失败必须让握手失败。即使没有系统 CA
-     * (ca_chain 为空,任何服务器证书都无法验证 → 连接被拒),也绝不静默
-     * 降级到 VERIFY_OPTIONAL——那会接受任意中间人/自签名证书。 */
+    /* Always VERIFY_REQUIRED: certificate verification failure must fail the handshake.
+     * Even with no system CAs (empty ca_chain, so no server certificate can be verified
+     * → the connection is refused), never silently degrade to VERIFY_OPTIONAL -- that
+     * would accept any man-in-the-middle/self-signed certificate. */
     mbedtls_ssl_conf_authmode(&op->ssl_conf, MBEDTLS_SSL_VERIFY_REQUIRED);
 
-    /* ALPN:必须声明 http/1.1。省略 ALPN 时,现代服务器(Cloudflare /
-     * Google / Fastly 等)在收到不含 ALPN 扩展的 ClientHello 时会按
-     * RFC 7301 直接以握手 alert 关闭连接 —— 表现为对端在 ClientHello
-     * 之后立刻 EOF,握手永远走不到证书校验。tcp_io.c 早已默认声明
-     * http/1.1(见其 alpn_buf 逻辑),uv_io.c 这条客户端路径此前一直缺失,
-     * 导致所有 https fetch 失败。这里补齐,并把失败降级为「不致命」:
-     * 声明失败不阻断连接,交给后续握手结果说话。 */
+    /* ALPN: http/1.1 must be advertised. Without ALPN, modern servers (Cloudflare /
+     * Google / Fastly etc.) receiving a ClientHello with no ALPN extension close the
+     * connection with a handshake alert per RFC 7301 -- observed as the peer sending
+     * EOF right after the ClientHello, so the handshake never reaches certificate
+     * verification. tcp_io.c has long advertised http/1.1 by default (see its alpn_buf
+     * logic); this client path in uv_io.c was missing it, which made every https fetch
+     * fail. Added here, and the failure is downgraded to non-fatal: failing to
+     * advertise does not block the connection, and the subsequent handshake result
+     * decides. */
     {
         static const char *alpn_protos[] = { (const char *)"http/1.1", NULL };
         int alpn_rc = mbedtls_ssl_conf_alpn_protocols(&op->ssl_conf, alpn_protos);
@@ -327,7 +337,7 @@ static int tls_init_op(uv_io_http_op_t *op) {
     if (ret != 0) return -1;
 
     ret = mbedtls_ssl_set_hostname(&op->ssl, op->host);
-    if (ret != 0) return -1;   /* SNI/主机名校验不可用 → 拒绝,不静默通过 */
+    if (ret != 0) return -1;   /* SNI/hostname verification unavailable → refuse, do not silently pass */
     op->tls_handshake_done = 0;
     return 0;
 }
@@ -379,10 +389,10 @@ static int tls_recv_cb(void *ctx, unsigned char *buf, size_t len) {
 #endif
 
 /* ────────────────────────────────────────────────────────────────
- * JSON helpers and URL parser（原 platform/pal_common.c 内联进 uv_io.c）
+ * JSON helpers and URL parser (formerly inline in platform/pal_common.c, now in uv_io.c)
  * ──────────────────────────────────────────────────────────────── */
 
-/* Parsed URL components（自 pal_common 移植） */
+/* Parsed URL components (ported from pal_common) */
 typedef struct {
     char *host;         /* heap-allocated hostname */
     int   port;         /* port number (defaults to 80 or 443) */
@@ -592,12 +602,14 @@ static char *uv_io_build_json_array(const char *const *items, int count,
 }
 
 /* ================================================================
- * uv_io_parse_url — HTTP 客户端 URL 解析
+ * uv_io_parse_url -- HTTP client URL parsing
  *
- * 从 http:// 或 https:// 绝对 URL 提取 host（裸主机名，IPv6 字面量不带
- * 方括号，供 getaddrinfo / SNI 使用）、port、path（含 query，不含 fragment）
- * 与 TLS 标志。返回 0 成功；-1 表示非法 scheme/host/port、控制字符注入、
- * 或分配失败。port 越界/非数字即拒绝（fail closed），而非回退默认端口。
+ * From an absolute http:// or https:// URL, extracts host (bare hostname, IPv6
+ * literals without brackets, for getaddrinfo / SNI), port, path (including query,
+ * excluding fragment) and the TLS flag. Returns 0 on success; -1 for an invalid
+ * scheme/host/port, control-character injection, or allocation failure. An
+ * out-of-range/non-numeric port is rejected (fail closed) rather than falling back to
+ * the default port.
  * ================================================================ */
 
 static int uv_io_parse_url(const char *url, uv_io_url_t *out)
@@ -608,8 +620,9 @@ static int uv_io_parse_url(const char *url, uv_io_url_t *out)
 
     if (!url || !out) return -1;
 
-    /* CR/LF/空格/Tab 出现在 URL 任意位置都会破坏请求行或 Host 头
-     * （头注入向量；url.js 不做百分号编码，可能原样放行）。 */
+    /* CR/LF/space/Tab anywhere in the URL would break the request line or the Host
+     * header (header-injection vector; url.js does no percent-encoding and may let
+     * them through verbatim). */
     for (p = url; *p; p++) {
         if (*p == '\r' || *p == '\n' || *p == ' ' || *p == '\t') return -1;
     }
@@ -624,25 +637,26 @@ static int uv_io_parse_url(const char *url, uv_io_url_t *out)
         return -1;
     }
 
-    /* fragment 不上线路（WHATWG：仅拼进 href，绝不发送），视作虚拟结尾。 */
+    /* The fragment never goes on the wire (WHATWG: only ever concatenated into href,
+     * never sent), so treat it as a virtual end. */
     frag = strchr(p, '#');
     end = frag ? frag : p + strlen(p);
 
-    /* authority 段 = p..auth_end（首个 '/' 或 '?' 之前）。 */
+    /* authority section = p..auth_end (before the first '/' or '?'). */
     const char *auth_end = end;
     for (const char *q = p; q < end; q++) {
         if (*q == '/' || *q == '?') { auth_end = q; break; }
     }
 
-    /* userinfo（最后一个 '@' 之前）丢弃：凭据不进 host/DNS/SNI。 */
+    /* Drop userinfo (before the last '@'): credentials never reach host/DNS/SNI. */
     const char *host_start = p;
     for (const char *q = p; q < auth_end; q++) {
         if (*q == '@') host_start = q + 1;
     }
-    if (host_start >= auth_end) return -1;   /* 空 host（含 http://user@/） */
+    if (host_start >= auth_end) return -1;   /* empty host (including http://user@/) */
 
-    /* host + port。IPv6 字面量 [..]：host 取括号内裸地址，':' 只在 ']' 后
-     * 才是端口分隔符。 */
+    /* host + port. IPv6 literal [..]: host is the bare address inside the brackets,
+     * and ':' is a port separator only after ']'. */
     const char *host_end;
     const char *port_start = NULL;
     if (*host_start == '[') {
@@ -650,8 +664,8 @@ static int uv_io_parse_url(const char *url, uv_io_url_t *out)
         for (const char *q = host_start + 1; q < auth_end; q++) {
             if (*q == ']') { close = q; break; }
         }
-        if (!close) return -1;   /* 括号未闭合 */
-        host_start++;            /* 跳过 '['，存裸地址 */
+        if (!close) return -1;   /* unclosed bracket */
+        host_start++;            /* skip '[', keep the bare address */
         host_end = close;
         if (close + 1 < auth_end) {
             if (close[1] != ':') return -1;
@@ -663,13 +677,14 @@ static int uv_io_parse_url(const char *url, uv_io_url_t *out)
         if (host_end < auth_end) port_start = host_end + 1;
     }
 
-    /* 默认端口；显式端口必须为纯数字且 1..65535（空串 = 默认端口）。 */
+    /* Default port; an explicit port must be purely numeric and 1..65535 (empty
+     * string = default port). */
     int default_port = out->tls ? 443 : 80;
     if (port_start) {
         long port = 0;
         const char *q = port_start;
         if (q >= auth_end) {
-            out->port = default_port;            /* "host:/" → 默认端口 */
+            out->port = default_port;            /* "host:/" → default port */
         } else {
             for (; q < auth_end; q++) {
                 if (*q < '0' || *q > '9') return -1;
@@ -691,8 +706,9 @@ static int uv_io_parse_url(const char *url, uv_io_url_t *out)
     memcpy(out->host, host_start, host_len);
     out->host[host_len] = '\0';
 
-    /* path：'/' 或裸 '?'（无斜杠 query）开头；无则 "/"。只拷贝到 fragment
-     * 虚拟结尾 end，strdup 会把 fragment 带进请求行。 */
+    /* path: starts with '/' or a bare '?' (query without slash); otherwise "/". Copy
+     * only up to the virtual fragment end `end`; strdup would drag the fragment into
+     * the request line. */
     if (auth_end == end) {
         out->path = strdup("/");
     } else if (*auth_end == '/') {
@@ -702,7 +718,7 @@ static int uv_io_parse_url(const char *url, uv_io_url_t *out)
             memcpy(out->path, auth_end, n);
             out->path[n] = '\0';
         }
-    } else {   /* '?' 无 '/'：WHATWG pathname 为 "/"，补齐后再拼 query */
+    } else {   /* '?' without '/': WHATWG pathname is "/", prepend then append query */
         size_t n = (size_t)(end - auth_end);
         out->path = (char *)malloc(n + 2);
         if (out->path) {
@@ -989,8 +1005,8 @@ static int uv_io_http_connect_port(uv_io_http_op_t *op)
     return op->proxy_active ? op->proxy_port : op->port;
 }
 
-/* host[:port] 上线形式（authority）：IPv6 裸字面量补方括号，端口等于默认
- * 值时省略。返回 malloc 串，调用方 free。 */
+/* Wire form of host[:port] (authority): bare IPv6 literals get brackets, the port is
+ * omitted when it equals the default. Returns a malloc'd string, freed by the caller. */
 static char *uv_io_http_authority(const char *host, int port, int default_port)
 {
     const char *l = strchr(host, ':') ? "[" : "";
@@ -1408,9 +1424,9 @@ static void uv_io_fs_read_open_cb(uv_fs_t *req)
             op->buf_cap = PAL_UV_FS_BUF_INIT;
             op->buf = (char *)malloc(op->buf_cap);
             if (!op->buf) {
-                /* 先置 op->cb = NULL 再调 cb：否则 uv_fs_close 后 close_cb
-                 * （uv_io_fs_read_close_cb）会二次回调同一 cb（double-free/
-                 * UAF）。仿 fs_read_cb 的错误路径（cb = NULL → close → cb）。 */
+                /* Set op->cb = NULL before calling cb: otherwise, after uv_fs_close, close_cb
+                 * (uv_io_fs_read_close_cb) would call the same cb a second time (double-free/
+                 * UAF). Mirrors the error path in fs_read_cb (cb = NULL → close → cb). */
                 qz_io_done_t cb = op->cb;
                 op->cb = NULL;
                 uv_fs_close(&op->rt->loop, &op->fs_req, op->fd,
@@ -1528,7 +1544,9 @@ static void uv_io_fs_write_open_cb(uv_fs_t *req)
     uv_fs_req_cleanup(req);
 
     if (result < 0) {
-        op->cb(op->cb_data, QZ_ERR_GENERIC, "cannot open file for writing", 28);
+        int enoent = (int)result == UV_ENOENT;
+        op->cb(op->cb_data, enoent ? QZ_ERR_NOT_FOUND : QZ_ERR_GENERIC,
+               enoent ? "not found" : "cannot open file for writing", enoent ? 9 : 28);
         free(op->buf);
         free(op);
         return;
@@ -1659,6 +1677,136 @@ void uv_io_fs_remove(qz_t *rt, const char *path,
     uv_fs_unlink(&rt->loop, &op->fs_req, path, uv_io_fs_remove_cb);
 }
 
+/* --- fs_mkdir: mkdir -> callback --- */
+
+static void uv_io_fs_mkdir_cb(uv_fs_t *req)
+{
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)req->data;
+    uv_fs_req_cleanup(req);
+
+    if (req->result == 0) {
+        op->cb(op->cb_data, 0, "ok", 2);
+    } else {
+        int err = (req->result == UV_EEXIST) ? -2 : -1;
+        const char *msg = (req->result == UV_EEXIST) ? "already exists"
+                          : (req->result == UV_EACCES || req->result == UV_EPERM)
+                              ? "permission denied" : "mkdir error";
+        op->cb(op->cb_data, err, msg, (size_t)strlen(msg));
+    }
+
+    free(op);
+}
+
+void uv_io_fs_mkdir(qz_t *rt, const char *path,
+                    qz_io_done_t cb, void *cb_data)
+{
+    if (!path) {
+        cb(cb_data, QZ_ERR_INVALID_ARG, "invalid path", 12);
+        return;
+    }
+
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)calloc(1, sizeof(*op));
+    if (!op) {
+        cb(cb_data, QZ_ERR_GENERIC, "out of memory", 13);
+        return;
+    }
+
+    op->cb = cb;
+    op->cb_data = cb_data;
+    op->rt = rt;
+    op->fs_req.data = op;
+
+    uv_fs_mkdir(&rt->loop, &op->fs_req, path, 0755, uv_io_fs_mkdir_cb);
+}
+
+/* --- fs_stat: stat -> JSON {"type","size"} -> callback --- */
+
+static void uv_io_fs_stat_cb(uv_fs_t *req)
+{
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)req->data;
+    uv_fs_req_cleanup(req);
+
+    if (req->result == 0) {
+        const char *type = S_ISDIR(req->statbuf.st_mode) ? "directory"
+                         : S_ISREG(req->statbuf.st_mode) ? "file" : "other";
+        char buf[96];
+        int n = snprintf(buf, sizeof buf, "{\"type\":\"%s\",\"size\":%llu}",
+                         type, (unsigned long long)req->statbuf.st_size);
+        op->cb(op->cb_data, 0, buf, (size_t)n);
+    } else {
+        int err = (req->result == UV_ENOENT) ? -2 : -1;
+        const char *msg = (req->result == UV_ENOENT) ? "not found" : "stat error";
+        op->cb(op->cb_data, err, msg, strlen(msg));
+    }
+
+    free(op);
+}
+
+void uv_io_fs_stat(qz_t *rt, const char *path,
+                   qz_io_done_t cb, void *cb_data)
+{
+    if (!path) {
+        cb(cb_data, QZ_ERR_INVALID_ARG, "invalid path", 12);
+        return;
+    }
+
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)calloc(1, sizeof(*op));
+    if (!op) {
+        cb(cb_data, QZ_ERR_GENERIC, "out of memory", 13);
+        return;
+    }
+
+    op->cb = cb;
+    op->cb_data = cb_data;
+    op->rt = rt;
+    op->fs_req.data = op;
+
+    uv_fs_stat(&rt->loop, &op->fs_req, path, uv_io_fs_stat_cb);
+}
+
+/* --- fs_rmdir: remove an empty directory -> callback --- */
+
+static void uv_io_fs_rmdir_cb(uv_fs_t *req)
+{
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)req->data;
+    uv_fs_req_cleanup(req);
+
+    if (req->result == 0) {
+        op->cb(op->cb_data, 0, "ok", 2);
+    } else {
+        int err = (req->result == UV_ENOENT) ? -2 : -1;
+        const char *msg = (req->result == UV_ENOENT) ? "not found"
+                        : (req->result == UV_ENOTEMPTY) ? "directory not empty"
+                        : (req->result == UV_EACCES || req->result == UV_EPERM) ? "permission denied"
+                        : "rmdir error";
+        op->cb(op->cb_data, err, msg, strlen(msg));
+    }
+
+    free(op);
+}
+
+void uv_io_fs_rmdir(qz_t *rt, const char *path,
+                    qz_io_done_t cb, void *cb_data)
+{
+    if (!path) {
+        cb(cb_data, QZ_ERR_INVALID_ARG, "invalid path", 12);
+        return;
+    }
+
+    uv_io_fs_op_t *op = (uv_io_fs_op_t *)calloc(1, sizeof(*op));
+    if (!op) {
+        cb(cb_data, QZ_ERR_GENERIC, "out of memory", 13);
+        return;
+    }
+
+    op->cb = cb;
+    op->cb_data = cb_data;
+    op->rt = rt;
+    op->fs_req.data = op;
+
+    uv_fs_rmdir(&rt->loop, &op->fs_req, path, uv_io_fs_rmdir_cb);
+}
+
 /* --- fs_list: scandir -> collect entries -> callback --- */
 
 static void uv_io_fs_list_cb(uv_fs_t *req)
@@ -1666,8 +1814,10 @@ static void uv_io_fs_list_cb(uv_fs_t *req)
     uv_io_fs_op_t *op = (uv_io_fs_op_t *)req->data;
 
     if (req->result < 0) {
+        int enoent = (int)req->result == UV_ENOENT;
         uv_fs_req_cleanup(req);
-        op->cb(op->cb_data, QZ_ERR_GENERIC, "scandir error", 13);
+        op->cb(op->cb_data, enoent ? QZ_ERR_NOT_FOUND : QZ_ERR_GENERIC,
+               enoent ? "not found" : "scandir error", enoent ? 9 : 13);
         free(op);
         return;
     }
@@ -1955,11 +2105,12 @@ static void uv_io_http_close_handle(uv_io_http_op_t *op, uv_handle_t *h,
 static void uv_io_http_close_done(uv_io_http_op_t *op)
 {
     if (op->closes_uncounted > 0) {
-        /* mid-life（uncounted）close 回调 */
+        /* mid-life (uncounted) close callback */
         op->closes_uncounted--;
-        /* 若这是最后一个 uncounted，且 teardown 已开始但计数 close 已全部
-         * 发出（pending == 0 —— finalize 因 uncounted>0 未 free 的场景），
-         * 由我们补上 cleanup，避免泄漏。 */
+        /* If this was the last uncounted one, and teardown has started but all
+         * counted closes are already issued (pending == 0 -- the case where
+         * finalize did not free because uncounted > 0), do the cleanup ourselves
+         * to avoid a leak. */
         if (op->tearing_down && op->closes_uncounted == 0 &&
             op->closes_pending == 0) {
             uv_io_http_cleanup(op);
@@ -2009,9 +2160,10 @@ static void uv_io_http_finish_error(uv_io_http_op_t *op, int status,
         uv_timer_stop(&op->connect_timer);
         uv_io_http_close_handle(op, (uv_handle_t *)&op->connect_timer, uv_io_http_timer_close_cb);
     }
-    /* read-idle timer 同理:与 finish_success 一样必须在这里显式关掉。
-     * idle_timer 内嵌在 op 里,op 随 finalize 释放;不显式 uv_close 就会在
-     * loop 句柄表里留下悬垂槽,之后派发到野函数指针。 */
+    /* Same for the read-idle timer: like finish_success, it must be explicitly closed here.
+     * idle_timer is embedded in op, and op is freed by finalize; without an explicit
+     * uv_close, the loop's handle table keeps a dangling slot that later dispatches to a
+     * wild function pointer. */
     if (op->idle_timer_init && op->idle_timer.data &&
         !uv_is_closing((uv_handle_t *)&op->idle_timer)) {
         uv_timer_stop(&op->idle_timer);
@@ -2049,10 +2201,10 @@ static void uv_io_http_finish_success(uv_io_http_op_t *op)
         uv_timer_stop(&op->connect_timer);
         uv_io_http_close_handle(op, (uv_handle_t *)&op->connect_timer, uv_io_http_timer_close_cb);
     }
-    /* read-idle timer 同样必须在这里关掉,不能只依赖 uv_io_http_cleanup。
-     * idle_timer 内嵌在 op 里,而 op 会随 finalize 一起释放;若 teardown
-     * 路径不显式 uv_close,loop 的句柄表就留下一条指向已释放内存的悬垂槽,
-     * 之后被派发到野函数指针(实测 mock 下 SIGSEGV @ uv_run)。 */
+    /* the read-idle timer must likewise be closed here, not left to uv_io_http_cleanup alone.
+     * idle_timer is embedded in op, and op is freed by finalize; without an explicit
+     * uv_close on the teardown path, the loop's handle table keeps a dangling slot that
+     * later dispatches to a wild function pointer (SIGSEGV @ uv_run observed under mock). */
     if (op->idle_timer_init && op->idle_timer.data &&
         !uv_is_closing((uv_handle_t *)&op->idle_timer)) {
         uv_timer_stop(&op->idle_timer);
@@ -2120,10 +2272,11 @@ static int process_chunked_body(uv_io_http_op_t *op,
     /* Decoded chunks are written into resp_buf at
      * [header_end_offset + chunk_write_pos, ...). Raw encoded bytes are read
      * from resp_buf + body_offset + chunk_raw_consumed up to
-     * resp_buf + body_offset + body_len. body_offset 是 resp_buf 内的相对偏移
-     * （= header_end_offset），不是指针：本函数内 realloc(op->resp_buf) 会搬移
-     * 内存，调用方按旧指针传入的 body_start 会悬空（UAF）。每次进入都从
-     * op->resp_buf 按偏移重建源指针，realloc 分支同样重建。 */
+     * resp_buf + body_offset + body_len. body_offset is a relative offset into
+     * resp_buf (= header_end_offset), not a pointer: realloc(op->resp_buf) inside
+     * this function moves memory, so a body_start passed by the caller from an old
+     * pointer would dangle (UAF). Each entry rebuilds source pointers from
+     * op->resp_buf by offset, and the realloc branch rebuilds them too. */
     size_t write_pos = op->header_end_offset + op->chunk_write_pos;
     const char *body_start = op->resp_buf + body_offset;
     const char *p = body_start + op->chunk_raw_consumed;
@@ -2199,8 +2352,9 @@ static int process_chunked_body(uv_io_http_op_t *op,
                 if (!new_buf) return -1;
                 op->resp_buf = new_buf;
                 op->resp_buf_cap = new_cap;
-                /* realloc 可能搬移内存：body_start/p/end 都是按旧指针算的，
-                 * 必须按偏移从新 resp_buf 重建（否则继续解引用悬空指针）。 */
+                /* realloc may move memory: body_start/p/end were all computed from the
+                 * old pointers, so rebuild them from the new resp_buf by offset
+                 * (otherwise we keep dereferencing dangling pointers). */
                 size_t consumed = (size_t)(p - body_start);
                 body_start = op->resp_buf + body_offset;
                 p = body_start + consumed;
@@ -2261,8 +2415,10 @@ static void uv_io_http_idle_timer_cb(uv_timer_t *handle)
 {
     uv_io_http_op_t *op = (uv_io_http_op_t *)handle->data;
     if (op->aborted) return;  /* teardown already in progress */
-    /* 两种 op 的消费者回调字段互斥(见 uv_io_http_abort_op 的说明),两条都要走:
-       非流式走 op->cb,否则 idle 超时对它完全静默 —— 既不完成也不报错。 */
+    /* The consumer callback fields of the two op kinds are mutually exclusive
+       (see uv_io_http_abort_op), so both must be handled: non-streaming goes through
+       op->cb, otherwise an idle timeout would be completely silent for it -- neither
+       completing nor reporting an error. */
     if (op->stream_ops.on_end) {
         op->stream_ops.on_end(op->stream_ops.user_data, QZ_ERR_NETWORK, "read idle timeout");
     } else if (op->cb) {
@@ -2326,9 +2482,11 @@ static void uv_io_http_send_request(uv_io_http_op_t *op)
         path = proxy_target;
     }
 
-    /* 请求行长度随 path/host 增长（URL path 不受固定 1024 限制），把它们的
-     * 长度计入容量；随后的 snprintf 仍逐段检查返回值 —— 任何截断立即失败，
-     * 而不是累加返回值越过 req_cap（原代码 pos 无界增长 → 越界写）。 */
+    /* The request line grows with path/host (URL paths are not limited to 1024),
+     * so their lengths are counted into the capacity; the following snprintf still
+     * checks the return value segment by segment -- any truncation fails immediately,
+     * instead of accumulating return values past req_cap (the old code let pos grow
+     * unbounded → out-of-bounds write). */
     size_t req_cap = 1024 + (op->body_len > 0 ? op->body_len : 0) +
                      strlen(path) + strlen(host) + 64 +
                      (op->proxy_auth ? strlen(op->proxy_auth) + 32 : 0);
@@ -2514,8 +2672,9 @@ static void tls_handshake_read_cb(uv_stream_t *stream, ssize_t nread,
 
     int ret = mbedtls_ssl_handshake(&op->ssl);
     if (ret == 0) {
-        /* 纵深防御:即使 authmode 被误配为 OPTIONAL,证书/主机名验证失败
-         * 也必须拒绝连接,不能带着未经验证的证书继续。 */
+        /* Defense in depth: even if authmode were misconfigured as OPTIONAL, a failed
+         * certificate/hostname verification must refuse the connection; never continue
+         * with an unverified certificate. */
         if (mbedtls_ssl_get_verify_result(&op->ssl) != 0) {
             uv_read_stop((uv_stream_t *)&op->tcp);
             free(op->tls_read_buf);
@@ -2527,13 +2686,15 @@ static void tls_handshake_read_cb(uv_stream_t *stream, ssize_t nread,
             return;
         }
         op->tls_handshake_done = 1;
-        /* 握手完成:必须换掉读回调并停掉当前读,再发请求。
-         * 此前这里只设 tls_handshake_done 就返回 —— 读循环保持注册在
-         * tls_handshake_read_cb 上,服务器发来的响应字节会再次进入本回调
-         * 并重跑 mbedtls_ssl_handshake(此时已非握手阶段),轻则多跑一次
-         * 握手状态机、重则把响应数据当作握手记录吞掉,最终以
-         * "TLS handshake read error"(EOF) 收场。表现为所有 https fetch
-         * 失败,而同一构建的明文 http 正常。 */
+        /* Handshake complete: must swap the read callback and stop the current read before
+         * sending the request.
+         * Previously this only set tls_handshake_done and returned -- the read loop stayed
+         * registered on tls_handshake_read_cb, so response bytes from the server re-entered
+         * this callback and re-ran mbedtls_ssl_handshake (now no longer in the handshake
+         * phase): at best the handshake state machine ran again, at worst the response
+         * data was swallowed as handshake records, ending in
+         * "TLS handshake read error" (EOF). The symptom was every https fetch failing
+         * while plaintext http from the same build worked. */
         uv_read_stop((uv_stream_t *)&op->tcp);
         /* send_request selects the correct read callback (tls_stream_read_cb
          * or tls_read_cb) based on op->streaming; no need to race it here. */
@@ -2632,7 +2793,8 @@ static void uv_io_http_start_tls(uv_io_http_op_t *op)
     {
         int ret = mbedtls_ssl_handshake(&op->ssl);
         if (ret == 0) {
-            /* 纵深防御:同步握手成功后同样校验证书/主机名验证结果。 */
+            /* Defense in depth: after a synchronous successful handshake, verify the
+             * certificate/hostname verification result as well. */
             if (mbedtls_ssl_get_verify_result(&op->ssl) != 0) {
                 uv_io_http_finish_error(op, QZ_ERR_NETWORK,
                                         "TLS certificate verification failed");
@@ -2682,20 +2844,21 @@ static void uv_io_http_write_cb(uv_write_t *req, int status)
     } else {
         uv_read_start((uv_stream_t *)&op->tcp, uv_io_http_alloc_cb,
                       uv_io_http_read_cb);
-        /* 非流式此前**不装** idle timer,只有流式装。后果:对端连上但一个
-         * 字节都不回时,请求既不完成也不报错 —— 无限挂起,连一个 -5 都
-         * 没有。实测 qzjs fetch 对可达站点 8/10 成功、curl 10/10,差的两次
-         * 都是挂死。挂死比报错更难用:调用方拿不到任何失败信号。
-         * 补上 read-idle 超时,语义与流式一致。
+        /* Non-streaming previously installed **no** idle timer, only streaming did. Result:
+         * when the peer connects but never returns a byte, the request neither completes nor
+         * errors -- it hangs forever, not even a -5. Measured: qzjs fetch succeeded on 8/10
+         * reachable sites while curl got 10/10; the two misses were hangs. A hang is worse
+         * than an error: the caller gets no failure signal at all.
+         * Add the read-idle timeout, with the same semantics as streaming.
          *
-         * `!op->idle_timer_init` 只是防御性守卫:idle_timer 内嵌在 op 里,
-         * 二次 uv_timer_init 会让同一个指针在 loop 句柄表里出现两次,而
-         * uv_close 只清第一个匹配槽。
+         * `!op->idle_timer_init` is only a defensive guard: idle_timer is embedded in op,
+         * and a second uv_timer_init would make the same pointer appear twice in the loop's
+         * handle table, while uv_close only clears the first matching slot.
          *
-         * 注意:加这条 timer 时实测到的 SIGSEGV(uv_run 里 cb(t) 派发到
-         * 0xffffffff00000001)**不是**重复 init 造成的 —— 真因是 teardown
-         * 路径没关 idle_timer,见上面 finish_success / finish_error 里的
-         * 显式 uv_close。两者都要在位。 */
+         * Note: the SIGSEGV measured when adding this timer (cb(t) dispatching to
+         * 0xffffffff00000001 inside uv_run) was **not** caused by a duplicate init -- the
+         * real cause was the teardown path not closing idle_timer; see the explicit
+         * uv_close in finish_success / finish_error above. Both must be in place. */
         if (!op->idle_timer_init &&
             uv_timer_init(&op->rt->loop, &op->idle_timer) == 0) {
             op->idle_timer_init = 1;
@@ -3127,18 +3290,20 @@ static void uv_io_http_abort_op(uv_io_http_op_t *op)
      * the fetch Promise rejects rather than hanging. Use -7 (CANCELLED)
      * to mirror error codes.
      *
-     * 非流式 op 必须走 op->cb,不能只走 stream_ops.on_end —— 两者的回调
-     * 字段是互斥的:uv_io_http_request() 设 op->cb(op->cb_data),stream_ops
-     * 全为 NULL;uv_io_http_request_stream() 反之。原先这里只调
-     * stream_ops.on_end,于是销毁 runtime 时的**非流式**在途请求收不到任何
-     * 回调:bridge_io_done 不执行 → qz_free_cb_data 不执行 →
-     * alloc_cb_data 持有的 promise resolve/reject 两个 JSValue 泄漏 →
-     * JS_FreeRuntime 时 gc_obj_list 非空,断言
-     * `list_empty(&rt->gc_obj_list)' failed。
+     * A non-streaming op must go through op->cb, not only stream_ops.on_end -- the
+     * callback fields of the two are mutually exclusive: uv_io_http_request() sets
+     * op->cb(op->cb_data) with all stream_ops NULL; uv_io_http_request_stream() does the
+     * opposite. This code used to call only stream_ops.on_end, so a **non-streaming**
+     * in-flight request got no callback at all when the runtime was destroyed:
+     * bridge_io_done never ran → qz_free_cb_data never ran → the promise
+     * resolve/reject JSValues held by alloc_cb_data leaked → JS_FreeRuntime saw a
+     * non-empty gc_obj_list and hit the assertion
+     * `list_empty(&rt->gc_obj_list)' failed.
      *
-     * 也就是说 c1425f9 的幂等守卫本身是对的,只是覆盖面只有流式一半。
-     * 两条分支都要走,才能覆盖两种 op 的消费者。
-     * teardown_started 守卫保证每条路径的回调最多触发一次。 */
+     * In other words the idempotence guard from c1425f9 is itself correct, it just only
+     * covered half the picture, the streaming half. Both branches must be handled to
+     * cover the consumers of both op kinds.
+     * The teardown_started guard ensures each path's callback fires at most once. */
     if (op->stream_ops.on_end) {
         op->stream_ops.on_end(op->stream_ops.user_data, QZ_ERR_CANCELLED, "request aborted");
     } else if (op->cb) {
@@ -3354,10 +3519,11 @@ static int uv_io_http_stream_process_data(uv_io_http_op_t *op,
     size_t new_len = op->resp_headers_len + len;
     char *new_buf = (char *)realloc(op->resp_headers, new_len + 1);
     if (!new_buf) {
-        /* 响应头缓冲 realloc 失败 = 内存不足。此前这里报的是
-         * "socket connect failed",把 OOM 说成连接失败 —— 正是本 PR 想消灭的
-         * 「把不同失败压成同一句话」,而且发生在最该看清的路径上:
-         * 排查 OOM 的人会去查网络。 */
+        /* A failed realloc of the response-header buffer means out of memory. This used to
+         * report "socket connect failed", calling OOM a connection failure -- exactly the
+         * "compress different failures into one sentence" this PR set out to eliminate,
+         * and on the path where clarity matters most: someone chasing an OOM would go
+         * look at the network. */
         if (op->stream_ops.on_end) {
             op->stream_ops.on_end(op->stream_ops.user_data, QZ_ERR_NETWORK,
                                   "out of memory growing response headers");
@@ -3657,6 +3823,18 @@ static void tls_stream_read_cb(uv_stream_t *stream, ssize_t nread,
  * Initiates the TCP connection and starts the connect timer.
  * ================================================================ */
 
+/* Address choice for TCP connect: getaddrinfo may return ::1 before
+ * 127.0.0.1 (localhost) while qzjs servers bind IPv4 by default, so always
+ * taking the first address makes a dual-stack name fail on every attempt.
+ * Prefer the first IPv4 result; IPv6-only names (no A record) still use IPv6. */
+static struct addrinfo *uv_io_pick_addr(struct addrinfo *res)
+{
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        if (ai->ai_family == AF_INET) return ai;
+    }
+    return res;
+}
+
 static void uv_io_http_getaddrinfo_cb(uv_getaddrinfo_t *req,
                                         int status, struct addrinfo *res)
 {
@@ -3683,9 +3861,9 @@ static void uv_io_http_getaddrinfo_cb(uv_getaddrinfo_t *req,
     op->tcp_init = 1;
     op->tcp.data = op;
 
-    /* Connect using the first resolved address */
+    /* Connect using the preferred resolved address */
     op->connect_req.data = op;
-    rc = uv_tcp_connect(&op->connect_req, &op->tcp, res->ai_addr,
+    rc = uv_tcp_connect(&op->connect_req, &op->tcp, uv_io_pick_addr(res)->ai_addr,
                         uv_io_http_connect_cb);
     uv_freeaddrinfo(res);
 
@@ -3768,7 +3946,8 @@ void uv_io_http_request(qz_t *rt,
 #else
         /* Error out early before doing any network I/O */
         uv_io_http_finalize(op);
-        cb(cb_data, QZ_ERR_NETWORK, "TLS not supported: compile with QZ_WITH_TLS", 45);
+        cb(cb_data, QZ_ERR_NETWORK, "TLS not supported: compile with QZ_WITH_TLS",
+           sizeof("TLS not supported: compile with QZ_WITH_TLS") - 1);
         return;
 #endif
     }
@@ -3817,23 +3996,25 @@ void uv_io_http_request(qz_t *rt,
         return;
     }
 
-    /* 注册进 per-op abort registry —— 与流式路径 (uv_io_http_request_stream
-     * 末尾) 完全对称。
+    /* Register in the per-op abort registry -- fully symmetric with the streaming path
+     * (at the end of uv_io_http_request_stream).
      *
-     * 此前只有流式注册。非流式请求因此在 runtime 销毁时对 teardown
-     * **不可见**(qzjs.c 当时以 `if (rt->active_stream)` 为守卫,非流式不
-     * 设该槽):uv_io_http_abort 根本不调用 → op->cb(bridge_io_done) 不触发
-     * → qz_free_cb_data 不执行 →
-     * alloc_cb_data 持有的 promise resolve/reject 两个 JSValue 泄漏 →
-     * JS_FreeRuntime 在非空 gc_obj_list 上断言
-     * `list_empty(&rt->gc_obj_list)' failed。
+     * Previously only streaming requests registered. A non-streaming request was thus
+     * **invisible** to teardown when the runtime was destroyed (qzjs.c guarded with
+     * `if (rt->active_stream)`, and non-streaming never set that slot):
+     * uv_io_http_abort was never called → op->cb(bridge_io_done) never fired
+     * → qz_free_cb_data never ran →
+     * the promise resolve/reject JSValues held by alloc_cb_data leaked →
+     * JS_FreeRuntime asserted on a non-empty gc_obj_list
+     * `list_empty(&rt->gc_obj_list)' failed.
      *
-     * 换句话说 c1425f9 修的「in-flight 时 qz_destroy 崩溃」只覆盖了流式
-     * 一半;另一半(non-streaming,也就是 polyfill fetch 在 streaming 不可用
-     * 时的回退路径)仍然是坏的。
+     * In other words the "crash on qz_destroy with in-flight request" fix from c1425f9
+     * only covered the streaming half; the other half (non-streaming, i.e. polyfill
+     * fetch's fallback path when streaming is unavailable) was still broken.
      *
-     * 放在 uv_getaddrinfo 成功之后:此刻 op 才真正承诺了异步 I/O,之前的
-     * 任何失败分支都已经同步回调并 finalize 了 op。 */
+     * Placed after uv_getaddrinfo succeeds: only now has op actually committed to
+     * asynchronous I/O; any earlier failure branch has already called back synchronously
+     * and finalized op. */
     op->op_id = ++rt->http_op_seq;
     op->next = rt->http_ops;
     rt->http_ops = op;
@@ -3913,9 +4094,9 @@ static void uv_io_http_stream_getaddrinfo_cb(uv_getaddrinfo_t *req,
     op->tcp_init = 1;
     op->tcp.data = op;
 
-    /* Connect using the first resolved address */
+    /* Connect using the preferred resolved address */
     op->connect_req.data = op;
-    rc = uv_tcp_connect(&op->connect_req, &op->tcp, res->ai_addr,
+    rc = uv_tcp_connect(&op->connect_req, &op->tcp, uv_io_pick_addr(res)->ai_addr,
                         uv_io_http_connect_cb);
     uv_freeaddrinfo(res);
 

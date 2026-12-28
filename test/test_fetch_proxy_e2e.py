@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qzjs fetch() outbound-proxy end-to-end tests (ROADMAP B2 剩余项).
+"""qzjs fetch() outbound-proxy end-to-end tests (ROADMAP B2 remaining items).
 
 Drives the real qzjs CLI (real libuv + mbedTLS) through a stdlib-socket HTTP
 proxy implemented here (absolute-form GET forwarding + CONNECT tunneling),

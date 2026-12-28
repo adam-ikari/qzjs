@@ -45,7 +45,8 @@ int main(void) {
     // qz_recv_message 消费。
 
     // 创建运行时 — 阻塞直到 JS 就绪（求值 initial_script）
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script = "console.log('Hello from qzjs!'); postMessage(1 + 1);";
     qz_t *rt = qz_create(&cfg);
     if (!rt) {
@@ -93,11 +94,15 @@ fd（Linux `eventfd`）——可读即表示至少有一条消息待取，可与
 cc -std=c99 -o hello hello.c $(pkg-config --cflags --libs qzjs)
 ```
 
-树内构建时，先把 pkg-config 指向构建目录：
+生成的 `build/qzjs.pc` 里写的是 configure 时的安装前缀（默认
+`/usr/local`），所以 pkg-config 面向的是安装后的树；把 `PKG_CONFIG_PATH`
+指向 `build/` 只有在文件确实安装到那里时才有用。要直接链接构建树，请加
+`-Iinclude` 并链接 `build/libqz_full.a`、`build/libqzjs.a` 以及
+`build/deps/` 下的 vendored 归档。
 
-```bash
-export PKG_CONFIG_PATH="$PWD/build"
-```
+默认 ISOLATED 进程模型下 `qz_create` 会 spawn `qzjs-rt`；如果没有安装在
+你的二进制旁边，请设置 `QZ_RT_SERVER=/path/to/qzjs-rt`（例如
+`build/qzjs-rt`）。
 
 ## TypeScript 编译为 Wasm
 

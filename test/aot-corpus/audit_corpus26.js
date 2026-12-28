@@ -1,4 +1,4 @@
-// 差分审计语料（第二十六批）：字符串方法矩阵 / 数组方法补全 / 对象方法 / Reflect / 运算符强制转换 / 可选链调用 / delete / 标签循环 / switch-true / 数值边界。
+// Differential audit corpus (batch 26): string method matrix / array method completion / object methods / Reflect / operator coercion / optional chaining calls / delete / labeled loops / switch-true / numeric edges.
 module.exports = [
   { name: "string-search-methods", fn: "f", ts: `export function f(): any {
   const out: any = [];

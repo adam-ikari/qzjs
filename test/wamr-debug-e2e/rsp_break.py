@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""裸 GDB-RSP 客户端：设断点 → continue → 断言命中。
+"""Bare GDB-RSP client: set breakpoints -> continue -> assert a hit.
 
-WAMR debug-interp 的调试对象是 wasm 模块。本脚本不解析 DWARF——地址由调用方
-（test_wamr_debug_rsp.sh，用 llvm-dwarfdump 读出）传入，PC 编码为
-`offset | (WasmObj << 62)`，即文件绝对偏移。
+WAMR debug-interp debugs wasm modules. This script does not parse DWARF -- the
+addresses are passed in by the caller (test_wamr_debug_rsp.sh, read out with
+llvm-dwarfdump), PC encoded as `offset | (WasmObj << 62)`, i.e. the absolute
+file offset.
 
-用法：rsp_break.py <port> <hex-addr> [<hex-addr> ...] [--timeout S]
-退出码 0 = 至少命中一次 reason:breakpoint；1 = 未命中/协议错。
+Usage: rsp_break.py <port> <hex-addr> [<hex-addr> ...] [--timeout S]
+Exit code 0 = reason:breakpoint hit at least once; 1 = no hit / protocol error.
 """
 import socket
 import sys
@@ -81,7 +82,7 @@ def main():
     addrs, timeout = parse_args(sys.argv[2:])
     rsp = Rsp(port, timeout)
     try:
-        rsp._read(1.5)                       # 首停（reason:trace）或空
+        rsp._read(1.5)                       # first stop (reason:trace) or nothing
         rsp.send("?")
         rsp.send("Hc-1")
         set_ok = True

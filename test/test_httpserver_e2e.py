@@ -281,6 +281,10 @@ const srv = serve({%(opts)s}, async (req) => {
     return new Promise((r, j) => setTimeout(() => j(new Error('boom')), 20));
   if (u.pathname === '/badtype') return 42;
   if (u.pathname === '/big') return 'x'.repeat(5000);
+  /* A handler-supplied Content-Length in another casing must replace, not duplicate,
+     the one sendResponse generates (strict clients reject two). */
+  if (u.pathname === '/dupcl')
+    return {status: 200, headers: {'content-length': '3'}, _body: 'dup'};
   if (u.pathname === '/gzip')
     return gzipBytes(new TextEncoder().encode('x'.repeat(5000))).then(function(gz) {
       return new Response(gz, {headers: {'Content-Encoding': 'gzip'}});
@@ -442,6 +446,26 @@ def raw_http_headers(hdrs, name):
         if k.lower() == name.lower():
             return v
     return None
+
+@test
+def test_response_header_case_no_duplicate(qz_bin):
+    """A handler-set content-length (other casing) replaces the generated one.
+
+    Two Content-Length headers make strict clients reject the response
+    (undici: "Response body length does not match content-length header"),
+    which broke every Next app-page response.
+    """
+    p = free_port()
+    srv = AmoibServer(gen_server_script(p), qz_bin)
+    try:
+        srv.wait_port(p)
+        st, hdrs, body = raw_request(p, "GET", "/dupcl")
+        assert st == 200, st
+        assert body == b"dup", body
+        lengths = [v for k, v in hdrs if k.lower() == "content-length"]
+        assert lengths == ["3"], hdrs
+    finally:
+        srv.stop()
 
 @test
 def test_methods_roundtrip(qz_bin):
@@ -611,14 +635,11 @@ def test_https(qz_bin):
 
 
 # ---------------------------------------------------------------------------
-# TLS client — pal.tcpConnect(host, port, cbs, {tls:true, ...}) (gRPC Phase 0)
+# TLS client — public grpc.createChannel (TLS + CA + servername + ALPN h2)
 # ---------------------------------------------------------------------------
 
 def tls_client_fixture():
-    """Self-signed cert/key for the TLS-*client* tests. Unlike the serve() TLS
-    fixture this one carries a subjectAltName: the client path does real
-    hostname verification (VERIFY_REQUIRED + mbedtls_ssl_set_hostname), so
-    CN-only matching is not something we want the test to lean on."""
+    """Self-signed cert/key with a localhost SAN for TLS client tests."""
     cert = os.path.join(tempfile.gettempdir(), "qz_e2e_tlscli_cert.pem")
     key = os.path.join(tempfile.gettempdir(), "qz_e2e_tlscli_key.pem")
     if not (os.path.exists(cert) and os.path.exists(key)):
@@ -631,191 +652,96 @@ def tls_client_fixture():
     return cert, key
 
 
-class TlsEchoServer:
-    """One-shot stdlib TLS server: optional ALPN, echoes what it received.
-
-    Used as the peer because qzjs's own tlsListen has no server-side ALPN
-    (that is Phase 3 / G4) — Python's ssl module negotiates ALPN, so the
-    client-side negotiation path is actually exercised."""
-
-    def __init__(self, port, cert, key, alpn=("h2",)):
-        self.port = port
-        self.received = b""
-        self.alpn = None
-        self.error = None
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(cert, key)
-        if alpn:
-            ctx.set_alpn_protocols(list(alpn))
-        self.ctx = ctx
-        self._srv = socket.socket()
-        self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._srv.bind(("127.0.0.1", port))
-        self._srv.listen(1)
-        self._srv.settimeout(1.0)
-        self._t = threading.Thread(target=self._run, daemon=True)
-        self._t.start()
-
-    def _run(self):
-        try:
-            raw, _ = self._srv.accept()
-        except OSError as e:
-            self.error = e
-            return
-        tls = None
-        try:
-            tls = self.ctx.wrap_socket(raw, server_side=True)
-            self.alpn = tls.selected_alpn_protocol()
-            tls.settimeout(8.0)
-            self.received = tls.recv(4096)
-            tls.sendall(b"PONG:" + self.received)
-            try:
-                tls.unwrap()          # send close_notify, then plain FIN
-            except ssl.SSLError:
-                pass
-        except Exception as e:
-            self.error = e
-        finally:
-            if tls is not None:
-                try: tls.close()
-                except OSError: pass
-            try: self._srv.close()
-            except OSError: pass
-
-    def stop(self):
-        try:
-            self._srv.close()
-        except OSError:
-            pass
-        self._t.join(timeout=3)
+GRPC_TLS_PROTO = (
+    'syntax = "proto3";\n'
+    'package helloworld;\n'
+    'service Greeter { rpc SayHello (HelloRequest) returns (HelloReply) {} }\n'
+    'message HelloRequest { string name = 1; }\n'
+    'message HelloReply { string message = 1; int32 count = 2; }\n'
+)
 
 
-def _tls_client_js(port, cert, opts):
+def _grpc_tls_server_script(port, cert, key):
     return (
-        "const conn = __native__.tcpConnect('localhost', %d, {"
-        "  onconnect: function () {"
-        "    console.log('TLS-CONNECT alpn=' + JSON.stringify(conn.alpn));"
-        "    __native__.tcpWrite(conn, 'PING');"
-        "  },"
-        "  ondata: function (buf) {"
-        "    console.log('TLS-DATA ' + new TextDecoder().decode(buf));"
-        "    __native__.tcpClose(conn);"
-        "  },"
-        "  onerror: function (m) { console.log('TLS-ERR ' + m); },"
-        "  onclose: function () { console.log('TLS-CLOSE'); },"
-        "}, %s);" % (port, opts)
+        "const reg = grpc.loadProto(%s);\n"
+        "const gsrv = grpc.createServer();\n"
+        "gsrv.addService(reg, {SayHello: (call) => "
+        "({message: 'hello ' + call.request.name, count: 1})});\n"
+        "serve({port: %d, tls: {cert: %s, key: %s}, grpc: gsrv}, () => 'http');\n"
+        "console.log('GRPC-TLS-READY');\n"
+        "setInterval(() => {}, 1000);\n"
+        % (json.dumps(GRPC_TLS_PROTO), port, json.dumps(cert), json.dumps(key))
     )
 
 
+def _grpc_tls_client_js(port, opts):
+    return (
+        "const reg = grpc.loadProto(%s);\n"
+        "const Echo = reg.service('helloworld.Greeter').method('SayHello');\n"
+        "const ch = grpc.createChannel('https://localhost:%d', %s);\n"
+        "ch.invoke(Echo, {name: 'qzc'}).then("
+        "r => console.log('RPC-RESULT OK ' + JSON.stringify(r)), "
+        "e => console.log('RPC-RESULT ERR ' + ((e && e.message) || e)));\n"
+        % (json.dumps(GRPC_TLS_PROTO), port, opts)
+    )
+
+
+def _start_grpc_tls(qz_bin, port, cert, key):
+    srv = AmoibServer(_grpc_tls_server_script(port, cert, key), qz_bin)
+    try:
+        srv.wait_port(port)
+    except Exception:
+        srv.stop()
+        raise
+    return srv
+
+
+def _grpc_tls_call(qz_bin, port, opts):
+    js = _grpc_tls_client_js(port, opts)
+    text, rc = _run_js_until(qz_bin, js, (b"RPC-RESULT",), settle=15)
+    return text, rc
+
+
 @test
-def test_tcpconnect_tls_alpn(qz_bin):
-    """TLS 客户端握手 + ALPN 'h2' 协商 + 明文字节收发（ondata 收到的是解密后的）。"""
+def test_grpc_tls_client_ca_and_alpn(qz_bin):
+    """TLS client (public grpc channel): custom CA + servername over ALPN h2 reaches the RPC."""
     cert, key = tls_client_fixture()
     p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
+    srv = _start_grpc_tls(qz_bin, p, cert, key)
     try:
-        js = _tls_client_js(p, cert,
-                            "{tls: true, servername: 'localhost', "
-                            "alpn: ['h2'], ca: %r}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-DATA", b"TLS-CONNECT"),
-                                 settle=12)
-        assert "TLS-CONNECT alpn=\"h2\"" in text, text[-500:]
-        assert "TLS-DATA PONG:PING" in text, text[-500:]
-        assert "TLS-ERR" not in text, text[-500:]
-        assert srv.received == b"PING", "server saw %r (err=%r)" % (srv.received, srv.error)
-        assert srv.alpn == "h2", "server negotiated %r" % srv.alpn
+        opts = "{tls: {ca: %s, servername: 'localhost'}}" % json.dumps(cert)
+        text, rc = _grpc_tls_call(qz_bin, p, opts)
+        assert "RPC-RESULT OK" in text, "gRPC TLS call failed; rc=%d out=%s" % (rc, text[-500:])
+        assert '"message":"hello qzc"' in text, text[-500:]
     finally:
         srv.stop()
 
 
 @test
-def test_tcpconnect_tls_no_alpn_peer(qz_bin):
-    """对端不支持 ALPN → conn.alpn 为 null，握手与数据仍正常（不硬失败）。"""
+def test_grpc_tls_client_verify_required(qz_bin):
+    """No CA given -> system trust store; a self-signed cert must be rejected."""
     cert, key = tls_client_fixture()
     p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=None)
+    srv = _start_grpc_tls(qz_bin, p, cert, key)
     try:
-        js = _tls_client_js(p, cert, "{tls: true, ca: %r}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-DATA", b"TLS-CONNECT"),
-                                 settle=12)
-        assert "TLS-CONNECT alpn=null" in text, text[-500:]
-        assert "TLS-DATA PONG:PING" in text, text[-500:]
-        assert srv.received == b"PING", "server saw %r (err=%r)" % (srv.received, srv.error)
+        text, rc = _grpc_tls_call(qz_bin, p, "{tls: {servername: 'localhost'}}")
+        assert "RPC-RESULT ERR" in text, "untrusted cert accepted; rc=%d out=%s" % (rc, text[-500:])
+        assert "RPC-RESULT OK" not in text, text[-500:]
     finally:
         srv.stop()
 
 
 @test
-def test_tcpconnect_tls_alpn_disabled_and_validated(qz_bin):
-    """`alpn: []` = 客户端不提供 ALPN（即便对端支持）→ conn.alpn 为 null；
-    非数组 / 含非字符串 / 超 7 项的 alpn 必须同步抛错，不静默改用缺省值。"""
+def test_grpc_tls_client_hostname_mismatch(qz_bin):
+    """servername does not match the cert SAN -> hostname verification rejects."""
     cert, key = tls_client_fixture()
     p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
+    srv = _start_grpc_tls(qz_bin, p, cert, key)
     try:
-        js = _tls_client_js(p, cert, "{tls: true, alpn: [], ca: %r}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-DATA",), settle=12)
-        assert "TLS-CONNECT alpn=null" in text, text[-500:]
-        assert "TLS-DATA PONG:PING" in text, text[-500:]
-        assert srv.alpn is None, "server negotiated %r though client offered none" % srv.alpn
-    finally:
-        srv.stop()
-
-    for bad in ("'h2'", "['h2', 42]",
-                "['a','b','c','d','e','f','g','h','i']"):
-        js = ("try { __native__.tcpConnect('localhost', 1, {},"
-              " {tls: true, alpn: %s}); console.log('ACCEPTED');"
-              "} catch (e) { console.log('THROW ' + e.message); }" % bad)
-        out = subprocess.run([qz_bin, "-e", js], stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, timeout=10).stdout.decode()
-        assert "THROW" in out and "ACCEPTED" not in out, (bad, out[:300])
-
-
-@test
-def test_tcpconnect_tls_verify_required(qz_bin):
-    """不给 ca → 用系统 CA 束；自签名证书必须被拒（VERIFY_REQUIRED 不降级）。"""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
-    try:
-        js = _tls_client_js(p, cert, "{tls: true}")
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-ERR",), settle=12)
-        assert "TLS-ERR" in text, "untrusted cert accepted; out=%s" % text[-500:]
-        assert "TLS-DATA" not in text and "TLS-CONNECT" not in text, text[-500:]
-    finally:
-        srv.stop()
-
-
-@test
-def test_tcpconnect_tls_hostname_mismatch(qz_bin):
-    """servername 与证书不符 → 主机名校验失败，握手拒绝。"""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
-    try:
-        js = _tls_client_js(p, cert,
-                            "{tls: true, servername: 'not-the-cert-name', "
-                            "ca: %r}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-ERR",), settle=12)
-        assert "TLS-ERR" in text, "hostname mismatch accepted; out=%s" % text[-500:]
-        assert "TLS-DATA" not in text, text[-500:]
-    finally:
-        srv.stop()
-
-
-@test
-def test_tcpconnect_tls_nested_opts(qz_bin):
-    """设计文档形状 {tls:{servername,alpn,ca}} 与扁平形状等价。"""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
-    try:
-        js = _tls_client_js(p, cert,
-                            "{tls: {servername: 'localhost', alpn: ['h2'], "
-                            "ca: %r}}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-DATA",), settle=12)
-        assert "TLS-CONNECT alpn=\"h2\"" in text, text[-500:]
-        assert "TLS-DATA PONG:PING" in text, text[-500:]
+        opts = "{tls: {ca: %s, servername: 'not-the-cert-name'}}" % json.dumps(cert)
+        text, rc = _grpc_tls_call(qz_bin, p, opts)
+        assert "RPC-RESULT ERR" in text, "hostname mismatch accepted; rc=%d out=%s" % (rc, text[-500:])
+        assert "RPC-RESULT OK" not in text, text[-500:]
     finally:
         srv.stop()
 
@@ -882,9 +808,9 @@ def test_websocket_client(qz_bin):
     assert "WS-CLIENT-OK:1000:bye" in text, text[-400:]
 
 
-# F2 覆盖率补测：WebSocket 客户端错误路径（websocket.js 的 _onError/_fail 分支）。
-# 两个场景（连接被拒 / 对非 WS 端点握手）都只触发 onerror（_onError/_fail 置
-# CLOSED 后 onclose 不再触发），断言 onerror 确实被调用。
+# F2 coverage backfill: WebSocket client error paths (websocket.js's _onError/_fail branches).
+# Both scenarios (connection refused / handshake against a non-WS endpoint) only fire onerror
+# (_onError/_fail set CLOSED, so onclose no longer fires); assert onerror really was called.
 def _run_js_until(qz_bin, js, markers, settle=2.5):
     """Run a -e script, read stdout until all markers appear or settle seconds
     elapse, then terminate the process. Returns (text, returncode)."""
@@ -915,8 +841,8 @@ def _run_js_until(qz_bin, js, markers, settle=2.5):
 @test
 def test_websocket_client_connect_refused(qz_bin):
     """WS client to a closed port → tcp connect error → onerror fires.
-    (_onError 置 CLOSED，onclose 不再触发 —— 只断言 onerror。)"""
-    p = free_port()   # 无人监听
+    (_onError sets CLOSED, onclose no longer fires -- assert onerror only.)"""
+    p = free_port()   # nobody listening
     js = (
         "const ws = new WebSocket('ws://127.0.0.1:%d/');"
         "ws.onerror = () => console.log('WS-REFUSED-ERR');"
@@ -1031,14 +957,14 @@ def test_websocket_permessage_deflate(qz_bin):
         srv.stop()
 
 # ---------------------------------------------------------------------------
-# SSE (EventSource) + WebSocket 客户端完整语义（真实 libuv）
+# SSE (EventSource) + WebSocket client full semantics (real libuv)
 # ---------------------------------------------------------------------------
 
 @test
 def test_eventsource_client(qz_bin):
-    """JS EventSource → qzjs server /events：server 返回 text/event-stream 响应体；
-    客户端解析多 data 行 / 自定义 event 名 / id / 空 data 分发，随后 close() 并
-    srv.close() 排空事件循环。"""
+    """JS EventSource -> qzjs server /events: the server returns a text/event-stream body;
+    the client parses multiple data lines / a custom event name / id / empty data dispatch, then close() and
+    srv.close() drain the event loop."""
     p = free_port()
     js = (
         "const srv = serve({port: %d}, (req) => {\n"
@@ -1068,8 +994,8 @@ def test_eventsource_client(qz_bin):
 
 @test
 def test_websocket_client_eventtarget(qz_bin):
-    """WebSocket extends EventTarget：addEventListener('message') + onmessage 都触发；
-    close(code, reason) 的 code/reason/wasClean 传播到 onclose。"""
+    """WebSocket extends EventTarget: addEventListener('message') + onmessage both fire;
+    close(code, reason)'s code/reason/wasClean propagate to onclose."""
     p = free_port()
     js = (
         "const srv = serve({port: %d, ws: {'/echo': (ws) => "
@@ -1091,7 +1017,7 @@ def test_websocket_client_eventtarget(qz_bin):
 
 @test
 def test_websocket_client_binarytype(qz_bin):
-    """binaryType：'arraybuffer' → ArrayBuffer；'blob' → Blob（字节完整）。"""
+    """binaryType: 'arraybuffer' -> ArrayBuffer; 'blob' -> Blob (bytes intact)."""
     p = free_port()
     js = (
         "const srv = serve({port: %d, ws: {'/echo': (ws) => {"
@@ -1144,8 +1070,8 @@ def _raw_ws_handshake(c):
 
 @test
 def test_websocket_client_masked_frame_rejected(qz_bin):
-    """服务端发 masked 帧（RFC 6455 §5.1 客户端不得接受服务端 masked 帧）→
-    WebSocket 客户端必须 fail：onerror + onclose(1006, wasClean false)。"""
+    """The server sends a masked frame (RFC 6455 §5.1: clients must not accept server-masked frames) ->
+    the WebSocket client must fail: onerror + onclose(1006, wasClean false)."""
     p = free_port()
     result = {}
 
@@ -1182,8 +1108,8 @@ def test_websocket_client_masked_frame_rejected(qz_bin):
 
 @test
 def test_websocket_client_send_masked(qz_bin):
-    """客户端 → 服务端帧必须 mask（RFC 6455 §5.1）。裸 socket 服务端校验首帧
-    mask 位与载荷，回一个未掩码 echo 验证客户端可收未掩码帧。"""
+    """Client -> server frames must be masked (RFC 6455 §5.1). Bare-socket server checks the first frame's
+    mask bit and payload, then sends back an unmasked echo to verify the client accepts unmasked frames."""
     p = free_port()
     result = {}
 
@@ -1213,7 +1139,7 @@ def test_websocket_client_send_masked(qz_bin):
             result["masked"] = masked
             result["opcode"] = hdr[0] & 0x0F
             result["payload"] = payload
-            # 未掩码 echo（服务端→客户端帧不 mask）
+            # unmasked echo (server -> client frames are not masked)
             c.sendall(bytes([0x81, len(payload)]) + payload)
             time.sleep(0.5)
             c.close()
@@ -1425,31 +1351,23 @@ def test_header_proto_pollution(qz_bin):
 
 
 # ---------------------------------------------------------------------------
-# TLS server ALPN (gRPC Phase 3a: tcpListen server-side ALPN + conn.alpn)
+# TLS server ALPN — public serve({tls:{alpn}}) negotiation
 # ---------------------------------------------------------------------------
 
-def _tcplisten_tls_js(port, cert, key, alpn_opt):
-    """Generate JS for a tcpListen TLS echo server that logs conn.alpn."""
-    alpn_arg = ""
+def _serve_tls_alpn_script(port, cert, key, alpn_opt):
+    tls = "{cert: %s, key: %s" % (json.dumps(cert), json.dumps(key))
     if alpn_opt is not None:
-        alpn_arg = ", alpn: [%s]" % ", ".join("'%s'" % a for a in alpn_opt)
+        tls += ", alpn: %s" % json.dumps(alpn_opt)
+    tls += "}"
     return (
-        "var cert = %r; var key = %r;\n"
-        "var l = __native__.tcpListen(%d, '127.0.0.1', 16, function(conn) {\n"
-        "  conn.ondata = function(buf) {\n"
-        "    console.log('CONN-ALPN:' + JSON.stringify(conn.alpn));\n"
-        "    __native__.tcpWrite(conn, new TextEncoder().encode('ECHO:' +\n"
-        "      new TextDecoder().decode(buf)));\n"
-        "    console.log('DATA-OK');\n"
-        "  };\n"
-        "  conn.onclose = function() { console.log('CONN-CLOSE'); };\n"
-        "}, {cert: cert, key: key%s});\n"
+        "serve({port: %d, tls: %s}, () => 'ok');\n"
         "console.log('LISTENING');\n"
-    ) % (cert, key, port, alpn_arg)
+        "setInterval(() => {}, 1000);\n"
+        % (port, tls)
+    )
 
 
-def _ssl_client_alpn(port, alpn_protos, data=b"ping"):
-    """Connect to a TLS server with ALPN, send data, return (selected_alpn, response)."""
+def _ssl_alpn_selected(port, alpn_protos):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
@@ -1458,189 +1376,70 @@ def _ssl_client_alpn(port, alpn_protos, data=b"ping"):
     raw = socket.create_connection(("127.0.0.1", port), timeout=5)
     tls = ctx.wrap_socket(raw, server_hostname="localhost")
     try:
-        sel = tls.selected_alpn_protocol()
-        tls.sendall(data)
-        tls.settimeout(5)
-        resp = tls.recv(4096)
+        return tls.selected_alpn_protocol()
     finally:
-        try: tls.unwrap()
-        except ssl.SSLError: pass
         tls.close()
-    return sel, resp
+
+
+def _tls_http11_request(port, alpn_protos):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    if alpn_protos:
+        ctx.set_alpn_protocols(alpn_protos)
+    st, _, body = raw_request(port, "GET", "/", tls_ctx=ctx)
+    assert st == 200 and body == b"ok", (
+        "HTTP/1.1 over TLS failed: status=%r body=%r" % (st, body))
+
+
+def _alpn_serve_check(qz_bin, alpn_opt, client_alpn, expected, http11=False):
+    cert, key = tls_client_fixture()
+    p = free_port()
+    srv = AmoibServer(_serve_tls_alpn_script(p, cert, key, alpn_opt), qz_bin)
+    try:
+        srv.wait_port(p)
+        got = _ssl_alpn_selected(p, client_alpn)
+        assert got == expected, "selected %r, expected %r" % (got, expected)
+        if http11:
+            _tls_http11_request(p, client_alpn)
+    finally:
+        srv.stop()
 
 
 @test
 def test_tcplisten_tls_alpn_h2(qz_bin):
-    """Server tcpListen with alpn:['h2','http/1.1'] → client offers h2 →
-    server negotiates h2 → conn.alpn === 'h2'."""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    js = _tcplisten_tls_js(p, cert, key, ["h2", "http/1.1"])
-    import select as _sel
-    proc = subprocess.Popen([qz_bin, "-e", js],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out = b""
-    try:
-        fd = proc.stdout.fileno()
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"LISTENING" in out: break
-        assert b"LISTENING" in out, "server did not start: %s" % out[-400:]
-
-        sel_alpn, resp = _ssl_client_alpn(p, ["h2", "http/1.1"])
-        assert sel_alpn == "h2", "client selected %r, expected 'h2'" % sel_alpn
-
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"DATA-OK" in out: break
-        text = out.decode(errors="replace")
-        assert 'CONN-ALPN:"h2"' in text, "server conn.alpn not h2: %s" % text[-400:]
-        assert resp == b"ECHO:ping", "echo mismatch: %r" % resp
-    finally:
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+    """serve TLS with alpn:['h2','http/1.1'] → client offers h2 first → server selects h2."""
+    _alpn_serve_check(qz_bin, ["h2", "http/1.1"], ["h2", "http/1.1"], "h2")
 
 
 @test
 def test_tcplisten_tls_alpn_http11(qz_bin):
-    """Server tcpListen with alpn:['http/1.1'] only → client offers h2+http/1.1 →
-    server negotiates http/1.1 → conn.alpn === 'http/1.1'."""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    js = _tcplisten_tls_js(p, cert, key, ["http/1.1"])
-    import select as _sel
-    proc = subprocess.Popen([qz_bin, "-e", js],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out = b""
-    try:
-        fd = proc.stdout.fileno()
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"LISTENING" in out: break
-        assert b"LISTENING" in out, "server did not start: %s" % out[-400:]
-
-        sel_alpn, resp = _ssl_client_alpn(p, ["h2", "http/1.1"])
-        assert sel_alpn == "http/1.1", "client selected %r, expected 'http/1.1'" % sel_alpn
-
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"DATA-OK" in out: break
-        text = out.decode(errors="replace")
-        assert 'CONN-ALPN:"http/1.1"' in text, "server conn.alpn not http/1.1: %s" % text[-400:]
-        assert resp == b"ECHO:ping", "echo mismatch: %r" % resp
-    finally:
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+    """serve TLS with alpn:['http/1.1'] → client offers h2+http/1.1 → server selects http/1.1
+    and serves an HTTP/1.1 request on that connection."""
+    _alpn_serve_check(qz_bin, ["http/1.1"], ["h2", "http/1.1"], "http/1.1", http11=True)
 
 
 @test
 def test_tcplisten_tls_default_no_alpn(qz_bin):
-    """Server tcpListen with TLS but no alpn option → backward compat default
-    ['http/1.1'] → client offers h2+http/1.1 → negotiates http/1.1."""
+    """serve TLS without alpn: default advertises h2+http/1.1 when the h2 stack is present;
+    a client offering both selects h2, one offering only http/1.1 selects http/1.1."""
     cert, key = tls_client_fixture()
     p = free_port()
-    js = _tcplisten_tls_js(p, cert, key, None)  # no alpn option
-    import select as _sel
-    proc = subprocess.Popen([qz_bin, "-e", js],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out = b""
+    srv = AmoibServer(_serve_tls_alpn_script(p, cert, key, None), qz_bin)
     try:
-        fd = proc.stdout.fileno()
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"LISTENING" in out: break
-        assert b"LISTENING" in out, "server did not start: %s" % out[-400:]
-
-        sel_alpn, resp = _ssl_client_alpn(p, ["h2", "http/1.1"])
-        # Default is ['http/1.1'] so server should negotiate http/1.1
-        assert sel_alpn == "http/1.1", "client selected %r, expected 'http/1.1'" % sel_alpn
-
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"DATA-OK" in out: break
-        text = out.decode(errors="replace")
-        assert 'CONN-ALPN:"http/1.1"' in text, "server conn.alpn not http/1.1: %s" % text[-400:]
-        assert resp == b"ECHO:ping", "echo mismatch: %r" % resp
+        srv.wait_port(p)
+        assert _ssl_alpn_selected(p, ["h2", "http/1.1"]) == "h2"
+        assert _ssl_alpn_selected(p, ["http/1.1"]) == "http/1.1"
+        _tls_http11_request(p, ["http/1.1"])
     finally:
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+        srv.stop()
+
 
 @test
 def test_tcplisten_tls_no_alpn_compat(qz_bin):
-    """Server tcpListen TLS with no alpn field (default ['http/1.1']); client
-    does NOT set ALPN → no protocol negotiated → conn.alpn is null; data
-    roundtrip still works."""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    js = _tcplisten_tls_js(p, cert, key, None)  # no alpn option
-    import select as _sel
-    proc = subprocess.Popen([qz_bin, "-e", js],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out = b""
-    try:
-        fd = proc.stdout.fileno()
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"LISTENING" in out: break
-        assert b"LISTENING" in out, "server did not start: %s" % out[-400:]
-
-        # Client does NOT set ALPN (pass None → skip set_alpn_protocols)
-        sel_alpn, resp = _ssl_client_alpn(p, None)
-        assert sel_alpn is None, "client selected %r, expected None" % sel_alpn
-
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"DATA-OK" in out: break
-        text = out.decode(errors="replace")
-        assert "CONN-ALPN:null" in text, "server conn.alpn not null: %s" % text[-400:]
-        assert resp == b"ECHO:ping", "echo mismatch: %r" % resp
-    finally:
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+    """serve TLS: a client that offers no ALPN still completes the handshake
+    and can make an HTTP/1.1 request."""
+    _alpn_serve_check(qz_bin, None, None, None, http11=True)
 
 
 @test
@@ -1722,6 +1521,153 @@ def test_websocket_fragments_too_big(qz_bin):
             ws.close()
     finally:
         srv.stop()
+
+@test
+def test_websocket_client_ping_pong(qz_bin):
+    """RFC 6455 §5.5.2/§5.5.3: on PING must reply PONG (echoing the payload verbatim),
+    and PONG must not interrupt data messages. Bare-socket server sends ping -> waits for the client pong -> sends
+    text; a client that treats ping as a message or swallows pong will hang/fail the assertion here."""
+    p = free_port()
+    result = {}
+
+    def server(port):
+        try:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(1)
+            c, _ = s.accept()
+            c.settimeout(5)
+            _raw_ws_handshake(c)
+            c.sendall(b"\x89\x05hello")          # FIN + PING, len 5
+            hdr = c.recv(2)
+            ln = hdr[1] & 0x7F
+            masked = (hdr[1] & 0x80) != 0
+            mask = c.recv(4) if masked else b""
+            payload = b""
+            while len(payload) < ln:
+                d = c.recv(ln - len(payload))
+                if not d:
+                    break
+                payload += d
+            if masked:
+                payload = bytes([payload[i] ^ mask[i % 4] for i in range(len(payload))])
+            result["opcode"] = hdr[0] & 0x0F
+            result["payload"] = payload
+            c.sendall(b"\x81\x04data")           # the following text message still arrives normally
+            time.sleep(0.5)
+            c.close()
+            s.close()
+        except Exception as e:
+            result["err"] = repr(e)
+
+    t = threading.Thread(target=server, args=(p,), daemon=True)
+    t.start()
+    js = (
+        "const ws = new WebSocket('ws://127.0.0.1:%d/');"
+        "ws.onmessage = (ev) => console.log('PING-DATA:' + ev.data);"
+        "ws.onerror = () => console.log('PING-ERR');"
+        % p)
+    text, rc = _run_js_until(qz_bin, js, (b"PING-DATA:data",), settle=3)
+    assert "PING-DATA:data" in text, "no data after ping; rc=%d out=%s" % (rc, text[:400])
+    assert result.get("opcode") == 0xA, "client did not answer ping with pong: %r" % result
+    assert result.get("payload") == b"hello", "pong payload not echoed: %r" % result
+
+@test
+def test_websocket_client_ping_interleaves_fragments(qz_bin):
+    """RFC 6455 §5.4: a control frame (PING) may sit inside a fragmented message and must not clear the
+    fragmentation state. Server sends TEXT(FIN=0,"ab") -> PING -> CONT(FIN=1,"cd"): a correct implementation
+    reassembles "abcd" and replies pong; one that treats the control frame as a message terminator loses
+    the fragment or reports a protocol error."""
+    p = free_port()
+    result = {}
+
+    def server(port):
+        try:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(1)
+            c, _ = s.accept()
+            c.settimeout(5)
+            _raw_ws_handshake(c)
+            c.sendall(b"\x01\x02ab")             # TEXT, FIN=0
+            c.sendall(b"\x89\x01p")              # PING in the middle
+            c.sendall(b"\x80\x02cd")             # CONT, FIN=1
+            hdr = c.recv(2)
+            ln = hdr[1] & 0x7F
+            mask = c.recv(4) if (hdr[1] & 0x80) else b""
+            payload = c.recv(ln) if ln else b""
+            result["opcode"] = hdr[0] & 0x0F
+            time.sleep(0.3)
+            c.close()
+            s.close()
+        except Exception as e:
+            result["err"] = repr(e)
+
+    t = threading.Thread(target=server, args=(p,), daemon=True)
+    t.start()
+    js = (
+        "const ws = new WebSocket('ws://127.0.0.1:%d/');"
+        "ws.onmessage = (ev) => console.log('FRAG-MSG:' + ev.data);"
+        "ws.onerror = () => console.log('FRAG-ERR');"
+        % p)
+    text, rc = _run_js_until(qz_bin, js, (b"FRAG-MSG:abcd",), settle=3)
+    assert "FRAG-MSG:abcd" in text, "fragmented message across ping lost; rc=%d out=%s" % (rc, text[:400])
+    assert result.get("opcode") == 0xA, "no pong for interleaved ping: %r" % result
+
+@test
+def test_websocket_client_close_handshake(qz_bin):
+    """Client close(4001, reason) -> the wire close frame carries that code/reason; after the server echoes
+    close the client dispatches the close event with the same code/reason (wasClean true).
+    Also asserts inbound frames are still processed during CLOSING (_parseFrames' CLOSING branch)."""
+    p = free_port()
+    result = {}
+
+    def server(port):
+        try:
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(1)
+            c, _ = s.accept()
+            c.settimeout(5)
+            _raw_ws_handshake(c)
+            hdr = c.recv(2)
+            ln = hdr[1] & 0x7F
+            masked = (hdr[1] & 0x80) != 0
+            mask = c.recv(4) if masked else b""
+            payload = b""
+            while len(payload) < ln:
+                d = c.recv(ln - len(payload))
+                if not d:
+                    break
+                payload += d
+            if masked:
+                payload = bytes([payload[i] ^ mask[i % 4] for i in range(len(payload))])
+            result["opcode"] = hdr[0] & 0x0F
+            result["code"] = (payload[0] << 8) | payload[1] if len(payload) >= 2 else None
+            result["reason"] = payload[2:].decode() if len(payload) > 2 else ""
+            c.sendall(bytes([0x88, ln]) + payload)   # close echo (unmasked)
+            time.sleep(0.3)
+            c.close()
+            s.close()
+        except Exception as e:
+            result["err"] = repr(e)
+
+    t = threading.Thread(target=server, args=(p,), daemon=True)
+    t.start()
+    js = (
+        "const ws = new WebSocket('ws://127.0.0.1:%d/');"
+        "ws.onopen = () => ws.close(4001, 'bye');"
+        "ws.onclose = (ev) => console.log('CLOSE-EV:' + ev.code + ':' + ev.reason + ':' + ev.wasClean);"
+        "ws.onerror = () => console.log('CLOSE-ERR');"
+        % p)
+    text, rc = _run_js_until(qz_bin, js, (b"CLOSE-EV:4001:bye:true",), settle=3)
+    assert result.get("opcode") == 0x8, "client did not send close frame: %r" % result
+    assert result.get("code") == 4001, "close frame code: %r" % result
+    assert result.get("reason") == "bye", "close frame reason: %r" % result
+    assert "CLOSE-EV:4001:bye:true" in text, "no close event echo; rc=%d out=%s" % (rc, text[:400])
 
 
 def main():

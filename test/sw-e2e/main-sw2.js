@@ -1,7 +1,7 @@
-/* SW-2 e2e — Cache 集成四场景：①install pre-cache 命中 ②未命中网络回填
- * ③回填后缓存命中（serve 计数不涨）④放行请求证明计数（③确未走网络）。
- * keepalive interval 必需：CLI eval 返回后 wait_idle 需要 loop 上有活动
- * handle，纯 promise 链会被判 idle 提前 teardown（与 SW-0/1 main 同）。 */
+/* SW-2 e2e - four Cache integration scenarios: 1) install pre-cache hit 2) miss backfilled from network
+ * 3) cache hit after backfill (serve counter unchanged) 4) a pass-through request proves the counter (3 really did not hit the network).
+ * keepalive interval required: after CLI eval returns, wait_idle needs an active
+ * handle on the loop, otherwise a pure promise chain is judged idle and torn down early (same as SW-0/1 main). */
 var SW_URL = 'file://__SW_DIR__/sw-sw2.js';
 var PORT = 18432;
 var keepalive = setInterval(function () {}, 50);

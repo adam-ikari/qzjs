@@ -33,10 +33,69 @@
 #include <errno.h>
 #include <cJSON.h>
 #include <sys/socket.h>   /* recv：M-P4 同步 storage RPC 的 poll/recv 等待 */
+#include <sys/eventfd.h>  /* watchdog 退出唤醒 */
 
 /* ── Pipe read state (one pipe per child process — static is fine) ── */
 
 static uv_pipe_t g_parent_pipe;
+
+/* M-P4 shutdown drain: the JS hook runs once per process; a timeout makes the
+ * runtime exit non-zero (visible to the host) after teardown. */
+static int g_drain_hook_done = 0;
+static int g_drain_timed_out = 0;
+
+/* Parent-death watchdog: a process-lifetime thread, see where it is started.
+ * Poll the parent fd for hangup only (events = 0): asking for POLLIN wakes on
+ * every unread frame and spins while the main reader is stuck in JS. A stop
+ * eventfd lets teardown wake and join the thread before rt is freed. */
+typedef struct { qz_t *rt; int fd; int stop_fd; } parent_watch_t;
+static uv_thread_t g_parent_watch_tid;
+static parent_watch_t *g_parent_watch;
+static int g_parent_watch_started;
+
+static void parent_watch_stop(void)
+{
+    if (!g_parent_watch_started) return;
+    uint64_t one = 1;
+    ssize_t wr = write(g_parent_watch->stop_fd, &one, sizeof(one));
+    (void)wr;
+    uv_thread_join(&g_parent_watch_tid);
+    close(g_parent_watch->stop_fd);
+    free(g_parent_watch);
+    g_parent_watch = NULL;
+    g_parent_watch_started = 0;
+}
+
+static void parent_watch_thread(void *arg)
+{
+    parent_watch_t *pw = (parent_watch_t *)arg;
+    struct pollfd pfds[2];
+    pfds[0].fd = pw->stop_fd;
+    pfds[0].events = POLLIN;
+    pfds[0].revents = 0;
+    pfds[1].fd = pw->fd;
+    pfds[1].events = 0;   /* POLLHUP/POLLERR/POLLNVAL are reported regardless */
+    pfds[1].revents = 0;
+    for (;;) {
+        int pr = poll(pfds, 2, -1);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pfds[0].revents & POLLIN) return;
+        if (pfds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
+    }
+    __atomic_store_n(&pw->rt->shutting_down, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&pw->rt->ctl_interrupt, 1, __ATOMIC_RELEASE);
+    /* 3s grace for a graceful teardown; a completed teardown signals stop_fd. */
+    for (int i = 0; i < 30; i++) {
+        struct pollfd sp = { .fd = pw->stop_fd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&sp, 1, 100);
+        if (pr > 0 && (sp.revents & POLLIN)) return;
+        if (pr < 0 && errno != EINTR) break;
+    }
+    _exit(0);                                       /* teardown did not finish */
+}
 
 static struct {
     uint8_t *buf;       /* accumulation buffer */
@@ -98,12 +157,16 @@ static void child_wake_cb(uv_async_t *a)
  * bridge.c / control.c 的出站路径走 qz_post_to_host 漏斗，主RT 子进程把
  * rt->host_emit 挂成本函数（JSON 文本），装成 MESSAGE 信封上行给宿主。
  * 跑在 JS 线程 = loop 线程，tx 写路径单线程独占。 */
-static void server_emit_cb(qz_t *rt, const char *json, size_t len)
+static void server_emit_cb(qz_t *rt, const char *json, size_t len,
+                           int origin, int context, int worker_id)
 {
     QZ_UNUSED(rt);
+    int32_t meta = (int32_t)(((uint32_t)origin & 3u) |
+                             (((uint32_t)context & 1u) << 2) |
+                             ((uint32_t)worker_id << 3));
     qz_ipc_child_emit(QZ_IPC_MAIN_ID, QZ_IPC_HOST_ID,
                         IPC_ENV_KIND_MESSAGE,
-                        0,
+                        meta,
                         (const uint8_t *)json, (uint32_t)len);
 }
 
@@ -511,6 +574,29 @@ static void pipe_read_cb(uv_stream_t *s, ssize_t nread, const uv_buf_t *buf)
 
 /* ── Main ── */
 
+static int qz_arg_push_str(char ***arr, int *n, int *cap, const char *s)
+{
+    if (*n + 2 > *cap) {
+        int nc = *cap ? *cap * 2 : 8;
+        char **na = (char **)realloc(*arr, (size_t)nc * sizeof(char *));
+        if (!na) return -1;
+        *arr = na;
+        *cap = nc;
+    }
+    char *d = strdup(s);
+    if (!d) return -1;
+    (*arr)[(*n)++] = d;
+    (*arr)[*n] = NULL;
+    return 0;
+}
+
+static void qz_free_strlist(char **arr)
+{
+    if (!arr) return;
+    for (char **p = arr; *p; p++) free(*p);
+    free(arr);
+}
+
 int rt_main_entry(int argc, char **argv)
 {
     int parent_fd = -1;
@@ -534,6 +620,13 @@ int rt_main_entry(int argc, char **argv)
     /* --memory-limit：堆硬上限字节数（0 = 不限，见 qz_config_t.memory_limit）。 */
     size_t memory_limit = 0;
     const char *path_arg = NULL;       /* §8.2 path 链 "k1,k2,..."（父经 argv 传） */
+    int strict_arg = 0;                /* --strict: strict mode passed via argv */
+    const char *sandbox_arg = NULL;    /* --sandbox-root */
+    unsigned hc_arg = 0;               /* --hardware-concurrency (0 = auto) */
+    char **fs_allow = NULL;
+    int fs_allow_n = 0, fs_allow_cap = 0;
+    char **env_allow = NULL;
+    int env_allow_n = 0, env_allow_cap = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--qzjs-worker") == 0) {
@@ -589,6 +682,18 @@ int rt_main_entry(int argc, char **argv)
             random_seed = strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--memory-limit") == 0 && i + 1 < argc) {
             memory_limit = (size_t)strtoull(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--strict") == 0) {
+            strict_arg = 1;
+        } else if (strcmp(argv[i], "--sandbox-root") == 0 && i + 1 < argc) {
+            sandbox_arg = argv[++i];
+        } else if (strcmp(argv[i], "--fs-allow") == 0 && i + 1 < argc) {
+            if (qz_arg_push_str(&fs_allow, &fs_allow_n, &fs_allow_cap, argv[++i]) < 0)
+                return 1;
+        } else if (strcmp(argv[i], "--env-allow") == 0 && i + 1 < argc) {
+            if (qz_arg_push_str(&env_allow, &env_allow_n, &env_allow_cap, argv[++i]) < 0)
+                return 1;
+        } else if (strcmp(argv[i], "--hardware-concurrency") == 0 && i + 1 < argc) {
+            hc_arg = (unsigned)strtoul(argv[++i], NULL, 10);
         }
     }
 
@@ -770,33 +875,69 @@ int rt_main_entry(int argc, char **argv)
      * context 拿不到宿主 initial_bytecode，且无任何报错。 */
     rt->config.per_context_bytecode = per_context_bytecode;
     rt->config.control_plane = 0;
-    /* strict 模式：父进程（qzjs --strict-sandbox）经环境变量传递——子进程 exec
-     * 后继承 environ，无需改 argv 协议。深拷贝语义同 qz_create（rt 拥有）。 */
+    /* strict 模式：宿主经 argv 传入（--strict/--sandbox-root/--fs-allow/--env-allow）；
+     * CLI 兼容环境变量路径（QZ_STRICT_SANDBOX/QZ_STRICT_ENV）。 */
     {
-        const char *sroot = getenv("QZ_STRICT_SANDBOX");
-        if (sroot && sroot[0]) {
+        const char *sroot = sandbox_arg ? sandbox_arg : getenv("QZ_STRICT_SANDBOX");
+        if (strict_arg || (sroot && sroot[0])) {
             rt->config.strict_mode = 1;
-            rt->strict_root = strdup(sroot);
-            const char *spec = getenv("QZ_STRICT_ENV");
-            if (!spec || !*spec) spec = "PATH,HOME,LANG";
-            size_t n = 1;
-            for (const char *c = spec; *c; c++) if (*c == ',') n++;
-            rt->strict_env_allow = (char **)calloc(n + 1, sizeof(char *));
-            if (rt->strict_env_allow) {
-                size_t i = 0; const char *start = spec;
-                for (;;) {
-                    const char *comma = strchr(start, ',');
-                    size_t len = comma ? (size_t)(comma - start) : strlen(start);
-                    if (len) {
-                        char *tok = (char *)malloc(len + 1);
-                        if (tok) { memcpy(tok, start, len); tok[len] = '\0';
-                                   rt->strict_env_allow[i++] = tok; }
+            if (sroot && sroot[0]) rt->strict_root = strdup(sroot);
+            if (fs_allow_n > 0) {
+                rt->strict_fs_allow = fs_allow;
+                fs_allow = NULL;
+            } else {
+                const char *fspec = getenv("QZ_STRICT_FS_ALLOWLIST");
+                if (fspec && *fspec) {
+                    /* newline-separated fallback for manual/legacy CLI setups */
+                    const char *start = fspec;
+                    for (;;) {
+                        const char *nl = strchr(start, '\n');
+                        size_t len = nl ? (size_t)(nl - start) : strlen(start);
+                        if (len) {
+                            char *tok = (char *)malloc(len + 1);
+                            if (!tok) break;
+                            memcpy(tok, start, len); tok[len] = '\0';
+                            int cap = 0, n = 0;
+                            char **old = rt->strict_fs_allow;
+                            if (old) while (old[n]) n++;
+                            cap = n + 2;
+                            char **na = (char **)realloc(old, (size_t)cap * sizeof(char *));
+                            if (!na) { free(tok); break; }
+                            na[n] = tok; na[n + 1] = NULL;
+                            rt->strict_fs_allow = na;
+                        }
+                        if (!nl) break;
+                        start = nl + 1;
                     }
-                    if (!comma) break;
-                    start = comma + 1;
+                }
+            }
+            if (env_allow_n > 0) {
+                rt->strict_env_allow = env_allow;
+                env_allow = NULL;
+            } else {
+                const char *spec = getenv("QZ_STRICT_ENV");
+                if (!spec || !*spec) spec = "PATH,HOME,LANG";
+                size_t n = 1;
+                for (const char *c = spec; *c; c++) if (*c == ',') n++;
+                rt->strict_env_allow = (char **)calloc(n + 1, sizeof(char *));
+                if (rt->strict_env_allow) {
+                    size_t i = 0; const char *start = spec;
+                    for (;;) {
+                        const char *comma = strchr(start, ',');
+                        size_t len = comma ? (size_t)(comma - start) : strlen(start);
+                        if (len) {
+                            char *tok = (char *)malloc(len + 1);
+                            if (tok) { memcpy(tok, start, len); tok[len] = '\0';
+                                       rt->strict_env_allow[i++] = tok; }
+                        }
+                        if (!comma) break;
+                        start = comma + 1;
+                    }
                 }
             }
         }
+        qz_free_strlist(fs_allow);
+        qz_free_strlist(env_allow);
     }
     /* 运行时 CA 信任库：父进程（qzjs --ca）经环境变量传递 —— 与 strict 模式
      * 同一条路（子进程 exec 后继承 environ，无需改 argv 协议）。
@@ -880,6 +1021,15 @@ int rt_main_entry(int argc, char **argv)
     rt->config.gc_threshold = gc_threshold;
     rt->config.random_seed = random_seed;
     rt->config.memory_limit = memory_limit;
+    rt->config.hardware_concurrency = hc_arg;
+    if (rt->config.strict_mode) {
+        rt->hardware_concurrency = 1;
+    } else if (hc_arg > 0) {
+        rt->hardware_concurrency = hc_arg;
+    } else {
+        long nc = sysconf(_SC_NPROCESSORS_ONLN);
+        rt->hardware_concurrency = nc > 0 ? (unsigned)nc : 1;
+    }
 
     /* §8.2：本节点 path 链。父经 --path 传完整链；缺省（无 --path 的 worker）
      * 退化为单元素 [worker_id]（深度 1 的旧扁平语义）。主RT/宿主形态为空 path。 */
@@ -947,6 +1097,33 @@ int rt_main_entry(int argc, char **argv)
      * 半边；主RT/宿主进程不注册，调用即 -1 = 不可达）。 */
     qz_ipc_child_set_storage_sync(child_storage_sync);
 
+    /* ── Parent-death watchdog (orphan suicide) ──
+     * The main thread can be stuck inside JS (an infinite loop) or joining a
+     * busy worker, so the parent-fd EOF callback never runs. A separate thread
+     * peeks the fd: on EOF it sets shutting_down plus ctl_interrupt (the QuickJS
+     * interrupt aborts running JS), then hard-exits if teardown does not finish
+     * within the grace period. */
+    {
+        int stop_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        if (stop_fd >= 0) {
+            parent_watch_t *pw = (parent_watch_t *)malloc(sizeof(*pw));
+            if (pw) {
+                pw->rt = rt;
+                pw->fd = parent_fd;
+                pw->stop_fd = stop_fd;
+                if (uv_thread_create(&g_parent_watch_tid, parent_watch_thread, pw) == 0) {
+                    g_parent_watch = pw;
+                    g_parent_watch_started = 1;
+                } else {
+                    free(pw);
+                    close(stop_fd);
+                }
+            } else {
+                close(stop_fd);
+            }
+        }
+    }
+
     /* 主RT 形态：登记宿主通道管道 —— 读管道恒活动（duplex 读回调），wait_idle 的
      * idle 判定须豁免它，否则主RT 永不判 idle（qz_proc_handle_is_pipe）。 */
     if (is_server) rt->ipc_channel_pipe = &g_parent_pipe;
@@ -988,6 +1165,7 @@ int rt_main_entry(int argc, char **argv)
         }
         if (!ready_ok) {
             qz_thread_teardown(rt);
+            parent_watch_stop();
             free(g_rx.buf);
             g_rx.buf = NULL;
             free(rt);
@@ -997,9 +1175,7 @@ int rt_main_entry(int argc, char **argv)
         /* ── Eval worker boot bytecode ── */
         {
             char *err = NULL;
-            if (qz_eval_bytecode_internal(rt, qz_default_worker_boot,
-                                             qz_default_worker_boot_len,
-                                             &err) != 0) {
+            if (qz_eval_worker_boot(rt, &err) != 0) {
                 fprintf(stderr, "qzjs-rt: boot failed: %s\n", err ? err : "?");
                 free(err);
                 goto fail;
@@ -1033,6 +1209,46 @@ int rt_main_entry(int argc, char **argv)
         if (is_server &&
             __atomic_load_n(&rt->wait_idle, __ATOMIC_ACQUIRE) &&
             qz_loop_idle(rt)) {
+            /* M-P4 worker drain: let the JS worker layer flush queued inbound
+             * messages before teardown terminates the process workers. The
+             * hook returns false while draining (its timeout timer keeps the
+             * loop non-idle); a timeout is reported and makes the exit code
+             * non-zero. */
+            if (!g_drain_hook_done) {
+                int ready = 1;
+                JSContext *dctx = qz_get_active_jsctx(rt);
+                if (dctx) {
+                    JSValue fn = qz_ctx_get_internal_fn(dctx, "__qz_drain_workers__");
+                    if (JS_IsFunction(dctx, fn)) {
+                        JSValue r = JS_Call(dctx, fn, JS_UNDEFINED, 0, NULL);
+                        if (JS_IsException(r)) {
+                            JSValue ex = JS_GetException(dctx);
+                            JS_FreeValue(dctx, ex);
+                        } else {
+                            ready = JS_ToBool(dctx, r);
+                        }
+                        JS_FreeValue(dctx, r);
+                    }
+                    JS_FreeValue(dctx, fn);
+                }
+                if (!ready) continue;
+                g_drain_hook_done = 1;
+                if (dctx) {
+                    JSValue intr = qz_ctx_get_internal_obj(dctx);
+                    JSValue to = JS_IsObject(intr)
+                        ? JS_GetPropertyStr(dctx, intr, "__qz_drain_timed_out__")
+                        : JS_UNDEFINED;
+                    g_drain_timed_out = JS_ToBool(dctx, to);
+                    JS_FreeValue(dctx, to);
+                    JS_FreeValue(dctx, intr);
+                    if (g_drain_timed_out && rt->host_emit) {
+                        /* Visible to the host: an error frame sets its exit code. */
+                        const char *emsg = "{\"type\":\"error\",\"error\":\"worker shutdown drain timed out after 5s\"}";
+                        rt->host_emit(rt, emsg, strlen(emsg),
+                                      QZ_MESSAGE_SOURCE_CRASH, QZ_MESSAGE_CONTEXT_MAIN, 0);
+                    }
+                }
+            }
             qz_ipc_child_emit_ctl(QZ_IPC_CTL_IDLE_ACK);
             __atomic_store_n(&rt->shutting_down, 1, __ATOMIC_RELEASE);
             break;
@@ -1041,6 +1257,7 @@ int rt_main_entry(int argc, char **argv)
 
     /* ── Teardown ── */
     qz_thread_teardown(rt);
+    parent_watch_stop();
     free(g_rx.buf);
     g_rx.buf = NULL;
     free(w);
@@ -1049,12 +1266,17 @@ int rt_main_entry(int argc, char **argv)
         for (char **p = rt->strict_env_allow; *p; p++) free(*p);
         free(rt->strict_env_allow);
     }
+    if (rt->strict_fs_allow) {
+        for (char **p = rt->strict_fs_allow; *p; p++) free(*p);
+        free(rt->strict_fs_allow);
+    }
     free(rt);
     free(bytecode);
     free(script);
-    return 0;
+    return g_drain_timed_out ? 1 : 0;
 
 fail:
+    parent_watch_stop();
     free(bytecode);
     free(script);
     if (g_rx.buf) { free(g_rx.buf); g_rx.buf = NULL; }
@@ -1067,6 +1289,10 @@ fail:
     if (rt->strict_env_allow) {
         for (char **p = rt->strict_env_allow; *p; p++) free(*p);
         free(rt->strict_env_allow);
+    }
+    if (rt->strict_fs_allow) {
+        for (char **p = rt->strict_fs_allow; *p; p++) free(*p);
+        free(rt->strict_fs_allow);
     }
     free(rt);
     return 1;

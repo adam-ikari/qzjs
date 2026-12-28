@@ -6,7 +6,7 @@ description: qzjs 的 CacheStorage API —— 支撑 Service Worker 请求拦截
 # CacheStorage
 
 Cache API（`caches`、`CacheStorage`、`Cache`）是 Service Worker 请求拦截的
-存储层。它以 URL 为键存 `Response` 对象，支持跨缓存 `match`；SW 靠它离线
+存储层。它以 `Request`（URL）为键存 `Response` 对象，支持跨缓存 `match`；SW 靠它离线
 返回缓存响应。
 
 ## 全局

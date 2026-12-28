@@ -10,10 +10,10 @@ Every qzjs program follows the same lifecycle: **create → use → destroy**.
 ## Creating a Runtime
 
 ```c
-qz_config_t config = {
-    .initial_script = "postMessage('ready');",  // eval'd in the runtime at create
-    .debug = 0,                                 // Enable debug output (0 or 1)
-};
+qz_config_t config;
+qz_config_init(&config);
+config.initial_script = "postMessage('ready');";  // eval'd in the runtime at create
+config.debug = 0;                                 // Enable debug output (0 or 1)
 qz_t *rt = qz_create(&config);
 if (!rt) {
     // Creation failed — initial_script threw, or process/thread init failed

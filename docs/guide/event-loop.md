@@ -19,16 +19,16 @@ thread at its own time:
 
 ```mermaid
 flowchart TB
-    subgraph HOSTP["宿主进程"]
-        HSIDE["库自有线程 + loop（库创建、库驱动）"]
-        MB["邮箱 FIFO"]
-        HT["宿主线程 — 自选时机 qz_recv_message"]
-        HSIDE -->|"帧到达 → 写入邮箱"| MB
-        MB -->|"qz_recv_message / 唤醒 fd"| HT
+    subgraph HOSTP["Host process"]
+        HSIDE["Library-owned thread + loop (created and driven by the library)"]
+        MB["Mailbox FIFO"]
+        HT["Host thread -- calls qz_recv_message when it chooses"]
+        HSIDE -->|"frame arrives -> write to mailbox"| MB
+        MB -->|"qz_recv_message / wakeup fd"| HT
     end
-    HOSTP -->|"qz_post_message: JSON 入（MPSC + uv_async）"| RT
-    subgraph RTP["主RT 进程（qzjs-rt）"]
-        RT["库自有 loop + JS 执行 + 微任务冲刷"]
+    HOSTP -->|"qz_post_message: JSON in (MPSC + uv_async)"| RT
+    subgraph RTP["Main RT process (qzjs-rt)"]
+        RT["Library-owned loop + JS execution + microtask drain"]
         RT --> LIBUV["libuv: timers · I/O · fs"]
     end
 ```
@@ -64,12 +64,13 @@ static void host_drain(qz_t *rt, int timeout_ms) {
         if (r != 0) break;
         printf("received: %.*s\n", (int)len, json);
         qz_free_message(json);
-        timeout_ms = 0;   /* 首条到达后转纯轮询排干 */
+        timeout_ms = 0;   /* after the first message, switch to pure polling drain */
     }
 }
 
 int main(void) {
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script =
         "globalThis.onmessage = function (e) { postMessage('pong'); };";
 
@@ -78,7 +79,8 @@ int main(void) {
 
     qz_post_message(rt, "{\"cmd\":\"ping\"}", 14);
 
-    /* 在本线程、按自己的节奏消费邮箱 —— 库自己驱动，宿主无需驱动任何东西。 */
+    /* Consume the mailbox on this thread at your own pace -- the library drives
+     * itself, the host has nothing to drive. */
     host_drain(rt, 2000);
 
     qz_destroy(rt);

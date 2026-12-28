@@ -56,9 +56,9 @@ TEST(IpcEnvelope, CanonicalLayoutFrozen)
 // ---------------------------------------------------------------------------
 TEST(IpcEnvelope, RoundtripAllFields)
 {
-    /* kind 是路由判别位（§4.1/§4.3）：MESSAGE/PORT_TRANSFER/CONTROL/STORAGE
-     * 全枚举都要字节级往返（M-P4 新增 STORAGE=4）。corr 也往返：请求方分配
-     * 单调 id，owner 回复原样回显，中继节点按它配对。 */
+    /* kind is the routing discriminator (§4.1/§4.3): every MESSAGE/PORT_TRANSFER/CONTROL/STORAGE
+     * enumeration must round trip byte for byte (M-P4 added STORAGE=4). corr round trips too: the requester allocates
+     * a monotonic id, the owner echoes it back verbatim, and relay nodes pair on it. */
     const int32_t corr = 12345;
     for (int8_t kind : {IPC_ENV_KIND_MESSAGE, IPC_ENV_KIND_PORT_TRANSFER,
                         IPC_ENV_KIND_CONTROL, IPC_ENV_KIND_STORAGE}) {

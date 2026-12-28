@@ -1,19 +1,19 @@
-/* M-R2 多 RT 组合模型 e2e（PROCESS 后端）—— §14.3 场景在真实进程 worker 上回归：
- *   · contexts ×2（qzContext.spawn）与 workers ×2（进程后端）正交并存
- *   · ctx suspend/resume 与 worker postMessage 交错：挂起期间照常收发，恢复后
- *     两轴结果都对（无死锁：脚本跑到底；消息一条不丢）
- *   · ctx destroy 后 worker 消息照常派发
- *   · worker 归 rt：terminate 后优雅退出，无残留子进程
- * 输出契约（test/test_mr2_composition_e2e.sh 逐字比对）：
+/* M-R2 multi-RT composition model e2e (PROCESS backend) - section 14.3 scenarios regressed on real process workers:
+ *   - 2 contexts (qzContext.spawn) and 2 workers (process backend) coexist orthogonally
+ *   - ctx suspend/resume interleaved with worker postMessage: send/receive still works while suspended, and after
+ *     resume both axes give correct results (no deadlock: the script runs to the end; no message lost)
+ *   - worker messages are still dispatched after ctx destroy
+ *   - workers belong to the rt: they exit gracefully after terminate, no leftover child processes
+ * Output contract (compared verbatim by test/test_mr2_composition_e2e.sh):
  *   echoes:6
  *   DONE
- * 任一断言失败 → FAIL:<原因> 且不打印 DONE。
+ * Any failed assertion -> FAIL:<reason> and DONE is not printed.
  */
 var DIR = 'file:///home/gem/project/qzjs/test/mr2-e2e/';
 var STATE = '/tmp/qzjs-mr2-state.bin';
 var keepalive = setInterval(function () {}, 50);
 var seen = Object.create(null);
-var order = Object.create(null);   /* 各 worker 的到达顺序（FIFO 复核） */
+var order = Object.create(null);   /* arrival order per worker (FIFO check) */
 var failed = false;
 
 function fail(msg) {
@@ -42,11 +42,11 @@ var c1 = qzContext.spawn("globalThis.tag = 'c1';");
 var c2 = qzContext.spawn("globalThis.tag = 'c2';");
 if (c1 !== 1 || c2 !== 2) fail('spawn ids ' + c1 + ',' + c2);
 
-/* 交错：worker 消息与 ctx 挂起/恢复/销毁穿插（同一同步段内完成）
- *   a1/b1 — 基线：两个 worker 的消息域各自独立
- *   suspend(c1) 期间的 a2 — ctx 挂起不波及 worker（消息照常收发）
- *   resume(c1) 后的 b2    — 恢复不改 worker 语义
- *   destroy(c2) 后的 a3/b3 — ctx 销毁后 worker 消息照常派发（§14.3） */
+/* Interleaving: worker messages interleaved with ctx suspend/resume/destroy (all in one synchronous section)
+ *   a1/b1 - baseline: the two workers' message domains are independent
+ *   a2 during suspend(c1) - suspending a ctx does not affect workers (send/receive as usual)
+ *   b2 after resume(c1)    - resume does not change worker semantics
+ *   a3/b3 after destroy(c2) - worker messages still dispatched after ctx destroy (section 14.3) */
 w1.postMessage('a1');
 w2.postMessage('b1');
 qzContext.suspend(c1, STATE);
@@ -71,7 +71,7 @@ var poll = setInterval(function () {
 
 function finish() {
   clearInterval(poll);
-  /* 每 worker 内的消息 FIFO：到达顺序必须等于 postMessage 顺序 */
+  /* message FIFO within each worker: arrival order must equal postMessage order */
   var slots = ['w1', 'w2'];
   for (var s = 0; s < slots.length; s++) {
     var got = (order[slots[s]] || []).join(',');

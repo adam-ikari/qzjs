@@ -175,4 +175,35 @@ export function setupTimers(pal) {
   globalThis.clearInterval = function(handle) {
     globalThis.clearTimeout(handle);
   };
+
+  /**
+   * setImmediate(callback, ...args)
+   *
+   * There is no separate check phase in the host event loop, so an immediate
+   * runs on the next timer turn (delay 0). clearImmediate cancels it like a
+   * timeout. Node ordering (immediate before timers) is not reproduced.
+   */
+  globalThis.setImmediate = function(callback, ...args) {
+    return globalThis.setTimeout(callback, 0, ...args);
+  };
+
+  globalThis.clearImmediate = function(handle) {
+    globalThis.clearTimeout(handle);
+  };
+
+  /**
+   * requestAnimationFrame(callback)
+   *
+   * No display refresh signal exists here: approximate one frame at ~60 Hz
+   * (16 ms) and pass the current time in milliseconds like a DOMHighResTimeStamp.
+   */
+  globalThis.requestAnimationFrame = function(callback) {
+    return globalThis.setTimeout(function() {
+      callback(pal.timeNow());
+    }, 16);
+  };
+
+  globalThis.cancelAnimationFrame = function(handle) {
+    globalThis.clearTimeout(handle);
+  };
 }

@@ -53,14 +53,13 @@ try {
 ### Controller 属性
 
 ```js
-controller.signal;   // AbortSignal 实例
-controller.aborted;  // false（abort() 之后为 true）
+controller.signal;   // AbortSignal 实例（abort() 之后看 signal.aborted）
 ```
 
 ### abort(reason?)
 
 ```js
-controller.abort();              // reason 默认为 DOMException('signal aborted')
+controller.abort();              // reason 默认为 AbortError DOMException
 controller.abort('timeout');     // 自定义原因
 controller.abort(new Error('用户取消'));
 ```

@@ -1,5 +1,5 @@
-/* 嵌套 MessagePort e2e：主RT。port2 留本地、port1 经 worker 再转移到孙，
- * 消息 main↔孙 跨两级（中继 = worker，改指转发），期望 G2M:echo:hello。 */
+/* Nested MessagePort e2e: main RT. port2 stays local, port1 is transferred via the worker on to the grandchild;
+ * messages main<->grandchild cross two levels (relay = worker, re-targeted forwarding), expecting G2M:echo:hello. */
 var keep = setInterval(function () {}, 50);
 var ch = new MessageChannel();
 var w = new Worker('file:///home/gem/project/qzjs/test/nested-e2e/worker_port_relay.js');

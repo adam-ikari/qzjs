@@ -1,18 +1,18 @@
 #!/bin/bash
-# WAMR debug-interp（GDB RSP）端到端 e2e —— DWARF 地址约定守卫。
+# WAMR debug-interp (GDB RSP) end-to-end e2e -- DWARF address convention guard.
 #
-# WAMR 源码级调试通道（QZ_WITH_WAMR_DEBUG_INTERP）此前仅在 /tmp 手验，不入仓、
-# CI 不跑：ext_wamr.c 接线 / RSP 帧 / DWARF 地址约定一改无人发现。本脚本固化
-# 全链：配置 debug 构建 → 编译 strw（--debug）→ 纯 .wasm 加载（--no-aot；WAMR
-# 拒绝 AOT 实例）→ 从 DWARF 行表取行地址 → 裸 RSP 客户端断点 → 断言
-# reason:breakpoint 命中。
+# The WAMR source-level debug channel (QZ_WITH_WAMR_DEBUG_INTERP) was previously only hand-checked in /tmp,
+# never committed and never run in CI: a change to ext_wamr.c wiring / RSP frames / the DWARF address
+# convention went unnoticed. This script pins the whole chain: configure a debug build -> compile strw
+# (--debug) -> load a pure .wasm (--no-aot; WAMR refuses AOT instances) -> take line addresses from the
+# DWARF line table -> bare RSP client breakpoints -> assert reason:breakpoint hits.
 #
-# 地址约定（本测试即守之）：WAMR PC = wasm 文件绝对偏移 | (WasmObj<<62)；
-# DWARF 地址是 code 段 payload 起始的相对偏移 → 断点地址 = DWARF 行地址 +
-# code 段 payload 文件偏移。二者必须一致，否则断点永不命中。
+# Address convention (what this test guards): WAMR PC = wasm file absolute offset | (WasmObj<<62);
+# the DWARF address is relative to the start of the code section payload -> breakpoint address = DWARF
+# line address + code section payload file offset. The two must agree, or the breakpoint never hits.
 #
-# 用法：bash test/test_wamr_debug_rsp.sh [build-dir]
-# 依赖：cmake + C 工具链 + node + llvm-dwarfdump（或 dwarfdump）+ python3
+# Usage: bash test/test_wamr_debug_rsp.sh [build-dir]
+# Deps: cmake + C toolchain + node + llvm-dwarfdump (or dwarfdump) + python3
 set -u
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -24,7 +24,7 @@ fail() { echo "FAIL: $1"; exit 1; }
 
 command -v node >/dev/null 2>&1 || fail "node not found"
 command -v python3 >/dev/null 2>&1 || fail "python3 not found"
-# 探测 llvm-dwarfdump：发行版多为版本化名（llvm-dwarfdump-18 等），无后缀名常缺。
+# Detect llvm-dwarfdump: distributions often ship versioned names (llvm-dwarfdump-18 etc.), and the unversioned one is often missing.
 DWARFDUMP=""
 for c in llvm-dwarfdump llvm-dwarfdump-14 llvm-dwarfdump-15 llvm-dwarfdump-16 \
          llvm-dwarfdump-17 llvm-dwarfdump-18 llvm-dwarfdump-19 dwarfdump; do
@@ -32,13 +32,13 @@ for c in llvm-dwarfdump llvm-dwarfdump-14 llvm-dwarfdump-15 llvm-dwarfdump-16 \
 done
 [ -n "$DWARFDUMP" ] || fail "llvm-dwarfdump not found (install llvm / llvm-N-tools)"
 
-# ── 1. 配置 + 构建 debug-interp 版 qzjs ──
+# -- 1. configure + build the debug-interp qzjs --
 mkdir -p "$BUILD"
 cmake -S "$ROOT" -B "$BUILD" -DQZ_WITH_WAMR=ON -DQZ_WITH_WAMR_DEBUG_INTERP=ON \
       -DQZ_BUILD_CLI=ON \
       > "$BUILD/qz-dbg.cfg.log" 2>&1 \
   || { cat "$BUILD/qz-dbg.cfg.log"; fail "cmake configure"; }
-# 可执行 target 是 qz_cli（OUTPUT_NAME qzjs）——`qzjs` 是静态库 target，非可执行。
+# The executable target is qz_cli (OUTPUT_NAME qzjs) -- `qzjs` is the static library target, not an executable.
 cmake --build "$BUILD" --target qz_cli -j"$(nproc 2>/dev/null || echo 4)" \
       > "$BUILD/qz-dbg.build.log" 2>&1 \
   || { tail -40 "$BUILD/qz-dbg.build.log"; fail "qzjs debug build"; }
@@ -47,7 +47,7 @@ QZJS="$BUILD/qzjs"
 [ -n "$QZJS" ] && [ -x "$QZJS" ] || fail "qzjs binary not found in $BUILD"
 echo "qzjs: $QZJS"
 
-# ── 2. 编译被测模块（--debug 产 DWARF），生成纯 wasm glue ──
+# -- 2. compile the module under test (--debug emits DWARF), produce pure wasm glue --
 mkdir -p "$OUT"
 node "$ROOT/src/qzvm/aot/build.js" compile "$ROOT/src/qzvm/aot/strwork.ts" strw --debug \
       > /dev/null 2>&1 || fail "compile strw"
@@ -57,13 +57,13 @@ node "$ROOT/src/qzvm/aot/build.js" glue "$OUT/strw" --main "strWork(5)" --no-aot
 grep -q 'readFileBinary("strw.wasm")' "$OUT/strw.glue.js" || fail "glue not wasm-only"
 grep -q 'strw.aot' "$OUT/strw.glue.js" && fail "glue still references .aot"
 
-# ── 3. 从 DWARF 行表取全部行地址，算 code 段 payload 文件偏移（断点地址 = 行地址 + 基址）──
-# 输出「基址 行地址...」：基址在前，故用 FIRST/REST 读（read 仅在最后一个变量
-# 收余下全文，故不能把多 token 放非末位）。
+# -- 3. take all line addresses from the DWARF line table, compute the code section payload file offset (breakpoint address = line address + base) --
+# Output "base line-address...": the base comes first, hence FIRST/REST (read only captures the rest in the last
+# variable, so a multi-token value cannot go in a non-final position).
 read -r FIRST REST < <(python3 - "$OUT/strw.wasm" "$DWARFDUMP" <<'PY'
 import re, subprocess, sys
 wasm, dump = sys.argv[1], sys.argv[2]
-# code 段 payload 文件偏移（DWARF 地址约定基准）
+# code section payload file offset (the base of the DWARF address convention)
 d = open(wasm, "rb").read()
 def uleb(p):
     v = s = 0
@@ -75,8 +75,8 @@ while i < len(d):
     sid = d[i]; i += 1; ln, i = uleb(i); ps = i
     if sid == 10: code = ps
     i = ps + ln
-# 行表全部非 end_sequence 行地址（DWARF 行地址）。取全部：首行地址可能早于
-# WAMR 入口停顿 PC（已越过的地址不命中断点）——见下方设点注释。
+# all non end_sequence line addresses of the line table (DWARF line addresses). Take all: the first line address
+# may precede WAMR's entry pause PC (addresses already passed do not hit a breakpoint) -- see the breakpoint notes below.
 out = subprocess.run([dump, "--debug-line", wasm], capture_output=True, text=True).stdout
 rows = [int(m.group(1), 16) for m in re.finditer(r"^(0x[0-9a-fA-F]+)\s+\d+", out, re.M)]
 if code is None or not rows:
@@ -87,12 +87,13 @@ PY
 CODE_BASE="$FIRST"; ALL_ADDRS="$REST"
 [ -n "$ALL_ADDRS" ] || fail "no DWARF line addresses"
 
-# 起始停顿（reason:trace）已推进过入口，早于该 PC 的行地址不会命中——故对全部
-# 行地址设点，任一命中即证明「DWARF 地址 + code 基址 = 文件绝对偏移」约定成立。
+# The initial pause (reason:trace) has already advanced past the entry, so line addresses before that PC
+# never hit -- hence set breakpoints on every line address; any hit proves the "DWARF address + code base =
+# absolute file offset" convention holds.
 ARGS=()
 for a in $ALL_ADDRS; do ARGS+=( "$(printf '0x%x' $((a + (1 << 62))))" ); done
 
-# ── 4. 起 qzjs（自动端口）→ 裸 RSP 断点 → 断言命中 ──
+# -- 4. start qzjs (auto port) -> bare RSP breakpoints -> assert a hit --
 LOG="$(mktemp)"; ERR="$(mktemp)"
 ( cd "$OUT" && QZ_WAMR_DEBUG_PORT=0 "$QZJS" "$OUT/strw.glue.js" ) > "$LOG" 2> "$ERR" &
 QZJS_PID=$!

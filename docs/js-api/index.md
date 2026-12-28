@@ -15,7 +15,7 @@ flowchart TB
     subgraph B["WinterTC runtime"]
         direction LR
         C["fetch<br/>console<br/>URL<br/>qzjs.fs"]
-        D["crypto<br/>timers<br/>Blob<br/>qzjs.store"]
+        D["crypto<br/>timers<br/>Blob<br/>qzjs.storage"]
         E["streams<br/>TextEncoder<br/>EventTarget<br/>navigator"]
     end
     B --> G["runtime-owned libuv loop<br/>(ISOLATED: qzjs-rt process · THREAD: internal qzjs thread)"]
@@ -33,7 +33,7 @@ The WinterCG-compatible subset of Web APIs qzjs implements.
 |-----|--------|
 | [console](/js-api/console) | `console` |
 | [performance](/js-api/performance) | `performance` |
-| [timers](/js-api/timers) | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval` |
+| [timers](/js-api/timers) | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `setImmediate`, `clearImmediate`, `requestAnimationFrame`, `cancelAnimationFrame` |
 | [EventTarget](/js-api/events) | `EventTarget`, `Event`, `CustomEvent`, `ErrorEvent` |
 | [AbortController](/js-api/abort) | `AbortController`, `AbortSignal`, `DOMException` |
 | [URL](/js-api/url) | `URL`, `URLSearchParams`, `URLPattern` |
@@ -81,9 +81,9 @@ qzjs targets [WinterTC](https://wintercg.org/) compatibility — the same subset
 
 These browser APIs are explicitly excluded:
 
-- **DOM**: `document`, `window`, `HTMLElement`, `addEventListener` on globals
+- **DOM**: `document`, `window`, `HTMLElement`
 - **CSS**: `CSSStyleSheet`, `getComputedStyle`, CSSOM
-- **Layout**: `requestAnimationFrame`, `IntersectionObserver`, `ResizeObserver`
+- **Layout**: `IntersectionObserver`, `ResizeObserver`
 - **Media**: `WebRTC`, `AudioContext`
 - **Storage**: `indexedDB` (use `qzjs.storage`)
 
@@ -109,7 +109,7 @@ let url = new URL('https://example.com/path?key=value');
 console.log(url.searchParams.get('key')); // "value"
 
 // Filesystem (platform extension)
-let content = await qzjs.fs.read('/app/config.json');
+let content = await qzjs.fs.readFile('/app/config.json');
 
 // Storage (platform extension)
 await qzjs.storage.set('session_token', 'abc123');

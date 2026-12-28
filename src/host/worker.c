@@ -45,9 +45,7 @@ void qz_worker_dispatch(qz_t *rt, qz_msg_t *m)
     qz_ctx_t *cctx = rt->contexts[0];
     if (!cctx || !cctx->jsctx) return;
     JSContext *ctx = cctx->jsctx;
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue fn = JS_GetPropertyStr(ctx, g, "__qz_dispatch__");
-    JS_FreeValue(ctx, g);
+    JSValue fn = qz_ctx_get_internal_fn(ctx, "__qz_dispatch__");
     if (JS_IsFunction(ctx, fn)) {
         JSValue data = JS_NewArrayBufferCopy(ctx, (const uint8_t *)m->data, m->len);
         JSValue src = JS_NewInt32(ctx, QZ_MSG_SRC_HOST);
@@ -152,8 +150,7 @@ static void qz_worker_thread_main(void *arg)
             rt->ready_err = -1;
         } else {
             char *err = NULL;
-            if (qz_eval_bytecode_internal(rt, qz_default_worker_boot,
-                                            qz_default_worker_boot_len, &err) != 0) {
+            if (qz_eval_worker_boot(rt, &err) != 0) {
                 qz_worker_notify_error(rt, err ? err : "worker boot failed");
                 free(err);
             } else if (qz_eval_internal(rt, w->script, &err) != 0) {
@@ -209,6 +206,11 @@ static void qz_worker_thread_main(void *arg)
 static void qz_worker_release_runtime(qz_worker_t *w)
 {
     if (w->self) {
+        free(w->self->strict_root);   /* inherited strict-mode copy (qz_worker_create) */
+        if (w->self->strict_fs_allow) {
+            for (char **p = w->self->strict_fs_allow; *p; p++) free(*p);
+            free(w->self->strict_fs_allow);
+        }
         free(w->self);
         w->self = NULL;
     }
@@ -334,6 +336,65 @@ qz_worker_t *qz_worker_create(qz_t *parent, const char *script, int *out_err)
      * 各自的上限，非全进程总量预算）。 */
     self->config.memory_limit = parent->config.memory_limit;
 
+    /* Worker backend: this function only ever creates THREAD workers (the
+     * uv_thread_create below), so the runtime it hands to JS must report
+     * THREAD. self's config is calloc-cleared, and in ISOLATED builds the zero
+     * value of worker_backend is PROCESS -- a THREAD worker then answered
+     * 'process' from pal.workerBackend(), local-storage.js mounted the
+     * synchronous Web Storage proxy, and its first access blocked forever in
+     * storageSync (a thread worker has no IPC transport to the owner). A
+     * nested new Worker() inside it would also take the process path. Set it
+     * explicitly instead of inheriting: the truth is what was created here,
+     * not what the parent was configured with. */
+    self->config.worker_backend = QZ_WORKER_BACKEND_THREAD;
+    /* Strict mode must not degrade across the Worker boundary: the worker
+     * runtime is a fresh calloc'd qz_t and qz_create's deep copy never runs
+     * for it, so strict_mode/sandbox_root would silently fall back to the
+     * permissive defaults -- fs unconfined, processSpawn unrestricted. A
+     * worker is not a way out of the sandbox
+     * (brain/pages/strict-mode-sandbox.md). Copy the parent's owned
+     * strict_root (released in qz_worker_release_runtime); env_allowlist is
+     * not inherited because workers get no globalThis.env injection -- the
+     * CLI bootstrap fills only the runtime it creates. */
+    self->config.strict_mode = parent->config.strict_mode;
+    self->hardware_concurrency = parent->hardware_concurrency;
+    if (parent->strict_root) {
+        self->strict_root = strdup(parent->strict_root);
+        if (!self->strict_root) {
+            free(w->script);
+            free(self);
+            free(w);
+            if (out_err) *out_err = QZ_ERR_NO_MEMORY;
+            return NULL;
+        }
+    }
+    if (parent->strict_fs_allow) {
+        int n = 0;
+        while (parent->strict_fs_allow[n]) n++;
+        self->strict_fs_allow = (char **)calloc((size_t)n + 1, sizeof(char *));
+        if (!self->strict_fs_allow) {
+            free(self->strict_root);
+            free(w->script);
+            free(self);
+            free(w);
+            if (out_err) *out_err = QZ_ERR_NO_MEMORY;
+            return NULL;
+        }
+        for (int i = 0; i < n; i++) {
+            self->strict_fs_allow[i] = strdup(parent->strict_fs_allow[i]);
+            if (!self->strict_fs_allow[i]) {
+                for (int j = 0; j < i; j++) free(self->strict_fs_allow[j]);
+                free(self->strict_fs_allow);
+                free(self->strict_root);
+                free(w->script);
+                free(self);
+                free(w);
+                if (out_err) *out_err = QZ_ERR_NO_MEMORY;
+                return NULL;
+            }
+        }
+    }
+
     /* 继承父 runtime 的 CA 信任库。
      *
      * worker 是独立的 qz_t（上面 calloc 清零），不共享父 runtime 的任何状态，
@@ -405,6 +466,11 @@ void qz_worker_terminate(qz_t *parent, qz_worker_t *w)
     if (!w->self) return;
     qz_t *self = w->self;
     __atomic_store_n(&self->shutting_down, 1, __ATOMIC_RELEASE);
+    /* A tight JS loop never returns to the worker's uv loop, so shutting_down
+     * alone cannot stop it and the join in teardown would block forever (an
+     * orphaned qzjs-rt then burns a core indefinitely). The runtime interrupt
+     * flag aborts running JS with an uncatchable JS_ThrowInterrupted. */
+    __atomic_store_n(&self->ctl_interrupt, 1, __ATOMIC_RELEASE);
     uv_async_send(&self->wake);          /* wake a blocked worker uv_run */
 }
 

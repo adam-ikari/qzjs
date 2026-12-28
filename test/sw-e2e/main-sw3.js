@@ -1,13 +1,13 @@
-/* SW-3 e2e — 更新机制三验证门：
- * ①同 URL 字节未变 → update() 不触发 install，返回同一 registration、controller 不变
- * ②改写脚本（字节变化）→ update() 走 install→activate→替换旧 SW
- * ③新 SW install/activating 期间旧 SW 仍拦截 fetch（无控制真空）
- * 字节变化通过 qzjs.fs.writeFile 改写 SW 脚本文件制造；版本 B 的 activate 顶部
- * postMessage('B-activate') 给主线程显式信号（I4），waitUntil 挂起到主线程回
- * 'go'——观察窗口由信号驱动而非墙钟，CI 负载无关。
- * 脚本文件路径由 wrapper 以参数传入（arguments[0]=临时副本，arguments[1]=fixture
- * 目录）：测试对工作树零污染、并行安全（I3）。
- * keepalive interval 必需：CLI eval 返回后 wait_idle 需要 loop 上有活动 handle。 */
+/* SW-3 e2e - three verification gates for the update mechanism:
+ * 1) same URL, bytes unchanged -> update() does not trigger install, returns the same registration, controller unchanged
+ * 2) script rewritten (bytes changed) -> update() goes install->activate->replaces the old SW
+ * 3) while the new SW installs/activates, the old SW still intercepts fetch (no control vacuum)
+ * The byte change is produced by rewriting the SW script file via qzjs.fs.writeFile; version B posts
+ * 'B-activate' at the top of activate as an explicit signal to the main thread (I4), and waitUntil suspends
+ * until the main thread replies 'go' - the observation window is signal-driven, not wall-clock, so CI load is irrelevant.
+ * Script file paths are passed in by the wrapper as arguments (arguments[0]=temp copy, arguments[1]=fixture
+ * directory): zero pollution of the working tree, parallel-safe (I3).
+ * keepalive interval required: after CLI eval returns, wait_idle needs an active handle on the loop. */
 var SW_FILE = globalThis.arguments[0];
 var SW_URL = 'file://' + SW_FILE;
 var SW_B_FILE = globalThis.arguments[1] + '/sw-sw3-b.js';
@@ -47,36 +47,36 @@ navigator.serviceWorker.register(SW_URL).then(function (reg1) {
 }).then(function (reg1) {
   ctrlA = navigator.serviceWorker.controller;
   console.log('p1: state=' + ctrlA.state + ' cc=' + ccCount);
-  /* 门1：字节未变 → update() 不 install、同一 registration、controller 不变 */
+  /* gate 1: bytes unchanged -> update() does not install, same registration, controller unchanged */
   var before = navigator.serviceWorker.controller;
   return reg1.update().then(function (r2) {
     var after = navigator.serviceWorker.controller;
     console.log('p2: sameReg=' + (r2 === reg1) + ' sameCtrl=' + (before === after) + ' cc=' + ccCount);
-    /* 改写脚本 → 字节变化 */
+    /* rewrite script -> bytes changed */
     return qzjs.fs.readFile(SW_B_FILE).then(function (code) {
       return qzjs.fs.writeFile(SW_FILE, code);
     }).then(function () {
       var upd = reg1.update();
       bsw = reg1.installing;
       upd.then(function () {}, function () {});
-      /* 门3（I4 显式信号）：等 B activate 顶部信号 → B 处于 activating、
-       * 旧 SW(A) 仍 controller，观察窗口由信号而非墙钟界定 */
+      /* gate 3 (I4 explicit signal): wait for B's top-of-activate signal -> B is activating,
+       * old SW (A) is still controller; the observation window is signal-bounded, not wall-clock */
       return waitMsg(bsw, 'B-activate').then(function () {
         return fetchWho().then(function (body) {
           var cur = navigator.serviceWorker.controller;
           console.log('p3: during=' + body + ' ctrlA=' + (cur === ctrlA));
-          bsw.postMessage('go');   /* 放行 B 完成 activate */
+          bsw.postMessage('go');   /* let B finish activate */
         });
       });
     });
   });
 }).then(function () {
-  /* 门2：等 B activate 完成替换 → 新 SW 拦截 */
+  /* gate 2: wait for B to finish activation and replace -> new SW intercepts */
   return waitCC(2).then(function () {
     var c = navigator.serviceWorker.controller;
     return fetchWho().then(function (body) {
       console.log('p4: after=' + body + ' ctrlB=' + (c === bsw) + ' cc=' + ccCount);
-      /* B 已激活：字节未变 → update 不再 install */
+      /* B is active: bytes unchanged -> update no longer installs */
       var before = navigator.serviceWorker.controller;
       return navigator.serviceWorker.getRegistration().then(function (reg) {
         return reg.update().then(function (r3) {

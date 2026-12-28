@@ -10,21 +10,31 @@
  * Pure JS - no PAL primitives needed.
  */
 
-export function setupNavigatorReportError() {
+export function setupNavigatorReportError(pal) {
 
   /**
    * navigator object
    *
    * Provides platform identification per TC55 spec.
    */
+  var hardwareConcurrency = (pal && typeof pal.hardwareConcurrency === 'function')
+    ? pal.hardwareConcurrency() : 1;
+
   var navigator = {
     userAgent: 'qzjs/1.0 (WinterTC)',
     language: 'en-US',
     platform: 'wintercg',
-    hardwareConcurrency: 1,
     onLine: true,
     maxTouchPoints: 0,
   };
+
+  /* Standard read-only snapshot (host-configurable through qz_config_t). */
+  Object.defineProperty(navigator, 'hardwareConcurrency', {
+    value: hardwareConcurrency,
+    writable: false,
+    enumerable: true,
+    configurable: true,
+  });
 
   globalThis.navigator = navigator;
 

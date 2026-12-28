@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 "use strict";
-/* strict 比较产 tagged bool；|| / && 及其 if 条件不应再逐项 qz.truthy 跨界。 */
+/* Strict comparison produces a tagged bool; || / && and their if conditions must not cross to qz.truthy per operand. */
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

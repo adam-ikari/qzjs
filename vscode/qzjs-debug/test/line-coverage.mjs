@@ -8,6 +8,7 @@
 // (line 3: `return 1;` with a=3; lines 11/12: `default:` when `case 0:`
 // matches) — those must NOT stop. The exact stop sequence is asserted.
 import { EventEmitter } from 'node:events';
+import { runtimeExecutable } from './lib/runtime.mjs';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { QzjsDebugSession } from '../out/adapter/qzjsDebugSession.js';
@@ -27,9 +28,7 @@ const cfg = {
   request: 'launch',
   name: 'line-coverage',
   program: SRC,
-  runtimeExecutable:
-    process.env.QZJS_RUNTIME ||
-    fileURLToPath(new URL('../../../build_dbg/qzjs', import.meta.url)),
+  runtimeExecutable,
   runtimeArgs: [],
   env: {},
 };

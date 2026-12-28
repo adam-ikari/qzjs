@@ -1,6 +1,6 @@
-// M6b e2e：in-module 档 POJO 物化（对象字面量/实例是 wasm 内存块，交给 C 侧内建
-//   Object.keys/JSON.stringify/Object.freeze 时必须物化成真 JS 对象）。
-// 覆盖三处必须成立的行为：键集与顺序、内建读值、freeze 后写抛 TypeError。
+// M6b e2e: POJO materialization on the in-module tier (object literals/instances are wasm memory blocks and
+//   must be materialized into real JS objects when handed to C-side Object.keys/JSON.stringify/Object.freeze).
+// Covers three behaviors that must hold: key set and order, builtin value reads, TypeError when writing after freeze.
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)
 wasi.initialize(li);
 const L = li.exports, mem = L.memory;
 const rt = L.qz_create(0, 0);
-if (!rt) { console.error('FAIL: qz_create 返回 0'); process.exit(1); }
+if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const view = () => new DataView(mem.buffer);
 const box = (x) => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, x); return d.getBigInt64(0); };
 const unbox = (b) => { const d = new DataView(new ArrayBuffer(8)); d.setBigInt64(0, BigInt.asIntN(64, b)); return d.getFloat64(0); };
@@ -28,7 +28,7 @@ let failed = 0;
 const chk = (l, g, w) => { const ok = Object.is(g, w); if (!ok) failed++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${l} = ${JSON.stringify(g)}${ok ? '' : ' want ' + JSON.stringify(w)}`); };
 
-// 注入字符串表：[count][off,len]×count + 字节块
+// inject string table: [count][off,len] x count + byte blob
 const setStrTab = (names) => {
   const blob = names.map((n) => Buffer.from(n, 'utf8'));
   const tbl = 4 + blob.length * 8;
@@ -62,14 +62,18 @@ export function vals(): number { const o = { a: 1, b: 2 }; return Object.values(
 export function ents(): number { const o = { a: 1, b: 2 }; return Object.entries(o).length; }
 export function instKeys(): string { const p = new Pt(3, 4); return Object.keys(p).join(","); }
 export function instMeth(): number { return new Pt(3, 4).sum(); }
-export function frozenMeth(): number { const p = new Pt(3, 4); Object.freeze(p); return p.sum(); }   /* 冻结后方法仍可调（方法在原型）*/
+export function frozenMeth(): number { const p = new Pt(3, 4); Object.freeze(p); return p.sum(); }   /* methods still callable after freeze (methods live on the prototype) */
 `);
-const info = compileTS(tsPath, wasmPath, { inModuleLink: true });
+const info = compileTS(tsPath, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 setStrTab(info.strings || []);
 if (info.fields) serializeFields(L, mem, info.fields);
 if (info.classMeta) serializeClassMeta(L, mem, info.classMeta);
 
 const prod = new WebAssembly.Module(readFileSync(wasmPath));
+// Regression guard for the trampoline base: the artifact must not overwrite any host
+// table slot. Its slots start at inModuleTableCap (the host table length passed above).
+const hostTableLen = L.__indirect_function_table.length;
+const hostSlots = Array.from({ length: hostTableLen }, (_, i) => L.__indirect_function_table.get(i));
 const qz = { memory: mem, __indirect_function_table: L.__indirect_function_table };
 const missing = [];
 for (const im of WebAssembly.Module.imports(prod)) {
@@ -77,23 +81,28 @@ for (const im of WebAssembly.Module.imports(prod)) {
   if (typeof L[im.name] === 'function') qz[im.name] = L[im.name];
   else missing.push(im.name);
 }
-if (missing.length) { console.error('FAIL: libqzvm 缺原语 ' + missing.join(' ')); process.exit(1); }
+if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
+{
+  const clobbered = [];
+  for (let i = 0; i < hostTableLen; i++) if (L.__indirect_function_table.get(i) !== hostSlots[i]) clobbered.push(i);
+  if (clobbered.length) { console.error('FAIL: artifact overwrote host table slots ' + clobbered.join(',')); process.exit(1); }
+}
 
-// 每轮之间复位 bump 堆，模拟宿主逐次调用（缓存若按偏移保存就会在此暴露错值）
+// reset the bump heap between rounds to mimic successive host calls (a cache keyed by offset would show a wrong value here)
 const call = (fn) => { if (P.__bump_reset) P.__bump_reset(); return fn(); };
 
 chk('Object.keys({a,b}).length', unbox(call(() => P.keys())), 2);
 chk('Object.keys({a,b}).join()', readStr(call(() => P.kjoin())), 'a,b');
 chk('JSON.stringify({a:1,b:"x"})', readStr(call(() => P.json())), '{"a":1,"b":"x"}');
-chk('JSON.stringify(new Pt(3,4)) 只含已赋字段', readStr(call(() => P.inst())), '{"x":3,"y":4}');
-chk('freeze 后写 → TypeError → catch', unbox(call(() => P.froz())), -1);
-chk('未冻结对象写生效', unbox(call(() => P.wr())), 9);
+chk('JSON.stringify(new Pt(3,4)) includes only assigned fields', readStr(call(() => P.inst())), '{"x":3,"y":4}');
+chk('write after freeze -> TypeError -> catch', unbox(call(() => P.froz())), -1);
+chk('write to unfrozen object takes effect', unbox(call(() => P.wr())), 9);
 chk('Object.values({a,b}).length', unbox(call(() => P.vals())), 2);
 chk('Object.entries({a,b}).length', unbox(call(() => P.ents())), 2);
-chk('Object.keys(new Pt(3,4)) 不含方法', readStr(call(() => P.instKeys())), 'x,y');
-chk('实例方法调用', unbox(call(() => P.instMeth())), 7);
-chk('冻结实例后方法仍可调', unbox(call(() => P.frozenMeth())), 7);
+chk('Object.keys(new Pt(3,4)) excludes methods', readStr(call(() => P.instKeys())), 'x,y');
+chk('instance method call', unbox(call(() => P.instMeth())), 7);
+chk('methods still callable after freezing instance', unbox(call(() => P.frozenMeth())), 7);
 
 if (failed) { console.error(`FAIL: ${failed} assertion(s)`); process.exit(1); }
-console.log('PASS: in-module POJO 物化（keys/values/entries/json/实例/freeze/方法）');
+console.log('PASS: in-module POJO materialization (keys/values/entries/json/instances/freeze/methods)');

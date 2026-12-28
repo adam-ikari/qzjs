@@ -1,4 +1,4 @@
-// 差分审计语料（第三十二批）：模块级初始化模式（闭包调用现已被 start-段修复解锁）、闭包状态机、迭代协议、字符串格式化、数值算法、类层次、错误恢复、ES2023+ 探针。
+// Differential audit corpus (batch 32): module-level initialization patterns (closure calls are now unlocked by the start-segment fix), closure state machines, iteration protocol, string formatting, numeric algorithms, class hierarchies, error recovery, ES2023+ probes.
 module.exports = [
   { name: "module-init-closures", fn: "f", ts: `const makeAdder = (n: any) => (x: any) => x + n;
 const add5 = makeAdder(5);

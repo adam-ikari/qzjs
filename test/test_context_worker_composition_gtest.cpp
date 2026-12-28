@@ -1,32 +1,32 @@
-// test_context_worker_composition_gtest.cpp — M-R2 多 RT 组合模型（§14）
+// test_context_worker_composition_gtest.cpp -- M-R2 multi-RT composition model (§14)
 //
-// 单个 qz_t 内两个正交组合原语并存：
-//   context — context.c，同一 JSRuntime 堆内多 JSContext（rt->contexts[]）
-//   worker  — rt->workers[] 槽位表 + 独立消息循环执行域
+// Two orthogonal composition primitives coexist inside a single qz_t:
+//   context -- context.c, multiple JSContexts in one JSRuntime heap (rt->contexts[])
+//   worker  -- the rt->workers[] slot table + an independent message-loop execution domain
 //
-// 本套件只测**组合语义**（单轴用例见 test_context_gtest.cpp /
-// test_suspend_gtest.cpp / test_worker_gtest.cpp）。规范 SSOT：
-// git 历史的 2026-09-04 多进程模型设计稿
+// This suite tests only **composition semantics** (single-axis cases live in test_context_gtest.cpp /
+// test_suspend_gtest.cpp / test_worker_gtest.cpp). Spec SSOT:
+// the 2026-09-04 multi-process model design doc in git history
 //
-//   14.1 两个正交组合原语：context 与 worker 各自挂 rt（不是 worker 挂 ctx）
-//   14.2 正交铁则：worker 归属 rt 不归属 context——同一 rt 的所有 context 共享
-//        同一 workers 表；context 挂起/销毁不波及 worker（其入队消息照常派发），
-//        worker 生命周期只随 rt；宿主只见主 context
-//   14.3 验证门：ctx suspend/resume 与 worker postMessage 交错无死锁；ctx
-//        destroy 后 worker 消息照常派发；整树 destroy（rt → workers terminate →
-//        contexts 回收）一次干净
+//   14.1 two orthogonal composition primitives: context and worker each hang off rt (not worker off ctx)
+//   14.2 the orthogonality rule: workers belong to rt, not to a context -- all contexts of one rt share
+//        the same workers table; suspending/destroying a context does not touch workers (their queued messages dispatch as usual),
+//        worker lifetimes follow only rt; the host only sees the main context
+//   14.3 verification gate: ctx suspend/resume interleaved with worker postMessage without deadlock; after ctx
+//        destroy worker messages still dispatch; a whole-tree destroy (rt -> workers terminate ->
+//        contexts reclaimed) is clean in one go
 //
-// worker 后端：THREAD（mock 构建唯一可达后端，bridge.c pal.workerBackend 在
-// QZ_USE_MOCK_LIBUV 下恒 'thread'）。PROCESS 后端同场景回归见
-// test/test_mr2_composition_e2e.sh（真实进程，QZ_WORKER_BACKEND=process）。
+// Worker backend: THREAD (the only reachable backend in a mock build; bridge.c pal.workerBackend is
+// always 'thread' under QZ_USE_MOCK_LIBUV). For the same scenario on the PROCESS backend see
+// test/test_mr2_composition_e2e.sh (real processes, QZ_WORKER_BACKEND=process).
 #include "test_host.h"
 #include <string>
 #include <cstdio>
 #include <cstdlib>
 
 
-/* IN_PROC 控制面宿主：metrics 回执的 ctx_count / worker_count 是「contexts ×N
- * 与 workers ×N 平级挂在同一 rt」的公开可观测入口（§14.1 两张表）。 */
+/* IN_PROC control-plane host: ctx_count / worker_count in the metrics reply are the public observable
+ * entry for "contexts xN and workers xN hanging side by side on one rt" (§14.1, two tables). */
 static HostCtx *host_create_ctl_plane(int plane) {
     auto *h = new HostCtx();
     qz_config_t cfg;
@@ -41,7 +41,7 @@ static HostCtx *host_create_ctl_plane(int plane) {
     return h;
 }
 
-/* metrics 回执里的整数字段（扁平 JSON，形如 "worker_count":2）；失败 -1。 */
+/* An integer field in the metrics reply (flat JSON, like "worker_count":2); -1 on failure. */
 static int metrics_int(HostCtx *h, const char *correl, const char *field) {
     char cmd[128];
     snprintf(cmd, sizeof cmd, "{\"op\":\"metrics\",\"correl\":\"%s\"}", correl);
@@ -54,8 +54,8 @@ static int metrics_int(HostCtx *h, const char *correl, const char *field) {
     return atoi(out.c_str() + p + key.size());
 }
 
-/* 主 context 里建一个 echo worker 并挂 onmessage：回显原样经宿主 message_cb
- * 出站。tag >= 0 时回显包装成 {w:tag, v:data}，供多 worker 并存时分辨来源。 */
+/* Create an echo worker in the main context and hook up onmessage: echoes go out verbatim via the host message_cb.
+ * When tag >= 0 the echo is wrapped as {w:tag, v:data}, so the source is distinguishable with several workers. */
 static std::string worker_setup(const char *var, int tag) {
     std::string s = std::string("globalThis.") + var +
                     " = new Worker('file://" TEST_DIR "/worker_echo.js');\n";
@@ -70,21 +70,21 @@ static std::string worker_setup(const char *var, int tag) {
 }
 
 
-/* ── 1. §14.1/§14.2：contexts ×2 与 workers ×2 正交并存 ──
- * 两个组合原语各自成域：子 context 全局互不可见、不外泄到主 context；两个
- * worker 各自消息域不串；rt 级两张表同时记账（ctx_count=3 / worker_count=2）。 */
+/* -- 1. §14.1/§14.2: contexts x2 and workers x2 coexist orthogonally --
+ * The two composition primitives each form a domain: child context globals are mutually invisible and do not leak into the main context; the two
+ * workers' message domains do not mix; both rt-level tables are accounted at once (ctx_count=3 / worker_count=2). */
 TEST(composition_, contexts_and_workers_coexist_orthogonally) {
     HostCtx *h = host_create_ctl_plane(QZ_CONTROL_IN_PROC);
     ASSERT_NE(nullptr, h);
     std::string out;
 
-    /* 2 个子 context（同一 JSRuntime 堆内、各自全局） */
+    /* 2 child contexts (in the same JSRuntime heap, each with its own globals) */
     ASSERT_TRUE(host_value(h,
         "JSON.stringify([qzContext.spawn('globalThis.tag = \"c1\";'),"
         " qzContext.spawn('globalThis.tag = \"c2\";')])", &out));
     EXPECT_EQ("[1,2]", out) << out;
 
-    /* 2 个 worker（各自独立消息循环执行域），带上源标记回显 */
+    /* 2 workers (each its own message-loop execution domain), echoing with a source tag */
     std::string setup = worker_setup("w1", 1) + worker_setup("w2", 2) +
                         "w1.postMessage('one-a'); w2.postMessage('two-b'); 'posted'";
     ASSERT_TRUE(host_eval(h, setup.c_str(), &out));
@@ -103,23 +103,23 @@ TEST(composition_, contexts_and_workers_coexist_orthogonally) {
             FAIL() << "unexpected message: " << out;
         }
     }
-    EXPECT_TRUE(seen1) << "worker 1 未回显";
-    EXPECT_TRUE(seen2) << "worker 2 未回显";
+    EXPECT_TRUE(seen1) << "worker 1 did not echo";
+    EXPECT_TRUE(seen2) << "worker 2 did not echo";
 
-    /* 宿主只见主 context：子 context 的全局不外泄（§14.2） */
+    /* The host only sees the main context: child context globals do not leak (§14.2) */
     ASSERT_TRUE(host_value(h, "typeof globalThis.tag", &out));
     EXPECT_EQ("undefined", out) << out;
 
-    /* 两轴同时在 rt 上记账（平级，非嵌套） */
+    /* Both axes are accounted on rt at once (siblings, not nested) */
     EXPECT_EQ(3, metrics_int(h, "c1", "ctx_count"));
     EXPECT_EQ(2, metrics_int(h, "c1w", "worker_count"));
 
-    host_destroy(h);   /* 2 ctx + 2 worker 在场时整树销毁 */
+    host_destroy(h);   /* destroy the whole tree with 2 ctx + 2 worker present */
 }
 
-/* ── 2. §14.2：子 context 挂起/恢复不波及 worker ──
- * 挂起 = ctx 槽位消失（状态落盘），恢复 = 原槽位重建。worker 生命周期只随 rt：
- * 期间照常收发；恢复后 ctx 状态正确（字节级），与 worker 消息互不影响。 */
+/* -- 2. §14.2: suspending/resuming a child context does not touch workers --
+ * Suspend = the ctx slot disappears (state goes to disk), resume = the slot is rebuilt. Worker lifetimes follow only rt:
+ * they keep sending and receiving throughout; after resume the ctx state is correct (byte level) and unaffected by worker messages. */
 TEST(composition_, ctx_suspend_resume_leaves_workers_untouched) {
     HostCtx *h = host_create_ctl_plane(QZ_CONTROL_IN_PROC);
     ASSERT_NE(nullptr, h);
@@ -135,36 +135,36 @@ TEST(composition_, ctx_suspend_resume_leaves_workers_untouched) {
     EXPECT_EQ(2, metrics_int(h, "m1", "ctx_count"));
     EXPECT_EQ(1, metrics_int(h, "m1w", "worker_count"));
 
-    /* 基线往返 */
+    /* baseline round trip */
     ASSERT_TRUE(host_eval(h, "w.postMessage('before'); 'p'", &out));
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("before")) << out;
 
-    /* 挂起子 context：槽位消失，worker 槽位不受影响 */
+    /* suspend the child context: its slot disappears, worker slots are unaffected */
     std::string suspend_a = "qzContext.suspend(1, '" + std::string(state_a) + "'); 'ok'";
     ASSERT_TRUE(host_eval(h, suspend_a.c_str(), &out));
     EXPECT_NE(std::string::npos, out.find("ok")) << out;
     EXPECT_EQ(1, metrics_int(h, "m2", "ctx_count"));
-    EXPECT_EQ(1, metrics_int(h, "m2w", "worker_count")) << "ctx 挂起波及了 worker";
+    EXPECT_EQ(1, metrics_int(h, "m2w", "worker_count")) << "ctx suspension affected the worker";
 
-    /* 挂起期间 worker 照常收发 */
+    /* the worker keeps working during the suspension */
     ASSERT_TRUE(host_eval(h, "w.postMessage('during'); 'p'", &out));
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("during")) << out;
 
-    /* 恢复：状态完全来自盘（空 init 脚本） */
+    /* resume: the state comes entirely from disk (empty init script) */
     std::string resume = "JSON.stringify(qzContext.resume(1, '', '" +
                          std::string(state_a) + "'))";
     ASSERT_TRUE(host_value(h, resume.c_str(), &out));
     EXPECT_EQ("1", out) << out;
     EXPECT_EQ(2, metrics_int(h, "m3", "ctx_count"));
 
-    /* 恢复后 worker 照常 */
+    /* the worker works as usual after the resume */
     ASSERT_TRUE(host_eval(h, "w.postMessage('after'); 'p'", &out));
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("after")) << out;
 
-    /* 恢复后 ctx 状态正确：再次挂起 → 两次捕获字节一致（worker 收发不留痕） */
+    /* After resume the ctx state is correct: suspend again -> both captures are byte-identical (worker traffic leaves no trace) */
     std::string suspend_b = "qzContext.suspend(1, '" + std::string(state_b) + "'); 'ok'";
     ASSERT_TRUE(host_eval(h, suspend_b.c_str(), &out));
     EXPECT_NE(std::string::npos, out.find("ok")) << out;
@@ -172,16 +172,16 @@ TEST(composition_, ctx_suspend_resume_leaves_workers_untouched) {
     ASSERT_TRUE(host_read_file(state_a, &a));
     ASSERT_TRUE(host_read_file(state_b, &b));
     EXPECT_FALSE(a.empty());
-    EXPECT_EQ(a, b) << "挂起/恢复穿越 worker 消息后 ctx 状态不一致";
+    EXPECT_EQ(a, b) << "ctx state differs after suspend/resume across worker messages";
 
     remove(state_a);
     remove(state_b);
     host_destroy(h);
 }
 
-/* ── 3. §14.3：ctx destroy 后 worker 消息照常派发 ──
- * 子 context 销毁不触及 rt 级 workers 表；worker 早已入队的消息继续派发到
- * 主 context（宿主可见面），主 context 本身也照常工作。 */
+/* -- 3. §14.3: worker messages still dispatch after ctx destroy --
+ * Destroying a child context does not touch the rt-level workers table; messages already queued for the worker keep dispatching
+ * to the main context (the host-visible surface), and the main context itself keeps working. */
 TEST(composition_, ctx_destroy_leaves_workers_dispatching) {
     HostCtx *h = host_create_ctl_plane(QZ_CONTROL_IN_PROC);
     ASSERT_NE(nullptr, h);
@@ -196,9 +196,9 @@ TEST(composition_, ctx_destroy_leaves_workers_dispatching) {
 
     ASSERT_TRUE(host_value(h, "qzContext.destroy(1); 'ok'", &out));
     EXPECT_EQ(1, metrics_int(h, "m2", "ctx_count"));
-    EXPECT_EQ(1, metrics_int(h, "m2w", "worker_count")) << "ctx 销毁波及了 worker";
+    EXPECT_EQ(1, metrics_int(h, "m2w", "worker_count")) << "ctx destruction affected the worker";
 
-    /* 消息在销毁后照常派发（入队 → 回显 → 宿主） */
+    /* messages dispatch as usual after the destroy (enqueue -> echo -> host) */
     ASSERT_TRUE(host_eval(h, "w.postMessage('after-destroy'); 'p'", &out));
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("after-destroy")) << out;
@@ -209,10 +209,10 @@ TEST(composition_, ctx_destroy_leaves_workers_dispatching) {
     host_destroy(h);
 }
 
-/* ── 4. §14.3：ctx suspend/resume 与 worker postMessage 交错无死锁 ──
- * 同一 eval 内交错：postMessage('seq-1') → suspend → postMessage('seq-2') →
- * resume → postMessage('seq-3')。eval 能返回即无死锁；worker 侧 FIFO 保序
- * （三条回显顺序 = 发送顺序），ctx 状态在交错后仍字节级可复现。 */
+/* -- 4. §14.3: interleaving ctx suspend/resume with worker postMessage without deadlock --
+ * Interleaved within one eval: postMessage('seq-1') -> suspend -> postMessage('seq-2') ->
+ * resume -> postMessage('seq-3'). Returning from eval means no deadlock; worker-side FIFO ordering is kept
+ * (the three echoes in send order), and the ctx state stays byte-reproducible after the interleaving. */
 TEST(composition_, interleaved_postmessage_across_suspend_resume) {
     HostCtx *h = host_create_ctl_plane(QZ_CONTROL_IN_PROC);
     ASSERT_NE(nullptr, h);
@@ -230,7 +230,7 @@ TEST(composition_, interleaved_postmessage_across_suspend_resume) {
     code += "qzContext.resume(1, '', '" + std::string(state_a) + "');\n";
     code += "w.postMessage('seq-3');\n";
     code += "'interleaved'";
-    /* 交错完成即返回：挂住（死锁）会让本 eval 超时失败 */
+    /* Returning when the interleaving finishes: hanging (deadlock) would make this eval fail on timeout */
     ASSERT_TRUE(host_eval(h, code.c_str(), &out, 30000));
     EXPECT_NE(std::string::npos, out.find("interleaved")) << out;
 
@@ -238,13 +238,13 @@ TEST(composition_, interleaved_postmessage_across_suspend_resume) {
     for (int i = 0; i < 3; i++) {
         ASSERT_TRUE(host_wait_msg(h, &out)) << "echo #" << i + 1;
         EXPECT_NE(std::string::npos, out.find(want[i]))
-            << "worker 消息 FIFO 被打乱（期望 " << want[i] << "）：" << out;
+            << "worker message FIFO was scrambled (expected " << want[i] << "）：" << out;
     }
 
     EXPECT_EQ(2, metrics_int(h, "m1", "ctx_count"));
     EXPECT_EQ(1, metrics_int(h, "m1w", "worker_count"));
 
-    /* 交错后 ctx 状态仍正确 */
+    /* the ctx state is still correct after the interleaving */
     std::string suspend_b = "qzContext.suspend(1, '" + std::string(state_b) + "'); 'ok'";
     ASSERT_TRUE(host_eval(h, suspend_b.c_str(), &out));
     EXPECT_NE(std::string::npos, out.find("ok")) << out;
@@ -252,22 +252,22 @@ TEST(composition_, interleaved_postmessage_across_suspend_resume) {
     ASSERT_TRUE(host_read_file(state_a, &a));
     ASSERT_TRUE(host_read_file(state_b, &b));
     EXPECT_FALSE(a.empty());
-    EXPECT_EQ(a, b) << "交错挂起/恢复后 ctx 状态不一致";
+    EXPECT_EQ(a, b) << "ctx state differs after interleaved suspend/resume";
 
     remove(state_a);
     remove(state_b);
     host_destroy(h);
 }
 
-/* ── 5. §14.2：子 context 里建的 worker 归 rt 不归 ctx ──
- * worker 落 rt 级同一张表：建它的子 context 销毁后槽位仍在（生命周期只随 rt），
- * 主 context 后续建的 worker 与之共用同一张表（计数并列相加）。 */
+/* -- 5. §14.2: a worker created in a child context belongs to rt, not ctx --
+ * The worker lands in the same rt-level table: after the child context that created it is destroyed the slot remains (lifetime follows only rt),
+ * and a worker created later by the main context shares that table (counts add up side by side). */
 TEST(composition_, worker_spawned_in_child_ctx_is_rt_owned) {
     HostCtx *h = host_create_ctl_plane(QZ_CONTROL_IN_PROC);
     ASSERT_NE(nullptr, h);
     std::string out;
 
-    /* 子 context 的 init 脚本里建 worker（宿主不见该 ctx，只见主 context） */
+    /* Create a worker in the child context's init script (the host cannot see that ctx, only the main context) */
     std::string spawn = "JSON.stringify(qzContext.spawn(" +
         JSON_string("globalThis.wc = new Worker('file://" TEST_DIR "/worker_idle.js');") +
         "))";
@@ -276,28 +276,28 @@ TEST(composition_, worker_spawned_in_child_ctx_is_rt_owned) {
     EXPECT_EQ(2, metrics_int(h, "m1", "ctx_count"));
     EXPECT_EQ(1, metrics_int(h, "m1w", "worker_count"));
 
-    /* 销毁建它的子 context：worker 槽位仍在（不同轴，不回滚） */
+    /* Destroy the child context that created it: the worker slot remains (different axis, no rollback) */
     ASSERT_TRUE(host_value(h, "qzContext.destroy(1); 'ok'", &out));
     EXPECT_EQ(1, metrics_int(h, "m2", "ctx_count"));
     EXPECT_EQ(1, metrics_int(h, "m2w", "worker_count"))
-        << "子 context 销毁回收了 rt 级 worker 槽位";
+        << "destroying the child context reclaimed the rt-level worker slot";
 
-    /* 主 context 再建一个 worker：同一张 rt 级表，计数并列 */
+    /* The main context creates another worker: the same rt-level table, counts side by side */
     ASSERT_TRUE(host_eval(h, worker_setup("w2", -1).c_str(), &out));
     EXPECT_EQ(2, metrics_int(h, "m3", "worker_count"));
     ASSERT_TRUE(host_eval(h, "w2.postMessage('shared-table'); 'p'", &out));
     ASSERT_TRUE(host_wait_msg(h, &out));
     EXPECT_NE(std::string::npos, out.find("shared-table")) << out;
 
-    /* 子 context 建的 worker 已无人引用 —— 整树销毁负责回收（test 6 细查） */
+    /* The worker created by the child context is now unreferenced -- the whole-tree destroy reclaims it (test 6 checks this) */
     host_destroy(h);
 }
 
-/* ── 6. §14.3：整树 destroy（rt → workers terminate → contexts 回收）一次干净 ──
- * 2 context + 2 活跃 worker（且销毁时仍有在途消息）→ destroy 不挂死、销毁前
- * workers 确实在场（rt 级记账）、销毁后同一进程能重建完整组合树。worker 执行域
- * 随 rt destroy 回收的硬证据由 ASAN CI（detect_leaks=1）在进程退出给出——本测
- * 只做进程内确定性观测（线程计数受库层懒创建线程干扰、不稳，不在此断言）。 */
+/* -- 6. §14.3: whole-tree destroy (rt -> workers terminate -> contexts reclaimed) is clean in one go --
+ * 2 contexts + 2 live workers (with messages still in flight at destroy) -> destroy does not hang, the
+ * workers really are present beforehand (rt-level accounting), and afterwards the same process can rebuild the full composition tree. Hard evidence that worker execution
+ * domains are reclaimed with the rt destroy is given by ASAN CI (detect_leaks=1) at process exit -- this test
+ * only makes in-process deterministic observations (thread counts are disturbed by the library's lazily created threads and are unstable, so they are not asserted here). */
 TEST(composition_, tree_destroy_with_live_workers_is_clean) {
     std::string out;
 
@@ -315,16 +315,16 @@ TEST(composition_, tree_destroy_with_live_workers_is_clean) {
         EXPECT_EQ(3, metrics_int(h, "m1", "ctx_count"));
         EXPECT_EQ(2, metrics_int(h, "m1w", "worker_count"));
 
-        /* 销毁时有消息在途：两条发出，只等一条，另一条留在队列里 */
+        /* Messages in flight at destroy: send two, wait for only one, the other stays in the queue */
         ASSERT_TRUE(host_eval(h, "w1.postMessage('fly-1'); w2.postMessage('fly-2'); 'p'", &out));
         ASSERT_TRUE(host_wait_msg(h, &out));
 
         host_destroy(h);
     }
     long long dt = mono_ms() - t0;
-    EXPECT_LT(dt, 10000) << "整树 destroy 耗时 " << dt << "ms（疑似挂死）";
+    EXPECT_LT(dt, 10000) << "whole-tree destroy took " << dt << "ms (possibly hung)";
 
-    /* 组合树销毁后，同一进程能重建完整组合树（无残留全局状态卡住第二个实例） */
+    /* After the composition tree is destroyed, the same process can rebuild it (no leftover global state stalling a second instance) */
     HostCtx *h2 = host_create();
     ASSERT_NE(nullptr, h2);
     ASSERT_TRUE(host_eval(h2, worker_setup("w", -1).c_str(), &out));

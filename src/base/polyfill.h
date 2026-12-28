@@ -1,5 +1,6 @@
-/* Polyfill/worker-boot 字节码符号 + 装载接口（polyfill_load.c 的对外面）。
- * 生成文件（polyfill_default.c / worker_boot_default.c）定义这里的 extern 符号。 */
+/* Polyfill/worker-boot bytecode symbols + loading interface (the public surface of
+ * polyfill_load.c). Generated files (polyfill_default.c / worker_boot_default.c)
+ * define the extern symbols here. */
 #ifndef QZ_POLYFILL_H
 #define QZ_POLYFILL_H
 
@@ -10,8 +11,9 @@
  * The matching definitions live in the mode's generated file
  * (src/polyfill_default.c for rodata, src/polyfill_<mode>.c otherwise). */
 
-/* C++ 测试（gtest）直接调用 qz_polyfill_load/_unload，须保持 C 链接，
- * 否则被 name-mangling 而链接失败（下方 internal helper 段同款处理）。 */
+/* C++ tests (gtest) call qz_polyfill_load/_unload directly, so C linkage must be
+ * kept -- otherwise the names get mangled and linking fails (the internal helper
+ * section below is handled the same way). */
 #ifdef __cplusplus
 extern "C" {
 #endif

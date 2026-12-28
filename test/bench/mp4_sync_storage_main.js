@@ -1,6 +1,6 @@
-/* 主RT 侧：spawn worker 跑 sync storage 基准，打印总耗时。
- * 注意：主RT 必须先 init storage（否则 worker 首个 storage RPC 挂起——预存
- * 行为，见 brain 记录）。 */
+/* Main RT side: spawn a worker to run the sync storage benchmark and print the total time.
+ * Note: the main RT must init storage first (otherwise the worker's first storage RPC hangs -- pre-existing
+ * behavior, see the brain notes). */
 var keep = setInterval(function () {}, 50);
 localStorage.setItem('__bench_init', '1');
 var w = new Worker('file://__ROOT__/test/bench/mp4_sync_storage_worker.js');

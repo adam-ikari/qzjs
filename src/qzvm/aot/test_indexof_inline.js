@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 "use strict";
-/* 字符串 .indexOf(ASCII 字面量) 必须留在 wasm：不得为每次查找跨界 qz.method_call。 */
+/* String .indexOf(ASCII literal) must stay in wasm: no crossing to qz.method_call per lookup. */
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -32,11 +32,11 @@ function idxNum(v: any): number { return v.indexOf("@"); }
   assert.strictEqual(call("idx", "no@"), 2);
   assert.strictEqual(call("idx", "plain"), -1);
   assert.strictEqual(call("idx", ""), -1);
-  assert.strictEqual(call("idx", "你好@x"), 2);       // UTF-16 码元索引，不是 UTF-8 字节偏移
-  assert.strictEqual(call("idx", "😀@x"), 2);         // 代理对算 2 个码元
-  assert.strictEqual(call("idxEmpty", "abc"), 0);     // 空 needle 恒 0
+  assert.strictEqual(call("idx", "\u4f60\u597d@x"), 2);   // UTF-16 code unit index, not UTF-8 byte offset
+  assert.strictEqual(call("idx", "😀@x"), 2);         // surrogate pair counts as 2 code units
+  assert.strictEqual(call("idxEmpty", "abc"), 0);     // empty needle is always 0
   assert.strictEqual(methodCalls, 0, `expected no qz.method_call, got ${methodCalls}`);
-  assert.throws(() => call("idxNum", 123), /数值无方法 indexOf/);  // 非字符串不得静默返回 -1
+  assert.throws(() => call("idxNum", 123), /no method indexOf on a number/);  // non-string must not silently return -1
   console.log("string indexOf(ASCII literal) stays in wasm");
 }
 main().catch(e => { console.error(e); process.exit(1); });

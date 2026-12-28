@@ -1,7 +1,7 @@
-// M6b prop_get e2e：直接驱动 libqzvm 导出，验证 strId → 字符串表 → JS 属性读。
-//   __set_strtab(base) 写入 [count][ [off,len] × count ] 表 + 字节块
-//   object_new() → 对象句柄；object_set(obj, strId, val)；prop_get(obj, strId) 读回
-// 证明：emitter 的 i32 字段名 id 在 guest 侧经共享内存字符串表解析为真实属性名。
+// M6b prop_get e2e: drive libqzvm exports directly, verifying strId -> string table -> JS property read.
+//   __set_strtab(base) writes the [count][ [off,len] x count ] table + byte blob
+//   object_new() -> object handle; object_set(obj, strId, val); prop_get(obj, strId) reads back
+// Proves: the emitter's i32 field-name id resolves to the real property name on the guest side via the shared-memory string table.
 import { readFileSync } from 'node:fs';
 import { WASI } from 'node:wasi';
 function fail(m) { console.error('FAIL: ' + m); process.exit(1); }
@@ -23,8 +23,8 @@ const mem = vm.memory;
 const view = new DataView(mem.buffer);
 const u8 = new Uint8Array(mem.buffer);
 
-// ── 写字符串表到 malloc 区 ──────────────────────────────────────────
-// 表：[count:i32][off:i32][len:i32] × count，off 指向该名字的 [utf8] 字节（表尾）
+// -- write string table into malloc'd region --
+// table: [count:i32][off:i32][len:i32] x count, off points at that name's [utf8] bytes (after the table)
 const names = ['title', 'n'];
 const tableBytes = 4 + names.length * 8;
 const blobBytes = names.reduce((a, n) => a + Buffer.byteLength(n), 0);
@@ -41,11 +41,11 @@ names.forEach((n, i) => {
 });
 vm.__set_strtab(base);
 
-// ── 对象读写 ────────────────────────────────────────────────────────
+// -- object read/write --
 const obj = vm.object_new();
 if (!obj) fail('object_new returned 0');
 
-// 值：字符串句柄 —— [len:i32]["hello"]
+// value: string handle -- [len:i32]["hello"]
 const soff = vm.alloc(16);
 view.setUint32(soff, 5, true);
 u8.set(Buffer.from('hello', 'utf8'), soff + 4);
@@ -54,20 +54,20 @@ const strHandle = (0x7FFAn << 48n) | BigInt(soff);
 const TITLE = 0, N = 1;
 vm.object_set(obj, TITLE, strHandle);
 
-// 命中：字符串句柄读回
+// hit: read back a string handle
 const got = vm.prop_get(obj, TITLE);
 const gtag = BigInt.asUintN(64, got) >> 48n;
 const goff = Number(BigInt.asUintN(64, got) & 0xFFFFFFFFn);
 const glen = view.getUint32(goff, true);
 const gs = new TextDecoder().decode(u8.subarray(goff + 4, goff + 4 + glen));
 console.log(`prop_get(obj,"title") tag=0x${gtag.toString(16)} = ${JSON.stringify(gs)} (expect "hello")`);
-if (gtag !== 0x7FFAn) fail('prop_get 结果不是字符串句柄');
-if (gs !== 'hello') fail('prop_get 结果不符（字符串表未生效？）');
+if (gtag !== 0x7FFAn) fail('prop_get result is not a string handle');
+if (gs !== 'hello') fail('prop_get result mismatch (string table not in effect?)');
 
-// 未设置属性 → undefined 固定槽 0x7FF9|0（emitter _emitUndefined 约定）
+// unset property -> undefined fixed slot 0x7FF9|0 (emitter _emitUndefined convention)
 const missBits = BigInt.asUintN(64, vm.prop_get(obj, N));
-console.log(`prop_get(obj,"n") (未设置) = 0x${missBits.toString(16)} (expect 0x7ff9000000000000)`);
-if (missBits !== 0x7FF9000000000000n) fail('未设置属性应返回 undefined 固定槽');
+console.log(`prop_get(obj,"n") (unset) = 0x${missBits.toString(16)} (expect 0x7ff9000000000000)`);
+if (missBits !== 0x7FF9000000000000n) fail('unset property should return the undefined fixed slot');
 
 
 vm.qz_destroy(rt);

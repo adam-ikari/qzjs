@@ -36,10 +36,11 @@ export function setupBroadcastChannel() {
       if (this._closed) return;
       var peers = channels.get(this._name);
       if (!peers) return;
-      /* WHATWG HTML §dom-broadcastchannel-postmessage：对每个 target 各做
-       * 一次 structured clone——每 peer 必须拿到独立副本（peer 间共享可变
-       * 对象违反 spec）。序列化失败抛 DataCloneError（对 sender rethrow）。
-       * 性能：跳过已 close 的 peer，不为其克隆。 */
+      /* WHATWG HTML §dom-broadcastchannel-postmessage: one structured clone
+       * per target -- each peer must get its own copy (sharing mutable objects
+       * between peers violates the spec). Serialization failure throws
+       * DataCloneError (rethrown to the sender).
+       * Performance: skip closed peers, don't clone for them. */
       peers.forEach(function(peer) {
         if (peer !== this && !peer._closed) {
           peer.dispatchEvent(

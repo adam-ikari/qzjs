@@ -26,7 +26,7 @@ let config = JSON.parse(content);
 
 返回：`Promise<string>`，包含文件内容。
 
-错误——以**字符串** reject（不是 Error 对象）：`'file not found'`、`'not found'`、`'write error'`、`'unknown error'`。
+错误——reject 的是带 DOMException 风格 `name` 的 `Error`（`NotFoundError`、`NotAllowedError`、`TypeMismatchError` 或 `UnknownError`），message 保留原始错误文本，例如 `NotFoundError: file not found`。
 
 ### `qzjs.fs.readFileBinary(path)`
 
@@ -41,7 +41,13 @@ new Uint8Array(bytes); // 原始文件内容的 ArrayBuffer
 
 ### `qzjs.fs.readFileSync(path)`
 
-抛出 `Error: 'Synchronous fs operations not supported in qzjs'`。请用 `read` / `readFileBinary`。
+同步读取文件内容为字符串。同步面还包括 `readFileBinarySync`、`writeFileSync`、
+`existsSync`、`statSync`、`lstatSync`、`mkdirSync`、`readdirSync`、`unlinkSync`、
+`rmdirSync`、`renameSync`、`realpathSync`、`readlinkSync`、`symlinkSync`、`linkSync`、`chmodSync`、`utimesSync`、`fchmodSync`、`futimesSync`、`accessSync`、
+`openSync` / `closeSync`、`readSync` / `writeSync`、`preadSync` / `pwriteSync`、
+`fstatSync`、`ftruncateSync`、`fsyncSync` 与 `sizeSync`。
+
+在事件循环代码里优先用异步方法：同步调用会阻塞事件循环。
 
 ### `qzjs.fs.write(path, data)`
 
@@ -54,7 +60,7 @@ await qzjs.fs.write('/app/state.json', JSON.stringify({ step: 5, done: false }))
 
 返回：`Promise<void>`。
 
-错误——以**字符串** reject（不是 Error 对象）：`'file not found'`、`'not found'`、`'write error'`、`'unknown error'`。
+错误——reject 的是带 DOMException 风格 `name` 的 `Error`（`NotFoundError`、`NotAllowedError`、`TypeMismatchError` 或 `UnknownError`），message 保留原始错误文本，例如 `NotFoundError: file not found`。
 
 ### `qzjs.fs.exists(path)`
 
@@ -79,7 +85,7 @@ await qzjs.fs.remove('/tmp/temp.dat');
 
 返回：`Promise<void>`。
 
-错误——以**字符串** reject（不是 Error 对象）：`'file not found'`、`'not found'`、`'write error'`、`'unknown error'`。
+错误——reject 的是带 DOMException 风格 `name` 的 `Error`（`NotFoundError`、`NotAllowedError`、`TypeMismatchError` 或 `UnknownError`），message 保留原始错误文本，例如 `NotFoundError: file not found`。
 
 ### `qzjs.fs.list(path)`
 
@@ -98,7 +104,7 @@ for (let entry of entries) {
 
 返回：`Promise<Array<{name: string, type: "file"|"dir"}>>`。
 
-错误——以**字符串** reject（不是 Error 对象）：`'file not found'`、`'not found'`、`'write error'`、`'unknown error'`。
+错误——reject 的是带 DOMException 风格 `name` 的 `Error`（`NotFoundError`、`NotAllowedError`、`TypeMismatchError` 或 `UnknownError`），message 保留原始错误文本，例如 `NotFoundError: file not found`。
 
 ## 完整示例
 
@@ -129,7 +135,7 @@ await updateConfig('theme', 'dark');
 
 ## 平台依赖
 
-文件系统操作运行在运行时自有的 libuv 循环上（ISOLATED 为 `qzjs-rt` 进程，THREAD 为内部 `qzjs` 线程），由 libuv 异步文件 I/O 支持。失败时方法以纯**字符串**消息 reject（见各方法的错误节）——没有错误码对象，也没有 `DOMException` 类型。
+文件系统操作运行在运行时自有的 libuv 循环上（ISOLATED 为 `qzjs-rt` 进程，THREAD 为内部 `qzjs` 线程），由 libuv 异步文件 I/O 支持。失败时方法 reject 的是带 DOMException 风格 `name` 的 `Error`（`NotFoundError`、`NotAllowedError`、`TypeMismatchError`、`UnknownError`），既不是裸字符串，也不是错误码。
 
 ## 注意事项
 
@@ -137,4 +143,4 @@ await updateConfig('theme', 'dark');
 - 不保证原子写入——崩溃时 `fs.write` 可能留下部分数据
 - 不支持文件锁定或并发控制
 - 不支持流式读写——整个文件内容被加载到内存中
-- 二进制数据以字符串形式返回（使用 `TextEncoder`/`TextDecoder` 进行字节操作）
+- `readFile` 返回字符串；二进制安全读取用 `qzjs.fs.readFileBinary(path)`，它返回真正的 `ArrayBuffer`

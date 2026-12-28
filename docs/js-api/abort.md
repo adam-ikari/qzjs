@@ -53,14 +53,13 @@ try {
 ### Controller Properties
 
 ```js
-controller.signal;   // AbortSignal instance
-controller.aborted;  // false (true after abort())
+controller.signal;   // AbortSignal instance (check signal.aborted after abort())
 ```
 
 ### abort(reason?)
 
 ```js
-controller.abort();              // reason defaults to DOMException('signal aborted')
+controller.abort();              // reason defaults to an AbortError DOMException
 controller.abort('timeout');     // custom reason
 controller.abort(new Error('Cancelled by user'));
 ```

@@ -1,18 +1,18 @@
 ---
 title: Performance Benchmarks
-description: qzjs performance benchmark suite — six CI-driven benchmarks covering HTTP server, HTTP/2 client, worker runtime, cross-runtime comparison, JS API primitives, and TLS/WS/gRPC servers, with a committed baseline and per-metric Δ% drift reporting.
+description: qzjs performance benchmark suite — seven CI-driven benchmarks covering HTTP server, HTTP/2 client, worker runtime, cross-runtime comparison, AOT cross-runtime comparison, JS API primitives, and TLS/WS/gRPC servers, with a committed baseline and per-metric Δ% drift reporting.
 ---
 
 # Performance Benchmarks
 
 qzjs ships a benchmark suite that runs entirely in CI. Every push to `master`
-runs six benchmark jobs; the numbers are recorded as JSON artifacts, compared
+runs seven benchmark jobs; the numbers are recorded as JSON artifacts, compared
 against a committed baseline, and printed as a per-metric Δ% table in the job
 log. None of them gate the build (record-only, `continue-on-error: true`), so a
 slow runner won't turn CI red. Regressions surface in the baseline comparison,
 not a hard threshold.
 
-## The Six CI Benchmarks
+## The Seven CI Benchmarks
 
 | Job | Script | What it measures |
 |-----|--------|-------------------|
@@ -20,12 +20,13 @@ not a hard threshold.
 | `h2-client-perf` | `test/bench_h2_client.mjs` | Pure-JS HTTP/2 client stack rps (tiny / small / medium / 8-stream multiplex). Threshold-checked. |
 | `runtime-perf` | `test/bench_runtime.py` | R1 cold start, R2 spawn ready, R4 IPC throughput, R5 peak RSS, R6 eval M ops/s. Record-only. |
 | `cross-runtime` | `test/bench_cross_runtime.py` | qzjs vs node vs bun: startup / eval / RSS, plus `--js-api` extension running `bench_js_api.mjs` on all three. Record-only. |
+| `aot-cross-runtime` | `bench/aot-product/run_wamr.js` | qzjs interpreter vs qzjs AOT (qzc + wamrc) vs node vs bun vs `bun --compile` vs QuickJS on the shared 8-load AOT workload. Record-only. |
 | `js-api-perf` | `test/bench_js_api.mjs` | Five JS-API modes (streams / crypto / compress / fs / wasm) × qzjs/node/bun. Record-only. |
 | `tls-ws-grpc-perf` | `test/bench_tls_server.py` + `bench_ws_server.mjs` + `bench_grpc_unary.py` | TLS server (wrk), WebSocket echo, gRPC unary. qzjs-native. Record-only. |
 
 The first two (`httpserver-perf`, `h2-client-perf`) carry explicit thresholds
 set to 50% of a known baseline — they catch gross regressions. The remaining
-four are record-only: the JSON numbers are uploaded as artifacts and compared
+five are record-only: the JSON numbers are uploaded as artifacts and compared
 to the baseline, but never fail the run.
 
 ## Baseline + Drift Comparison
@@ -133,5 +134,6 @@ Each perf job uploads a JSON artifact:
 | `tls-ws-grpc-perf` | `tls-ws-grpc-perf-json` (`tls.out`, `ws.out`, `ws-8.out`, `grpc.out`) |
 | `runtime-perf` | `runtime-perf-json` |
 | `cross-runtime` | `cross-runtime-json` |
+| `aot-cross-runtime` | `aot-cross-runtime-json` (`aot-cross-runtime.json`, `.out`) |
 
 Download with `gh run download <run-id> -n <artifact-name>`.

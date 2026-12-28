@@ -63,7 +63,9 @@ existing verbose-log flag):
 
 const char *src = "debugger;\n";   /* pauses at entry, then at breakpoints */
 
-qz_config_t cfg = {};
+qz_config_t cfg;
+
+qz_config_init(&cfg);
 cfg.debug = 0x2;            /* bit 1 = debug-enable (or just run with QZ_DEBUG=1) */
 cfg.initial_script = src;
 qz_t *rt = qz_create(&cfg);
@@ -371,7 +373,7 @@ against a debugger-enabled binary (default `build/dbg/qzjs`, override with
 `QZJS_RUNTIME`):
 
 ```bash
-cmake --preset dbg && cmake --build build/dbg -j$(nproc)  # 统一 build/ 下，取代旧 build_dbg
+cmake --preset dbg && cmake --build build/dbg -j$(nproc)  # under the unified build/, replaces the old build_dbg
 cd vscode/qzjs-debug && npm run compile && npm test
 ```
 
@@ -389,7 +391,7 @@ e2e tests (`QZJS_RUNTIME` points it at that job's `build/qzjs`).
   break/continue) asserting the exact stop sequence — a statement line that
   silently loses its pc→line entry fails the test.
 - `vscode/qzjs-debug/test/breakpoint-scope.mjs` — two real sources (entry script + a helper
-  file named via `__native__.nativeEvalScript`) plus a third file's set/clear
+  file named via `qzjs.evalScript`) plus a third file's set/clear
   requests: both files' breakpoints must fire, and the other file's requests
   must not wipe them.
 - `vscode/qzjs-debug/test/verified.mjs` — `verified:false` semantics: a line past EOF, a

@@ -1,7 +1,7 @@
-// 两档一致性交叉验证：同一批真实负载 + 同一批断言，
-// 独立档（JS 宿主 qzvm.js）与 in-module 档（C 侧 libqzvm 原语）必须给出相同结果。
-// 价值：单档通过不能证明「档间无偏差」——两个宿主各自实现同一语义，跑同一负载
-// 才会暴露只在某一档生效的错值。
+// Cross-tier consistency check: the same real workloads + the same assertions,
+// the standalone tier (JS host qzvm.js) and the in-module tier (C-side libqzvm primitives) must agree.
+// Value: one tier passing cannot prove "no divergence between tiers" - two hosts each implementing
+// the same semantics only expose a wrong value that is specific to one tier when they run the same workload.
 import { readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,7 @@ const gi = args.indexOf('--libqzvm');
 if (gi < 0) { console.error('usage: --libqzvm <libqzvm.wasm>'); process.exit(2); }
 const LIB = args[gi + 1];
 
-// ── 断言表：负载文件 → [函数名, 实参, 期望值] ──────────────────────────────
+// -- assertion table: workload file -> [function name, args, expected value] --
 const LOADS = [
   ['mix.ts', [
     ['fib', [20], 6765],
@@ -32,6 +32,7 @@ const LOADS = [
     ['delElemIn', [], 1110],
     ['delInstField', [], 11101],
     ['delAccessor', [], 11],
+    ['textCodecLegacy', [], '中国|あ'],
   ]],
   ['cls.ts', [
     ['dogRun', [], 'hi woof/woof!'],
@@ -41,21 +42,22 @@ const LOADS = [
     ['truthyRun', [], 5],
     ['andAssignRun', [], 300],
     ['nestedArgRun', [], 3520],
-    // 静态块副作用在定义点 eager 执行（两档一致；new 即触发，无需静态访问）
+    // static block side effects run eagerly at the definition point (same in both tiers; new triggers it, no static access needed)
     ['staticBlkRun', [], 5],
-    // 顶层别名类表达式 static 块定义点执行（两档一致）
+    // static block of a top-level alias class expression runs at its definition point (same in both tiers)
     ['aliasBlkRun', [], 7],
-    // 字段默认箭头捕获 this（env 槽存原始 i64，保实例身份）
+    // field default arrow captures this (the env slot holds the raw i64, preserving instance identity)
     ['fieldArrowThisRun', [], 6],
-    // typeof 函数值：实例→object；提取方法值/类名/原型方法→function；调用→number
-    // typeof 分类：实例→object；类名→function；方法调用→number
+    // typeof function values: instance->object; extracted method value/class name/prototype method->function; call->number
+    // typeof classification: instance->object; class name->function; method call->number
     ['typeofRun', [], 'object/function/number/number/string'],
     ['preFieldInc', [], 4043],
     ['postFieldInc', [], 3004],
     ['fieldIncLoop', [], 2508],
   ]],
-  // 类方法体内 arguments：全量实参由**直调点**在 wasm 里写 __args，两档宿主都不参与
-  // ⇒ 期望值即 V8 值，且档间必须逐位相同（任一侧走动态派发就会编译期拒绝而非错值）。
+  // arguments inside class methods: all args are written to __args in wasm by the *direct call site*,
+  // neither host is involved => expected values are V8 values, and both tiers must match bit for bit
+  // (if either side went dynamic dispatch it would be rejected at compile time rather than give a wrong value).
   ['argswork.ts', [
     ['argsTwo', [], 212],
     ['argsExtra', [], 321],
@@ -70,24 +72,25 @@ const LOADS = [
     ['argsStatic', [], 207],
     ['argsArrow', [], 15],
     ['argsEvalOnce', [], 11007],
-    // 顶层函数体内 arguments：同一条 __args 通道（实参只求值一次；rest 段是独立新数组）
+    // arguments inside top-level functions: the same __args channel (args evaluated once; the rest segment is a fresh array)
     ['fnArgsOnce', [], 129],
     ['fnArgsRest', [], 13726],
     ['fnArgsRestDistinct', [], 0],
-    // 展开实参：调用点把全量数组直接写 __args（此前无 provider，读到上一次 callee 的残留）
+    // spread args: the call site writes the full array straight into __args (previously no provider, so it read the previous callee's residue)
     ['fnArgsSpread', [], 212],
     ['fnArgsSpreadStale', [], 212190],
     ['fnArgsSpreadRest', [], 3125],
-    // 静态方法展开（self 单独发射 + 槽位回读）与 num 被调展开（f64 位重解释）
+    // static-method spread (self emitted separately + slot read-back) and num-callee spread (f64 bit reinterpretation)
     ['fnSpreadNum', [], 12],
     ['fnSpreadStatic', [], 304],
     ['fnSpreadStaticRest', [], 3024],
-    // 动态派发（接口类型接收者 → method_call）的实例方法 rest：C 宿主动态打包 rest 槽
+    // instance-method rest under dynamic dispatch (interface-typed receiver -> method_call): the C host packs the rest slot dynamically
     ['methodRestDyn', [], 135],
     ['methodFixedRestDyn', [], 7028],
   ]],
-  // 动态类值（工厂返回的类表达式）：类值接收者的成员访问按 clsId 反查 classMeta，
-  // 两档同一份产物 ⇒ 静态方法/静态访问器/静态字段写读/字段删除都必须给 V8 值。
+  // dynamic class values (class expression returned from a factory): member access on a class-value
+  // receiver looks up classMeta by clsId; both tiers run the same artifact => static method/static
+  // accessor/static field read-write/field delete must all yield V8 values.
   ['dynwork.ts', [
     ['dynInstMethod2', [], 8],
     ['dynInstField', [], 4],
@@ -113,8 +116,8 @@ const LOADS = [
     ['strWorkEq', [5], '001234'],
     ['strMethods', [], 'Hello|HELLO, WORLD|7|e|Hello, qz|ababab'],
   ]],
-  // 排序：两档各自行同一确定性稳定归并（不委托宿主引擎），
-  // 因此期望值就是 V8 语义值，且档间必须逐位相同。
+  // Sorting: each tier runs the same deterministic stable merge (not delegated to the host engine),
+  // so expected values are V8 semantic values and both tiers must match bit for bit.
   ['sortwork.ts', [
     ['sortDefault', [], '1,10,100,2,9'],
     ['sortStrings', [], 'Apple,apple,banana,cherry'],
@@ -126,7 +129,7 @@ const LOADS = [
     ['sortCopyCmp', [], '321'],
     ['sortBadCmp', [], "The comparison function must be either a function or undefined: 123"],
     ['sortMany', [], 36],
-    // 规范未定的两支：期望值是**本实现钉住的**确定性值（不等于 V8），档间必须相同
+    // Two cases the spec leaves open: expected values are the deterministic values *pinned by this implementation* (not equal to V8), and both tiers must agree
     ['sortContradictory', [], '1,2__2,1'],
     ['sortHostCarrierContradictory', [], '3,4,1,2__2,1,4,3'],
     ['sortCmpCount', [], '1,2,3,5,7,8,9|14'],
@@ -137,13 +140,13 @@ const LOADS = [
 const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
 const ROOT = new URL('../../src/qzvm/aot/', import.meta.url).pathname;
 
-// ── in-module 档（C 侧原语）────────────────────────────────────────────────
+// -- in-module tier (C-side primitives) --
 const wasi = new WASI({ version: 'preview1' });
 const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(LIB)),
   { wasi_snapshot_preview1: wasi.wasiImport, qz_host: { fs_read: () => 0, drain: () => 0 } });
 wasi.initialize(li);
 const L = li.exports, mem = L.memory;
-if (!L.qz_create(0, 0)) { console.error('FAIL: qz_create 返回 0'); process.exit(1); }
+if (!L.qz_create(0, 0)) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 
 const box = (x) => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, x); return d.getBigInt64(0); };
 const memToJS = (b) => {
@@ -158,7 +161,7 @@ const memToJS = (b) => {
 async function runInModule(file) {
   const dir = mkdtempSync(join(tmpdir(), 'xz-'));
   const wp = join(dir, 'm.wasm');
-  const info = compileTS(ROOT + file, wp, { inModuleLink: true });
+  const info = compileTS(ROOT + file, wp, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
   {
     const names = info.strings, blob = names.map(n => Buffer.from(n, 'utf8'));
     const tbl = 4 + blob.length * 8;
@@ -176,8 +179,9 @@ async function runInModule(file) {
   for (const im of WebAssembly.Module.imports(prod))
     if (im.module === 'qz' && im.kind === 'function') qz[im.name] = L[im.name];
   const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
-  /* 模块初始化：镜像 JS 宿主 tryRunModuleInit —— 模块级语句/类定义（含 static 块 eager 执行）
-   * 只跑一次，并把 bump 高水位钉为永久基址。此前缺失 → 依赖模块初始化的用例在 C 档根本不执行。 */
+  /* Module init: mirrors the JS host tryRunModuleInit - module-level statements/class definitions
+   * (including eager static block execution) run once, and the bump high-water mark is pinned as a
+   * permanent base. It was missing before -> cases depending on module init simply did not run in the C tier. */
   if (P.__module_init) { try { P.__module_init(); } catch (e) { throw e; } }
   if (P.__bump_seal) P.__bump_seal();
   return (name, a) => {
@@ -185,20 +189,21 @@ async function runInModule(file) {
     if (P.__bump_reset) P.__bump_reset();
     const conv = m.mode === 'num' ? a : a.map(box);
     const res = P[name](...conv);
-    /* C 侧原语的 loud 出口走 __err：产物不抛，值退化为 undefined。不读 __err 就把
-     * 「抛错」和「静默错值」混成同一条 FAIL —— 这里显式还原成异常。*/
+    /* The C-side primitives' loud exit goes through __err: the artifact does not throw and the value
+     * degrades to undefined. Not reading __err would merge "threw" and "silently wrong value" into one
+     * FAIL - here it is explicitly restored to an exception. */
     const g = P.__err;
-    if (g && BigInt(g.value) !== 0n) throw new Error(`${name}: in-module 抛未捕获异常（__err≠0）`);
+    if (g && BigInt(g.value) !== 0n) throw new Error(`${name}: in-module uncaught exception (__err!=0)`);
     return m.mode === 'num' ? res : memToJS(res);
   };
 }
 
-// ── 独立档（JS 宿主）────────────────────────────────────────────────────────
+// -- standalone tier (JS host) --
 async function runStandalone(file) {
   const dir = mkdtempSync(join(tmpdir(), 'xs-'));
   const wp = join(dir, 'm.wasm');
   const info = compileTS(ROOT + file, wp, {});
-  // 复用 test_aot.js 的 JS 宿主实现（与生产独立档同一份）
+  // reuse the JS host implementation from test_aot.js (the same one production standalone uses)
   const hostMod = await import('../../src/qzvm/aot/qzvm.js');
   const qz = hostMod.makeQzvm
     ? hostMod.makeQzvm(info.strings, { fields: info.fields })
@@ -221,7 +226,7 @@ let failed = 0, compared = 0;
 for (const [file, cases] of LOADS) {
   const inM = await runInModule(file);
   let stand = null;
-  try { stand = await runStandalone(file); } catch (e) { /* 独立档宿主接口不同则跳过对比 */ }
+  try { stand = await runStandalone(file); } catch (e) { /* skip comparison if the standalone host interface differs */ }
   for (const [fn, a, want] of cases) {
     let gIn, loud = '';
     try { gIn = inM(fn, a); } catch (e) { loud = ` ⚠ ${e.message}`; }
@@ -231,10 +236,10 @@ for (const [file, cases] of LOADS) {
     if (stand && !loud) {
       compared++;
       const gS = stand(fn, a);
-      if (!Object.is(gS, gIn)) { failed++; note = ` ⚠ 档间不一致: 独立档=${JSON.stringify(gS)}`; }
+      if (!Object.is(gS, gIn)) { failed++; note = ` ! tier mismatch: standalone=${JSON.stringify(gS)}`; }
     }
     console.log(`${okIn && !note ? 'ok  ' : 'FAIL'} ${file}:${fn} = ${JSON.stringify(gIn)}${okIn ? '' : ' want ' + JSON.stringify(want)}${note}`);
   }
 }
-if (failed) { console.error(`FAIL: ${failed} 项`); process.exit(1); }
-console.log(`PASS: 两档一致（${compared} 项跨档对比）`);
+if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
+console.log(`PASS: tiers agree (${compared} cross-tier comparisons)`);

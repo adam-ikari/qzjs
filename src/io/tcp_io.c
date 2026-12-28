@@ -470,19 +470,21 @@ static void tcp_read_cb(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf)
             if (ret == 0) {
                 c->tls_handshake_done = 1;
                 if (c->tls_is_client) {
-                    /* 纵深防御:authmode 已是 VERIFY_REQUIRED,握手成功即应
-                     * 验证通过;再查一次,任何非 0 结果都拒绝连接。 */
+                    /* Defense in depth: authmode is already VERIFY_REQUIRED, so a successful
+                     * handshake should mean verification passed; check again and reject the
+                     * connection on any non-zero result. */
                     if (mbedtls_ssl_get_verify_result(&c->ssl) != 0) {
                         tcp_error(c, "TLS certificate verification failed");
                         return;
                     }
-                    /* 暴露协商结果(conn.alpn),由 JS 层决定是否接受。 */
+                    /* Expose the negotiated result (conn.alpn); the JS layer decides whether to accept it. */
                     const char *proto = mbedtls_ssl_get_alpn_protocol(&c->ssl);
                     JSValue av = proto ? JS_NewString(c->jsctx, proto) : JS_NULL;
                     if (JS_IsException(av)) av = JS_NULL;
                     JS_SetPropertyStr(c->jsctx, c->handle_obj, "alpn", av);
-                    /* onconnect 延迟到 TLS 就绪后才触发:JS 此刻写出的字节
-                     * 一定是明文(h2 前导/SETTINGS),由 mbedTLS 负责加密。 */
+                    /* onconnect is deferred until TLS is ready: bytes written by JS at that
+                     * point are necessarily plaintext (h2 preface/SETTINGS), and mbedTLS
+                     * handles the encryption. */
                     if (JS_IsFunction(c->jsctx, c->onconnect))
                         JS_Call(c->jsctx, c->onconnect, c->handle_obj, 0, NULL);
                     if (c->closed || c->freed) return;
@@ -579,9 +581,10 @@ static void tcp_connect_cb(uv_connect_t *req, int status) {
 
 #if QZ_WITH_TLS
     if (c->use_tls && c->tls_is_client) {
-        /* TLS 客户端:onconnect 必须等握手完成(见 tcp_read_cb),否则 JS
-         * 写出的协议前导会被当成明文发到 TLS 端口。先起读,再踢一次握手
-         * 发出 ClientHello(此刻无入站数据,bio 返回 WANT_READ)。 */
+        /* TLS client: onconnect must wait for the handshake to finish (see tcp_read_cb),
+         * otherwise the protocol preface written by JS would be sent as plaintext to a
+         * TLS port. Start reading first, then kick the handshake to send ClientHello
+         * (no inbound data yet, so the bio returns WANT_READ). */
         int r = uv_read_start((uv_stream_t *)&c->tcp, tcp_alloc_cb, tcp_read_cb);
         if (r != 0) {
             tcp_error(c, uv_strerror(r));
@@ -589,8 +592,8 @@ static void tcp_connect_cb(uv_connect_t *req, int status) {
         }
         int hr = mbedtls_ssl_handshake(&c->ssl);
         if (hr == 0) {
-            /* 极端情况:握手无需入站数据即完成。走与 tcp_read_cb 相同的
-             * 交付路径,避免逻辑重复。 */
+            /* Edge case: the handshake completed without inbound data. Use the same
+             * delivery path as tcp_read_cb to avoid duplicating the logic. */
             tcp_read_cb((uv_stream_t *)&c->tcp, 0, &(uv_buf_t){NULL, 0});
         } else if (hr != MBEDTLS_ERR_SSL_WANT_READ && hr != MBEDTLS_ERR_SSL_WANT_WRITE) {
             tcp_error(c, "TLS handshake failed");
@@ -713,8 +716,9 @@ static int tls_client_setup(JSContext *ctx, qz_tcp_client_t *c,
         }
     }
     if (ca_loaded) mbedtls_ssl_conf_ca_chain(&c->tls_conf, &c->tls_ca, NULL);
-    /* 恒为 VERIFY_REQUIRED(与 uv_io.c 的 HTTPS 客户端同一纪律):没有可用 CA
-     * 时握手必然失败,而不是静默降级成接受任意证书。 */
+    /* Always VERIFY_REQUIRED (same discipline as the HTTPS client in uv_io.c): with no
+     * usable CA the handshake must fail rather than silently degrade to accepting any
+     * certificate. */
     mbedtls_ssl_conf_authmode(&c->tls_conf, MBEDTLS_SSL_VERIFY_REQUIRED);
 
     /* ALPN: opts.alpn (array of ids) or the h2-first default. */
@@ -746,7 +750,7 @@ static int tls_client_setup(JSContext *ctx, qz_tcp_client_t *c,
         JS_ThrowTypeError(ctx, "tcpConnect: default alpn does not fit");
         return -1;
     }
-    /* n == 0 只可能来自显式 `alpn: []` —— 意为「不提供 ALPN」。 */
+    /* n == 0 can only come from an explicit `alpn: []` -- meaning "offer no ALPN". */
     if (n > 0) {
         c->alpn_protos[n] = NULL;
         ret = mbedtls_ssl_conf_alpn_protocols(&c->tls_conf, c->alpn_protos);
@@ -770,8 +774,9 @@ static int tls_client_setup(JSContext *ctx, qz_tcp_client_t *c,
     snprintf(servername, sizeof(servername), "%s", (sn && sn[0]) ? sn : host);
     if (sn) JS_FreeCString(ctx, sn);
     JS_FreeValue(ctx, sv);
-    /* 空 servername 会让 mbedtls 带着零长度主机名进入证书校验,语义不确定;
-     * 明确拒绝,不给"可能跳过主机名校验"留口子。 */
+    /* An empty servername would send mbedtls into certificate verification with a
+     * zero-length hostname, an ill-defined situation; reject it outright, leaving no
+     * opening for "hostname verification might be skipped". */
     if (!servername[0]) {
         JS_ThrowTypeError(ctx, "tcpConnect: TLS requires a non-empty servername/host");
         return -1;

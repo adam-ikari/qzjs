@@ -7,11 +7,15 @@
  *     target: int32;    // id 1 — same semantics, interpreted by the receiving node
  *     kind:   int8;     // id 2 — 0=MESSAGE 1=PORT_TRANSFER 2=ERROR 3=CONTROL
  *     payload:[ubyte];  // id 3 — structured-clone bytes / error text / control blob
- *     corr:   int32;    // id 4 — STORAGE 中继关联 id（N-P4 并发修复）：请求方
- *                       // 分配的单调 id，owner 回复原样回显，中继节点按它配对
- *                       // 下投。0 = 无关联（非 STORAGE 帧 / 旧对端缺省）。
- *                       // 纯增量字段：旧解码器按 vtable 槽 id 0-3 读、忽略新槽；
- *                       // 新解码器读旧缓冲缺省 0——双向兼容（§11 M-P0 门）。
+ *     corr:   int32;    // id 4 — STORAGE relay correlation id (N-P4 concurrency fix):
+ *                       // a monotonic id allocated by the requester, echoed back
+ *                       // verbatim by the owner, used by relay nodes to pair the
+ *                       // downstream delivery. 0 = no correlation (non-STORAGE
+ *                       // frame / absent on an older peer).
+ *                       // Purely additive field: old decoders read vtable slots
+ *                       // id 0-3 and ignore the new slot; new decoders reading an
+ *                       // old buffer default it to 0 -- compatible both ways
+ *                       // (§11 M-P0 gate).
  *   }
  *
  * Handwritten vtable/uoffset layout, byte-level FlatBuffers wire format
@@ -24,7 +28,7 @@
  *
  * Canonical encoded layout (little-endian, 48 + payload_len bytes):
  *
- *   +0   u32 root uoffset = 20        (root table at +20; i32 字段 4 对齐)
+ *   +0   u32 root uoffset = 20        (root table at +20; i32 field is 4-aligned)
  *   +4   u16 vtable_len   = 14        (2 hdr u16 + 5 slot u16 = 14)
  *   +6   u16 table_len    = 24
  *   +8   u16 voff source  = 4        (vtable slots, field id order)
@@ -89,11 +93,11 @@ extern "C" {
 #define IPC_ENV_KIND_MESSAGE        0
 #define IPC_ENV_KIND_PORT_TRANSFER  1
 #define IPC_ENV_KIND_CONTROL        3
-#define IPC_ENV_KIND_STORAGE        4   /* M-P4: §10.2 单所有者 storage 代理 ——
+#define IPC_ENV_KIND_STORAGE        4   /* M-P4: §10.2 single-owner storage proxy --
                                          * payload = structured clone{op,key,
-                                         * value?,storageDomain}（§4.1 kind=4）。
-                                         * worker→主RT 方向 = 请求；主RT→worker
-                                         * 方向 = 执行结果。 */
+                                         * value?,storageDomain} (§4.1 kind=4).
+                                         * worker->mainRT direction = request;
+                                         * mainRT->worker direction = result. */
 
 /* PORT_TRANSFER routing header: fixed 4-byte prologue (op/dest_len/key_len/pad)
  * + u16 path chains + u32 key_port. JS encodes/decodes (message-channel.js);
@@ -117,7 +121,7 @@ typedef struct {
     int32_t source;
     int32_t target;
     int8_t kind;
-    int32_t corr;       /* STORAGE 中继关联 id（field id 4）；0 = 无 */
+    int32_t corr;       /* STORAGE relay correlation id (field id 4); 0 = none */
     const uint8_t *payload;
     uint32_t payload_len;
 } ipc_envelope_view_t;
@@ -125,7 +129,8 @@ typedef struct {
 /* Encode one Envelope into out (canonical layout above). Returns the number
  * of bytes written (== IPC_ENVELOPE_ENCODED_SIZE(payload_len)), or 0 on
  * failure (NULL out, or cap too small). payload may be NULL iff
- * payload_len == 0. corr = STORAGE 中继关联 id；非 STORAGE 帧传 0。 */
+ * payload_len == 0. corr = STORAGE relay correlation id; pass 0 for non-STORAGE
+ * frames. */
 size_t ipc_envelope_encode(uint8_t *out, size_t cap,
                            int32_t source, int32_t target, int8_t kind,
                            int32_t corr,

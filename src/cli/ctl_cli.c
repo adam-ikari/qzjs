@@ -1,9 +1,11 @@
 /*
- * qzjs-ctl — 控制面本地端点客户端（CTL-2, §2.3）
+ * qzjs-ctl — control-plane local endpoint client (CTL-2, §2.3)
  *
- * 连上运行中 qzjs 的 AF_UNIX 控制端点，按「一行一条命令」发 JSON，读回一行
- * 回执并打印。命令面与 CTL-0 相同：eval / inspect / metrics / interrupt；
- * 也支持 --json 直发任意命令 JSON（含 "target" 寻址字段，CTL-1 树路由）。
+ * Connects to the AF_UNIX control endpoint of a running qzjs, sends JSON as
+ * "one command per line", reads back one receipt line and prints it. The
+ * command surface is the same as CTL-0: eval / inspect / metrics / interrupt;
+ * it also supports --json to send an arbitrary command JSON directly
+ * (including the "target" addressing field, CTL-1 tree routing).
  *
  * Usage:
  *   qzjs-ctl --pipe <path> [--target N] [--timeout-ms N] eval '<script>'
@@ -12,8 +14,9 @@
  *   qzjs-ctl --pipe <path> interrupt
  *   qzjs-ctl --pipe <path> [--target N] --json '<command JSON>'
  *
- * 退出码：0 = 收到 ok:true 回执；1 = 连接/写读失败或回执 ok:false；2 = 用法错。
- * 设计：docs/plans/2026-09-04-control-plane-design.md §2.3、§6 CTL-2。
+ * Exit codes: 0 = ok:true receipt received; 1 = connect/write/read failed or
+ * ok:false receipt; 2 = usage error.
+ * Design: docs/plans/2026-09-04-control-plane-design.md §2.3, §6 CTL-2.
  */
 
 #include <stdio.h>
@@ -50,7 +53,7 @@ static void usage(FILE *out)
         "  interrupt            stop a running script (uncatchable)\n");
 }
 
-/* JSON 字符串转义（"、\\、控制字符）。返回 malloc 串，失败 NULL。 */
+/* JSON string escaping (", \\, control chars). Returns a malloc'd string, NULL on failure. */
 static char *json_escape(const char *s)
 {
     size_t n = strlen(s);
@@ -117,10 +120,13 @@ static int write_all(int fd, const char *buf, size_t len)
     return 0;
 }
 
-/* 读一行回执（换行分帧）；返回 0 成功并把整行写进 out（不含换行）。
- * budget_ms 为总预算：用尽即失败——控制命令在目标 runtime 不可达安全点
- * （脚本死循环、DAP 暂停在 configuration 等）时不会有回执，客户端必须
- * 自己收束，不能永久阻塞（§1.3「不可达 safepoint」）。 */
+/* Read one receipt line (newline-framed); returns 0 on success and writes the
+ * whole line into out (without the newline).
+ * budget_ms is the total budget: running out is a failure — when the control
+ * command cannot reach a safepoint in the target runtime (a script in an
+ * infinite loop, DAP paused in configuration, etc.) there will be no receipt,
+ * and the client must bound itself rather than block forever (§1.3
+ * "unreachable safepoint"). */
 static int read_line(int fd, char *out, size_t cap, int budget_ms)
 {
     size_t o = 0;
@@ -143,12 +149,12 @@ static int read_line(int fd, char *out, size_t cap, int budget_ms)
         pfd.events = POLLIN;
         pfd.revents = 0;
         int pr = poll(&pfd, 1, remain);
-        if (pr == 0) return -1;                 /* 预算用尽 */
+        if (pr == 0) return -1;                 /* budget exhausted */
         if (pr < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
-        if (o + 1 >= cap) return -1;            /* 回执超长 */
+        if (o + 1 >= cap) return -1;            /* receipt too long */
         ssize_t n = read(fd, out + o, 1);
         if (n < 0) {
             if (errno == EINTR) continue;
@@ -169,7 +175,7 @@ int main(int argc, char **argv)
     long target = -1;
     long timeout_ms = 5000;
     char correl[64];
-    const char *target_path = NULL;   /* "k1,k2,..." → JSON target_path 数组 */
+    const char *target_path = NULL;   /* "k1,k2,..." → JSON target_path array */
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
@@ -203,8 +209,9 @@ int main(int argc, char **argv)
         snprintf(correl, sizeof correl, "ctl-%ld-%ld", (long)getpid(),
                  (long)(timeout_ms % 100000));
 
-    /* 组装命令行 JSON（控制面通用字段：op/correl/timeout_ms；CTL-1 寻址
-     * 字段 target 由 C 层提取，路由器不解 payload）。 */
+    /* Assemble the command-line JSON (control-plane common fields:
+     * op/correl/timeout_ms; the CTL-1 addressing field target is extracted by
+     * the C layer, the router does not parse the payload). */
     char *line = NULL;
     if (json_cmd) {
         line = strdup(json_cmd);

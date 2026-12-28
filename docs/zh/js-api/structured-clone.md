@@ -131,19 +131,17 @@ console.log(cloned.data.byteLength);  // 1024
 
 ## 自定义 Error 克隆
 
-`Error` 对象连同其属性一起被克隆：
+`Error` 对象只克隆 `name`、`message` 和 `stack`；自定义自有属性与 `cause` 会丢失：
 
 ```js
 let err = new TypeError('无效值');
 err.code = 'ERR_INVALID';
-err.status = 400;
 
 let cloned = structuredClone(err);
 console.log(cloned.name);     // "TypeError"
 console.log(cloned.message);  // "无效值"
-console.log(cloned.code);     // "ERR_INVALID"
-console.log(cloned.status);   // 400
 console.log(cloned.stack);    // 堆栈跟踪被保留
+console.log(cloned.code);     // undefined
 ```
 
 ## 注意事项
@@ -153,4 +151,4 @@ console.log(cloned.stack);    // 堆栈跟踪被保留
 - `RegExp` 标志（`g`、`i`、`m`、`s`、`u`、`y`）被保留
 - `RegExp.lastIndex` 在克隆中被重置为 0
 - `Date` 时区偏移被保留（毫秒精度）
-- 不支持 `Blob` 或 `File` 克隆（这些类型在 qzjs 中有限制）
+- `Blob` 和 `File` 可以克隆（内容、`type` 以及 File 的 name 均保留）

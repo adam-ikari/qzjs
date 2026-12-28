@@ -1,6 +1,6 @@
-// M6b e2e：C 侧原语异常的可捕获化（qz.take_err 通道）。
-// 覆盖：reduce 空数组无初值 → TypeError（此前静默返回 undefined）；
-//       throw new TypeError(...) 经 __err → catch 绑定（回归保护，防 take_err 覆盖用户 throw）。
+// M6b e2e: making C-side primitive exceptions catchable (qz.take_err channel).
+// Covers: reduce on empty array with no initial value -> TypeError (previously returned undefined silently);
+//       throw new TypeError(...) via __err -> catch binding (regression guard: take_err must not overwrite a user throw).
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,23 +12,24 @@ const get = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : nu
 const libPath = get('--libqzvm');
 if (!libPath) { console.error('usage: --libqzvm <libqzvm.wasm>'); process.exit(2); }
 
-const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
-// 产物是可复现构建产物（brain: bytecode-build-artifact）→ 写临时目录，不落仓库
-const srcPath = new URL('./throw_cases.ts', import.meta.url).pathname;
-const prodPath = join(tmpdir(), 'qz_e2e_throw_' +
-  createHash('sha1').update(readFileSync(srcPath)).digest('hex').slice(0, 8) + '.wasm');
-const info = compileTS(srcPath, prodPath, { inModuleLink: true });
-
 const wasi = new WASI({ version: 'preview1' });
 const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)),
   { wasi_snapshot_preview1: wasi.wasiImport, qz_host: { fs_read: () => 0, drain: () => 0 } });
 wasi.initialize(li);
 const L = li.exports;
 const rt = L.qz_create(0, 0);
-if (!rt) { console.error('FAIL: qz_create 返回 0'); process.exit(1); }
+if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 const mem = L.memory;
 
-// 字符串表：产物按 strId 读
+const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
+// the artifact is a reproducible build output (brain: bytecode-build-artifact) -> write to temp dir, not the repo
+const srcPath = new URL('./throw_cases.ts', import.meta.url).pathname;
+const prodPath = join(tmpdir(), 'qz_e2e_throw_' +
+  createHash('sha1').update(readFileSync(srcPath)).digest('hex').slice(0, 8) + '.wasm');
+const info = compileTS(srcPath, prodPath,
+  { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
+
+// string table: the artifact reads by strId
 const names = info.strings, blob = names.map((n) => Buffer.from(n, 'utf8'));
 const tbl = 4 + blob.length * 8;
 const base = L.alloc(tbl + blob.reduce((a, b) => a + b.length, 0) + 16);
@@ -51,7 +52,7 @@ for (const im of WebAssembly.Module.imports(prod)) {
   if (typeof L[im.name] === 'function') qz[im.name] = L[im.name];
   else missing.push(im.name);
 }
-if (missing.length) { console.error('FAIL: libqzvm 缺原语 ' + missing.join(' ')); process.exit(1); }
+if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
 if (P.__bump_reset) P.__bump_reset();
 
@@ -72,5 +73,5 @@ chk('reduceNonEmpty()', readStr(P.reduceNonEmpty()), '6');
 chk('noThrow()', readStr(P.noThrow()), 'ok');
 
 L.qz_destroy(rt);
-if (failed) { console.error(`FAIL: ${failed} 项`); process.exit(1); }
-console.log('PASS: C 侧原语异常经 qz.take_err 可捕获（reduce 空数组 + 用户 throw 不被覆盖）');
+if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
+console.log('PASS: C-side primitive exceptions catchable via qz.take_err (empty-array reduce + user throw not overwritten)');

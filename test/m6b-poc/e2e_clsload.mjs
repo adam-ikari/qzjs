@@ -1,5 +1,5 @@
-// M6b e2e：真实负载 cls.ts（三层继承 / 字段遮蔽 / 多参分派 / 动态化）跑 in-module 档。
-// 断言集与 test_aot.js runClasses 一一对应——同一批真实语义，宿主换成 C 侧原语。
+// M6b e2e: real workload cls.ts (three-level inheritance / field shadowing / multi-arg dispatch / dynamicization) on the in-module tier.
+// Assertion set maps 1:1 to runClasses in test_aot.js - the same real semantics, with the host swapped for C-side primitives.
 import { readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,12 +17,12 @@ const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(libPath)
 wasi.initialize(li);
 const L = li.exports, mem = L.memory;
 const rt = L.qz_create(0, 0);
-if (!rt) { console.error('FAIL: qz_create 返回 0'); process.exit(1); }
+if (!rt) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
 
 const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
 const dir = mkdtempSync(join(tmpdir(), 'qzcls-'));
 const wasmPath = join(dir, 'cls.wasm');
-const info = compileTS(new URL('../../src/qzvm/aot/cls.ts', import.meta.url).pathname, wasmPath, { inModuleLink: true });
+const info = compileTS(new URL('../../src/qzvm/aot/cls.ts', import.meta.url).pathname, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 
 {
   const names = info.strings, blob = names.map(n => Buffer.from(n, 'utf8'));
@@ -46,7 +46,7 @@ for (const im of WebAssembly.Module.imports(prod)) {
   if (typeof L[im.name] === 'function') qz[im.name] = L[im.name];
   else missing.push(im.name);
 }
-if (missing.length) { console.error('FAIL: libqzvm 缺原语 ' + missing.join(' ')); process.exit(1); }
+if (missing.length) { console.error('FAIL: libqzvm missing primitives ' + missing.join(' ')); process.exit(1); }
 const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
 
 const unbox = (b) => { const d = new DataView(new ArrayBuffer(8)); d.setBigInt64(0, BigInt.asIntN(64, b)); return d.getFloat64(0); };
@@ -72,19 +72,19 @@ const call = (n) => {
   return toJS(res);
 };
 
-chk('类.继承+super', call('dogRun'), 'hi woof/woof!');
-chk('类.字段默认值+遮蔽', call('fieldRun'), 43);
-chk('类.方法多参', call('argRun'), 7);
-chk('类.合成ctor转发参', call('fwdRun'), 'bit/3');
-chk('类.实例真值', call('truthyRun'), 5);
-chk('类.逻辑赋值动态化', call('andAssignRun'), 300);
-chk('类.嵌套实参', call('nestedArgRun'), 3520);
-chk('类.前置自增字段', call('preFieldInc'), 4043);
-chk('类.后置自增字段', call('postFieldInc'), 3004);
-chk('类.前置自减字段', call('preFieldDec'), 202);
-chk('类.后置自减字段', call('postFieldDec'), 302);
-chk('类.字段自增循环', call('fieldIncLoop'), 2508);
+chk('class.inheritance+super', call('dogRun'), 'hi woof/woof!');
+chk('class.field default+shadowing', call('fieldRun'), 43);
+chk('class.method multi-arg', call('argRun'), 7);
+chk('class.synthesized ctor forwards args', call('fwdRun'), 'bit/3');
+chk('class.instance truthiness', call('truthyRun'), 5);
+chk('class.logical assignment dynamicized', call('andAssignRun'), 300);
+chk('class.nested args', call('nestedArgRun'), 3520);
+chk('class.prefix-increment field', call('preFieldInc'), 4043);
+chk('class.postfix-increment field', call('postFieldInc'), 3004);
+chk('class.prefix-decrement field', call('preFieldDec'), 202);
+chk('class.postfix-decrement field', call('postFieldDec'), 302);
+chk('class.field increment loop', call('fieldIncLoop'), 2508);
 
 L.qz_destroy(rt);
-if (failed) { console.error(`FAIL: ${failed} 项`); process.exit(1); }
-console.log('PASS: 真实负载 cls.ts（三层继承/字段遮蔽/多参分派）经 in-module 档');
+if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
+console.log('PASS: real workload cls.ts (three-level inheritance/field shadowing/multi-arg dispatch) via in-module tier');

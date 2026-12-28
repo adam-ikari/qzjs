@@ -74,7 +74,7 @@ option(QZ_WITH_SQLITE "Enable native SQLite extension" ON)
 set(QZ_SQLITE_VERSION "3510100" CACHE STRING "SQLite amalgamation version (3510100 = 3.51.1)")
 set(QZ_SQLITE_URL "https://sqlite.org/2025/sqlite-amalgamation-${QZ_SQLITE_VERSION}.zip" CACHE STRING "SQLite amalgamation URL")
 set(QZ_SQLITE_DIR "" CACHE PATH "Local SQLite amalgamation dir (skips the download)")
-option(QZ_WITH_NONUTF_ENCODINGS "Enable non-UTF encoding labels (Latin-1, replacement) in TextDecoder" ON)
+option(QZ_WITH_NONUTF_ENCODINGS "Enable full WHATWG legacy encodings in native TextDecoder (OFF trims to UTF-8/UTF-16)" ON)
 option(QZ_BUILD_EXAMPLES "Build example programs" OFF)
 # 声明在选项区而非文件尾：add_subdirectory(test) 在 CLI target 定义之前执行，
 # 测试侧要用 if(QZ_BUILD_CLI) 门控注册 —— 选项若留在文件尾，首次 configure
@@ -182,6 +182,15 @@ if(CMAKE_C_FLAGS MATCHES "-fsanitize=" OR CMAKE_C_FLAGS_DEBUG MATCHES "-fsanitiz
         add_compile_options(-fno-sanitize=function)
     endif()
 endif()
+
+# JS 栈预算（字节）。引擎默认 1MB（JS_DEFAULT_STACK_SIZE）。qzjs 的 JS 线程
+# 由 libuv 创建，线程栈默认取 RLIMIT_STACK（Linux 常见 8MB），所以提高预算
+# 并不预留额外内存：线程栈本来就已经预留，RSS 只在真正递归更深时增长。
+# 前提是预算必须明显小于线程栈（原生帧也占同一段栈）。空 = 引擎默认。
+# 需要更深的递归（如 Next 的渲染管线）时配置 -DQZ_JS_STACK_SIZE=4194304。
+set(QZ_JS_STACK_SIZE "" CACHE STRING
+    "JS stack budget in bytes (empty = engine default 1MB; must stay below the thread stack)")
+
 # Map mode name to integer for the compile-time define
 if(QZ_POLYFILL_MODE STREQUAL "rodata")
     set(_qz_polyfill_mode_num 0)
@@ -438,8 +447,17 @@ set(QZVM_PATCHES
     "engine-seed.patch"               # #3: JS_SetRandomSeed（确定性 Math.random/Map 序）——须在 #1/#2 之后（上下文依赖）
     "engine-qz-annotations.patch"     # #4: 字节码携带 TS 标注 side table（AOT 纯路径拆分用）
 )
+# async-context：promise reaction / microtask 携带 qzjs.asyncContext。源补丁在
+# deps/（与子模块工作区镜像同一文件），故路径单独给出；必须最后应用（与上面
+# 各补丁的上下文有重叠）。缺了它 qzjs.asyncContext 退化为普通全局槽，续体看不到
+# 注册时的 context（AsyncContextAcrossPromiseAndMicrotask 失败）。
+list(APPEND QZVM_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/deps/quickjs-ng-async-context.patch")
 foreach(_qz_patch IN LISTS QZVM_PATCHES)
-    set(_qz_patch_file "${CMAKE_CURRENT_SOURCE_DIR}/src/qzvm/patches/${_qz_patch}")
+    if(IS_ABSOLUTE "${_qz_patch}")
+        set(_qz_patch_file "${_qz_patch}")
+    else()
+        set(_qz_patch_file "${CMAKE_CURRENT_SOURCE_DIR}/src/qzvm/patches/${_qz_patch}")
+    endif()
     execute_process(
         COMMAND patch -p1 --dry-run -f -i "${_qz_patch_file}"
         WORKING_DIRECTORY "${QUICKJS_DIR}"
@@ -511,7 +529,7 @@ endfunction()
 # target regenerates it when the option is toggled.
 # ============================================================================
 if(QZ_WITH_NONUTF_ENCODINGS)
-    message(STATUS "Non-UTF encoding support ENABLED (Latin-1, replacement)")
+    message(STATUS "Non-UTF encoding support ENABLED (full WHATWG legacy encodings)")
     set(_polyfill_env QZ_WITH_NONUTF_ENCODINGS=1)
 else()
     set(_polyfill_env QZ_WITH_NONUTF_ENCODINGS=0)
@@ -766,6 +784,9 @@ endif()
 if(QZ_WITH_TEXTCODEC)
     list(APPEND _qz_core_sources src/ext/ext_textcodec.c)
 endif()
+# Native TextEncoder/TextDecoder implementation is always compiled
+# (UTF-8/UTF-16; QZ_WITH_NONUTF_ENCODINGS gates all WHATWG legacy encodings).
+list(APPEND _qz_core_sources src/ext/qz_text_encoding.c)
 if(QZ_WITH_SQLITE)
     list(APPEND _qz_core_sources src/ext/ext_sqlite.c)
 endif()
@@ -794,6 +815,9 @@ endif()
 # qzjs-rt 拼版本串（此前 cli.c 里另有一份硬编码 "0.2.0"，两处会漂移）。
 # PRIVATE：版本串只影响本库内部实现，不进公共 ABI。
 target_compile_definitions(qzjs PRIVATE QZ_VERSION="${PROJECT_VERSION}")
+if(QZ_JS_STACK_SIZE)
+    target_compile_definitions(qzjs PRIVATE QZ_JS_STACK_SIZE=${QZ_JS_STACK_SIZE})
+endif()
 
 # fuzz 语料种子是字节码的派生产物：qzjs 一旦链接就带上了那份字节码，种子必须与
 # 它同批生成，否则对齐门拿旧种子比新字节码。挂在 qzjs 上让每个构建 qzjs 的 job
@@ -1226,14 +1250,17 @@ if(QZ_BUILD_CLI)
     endif()
 
     if(QZ_QZC_TS)
-    target_compile_definitions(qz_qzc PRIVATE QZ_QZC_KERNEL=1)
     if(DEFINED ENV{WASM_MERGE})
         set(WASM_MERGE "$ENV{WASM_MERGE}" CACHE FILEPATH "wasm-merge used by qzc")
     else()
         find_program(WASM_MERGE NAMES wasm-merge
             HINTS "$ENV{EMSDK}/upstream/bin")
     endif()
+    # kernel 产物（encoder kernel wasm/AOT + driver bytecode）只在 wasm-merge
+    # 可用时生成；QZ_QZC_KERNEL 控制 qzc.c 是否引用这些资源，二者必须一致，
+    # 否则链接期 undefined reference。
     if(WASM_MERGE)
+        target_compile_definitions(qz_qzc PRIVATE QZ_QZC_KERNEL=1)
         target_compile_definitions(qz_qzc PRIVATE QZC_WASM_MERGE="${WASM_MERGE}")
         target_compile_definitions(qz_qzc_bootstrap PRIVATE QZC_WASM_MERGE="${WASM_MERGE}")
     endif()
@@ -1246,6 +1273,7 @@ if(QZ_BUILD_CLI)
     file(GLOB_RECURSE QZC_GUEST_DEPS CONFIGURE_DEPENDS
         "${CMAKE_SOURCE_DIR}/src/qzvm/*.c"
         "${CMAKE_SOURCE_DIR}/src/qzvm/*.h"
+        "${CMAKE_SOURCE_DIR}/src/ext/qz_text_encoding.c"
         "${CMAKE_SOURCE_DIR}/include/qzjs/*.h"
         "${CMAKE_SOURCE_DIR}/deps/quickjs-ng/*.c"
         "${CMAKE_SOURCE_DIR}/deps/quickjs-ng/*.h")
@@ -1308,29 +1336,50 @@ if(QZ_BUILD_CLI)
 
     set(QZC_KERNEL_WASM "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.wasm")
     set(QZC_KERNEL_AOT "${CMAKE_CURRENT_BINARY_DIR}/qzc-encoder-kernel.aot")
-    add_custom_command(OUTPUT "${QZC_KERNEL_WASM}"
-        COMMAND "$<TARGET_FILE:qz_qzc_bootstrap>"
-            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts" -o "${QZC_KERNEL_WASM}"
-        DEPENDS qz_qzc_bootstrap
-            "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts"
-        COMMENT "Compiling encoder kernel with qzc"
-        VERBATIM)
-    add_custom_command(OUTPUT "${QZC_KERNEL_AOT}"
-        COMMAND "${WAMRC}" -o "${QZC_KERNEL_AOT}" "${QZC_KERNEL_WASM}"
-        DEPENDS "${QZC_KERNEL_WASM}"
-        COMMENT "AOT-compiling qzc encoder kernel"
-        VERBATIM)
+    # qzc 产出可执行 AOT 模块必须先用 wasm-merge 合并 guest 与 emitter wasm。
+    # 缺 Binaryen 时不生成 kernel 产物（qzc 无 kernel 也能编 TS），给出原因，
+    # 而不是让全量构建在该 custom command 处失败；ctest 侧对应用例同时 SKIP。
+    if(WASM_MERGE)
+        add_custom_command(OUTPUT "${QZC_KERNEL_WASM}"
+            COMMAND "$<TARGET_FILE:qz_qzc_bootstrap>"
+                "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts" -o "${QZC_KERNEL_WASM}"
+            DEPENDS qz_qzc_bootstrap
+                "${CMAKE_SOURCE_DIR}/src/qzvm/aot/encoder-kernel/encode.ts"
+            COMMENT "Compiling encoder kernel with qzc"
+            VERBATIM)
+        add_custom_command(OUTPUT "${QZC_KERNEL_AOT}"
+            COMMAND "${WAMRC}" -o "${QZC_KERNEL_AOT}" "${QZC_KERNEL_WASM}"
+            DEPENDS "${QZC_KERNEL_WASM}"
+            COMMENT "AOT-compiling qzc encoder kernel"
+            VERBATIM)
+    else()
+        set(QZC_KERNEL_WASM "")
+        set(QZC_KERNEL_AOT "")
+        message(STATUS
+            "wasm-merge (Binaryen) missing — qzc encoder kernel is not built "
+            "(install Binaryen or set WASM_MERGE)")
+    endif()
 
     set(QZC_RESOURCE_C "${CMAKE_CURRENT_BINARY_DIR}/qzc_resources.c")
-    add_custom_command(OUTPUT "${QZC_RESOURCE_C}"
-        COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
-            "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}" "${QZC_RESOURCE_C}"
-            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
-        DEPENDS "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}"
-            "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
-            "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
-        COMMENT "Embedding qzc driver, guest and encoder kernel"
-        VERBATIM)
+    if(WASM_MERGE)
+        add_custom_command(OUTPUT "${QZC_RESOURCE_C}"
+            COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+                "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}" "${QZC_RESOURCE_C}"
+                "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
+            DEPENDS "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}"
+                "${QZC_KERNEL_WASM}" "${QZC_KERNEL_AOT}" "${QZC_DRIVER_BC}"
+                "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+            COMMENT "Embedding qzc driver, guest and encoder kernel"
+            VERBATIM)
+    else()
+        add_custom_command(OUTPUT "${QZC_RESOURCE_C}"
+            COMMAND "${QZC_NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+                "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}" "${QZC_RESOURCE_C}"
+            DEPENDS "${QZC_DRIVER_BUNDLE}" "${QZC_GUEST_WASM}"
+                "${CMAKE_SOURCE_DIR}/scripts/qzc_resources.js"
+            COMMENT "Embedding qzc driver and guest (no encoder kernel: wasm-merge missing)"
+            VERBATIM)
+    endif()
     target_sources(qz_qzc PRIVATE "${QZC_RESOURCE_C}")
     else()
         set(QZC_RESOURCE_C "${CMAKE_CURRENT_BINARY_DIR}/qzc_resources_disabled.c")

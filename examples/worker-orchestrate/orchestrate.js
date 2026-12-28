@@ -1,74 +1,76 @@
-/* qzjs example: worker 编排（真线程并行计算）
+/* qzjs example: worker orchestration (real-thread parallel computation)
  *
- * 演示在宿主脚本里用多个真线程 Web Worker 并行计算：
+ * Demonstrates parallel computation with several real-thread Web Workers from
+ * a host script:
  *
- *   1. 并行 — 同时创建 3 个 worker，各自独立线程互不阻塞
- *   2. 分发 — 每个 worker 收到一个质数计数任务（区间不同）
- *   3. 聚合 — 全部 worker 回包后，父线程汇总结果并输出
+ *   1. Parallel  — create 3 workers at once, each on its own thread without blocking the others
+ *   2. Dispatch  — each worker gets one prime-counting task (different ranges)
+ *   3. Aggregate — once all workers reply, the parent thread summarizes and prints
  *
- * 运行（仓库根，worker 脚本路径按相对 cwd 解析）：
+ * Run (repository root; the worker script path is resolved against cwd):
  *   ./build/qzjs examples/worker-orchestrate/orchestrate.js
  *
- * 依赖的能力（qzjs 内置）：
- *   new Worker('file://...')   — 真线程 worker（仅支持 file://）
- *   w.postMessage / w.onmessage — 双向消息（结构化克隆）
- *   w.terminate()              — 显式回收 worker 线程
+ * Required capabilities (built into qzjs):
+ *   new Worker('file://...')   — real-thread worker (only file:// is supported)
+ *   w.postMessage / w.onmessage — two-way messages (structured cloning)
+ *   w.terminate()              — explicitly reclaim the worker thread
  *
- * 注意：qzjs CLI 在无待处理异步工作（libuv 句柄）时退出进程
- * （wait_idle 语义），因此示例用保底 setTimeout 让事件循环保持
- * 活跃，直至全部 worker 回包完成。
+ * Note: the qzjs CLI exits the process when there is no pending async work
+ * (libuv handles) (wait_idle semantics), so the example keeps the event loop
+ * alive with a guard setTimeout until all workers have replied.
  */
 
 var WORKER_URL = 'file://examples/worker-orchestrate/task-worker.js';
-var workers = [];          /* 所有存活的 worker，聚合完成后统一回收 */
-var results = [];          /* 每个任务的回包结果（按分发序号） */
-var pending;               /* 未回包任务数 */
+var workers = [];          /* all live workers, reclaimed together after aggregation */
+var results = [];          /* reply for each task (by dispatch index) */
+var pending;               /* number of tasks not yet replied */
 
-/* 三个并行任务：统计 [lo, hi] 区间内质数个数（worker 侧埃氏筛） */
+/* Three parallel tasks: count primes in [lo, hi] (sieve of Eratosthenes on the worker side) */
 var tasks = [
   { type: 'countPrimes', lo: 2,      hi: 50000 },
   { type: 'countPrimes', lo: 50001,  hi: 100000 },
   { type: 'countPrimes', lo: 100001, hi: 150000 },
 ];
 function aggregate() {
-  clearTimeout(guardTimer);          /* 聚合完成，撤掉保底 timer */
+  clearTimeout(guardTimer);          /* aggregation done, remove the guard timer */
   var total = 0;
   for (var i = 0; i < results.length; i++) {
     var r = results[i];
     console.log('[host] worker#' + (i + 1) + '  [' + r.lo + ', ' + r.hi + '] -> ' +
-                r.count + ' 个质数');
+                r.count + ' primes');
     total += r.count;
   }
-  console.log('[host] 聚合结果：2..150000 共 ' + total + ' 个质数');
+  console.log('[host] aggregate: ' + total + ' primes in 2..150000');
   for (var j = 0; j < workers.length; j++) workers[j].terminate();
 }
 
-console.log('[host] 并行分发 ' + tasks.length + ' 个任务到独立 worker...');
+console.log('[host] dispatching ' + tasks.length + ' tasks in parallel to separate workers...');
 
-/* 每任务一个 worker：回包即记结果，最后一个回包触发聚合 */
+/* One worker per task: record each reply, the last reply triggers aggregation */
 tasks.forEach(function (task, idx) {
   var w = new Worker(WORKER_URL);
   workers.push(w);
   w.onmessage = function (e) {
     if (e.data.type === 'error') {
-      console.log('[host] worker#' + (idx + 1) + ' 出错: ' + e.data.error);
+      console.log('[host] worker#' + (idx + 1) + ' error: ' + e.data.error);
       return;
     }
     results[idx] = e.data;
     if (--pending === 0) aggregate();
   };
   w.onerror = function (err) {
-    console.log('[host] worker#' + (idx + 1) + ' 异常: ' + err.message);
+    console.log('[host] worker#' + (idx + 1) + ' exception: ' + err.message);
   };
   w.postMessage(task);
 });
 pending = tasks.length;
 
-/* 保底 timer：保持事件循环活跃等待 worker 回包；超时则报错退出。
- * 聚合完成后由 aggregate() 清除，进程随即正常退出。 */
+/* Guard timer: keeps the event loop alive while waiting for worker replies;
+ * on timeout it reports and exits. aggregate() clears it once done, and the
+ * process then exits normally. */
 var guardTimer = setTimeout(function () {
   if (pending > 0) {
-    console.log('[host] 超时：' + pending + ' 个任务未回包');
+    console.log('[host] timeout: ' + pending + ' tasks without a reply');
   }
   for (var i = 0; i < workers.length; i++) workers[i].terminate();
 }, 10000);

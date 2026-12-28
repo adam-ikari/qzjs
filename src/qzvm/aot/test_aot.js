@@ -154,6 +154,45 @@ async function runTagged() {
     check("mix.splitIndex()", call("splitIndex", []), "z3");
     check("mix.literals()", call("literals", []), 5);       // null/undefined/true/false 字面量
     check("mix.arrLengthSet()", call("arrLengthSet", []), 112);  // a.length= 截断/扩容
+    check("mix.arrUnshiftSpread()", call("arrUnshiftSpread", []), "4:1,2,3,9");   // unshift 展开实参不丢参
+    check("mix.arrSpliceSpread()", call("arrSpliceSpread", []), "2,3|1,8,4");     // splice 展开实参的插入项不丢参
+    check("mix.arrToSplicedExtra()", call("arrToSplicedExtra", []), "1,8,9,10,4|1,2,3,4");   // toSpliced 第 4 个实参起不丢
+    check("mix.copyRangeOob()", call("copyRangeOob", []), "111|1,2,9");   // with 越界抛 RangeError
+    check("mix.toSplicedRange()", call("toSplicedRange", []), "1,2,3,9|9,2,3|1,8,2,3|1,8,3");   // toSpliced start 夹取、deleteCount 夹取
+    check("mix.withNoIndex()", call("withNoIndex", []), ",2,3|1,2,3"); // 缺索引 = 索引 0
+    check("mix.copyRangeNegOk()", call("copyRangeNegOk", []), "1,9,3,4|8,2,3,4|1,2,3,7");   // 合法负索引仍正确
+    check("mix.atIndexConv()", call("atIndexConv", []), "1|1|3|a|a|b");   // at 的 undefined/NaN 索引归 0
+    check("mix.nullArgPresence()", call("nullArgPresence", []), "2|1,,|2|xnull1");   // null 是实参不是缺省槽
+    check("mix.argPresenceArr()", call("argPresenceArr", []), "1,2,3|1,2,3|0|1,2,3|undefined:2|0");   // 缺省槽 ≠ 显式 undefined
+    check("mix.argPresenceVal()", call("argPresenceVal", []), "3|3|undefined|null|xundefinednull1");   // push/concat 保留 undefined/null
+    check("mix.matchAllIter()", call("matchAllIter", []), "1|2|true");   // matchAll 返回迭代器而非数组
+    check("mix.arrApplyMulti()", call("arrApplyMulti", []), "3|3,7,1,2|4,9");   // arr_apply 变参方法
+    check("mix.cbReduceRight()", call("cbReduceRight", []), "s:3:2:2:1:1:0|undefined:2");   // reduceRight + 显式 undefined 初值
+    check("mix.cbThisArg()", call("cbThisArg", []), "8,10|1,2");   // map/filter 的 thisArg
+    check("mix.errFromHostMethod()", call("errFromHostMethod", []), "true:RangeError");   // 宿主方法的异常可被 catch
+    check("mix.elemKeyRead()", call("elemKeyRead", []), "function|null|7|undefined");   // o["k"] 与 o.k 同槽
+    // new Promise：executor 同步执行、resolve 可调用；then 回调在微任务里回写。
+    check("mix.promiseCtor()", call("promiseCtor", []), "7|object|function");
+    check("mix.promiseAsyncStart()", call("promiseAsyncStart", []), "started");
+    await new Promise((r) => setTimeout(r, 0));
+    check("mix.promiseAsyncValue()", call("promiseAsyncValue", []), 42);
+    // Timers arm on the host table; the JS host event loop fires them.
+    check("mix.timerStart()", call("timerStart", []), "number");
+    await new Promise((r) => setTimeout(r, 20));
+    check("mix.timerValue()", call("timerValue", []), 1);
+    check("mix.timerCleared()", call("timerCleared", []), 1);
+    await new Promise((r) => setTimeout(r, 20));
+    check("mix.timerValue() after clear", call("timerValue", []), 1);
+    check("mix.microtaskStart()", call("microtaskStart", []), 0);
+    check("mix.immediateStart()", call("immediateStart", []), 0);
+    await new Promise((r) => setTimeout(r, 10));
+    check("mix.microtaskValue()", call("microtaskValue", []), 1);
+    check("mix.immediateValue()", call("immediateValue", []), 1);
+    check("mix.perfNow()", call("perfNow", []), "number|true");
+    check("mix.textCodec()", call("textCodec", []), "13|héllo 世界|3|a\uFFFDb");
+    check("mix.textCodecLegacy()", call("textCodecLegacy", []), "中国|あ");
+    check("mix.builtinCapture(2)", call("builtinCapture", [2]), 3);
+    check("mix.builtinCapture(9)", call("builtinCapture", [9]), 9);
     check("mix.negNumStr()", call("negNumStr", []), "-42|-7|5000000000");  // numstr 负数/大数
     check("mix.utf8Str()", call("utf8Str", []), "héllo 世界😀");       // wasm→JS UTF-8 解码
     check("mix.bigAscii()", call("bigAscii", []), 700001);            // >65535B → _utf8 分块路径

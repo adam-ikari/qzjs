@@ -1,17 +1,20 @@
 /*
- * qzjs — extension: C 扩展把原生函数注册为 JS 全局
+ * qzjs — extension: a C extension registering a native function as a JS global
  *
- * 扩展机制：编译期把自定义 qz_ext_t 加入 QZ_EXTENSIONS 表，init 钩子在
- * 上下文创建时运行，可用 QuickJS API 注册全局（qz_get_active_jsctx 是
- * 内部辅助，声明于 src/base/qz_rt.h，仅编译进 qzjs 的扩展可用）。
+ * Extension mechanism: at compile time a custom qz_ext_t is added to the
+ * QZ_EXTENSIONS table; its init hook runs when the context is created and can
+ * register globals with the QuickJS API (qz_get_active_jsctx is an internal
+ * helper declared in src/base/qz_rt.h, available only to extensions compiled
+ * into qzjs).
  *
- * 构建（扩展必须编译进 qzjs 库，非独立可执行；在仓库根执行）：
+ * Build (the extension must be compiled into the qzjs library, not a
+ * standalone executable; run from the repository root):
  *   cmake -B build_ext -DCMAKE_BUILD_TYPE=Release \
  *         -DQZ_EXTRA_SOURCES="$(pwd)/examples/extension/extension.c" \
  *         -DQZ_EXTRA_HEADERS="$(pwd)/examples/extension/greet_ext.h" \
  *         -DQZ_EXTENSIONS="QZ_DEFAULT_EXTENSIONS &greet_ext"
  *   cmake --build build_ext --parallel
- * 运行（-e 丢弃表达式值，需自行 console.log）：
+ * Run (-e discards the expression value, so call console.log yourself):
  *   ./build_ext/qzjs -e 'console.log(greet("qzjs"), greet(42))'
  *   # → Hello, qzjs! Hello, 42!
  */
@@ -19,7 +22,7 @@
 #include <quickjs.h>
 #include "../../src/base/qz_rt.h"
 
-/* 原生函数：greet(name) → 返回字符串 */
+/* Native function: greet(name) → returns a string */
 static JSValue js_greet(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv) {
     (void)this_val;
@@ -30,7 +33,7 @@ static JSValue js_greet(JSContext *ctx, JSValueConst this_val,
     return JS_NewString(ctx, buf);
 }
 
-/* 扩展 init：在活动上下文上把 greet 挂为全局 */
+/* Extension init: attach greet as a global on the active context */
 static int greet_init(qz_ext_t *ext, qz_t *rt) {
     (void)ext;
     JSContext *ctx = qz_get_active_jsctx(rt);

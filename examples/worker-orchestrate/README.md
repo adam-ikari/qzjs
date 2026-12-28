@@ -1,44 +1,44 @@
-# worker-orchestrate — 多 worker 并行编排
+# worker-orchestrate — parallel orchestration of multiple workers
 
-在宿主脚本里用多个真线程 Web Worker 并行计算，全部回包后聚合：
+Use several real-thread Web Workers from a host script to compute in parallel, then aggregate once all reply:
 
-1. **并行** — 同时创建 3 个 worker，各自独立线程互不阻塞
-2. **分发** — 每个 worker 收到一个质数计数任务（区间不同）
-3. **聚合** — 全部 worker 回包后，父线程汇总并输出
+1. **Parallel** — create 3 workers at once, each on its own thread without blocking the others
+2. **Dispatch** — each worker gets a prime-counting task (different ranges)
+3. **Aggregate** — once all workers reply, the parent thread summarizes and prints
 
-## 运行
+## Running
 
 ```bash
-# 必须在仓库根运行：worker 脚本路径按 cwd 解析
+# must run from the repository root: the worker script path is resolved against cwd
 ./build/qzjs examples/worker-orchestrate/orchestrate.js
 ```
 
-## 期望输出
+## Expected output
 
 ```
-[host] 并行分发 3 个任务到独立 worker...
-[host] worker#1  [2, 50000] -> 5133 个质数
-[host] worker#2  [50001, 100000] -> 4459 个质数
-[host] worker#3  [100001, 150000] -> 4256 个质数
-[host] 聚合结果：2..150000 共 13848 个质数
+[host] dispatching 3 tasks in parallel to separate workers...
+[host] worker#1  [2, 50000] -> 5133 primes
+[host] worker#2  [50001, 100000] -> 4459 primes
+[host] worker#3  [100001, 150000] -> 4256 primes
+[host] aggregate: 13848 primes in 2..150000
 ```
 
-## 要点
+## Key points
 
-- **每任务一个 worker**：`new Worker(url)` 建真线程，`w.postMessage(task)`
-  分发；`w.onmessage` 收结果，最后一个回包触发 `aggregate()`。
-- **worker 脚本路径按 cwd 解析**：`file://examples/worker-orchestrate/task-worker.js`
-  是相对路径。从别的目录运行会报 `fsReadSync: cannot open`——换 cwd 就改
-  `WORKER_URL`，或从仓库根运行。
-- **保底 timer**：qzjs CLI 在无待处理异步工作时退出（`wait_idle` 语义）。
-  示例用 10s `guardTimer` 保持事件循环活跃等 worker 回包，聚合完成后
-  `clearTimeout` 撤掉，进程随即正常退出。
-- **显式回收**：聚合后对每个 worker 调 `w.terminate()`；超时分支也 terminate，
-  不留悬挂线程。
-- 计算在 worker 侧用 `Uint8Array` 埃氏筛——`postMessage` 走结构化克隆，
-  `Uint8Array` 按值传递。
+- **One worker per task**: `new Worker(url)` creates a real thread, `w.postMessage(task)`
+  dispatches; `w.onmessage` collects results, and the last reply triggers `aggregate()`.
+- **The worker script path is resolved against cwd**: `file://examples/worker-orchestrate/task-worker.js`
+  is a relative path. Running from another directory fails with `fsReadSync: cannot open` — change
+  `WORKER_URL` if you change cwd, or just run from the repository root.
+- **A guard timer for safety**: the qzjs CLI exits when there is no pending async work (`wait_idle` semantics).
+  The example keeps the event loop alive with a 10s `guardTimer` while waiting for workers, and
+  `clearTimeout` removes it after aggregation, so the process exits normally right after.
+- **Explicit cleanup**: after aggregation each worker gets `w.terminate()`; the timeout branch terminates too,
+  leaving no dangling threads.
+- The computation runs in the worker with a `Uint8Array` sieve of Eratosthenes — `postMessage` uses structured cloning,
+  so the `Uint8Array` is passed by value.
 
-## 相关文档
+## Related docs
 
-- [JS API: worker](/js-api/worker) — `Worker` 完整 API
-- [worker](../worker) — 单个 worker 的最简 C 嵌入示例
+- [JS API: worker](/js-api/worker) — the complete `Worker` API
+- [worker](../worker) — the simplest C-embedding example of a single worker

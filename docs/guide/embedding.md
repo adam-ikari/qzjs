@@ -20,7 +20,8 @@ consumes on its own thread at its own time via `qz_recv_message`.
 #include <stdio.h>
 
 int main(void) {
-    qz_config_t cfg = {0};
+    qz_config_t cfg;
+    qz_config_init(&cfg);
     cfg.initial_script = "postMessage({hello: 'world'});";
     qz_t *rt = qz_create(&cfg);          // no callback, no loop injection
     if (!rt) return 1;
@@ -112,7 +113,8 @@ via `postMessage`; the reply arrives in the mailbox. Install a handler in
 
 ```c
 // Bootstrap an onmessage handler that processes structured data
-qz_config_t cfg = {0};
+qz_config_t cfg;
+qz_config_init(&cfg);
 cfg.initial_script =
     "globalThis.onmessage = function (e) {"
     "  var d = e.data;"
@@ -181,8 +183,12 @@ static void host_drain(qz_t *rt, const char *label, int timeout_ms) {
     }
 }
 
-qz_config_t cfg1 = { .initial_script = "postMessage('rt1');" };
-qz_config_t cfg2 = { .initial_script = "postMessage('rt2');" };
+qz_config_t cfg1;
+qz_config_init(&cfg1);
+cfg1.initial_script = "postMessage('rt1');";
+qz_config_t cfg2;
+qz_config_init(&cfg2);
+cfg2.initial_script = "postMessage('rt2');";
 
 qz_t *rt1 = qz_create(&cfg1);
 qz_t *rt2 = qz_create(&cfg2);

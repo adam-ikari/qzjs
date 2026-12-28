@@ -16,6 +16,7 @@ WHATWG Streams API，用于增量数据处理。`ReadableStream` 被 `fetch()` �
 | `WritableStream` | class | 数据块接收器 |
 | `TransformStream` | class | 管道式转换 |
 | `ReadableStreamDefaultController` | class | 控制 ReadableStream（`enqueue` / `close` / `error`） |
+| `ReadableByteStreamController` | class | 字节流的 controller（`byobRequest` / `enqueue` / `close` / `error`） |
 | `ReadableStreamBYOBReader` | class | 用调用方提供的缓冲区读取字节流的读取器 |
 | `ReadableStreamBYOBRequest` | class | 待处理的 BYOB 请求（`view` / `respond`） |
 | `WritableStreamDefaultController` | class | 控制 WritableStream（`error`、`signal`） |
@@ -23,7 +24,6 @@ WHATWG Streams API，用于增量数据处理。`ReadableStream` 被 `fetch()` �
 | `TransformStreamDefaultController` | class | 控制 TransformStream（`enqueue` / `terminate` / `error`） |
 | `ByteLengthQueuingStrategy` | class | 按字节数施加背压 |
 | `CountQueuingStrategy` | class | 按数据块数量施加背压 |
-| `TransformStream` | class | 管道传输转换 |
 
 ## ReadableStream
 
@@ -36,8 +36,7 @@ let stream = new ReadableStream({
         controller.enqueue(new Uint8Array([1, 2, 3]));
     },
     pull(controller) {
-        // 当消费者需要更多数据时调用。
-        // 在 qzjs 的 WinterTC 模块中尚未实现。
+        // 当消费者需要更多数据时调用（背压）。
     },
     cancel(reason) {
         // 当消费者取消流时调用。
@@ -186,9 +185,7 @@ await writer.write(hugeChunk2);
 
 ## 注意事项
 
-- `ReadableStream` 已完全实现（被 `fetch` 使用）
-- `WritableStream` 和 `TransformStream` 具有基本实现
-- `pipeTo` 和 `pipeThrough` 可用，但错误恢复能力有限
-- `ByteStreamController` 未实现（使用默认 controller）
-- `ReadableByteStreamController` / `tee()` 尚不支持
+- `ReadableStream`、`WritableStream` 和 `TransformStream` 使用 web-streams-polyfill 4.3 的规范实现（`ReadableStream` 被 `fetch` 内部使用）
+- `pipeTo` 支持 `options.signal`：中止时以 signal 的 `reason` reject 管道并释放 reader/writer 锁；`pipeThrough` 会把源错误传播到 transform 的可读侧
+- 支持字节流：`new ReadableStream({ type: 'bytes' })` 提供 `ReadableByteStreamController`，BYOB reader 与 `tee()` 均可用
 - 为保持互操作性，数据块应为 `Uint8Array` 或 `ArrayBuffer`

@@ -1,16 +1,17 @@
-/* bench_scin.c — scin.ts 的 C 参考实现（gcc -O2，全部 double，同算法同实参）。
+/* bench_scin.c -- C reference implementation of scin.ts (gcc -O2, all double, same algorithms and args).
  *
- * 编译：gcc -O2 -o /tmp/bench_scin bench_scin.c -lm
- * 输出格式与 bench_scin.js / bench_scin.py 一致：`name ms= X val= Y`
+ * Build: gcc -O2 -o /tmp/bench_scin bench_scin.c -lm
+ * Output format matches bench_scin.js / bench_scin.py: `name ms= X val= Y`
  *
- * RNG 必须与原实现逐位一致：seed 用 double 并按 `2147483648` 取模，
- * 因为 JS 的 `seed * 1103515245` 在 double 下已丢低位精度。
- * 用 uint64 整数版会得到不同随机序列，校验值偏离。
+ * The RNG must match the original bit for bit: seed is a double taken modulo `2147483648`,
+ * because JS `seed * 1103515245` already loses low-order precision in double.
+ * A uint64 integer version yields a different random sequence and divergent check values.
  *
- * 取模用 `x - floor(x / 2147483648.0) * 2147483648.0` 而非 `fmod(x, …)`：
- * 两者对正数逐位相同（实测 2e5 轮零差异），但 fmod 走 libm 调用（C 侧 mcpi
- * 因此慢 10×），而 AOT 的 `f64.rem` 是单条 wasm 指令、V8 的 `%` 也是内联。
- * 用 fmod 会让 C 列在 mcpi/mcpiNum 上严重失真。
+ * Modulo uses `x - floor(x / 2147483648.0) * 2147483648.0` rather than `fmod(x, …)`:
+ * both are bit-identical for positive values (2e5 rounds measured, zero difference), but fmod
+ * goes through libm (making the C mcpi 10x slower), while AOT's `f64.rem` is a single wasm
+ * instruction and V8's `%` is inline too. Using fmod would badly distort the C column on
+ * mcpi/mcpiNum.
  */
 #include <stdio.h>
 #include <time.h>
@@ -19,14 +20,15 @@
 
 #define REPEAT 3
 
-/* 参数屏障：阻止 gcc 把整个函数体内联到调用点后**常量折叠**掉。
- * 不加时 matmul/matmulNum/integrate 的循环上界是字面常量，gcc -O2 会把整段
- * 循环算成编译期常量（实测 main 里只剩一条 mulsd 结果），C 列因此虚快 5-10×。
- * AOT 侧 `n` 是运行期实参，必须让 C 侧同样在运行期才可见。 */
+/* Argument barrier: stops gcc from inlining the whole function into the call site and then
+ * **constant-folding** it. Without it, matmul/matmulNum/integrate have literal loop bounds and
+ * gcc -O2 turns the entire loop into a compile-time constant (measured: only one mulsd result
+ * left in main), making the C column artificially 5-10x faster. On the AOT side `n` is a runtime
+ * argument, so the C side must only see it at runtime too. */
 #define KEEP_IMM(x) do { __asm__ __volatile__("" : "+r"(x)); } while (0)
 #define KEEP_FP(x)  do { __asm__ __volatile__("" : "+x"(x)); } while (0)
 
-/* 与 JS `%` / wasm f64.rem 对等的取模（正数下与 fmod 逐位相同，见文件头注释）。 */
+/* Modulo equivalent to JS `%` / wasm f64.rem (bit-identical to fmod for positive values; see file header). */
 static inline double MODRND(double x) {
     return x - floor(x / 2147483648.0) * 2147483648.0;
 }
@@ -236,7 +238,7 @@ static double matmulNum(long n) {
     return acc;
 }
 
-/* 名字 / 参数个数 / 实参 / 函数。num 版为标量对照，与 TS 的 `*Num` 同名。 */
+/* name / arg count / args / function. The num variants are scalar controls, named like TS's `*Num`. */
 typedef struct { const char *name; int argc; long a, b; int kind; } Case;
 
 int main(void) {
@@ -275,8 +277,9 @@ int main(void) {
             double d = now_ms() - t;
             if (d < best) best = d;
         }
-        /* 整数结果不带小数（与 JS 的 typeof val === "number" 分支一致：仍打印小数形式，
-         * 但 sieve/sieveNum 在 JS 侧是 number 整数 → toFixed(6)。这里统一 %.6f。 */
+        /* Integer results print without decimals (matching JS's typeof val === "number" branch:
+         * still decimal form, since sieve/sieveNum are number integers on the JS side → toFixed(6)).
+         * Uniformly %.6f here. */
         printf("%s ms= %.2f val= %.6f\n", c.name, best, val);
     }
     return 0;

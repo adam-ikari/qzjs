@@ -131,19 +131,17 @@ console.log(cloned.data.byteLength);  // 1024
 
 ## Custom Error Cloning
 
-`Error` objects are cloned with their properties:
+`Error` objects are cloned with their `name`, `message` and `stack`; custom own properties and `cause` are dropped:
 
 ```js
 let err = new TypeError('Invalid value');
 err.code = 'ERR_INVALID';
-err.status = 400;
 
 let cloned = structuredClone(err);
 console.log(cloned.name);     // "TypeError"
 console.log(cloned.message);  // "Invalid value"
-console.log(cloned.code);     // "ERR_INVALID"
-console.log(cloned.status);   // 400
 console.log(cloned.stack);    // stack trace is preserved
+console.log(cloned.code);     // undefined
 ```
 
 ## Notes
@@ -153,4 +151,4 @@ console.log(cloned.stack);    // stack trace is preserved
 - `RegExp` flags (`g`, `i`, `m`, `s`, `u`, `y`) are preserved
 - `RegExp.lastIndex` is reset to 0 in the clone
 - `Date` timezone offset is preserved (millisecond precision)
-- No `Blob` or `File` cloning support (these types are limited in qzjs)
+- `Blob` and `File` are cloned (content, `type`, and the File name are preserved)

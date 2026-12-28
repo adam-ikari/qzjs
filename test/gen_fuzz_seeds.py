@@ -1,33 +1,38 @@
 #!/usr/bin/env python3
-"""从构建产出的字节码生成 fuzz 语料种子（prefix seeds）。
+"""Generate fuzz corpus seeds (prefix seeds) from build-produced bytecode.
 
-背景：qzjs 把 polyfill / worker-boot 的字节码内嵌进库（`src/polyfill_default.c`
-/ `src/worker_boot_default.c`），而这两份字节码是 **构建期用 qjsc 重新生成** 的
-（见 polyfill/build.js 与 CMake 的 add_custom_command）。字节码会随 polyfill 源码
-或 qjsc 变动而变，且**逐位不可复现**（同源码两次构建可有数字节差异）。
+Background: qzjs embeds the polyfill / worker-boot bytecode into the library
+(`src/polyfill_default.c` / `src/worker_boot_default.c`), and that bytecode is
+**regenerated with qjsc at build time** (see polyfill/build.js and CMake's
+add_custom_command). Bytecode changes with the polyfill source or qjsc, and is
+**not bit-reproducible** (two builds of the same source can differ by a few
+bytes).
 
-fuzz 语料里的 `seed-polyfill-head{N}k.bc` / `seed-workerboot.bc` 的语义是
-「**仓库自己那份**字节码的头 N 字节」——它们必须是真实字节码的前缀，fuzz 预算
-才是在真实字节码结构附近变异，而不是在一个已不存在的形态上。
+The `seed-polyfill-head{N}k.bc` / `seed-workerboot.bc` entries in the fuzz
+corpus mean "the first N bytes of **this repository's own** bytecode" - they
+must be prefixes of real bytecode so the fuzz budget mutates around real
+bytecode structure rather than a shape that no longer exists.
 
-过去这四个 seed 是 committed 的，而字节码是构建产物——两者会漂移，且因为字节码
-非确定性，committed 的 seed 永远无法稳定匹配某次 CI 构建的字节码（`fuzz_corpus_
-align_check.py` 因此恒红）。本脚本把 seed 变成**构建产物**：字节码一变，seed 跟着
-重新生成，对齐门就永远成立。
+These four seeds used to be committed while bytecode is a build product - the
+two drift, and because bytecode is non-deterministic a committed seed can
+never reliably match some CI build's bytecode (`fuzz_corpus_align_check.py`
+was therefore permanently red). This script makes the seeds **build
+products**: when the bytecode changes, the seeds are regenerated along with
+it, and the alignment gate always holds.
 
-用法（CMake 调用；也可手工）：
+Usage (called by CMake; also works by hand):
     python3 test/gen_fuzz_seeds.py <dist_dir> <out_dir>
 
-依赖：只读构建目录里的 polyfill.bytecode、worker-boot.bytecode（polyfill/build.js
-经 QZ_POLYFILL_GEN_DIR 写出的产物），不碰构建工具链，因此无 node/esbuild 的 job
-也能跑。
+Dependencies: only reads polyfill.bytecode and worker-boot.bytecode from the
+build dir (written by polyfill/build.js via QZ_POLYFILL_GEN_DIR); it never
+touches the build toolchain, so jobs without node/esbuild can run it too.
 """
 
 import io
 import os
 import sys
 
-# (输出文件名, 源字节码, 取前多少字节)；None = 整个文件。
+# (output file name, source bytecode, how many leading bytes); None = whole file.
 SEEDS = [
     ("seed-polyfill-head4k.bc", "polyfill.bytecode", 4 * 1024),
     ("seed-polyfill-head8k.bc", "polyfill.bytecode", 8 * 1024),

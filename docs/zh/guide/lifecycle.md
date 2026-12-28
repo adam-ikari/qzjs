@@ -10,10 +10,10 @@ description: qzjs 运行时生命周期 — 创建、配置、使用和销毁。
 ## 创建运行时
 
 ```c
-qz_config_t config = {
-    .initial_script = "postMessage('ready');",  // 在创建时于运行时线程上求值
-    .debug = 0,                                 // 启用调试输出（0 或 1）
-};
+qz_config_t config;
+qz_config_init(&config);
+config.initial_script = "postMessage('ready');";  // 在创建时于运行时线程上求值
+config.debug = 0;                                 // 启用调试输出（0 或 1）
 qz_t *rt = qz_create(&config);
 if (!rt) {
     // 创建失败 — initial_script 抛出异常，或进程/线程初始化失败
@@ -22,7 +22,7 @@ if (!rt) {
 
 `qz_create` 执行以下操作：
 1. ISOLATED（默认）：spawn 主RT 进程（`qzjs-rt`），随后**库启动自己的宿主侧线程与 loop**（绝不用宿主的），并阻塞等待主RT 的 `CONTROL{ready}`。THREAD：一切在库的内部 qzjs 线程上运行。失败返回 `NULL`
-2. 创建 JSRuntime 和初始上下文
+2. 创建 `JSRuntime` 和初始上下文
 3. 注册构建时扩展集（`QZ_EXTENSIONS` 表 —
    内置扩展如 compress/crypto/textcodec/wamr，当其 `QZ_WITH_*` 选项开启时生效，
    以及通过 `QZ_EXTRA_SOURCES` 添加的任何用户扩展）
@@ -46,7 +46,7 @@ if (r == 0) {
 }                                                // r==1：超时；r==-1：参数/状态错误
 ```
 
-想阻塞等待消息而非空轮询，把 `qz_message_fd(rt)`（唤醒 fd，一个 eventfd）接入你自己的 poll/epoll/select，并遵循「排干 → 清计数 → 复查」协议：先用 `qz_recv_message(..., 0)` 把邮箱取空，再 read fd 直到 `EAGAIN`，然后复查一次邮箱 — 确认全空之后才可 poll 阻塞。fd 归运行时所有：宿主不得 close，`qz_free` 之后即失效。
+想阻塞等待消息而非空轮询，把 `qz_message_fd(rt)`（唤醒 fd，一个 `eventfd`）接入你自己的 poll/epoll/select，并遵循「排干 → 清计数 → 复查」协议：先用 `qz_recv_message(..., 0)` 把邮箱取空，再 read fd 直到 `EAGAIN`，然后复查一次邮箱 — 确认全空之后才可 poll 阻塞。fd 归运行时所有：宿主不得 close，`qz_free` 之后即失效。
 
 ## 等待：qz_ping 与 qz_wait_idle
 
@@ -79,7 +79,7 @@ while (qz_recv_message(rt, &json, &len, 0) == 0) {
 qz_free(rt);                            // 排干邮箱、关闭唤醒 fd、释放 rt
 ```
 
-`qz_free(void*)` 是双角色的：传入已被 `qz_wait_idle` 收束的 rt → 排干邮箱、关闭唤醒 fd、释放 config 缓冲与 rt 本身；传入普通的 malloc 块（如来自 `qz_compile`）→ 就是普通 free。内部 magic 标记区分两者。`qz_free(NULL)` 是安全的。
+`qz_free(void*)` 是双角色的：传入已被 `qz_wait_idle` 收束的 rt → 排干邮箱、关闭唤醒 fd、释放 config 缓冲与 rt 本身；传入普通的 malloc 块（如来自 `qz_compile`）→ 就是普通 `free`。内部 magic 标记区分两者。`qz_free(NULL)` 是安全的。
 
 ## 线程安全
 

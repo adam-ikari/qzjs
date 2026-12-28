@@ -46,7 +46,7 @@ console.log(result.read);    // 5（已读取的字符数）
 console.log(result.written); // 5（已写入的字节数）
 ```
 
-返回 `{ read: number, written: number }`。如果缓冲区太小，`written` 将小于 `read`——字符串被部分编码。
+返回 `{ read: number, written: number }`，其中 `read` 计 UTF-16 代码单元、`written` 计字节。缓冲区太小时，编码在最后一个放得下的字符处停止，两个数字都只覆盖这段前缀。
 
 ### encoding 属性
 
@@ -61,10 +61,12 @@ console.log(encoder.encoding); // "utf-8"
 ```js
 let decoder = new TextDecoder();             // UTF-8（默认）
 let decoder2 = new TextDecoder('utf-8');     // 显式 UTF-8
-let decoder3 = new TextDecoder('ascii');     // 仅 ASCII
-let decoder4 = new TextDecoder('latin1');    // ISO-8859-1
-let decoder5 = new TextDecoder('hex');       // 十六进制字符串
-let decoder6 = new TextDecoder('base64');    // base64
+let decoder3 = new TextDecoder('utf-16le');  // UTF-16LE（别名 'utf-16'、'ucs-2'）
+let decoder4 = new TextDecoder('utf-16be');  // UTF-16BE
+let decoder5 = new TextDecoder('ascii');     // windows-1252 别名
+let decoder6 = new TextDecoder('latin1');    // windows-1252 别名
+let decoder7 = new TextDecoder('gbk');       // 中文（GBK）
+let decoder8 = new TextDecoder('shift_jis'); // 日文
 ```
 
 ### 选项
@@ -100,13 +102,22 @@ console.log(decoder.encoding); // "utf-8"
 
 ## 支持的编码
 
-| 编码 | TextEncoder | TextDecoder | 备注 |
-|----------|------------|-------------|-------|
-| `utf-8` | ✅ | ✅ | 默认，完整 Unicode |
-| `ascii` | ❌ | ✅ | 7 位 ASCII，>127 替换为 U+FFFD |
-| `latin1` | ❌ | ✅ | ISO-8859-1，直接字节映射 |
-| `hex` | ❌ | ✅ | "48656c6c6f" → "Hello" |
-| `base64` | ❌ | ✅ | Base64 编码字符串 |
+qzjs 完整实现 WHATWG Encoding Standard 的编码集合与标签列表。`TextDecoder` 接受标准中的全部编码和标签，唯独 `replacement` 标签按规范抛 `RangeError`。
+
+| 编码族 | 编码 | TextEncoder | TextDecoder |
+|----------------|------|-------------|-------------|
+| The Encoding | `utf-8` | ✅ | ✅ |
+| Legacy 单字节 | `ibm866`、`iso-8859-2/3/4/5/6/7/8/8-i/10/13/14/15/16`、`koi8-r`、`koi8-u`、`macintosh`、`windows-874`、`windows-1250`…`windows-1258`、`x-mac-cyrillic`（`windows-1252` 同时覆盖 `ascii`、`latin1`、`iso-8859-1` 等标签） | ❌ | ✅ |
+| 中文（简体） | `gbk`、`gb18030` | ❌ | ✅ |
+| 中文（繁体） | `big5` | ❌ | ✅ |
+| 日文 | `euc-jp`、`iso-2022-jp`、`shift_jis` | ❌ | ✅ |
+| 韩文 | `euc-kr` | ❌ | ✅ |
+| 其他 | `utf-16le`（`utf-16`、`ucs-2`）、`utf-16be`、`x-user-defined` | ❌ | ✅ |
+| 其他 | `replacement` | ❌ | ❌（标签在构造时抛 `RangeError`） |
+
+`TextEncoder` 始终输出 UTF-8。`TextDecoder` 始终支持 UTF-8 与 UTF-16LE/BE；上述 legacy 编码集合由 `QZ_WITH_NONUTF_ENCODINGS` 控制（默认 ON）。使用 `-DQZ_WITH_NONUTF_ENCODINGS=OFF` 时，原生 legacy 数据表与解码器被裁掉，只剩 UTF-8/UTF-16。
+
+没有 `hex` 或 `base64` 的 TextDecoder。
 
 ## 常见模式
 
@@ -145,8 +156,9 @@ let hash = await crypto.subtle.digest('SHA-256', keyData);
 
 ## 注意事项
 
+- `TextEncoder` 与 `TextDecoder` 由 C 原生实现（`src/ext/qz_text_encoding.c`），不再有 JS polyfill / shim 层
 - `TextEncoder` 仅支持 UTF-8 输出（符合规范）
-- `TextDecoder` 支持 `utf-8`、`ascii`、`latin1`、`hex`、`base64`
-- `TextDecoderStream`（转换流）尚未实现
-- `TextEncoderStream`（转换流）尚未实现
-- BOM 处理：UTF-8 BOM（0xEF 0xBB 0xBF）默认被去除，除非设置 `ignoreBOM: true`
+- `TextDecoder` 默认支持 WHATWG Encoding Standard 全集（`utf-8`、`utf-16le`/`utf-16be`、全部 legacy 单字节与多字节编码、`x-user-defined`）；`QZ_WITH_NONUTF_ENCODINGS=OFF` 时裁剪为 UTF-8/UTF-16
+- 未知标签与 `replacement` 标签在 `TextDecoder` 构造时无条件抛 `RangeError`
+- `TextEncoderStream` 与 `TextDecoderStream` 可用（基于 Streams 实现）
+- BOM 处理：开头的 U+FEFF 默认被去除，除非设置 `ignoreBOM: true`

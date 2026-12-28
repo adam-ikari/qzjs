@@ -1,7 +1,7 @@
-// test_bridge_http_gtest.cpp — JS 桥接 HTTP（执行模型 A / mock_libuv）
-// 用 host_eval 契约（test_host.h）+ mock_tcp_respond 预注册 canned HTTP
-// 响应。非流式 __native__.httpRequest 走 Content-Length 完成路径；流式
-// httpRequestStream 在 EOF 触发 on_end。
+// test_bridge_http_gtest.cpp -- JS bridge HTTP (execution model A / mock_libuv)
+// Uses the host_eval contract (test_host.h) + mock_tcp_respond to pre-register canned HTTP
+// responses. Non-streaming __native__.httpRequest takes the Content-Length completion path; streaming
+// httpRequestStream fires on_end at EOF.
 #include "test_host.h"
 #include <cstring>
 
@@ -17,7 +17,7 @@ protected:
 };
 
 TEST_F(BridgeHttpTest, NonStreamingHttpRequest) {
-    /* 响应：Content-Length 必须与 body 字节数精确匹配（10）。 */
+    /* Response: Content-Length must exactly match the body byte count (10). */
     const char *resp =
         "HTTP/1.1 200 OK\r\n"
         "Content-Type: application/json\r\n"
@@ -34,7 +34,7 @@ TEST_F(BridgeHttpTest, NonStreamingHttpRequest) {
         "  .catch(function(e){ _result = 'error:' + e; });\n"
         "0", &out));
 
-    /* resolve 载荷是 raw string：{"status":200,"headers":{...},"body":"..."} */
+    /* the resolve payload is a raw string: {"status":200,"headers":{...},"body":"..."} */
     std::string v;
     ASSERT_TRUE(host_poll_until_value(h, "_result", "\"status\":200", &v));
     EXPECT_NE(std::string::npos, v.find("\"body\":\"test_value\""));
@@ -68,10 +68,10 @@ TEST_F(BridgeHttpTest, StreamingHttpRequestStream) {
 }
 
 TEST_F(BridgeHttpTest, HttpsFetchRejectsUntrustedPeer) {
-    /* 用垃圾字节冒充 TLS ServerHello:握手必须失败、fetch 必须 reject。
-     * 证明 https 客户端绝不静默接受任意证书/明文(修复前 CA 缺失时降级到
-     * VERIFY_OPTIONAL 且无 verify_result 检查)。无 TLS 构建下该路径直接
-     * 报 "TLS not supported",同样 reject —— 两种构建行为一致。 */
+    /* Garbage bytes posing as a TLS ServerHello: the handshake must fail and fetch must reject.
+     * Proves the https client never silently accepts arbitrary certificates/plaintext (before the fix, a missing CA degraded to
+     * VERIFY_OPTIONAL with no verify_result check). In a no-TLS build this path directly
+     * reports "TLS not supported" and also rejects -- both builds behave the same. */
     const char *garbage = "\x16\x03\x01\x00\x00not-a-real-tls-server-hello";
     ASSERT_EQ(0, mock_tcp_respond(&h->rt->loop, garbage, strlen(garbage)));
     std::string out;
@@ -108,8 +108,8 @@ TEST_F(BridgeHttpTest, TlsClientHelloFullyCaptured) {
     }
 }
 
-/* ---- uv_io_parse_url 回归：userinfo 剥离 / 端口 / fragment / Host 头 ----
- * 断言写上线上的字节（mock uv_write 捕获），而非解析器内部状态。 */
+/* ---- uv_io_parse_url regression: userinfo stripping / port / fragment / Host header ----
+ * Asserts the bytes written to the wire (captured by mock uv_write), not parser internals. */
 
 static const char *kUrlResp =
     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
@@ -129,7 +129,7 @@ TEST_F(BridgeHttpTest, UrlUserInfoExplicitPortFragmentOnWire) {
     std::string v;
     ASSERT_TRUE(host_poll_until_value(h, "_result", "ok", &v));
     const char *w = mock_tcp_written(&h->rt->loop);
-    /* userinfo 不上线；fragment 不上线；query 保留；Host 带显式端口 */
+    /* userinfo not on the wire; fragment not on the wire; query kept; Host carries the explicit port */
     EXPECT_NE(std::string::npos,
               std::string(w).find("GET /data/x?q=1 HTTP/1.1\r\n"));
     EXPECT_NE(std::string::npos,
@@ -174,7 +174,7 @@ TEST_F(BridgeHttpTest, UrlDefaultPortOmittedInHostHeader) {
 
 TEST_F(BridgeHttpTest, UrlParserRejectsMalformedUrls) {
     std::string out;
-    /* 注入/越界/空 host/坏括号/非数字端口 → promise 一律 reject */
+    /* injection/out of range/empty host/bad brackets/non-numeric port -> the promise always rejects */
     const char *urls[] = {
         "http://x:0/",
         "http://x:99999/",

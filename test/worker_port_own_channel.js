@@ -1,11 +1,11 @@
-// M-P3 fixture（id 撞车回归）：worker 自建 MessageChannel 的同时还持有父转移来的
-// port。两个独立进程各自从 1 起分配本地 id，id 会撞 —— 只有 (owner,id) 组合身份
-// 能区分，仅按 id 建表会让自建 channel 覆盖转移来的 port 表项（echo 丢失）。
+// M-P3 fixture (id collision regression): while creating its own MessageChannel, the worker also holds
+// a port transferred from the parent. Two independent processes each allocate local ids from 1, so ids collide -- only the (owner,id) composite identity
+// distinguishes them; a table keyed by id alone lets the self-made channel overwrite the transferred port entry (losing the echo).
 onmessage = function (e) {
   var own = new MessageChannel();
   var ownGot = [];
   own.port2.onmessage = function (e2) { ownGot.push(String(e2.data)); };
-  own.port1.postMessage('self');          // 本地通道自测：两者都须可用
+  own.port1.postMessage('self');          // local channel self-test: both must work
   var p = e.ports && e.ports[0];
   if (!p) { postMessage({ err: 'no port in event.ports' }); return; }
   p.onmessage = function (e2) {

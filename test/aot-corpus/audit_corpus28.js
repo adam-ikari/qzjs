@@ -1,4 +1,4 @@
-// 差分审计语料（第二十八批）：Map/Set 方法 / Object freeze-seal / Reflect construct-ownKeys / String matchAll-substring / Math 三角与常量 / JSON replacer-reviver / Symbol for-keyFor / catch 无绑定 / 数组 reduceRight-keys-values / 动态键赋值 / 类 extends null / super 构造。
+// Differential audit corpus (batch 28): Map/Set methods / Object freeze-seal / Reflect construct-ownKeys / String matchAll-substring / Math trigonometry and constants / JSON replacer-reviver / Symbol for-keyFor / catch without binding / array reduceRight-keys-values / dynamic key assignment / class extends null / super construction.
 module.exports = [
   { name: "map-methods-full", fn: "f", ts: `export function f(): any {
   const out: any = [];
@@ -92,7 +92,7 @@ module.exports = [
   out.push(Math.sign(-5), Math.sign(0), Math.sign(5), Math.sign(-0) === -0 ? 1 : 0);
   out.push(Math.hypot(3, 4), Math.hypot(5, 12), Math.round(Math.atan2(1, 1) * 100) / 100);
   return out.join("|");
-}`, envdiff: "Math.cbrt 精度是实现相关（ECMA 允许近似）：qzjs/quickjs-ng 给 3.0000000000000004，V8 oracle 给 3" },
+}`, envdiff: "Math.cbrt precision is implementation-defined (ECMA allows approximation): qzjs/quickjs-ng gives 3.0000000000000004, the V8 oracle gives 3" },
   { name: "json-replacer-reviver", fn: "f", ts: `export function f(): any {
   const out: any = [];
   const o: any = { a: 1, b: 2, c: 3 };

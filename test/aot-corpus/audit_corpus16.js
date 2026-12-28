@@ -1,4 +1,4 @@
-// 差分审计语料（第十六批）：描述符全矩阵 / Date 方法矩阵 / RegExp 状态 / 命名空间与导入 / 私有静态跨类 / 排序稳定性 / 数值字符串格式。
+// Differential audit corpus (batch 16): full descriptor matrix / Date method matrix / RegExp state / namespaces and imports / private statics across classes / sort stability / numeric string formats.
 module.exports = [
   { name: "descriptor-full", fn: "f", ts: `export function f(): any {
   const o: any = {};

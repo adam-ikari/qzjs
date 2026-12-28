@@ -70,7 +70,7 @@ function installCryptoSubtle(pal) {
     return diff === 0;
   }
 
-  /* 各算法允许的 key usages（WebCrypto 规范） */
+  /* Allowed key usages per algorithm (WebCrypto spec) */
   var USAGE_MAP = {
     'HMAC': ['sign', 'verify'],
     'AES-CBC': ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey'],
@@ -85,7 +85,7 @@ function installCryptoSubtle(pal) {
     'RSASSA-PKCS1-v1_5': ['sign', 'verify'],
   };
 
-  /* importKey 校验 keyUsages 与算法兼容性 */
+  /* importKey: validate keyUsages against the algorithm */
   function validateUsages(algoName, usages) {
     if (!Array.isArray(usages)) return;
     var allowed = USAGE_MAP[algoName];
@@ -97,7 +97,7 @@ function installCryptoSubtle(pal) {
     }
   }
 
-  /* 运行时校验 key 的 usages 是否含所需操作 */
+  /* Runtime check that the key's usages include the required operation */
   function checkUsage(key, usage) {
     if (!key || !Array.isArray(key._usages)) return;
     if (key._usages.indexOf(usage) < 0) {
@@ -105,7 +105,7 @@ function installCryptoSubtle(pal) {
     }
   }
 
-  /* AES-GCM tagLength 范围校验（bits）：返回字节数 */
+  /* AES-GCM tagLength range check (bits): returns the byte length */
   function validateGcmTagLength(tagLength) {
     var tl = tagLength !== undefined ? Number(tagLength) : 128;
     if (tl !== 32 && tl !== 64 && tl !== 96 && tl !== 104 &&
@@ -682,7 +682,7 @@ function installCryptoSubtle(pal) {
     wrapKey(format, key, wrappingKey, wrapAlgorithm) {
       return new Promise(function(resolve, reject) {
         var wrapName = typeof wrapAlgorithm === 'string' ? wrapAlgorithm : wrapAlgorithm.name;
-        /* 被包装 key 必须可导出 */
+        /* The wrapped key must be extractable */
         if (!key || !key.extractable) {
           reject(new DOMException('Key is not extractable', 'InvalidAccessError'));
           return;
@@ -827,7 +827,7 @@ function installCryptoSubtle(pal) {
     deriveBits(algorithm, key, length, skipUsage) {
       return new Promise(function(resolve, reject) {
         var algoName = typeof algorithm === 'string' ? algorithm : algorithm.name;
-        /* length 必须是 8 的倍数且非负 */
+        /* length must be non-negative and a multiple of 8 */
         if (typeof length !== 'number' || length < 0 || length % 8 !== 0) {
           reject(new DOMException('Invalid deriveBits length', 'OperationError'));
           return;
@@ -837,7 +837,7 @@ function installCryptoSubtle(pal) {
         if (algoName === 'PBKDF2') {
           var salt = toUint8Array(algorithm.salt);
           var iterations = algorithm.iterations;
-          /* PBKDF2 hash 必需（不再默认 SHA-1）；iterations 正整数 */
+          /* PBKDF2 hash is required (no longer defaults to SHA-1); iterations must be a positive integer */
           var hashAlgo = algorithm.hash ? (typeof algorithm.hash === 'string' ? algorithm.hash : algorithm.hash.name) : undefined;
           if (!hashAlgo) { reject(new TypeError('hash required for PBKDF2')); return; }
           if (!Number.isInteger(iterations) || iterations < 1) {

@@ -1,5 +1,5 @@
-// worker_selfclose.js — 回报一条消息后调用 close() 终止自身线程。
-// 覆盖 worker 自关路径（pal.workerClose → qz_worker_terminate）：父侧
-// w.onmessage 收到 'before-close' 后，worker 线程退出；父 runtime 不受影响。
+// worker_selfclose.js -- report one message, then call close() to terminate its own thread.
+// Covers the worker self-close path (pal.workerClose -> qz_worker_terminate): after the parent side's
+// w.onmessage receives 'before-close', the worker thread exits; the parent runtime is unaffected.
 postMessage('before-close');
 close();

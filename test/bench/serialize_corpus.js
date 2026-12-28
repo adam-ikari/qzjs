@@ -1,6 +1,6 @@
-/* __qz_serialize__/__qz_deserialize__ 字节等价性语料测试：
- * 新旧 polyfill 对同一语料库应产出完全相同字节（hex），且往返一致。
- * 用法：./build/qzjs test/bench/serialize_corpus.js
+/* __qz_serialize__/__qz_deserialize__ byte-equivalence corpus test:
+ * the old and new polyfill must produce exactly the same bytes (hex) for the same corpus, and round trip consistently.
+ * Usage: ./build/qzjs test/bench/serialize_corpus.js
  */
 function hex(buf) {
   var u = new Uint8Array(buf);

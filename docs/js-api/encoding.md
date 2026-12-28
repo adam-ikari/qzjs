@@ -46,7 +46,7 @@ console.log(result.read);    // 5 (characters read)
 console.log(result.written); // 5 (bytes written)
 ```
 
-Returns `{ read: number, written: number }`. If the buffer is too small, `written` will be less than `read` — the string is partially encoded.
+Returns `{ read: number, written: number }`, where `read` counts UTF-16 code units and `written` bytes. If the buffer is too small, encoding stops at the last character that fits and both numbers cover only that prefix.
 
 ### encoding Property
 
@@ -61,10 +61,12 @@ console.log(encoder.encoding); // "utf-8"
 ```js
 let decoder = new TextDecoder();             // UTF-8 (default)
 let decoder2 = new TextDecoder('utf-8');     // explicitly UTF-8
-let decoder3 = new TextDecoder('ascii');     // ASCII only
-let decoder4 = new TextDecoder('latin1');    // ISO-8859-1
-let decoder5 = new TextDecoder('hex');       // hex string
-let decoder6 = new TextDecoder('base64');    // base64
+let decoder3 = new TextDecoder('utf-16le');  // UTF-16LE (also 'utf-16', 'ucs-2')
+let decoder4 = new TextDecoder('utf-16be');  // UTF-16BE
+let decoder5 = new TextDecoder('ascii');     // windows-1252 alias
+let decoder6 = new TextDecoder('latin1');    // windows-1252 alias
+let decoder7 = new TextDecoder('gbk');       // Chinese (GBK)
+let decoder8 = new TextDecoder('shift_jis'); // Japanese
 ```
 
 ### Options
@@ -100,13 +102,27 @@ console.log(decoder.encoding); // "utf-8"
 
 ## Supported Encodings
 
-| Encoding | TextEncoder | TextDecoder | Notes |
-|----------|------------|-------------|-------|
-| `utf-8` | ✅ | ✅ | Default, full Unicode |
-| `ascii` | ❌ | ✅ | 7-bit ASCII, U+FFFD for >127 |
-| `latin1` | ❌ | ✅ | ISO-8859-1, direct byte mapping |
-| `hex` | ❌ | ✅ | "48656c6c6f" → "Hello" |
-| `base64` | ❌ | ✅ | Base64 encoded strings |
+qzjs implements the complete WHATWG Encoding Standard encoding set and label list.
+`TextDecoder` accepts every encoding and label in the standard except the `replacement`
+labels, which throw `RangeError` (as required).
+
+| Encoding family | Encodings | TextEncoder | TextDecoder |
+|-----------------|-----------|-------------|-------------|
+| The Encoding | `utf-8` | ✅ | ✅ |
+| Legacy single-byte | `ibm866`, `iso-8859-2/3/4/5/6/7/8/8-i/10/13/14/15/16`, `koi8-r`, `koi8-u`, `macintosh`, `windows-874`, `windows-1250`…`windows-1258`, `x-mac-cyrillic` (`windows-1252` also covers `ascii`, `latin1`, `iso-8859-1`, …) | ❌ | ✅ |
+| Chinese (simplified) | `gbk`, `gb18030` | ❌ | ✅ |
+| Chinese (traditional) | `big5` | ❌ | ✅ |
+| Japanese | `euc-jp`, `iso-2022-jp`, `shift_jis` | ❌ | ✅ |
+| Korean | `euc-kr` | ❌ | ✅ |
+| Miscellaneous | `utf-16le` (`utf-16`, `ucs-2`), `utf-16be`, `x-user-defined` | ❌ | ✅ |
+| Miscellaneous | `replacement` | ❌ | ❌ (labels rejected with `RangeError`) |
+
+`TextEncoder` always produces UTF-8. `TextDecoder` always supports UTF-8 and
+UTF-16LE/BE; the legacy set above is controlled by `QZ_WITH_NONUTF_ENCODINGS`
+(default ON). With `-DQZ_WITH_NONUTF_ENCODINGS=OFF` the native legacy tables and
+decoders are compiled out and only UTF-8/UTF-16 remain.
+
+There is no `hex` or `base64` TextDecoder.
 
 ## Common Patterns
 
@@ -145,8 +161,9 @@ let hash = await crypto.subtle.digest('SHA-256', keyData);
 
 ## Notes
 
+- `TextEncoder` and `TextDecoder` are implemented natively in C (`src/ext/qz_text_encoding.c`), not as a JS polyfill or shim
 - `TextEncoder` only supports UTF-8 output (per spec)
-- `TextDecoder` supports `utf-8`, `ascii`, `latin1`, `hex`, `base64`
-- `TextDecoderStream` (transform stream) is not yet implemented
-- `TextEncoderStream` (transform stream) is not yet implemented
-- BOM handling: UTF-8 BOM (0xEF 0xBB 0xBF) is stripped by default unless `ignoreBOM: true`
+- `TextDecoder` supports the full WHATWG Encoding Standard set by default (`utf-8`, `utf-16le`/`utf-16be`, every legacy single-byte and multi-byte encoding, `x-user-defined`). `QZ_WITH_NONUTF_ENCODINGS=OFF` trims it to UTF-8/UTF-16
+- Unknown labels and `replacement` labels always throw `RangeError` in the `TextDecoder` constructor
+- `TextEncoderStream` and `TextDecoderStream` are available (backed by the Streams implementation)
+- BOM handling: a leading U+FEFF is stripped by default unless `ignoreBOM: true`

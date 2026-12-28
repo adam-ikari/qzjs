@@ -1,4 +1,4 @@
-// 差分审计语料（第十九批）：格式化输出 / 数组边角 / 对象工具 / Date·RegExp·JSON 细节 / try-finally / 继承中的 this。
+// Differential audit corpus (batch 19): formatted output / array corners / object utilities / Date·RegExp·JSON details / try-finally / this in inheritance.
 module.exports = [
   { name: "number-formatting", fn: "f", ts: `export function f(): any {
   const out: any = [];

@@ -1,15 +1,15 @@
-// test_compress_gtest.cpp — Task 5: 迁 host 契约（host_eval 驱动）
+// test_compress_gtest.cpp -- Task 5: migrate to the host contract (driven by host_eval)
 //
-// CompressionStream/DecompressionStream 的压缩动作在 writable.close() 内同步完成
-// （pal.nativeCompress / pal.nativeDecompress，纯 CPU 无 I/O），剩下的只是 promise
-// 链（微任务）。qzjs 线程每轮 uv_run 后冲刷全部微任务（qz_tick 排空
-// job 队列），因此下一次 host_eval 即可见上一阶段的结果；最终结果用
-// host_poll_until_value 轮询标志位（与 test_polyfill_gtest 的异步模式一致）。
+// The compression work of CompressionStream/DecompressionStream completes synchronously inside writable.close()
+// (pal.nativeCompress / pal.nativeDecompress, pure CPU with no I/O); what remains is only the promise
+// chain (microtasks). After each uv_run the qzjs thread flushes all microtasks (qz_tick drains the
+// job queue), so the next host_eval sees the previous stage's result; the final result uses
+// host_poll_until_value to poll the flag (same async pattern as test_polyfill_gtest).
 //
-// 覆盖：3 种格式 × 各尺寸（10B ~ 1MB）、roundtrip 正确性、gzip 头、压缩比、二进制数据。
-// 大 payload 的二进制数据用 4096 字节模板 + Uint8Array.set 块复制生成（原生
-// memcpy 级），避免 Debug 下 O(n) 的 JS 逐字节填充循环；roundtrip 校验走
-// pal.nativeBytesEqual（C 侧 memcmp）。
+// Covers: 3 formats x various sizes (10B ~ 1MB), roundtrip correctness, gzip header, compression ratio, binary data.
+// Binary data for large payloads is generated with a 4096-byte template + Uint8Array.set block copies (native
+// memcpy level), avoiding the O(n) per-byte JS fill loop under Debug; roundtrip checks go through
+// pal.nativeBytesEqual (memcmp on the C side).
 #include "test_host.h"
 #include <string>
 #include <cstdio>
@@ -28,15 +28,15 @@ protected:
         host_destroy(h);
     }
 
-    /* 求值 JS 表达式并检查结果是否为布尔 true */
+    /* Evaluate a JS expression and check the result is boolean true */
     bool js_bool(const char *expr) {
         std::string out;
         return host_value(h, expr, &out) && out == "true";
     }
 
-    /* 通用 roundtrip：format 压缩 → 拼结果 → 解压 → nativeBytesEqual 校验。
-     * 逐字节比较走 C 侧 memcmp（而非 JS for 循环）：unoptimized QuickJS
-     * 解释执行 1MB 逐字节循环在 Debug 下需数秒，会击穿 host_eval 超时。 */
+    /* Generic roundtrip: compress with format -> join chunks -> decompress -> verify with nativeBytesEqual.
+     * The byte comparison goes through memcmp on the C side (not a JS for loop): under Debug, unoptimized QuickJS
+     * interpreting a 1MB per-byte loop takes seconds and would blow the host_eval timeout. */
     void test_roundtrip(const char *format, const char *data_expr) {
         char code[1024];
         std::string out;
@@ -51,7 +51,7 @@ protected:
             data_expr, format);
         ASSERT_TRUE(host_eval(h, code, &out));
 
-        /* Write + close（同步压缩；promise 链在下一轮 loop 冲刷中跑完） */
+        /* Write + close (synchronous compression; the promise chain finishes during the next loop flush) */
         ASSERT_TRUE(host_eval(h,
             "_w.write(_rdata).then(function(){return _w.close();}).then(function(){"
             "  function p(){_rd.read().then(function(r){"
@@ -59,7 +59,7 @@ protected:
             "    _chunks.push(r.value);_total+=r.value.length;p();});}"
             "  p();});", &out));
 
-        /* 拼压缩结果 → 解压 */
+        /* join compressed chunks -> decompress */
         snprintf(code, sizeof(code),
             "var _comp=new Uint8Array(_total);var _off=0;"
             "for(var i=0;i<_chunks.length;i++){_comp.set(_chunks[i],_off);_off+=_chunks[i].length;}"
@@ -186,10 +186,10 @@ TEST_F(CompressTestBase, GzipMagicBytes) {
         "    _gch.push(r.value);_gsz+=r.value.length;p();});}"
         "  p();});", &out));
 
-    /* 检查 gzip 魔数（压缩链已在本轮冲刷中完成，_gch 已就绪） */
+    /* check the gzip magic (the compression chain already finished in this flush, _gch is ready) */
     EXPECT_TRUE(js_bool("_gch[0][0]===0x1f&&_gch[0][1]===0x8b"));
 
-    /* 用同一份压缩数据走 roundtrip */
+    /* run a roundtrip with the same compressed data */
     ASSERT_TRUE(host_eval(h,
         "var _gcomp=new Uint8Array(_gsz);var _go=0;"
         "for(var i=0;i<_gch.length;i++){_gcomp.set(_gch[i],_go);_go+=_gch[i].length;}"

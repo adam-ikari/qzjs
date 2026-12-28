@@ -72,6 +72,8 @@ Compression requires `QZ_WITH_COMPRESS=ON` (default) at build time. When disable
 
 ## Notes
 
+- The native implementation is `miniz`.
 - Input chunks should be `Uint8Array` or `ArrayBuffer` (other chunk types are coerced via `new Uint8Array(...)`).
 - All-at-once processing: the full input is held in memory until the stream closes, so extremely large streams are not memory-bounded.
 - Decompression of malformed, truncated, or empty DEFLATE input errors the readable side (with a bounded iteration cap) rather than producing partial output or hanging forever.
+- A `serve()` HTTP handler can use `CompressionStream` to produce a `Content-Encoding: gzip` response (see [serve](/js-api/serve) and the [httpserver example](https://github.com/adam-ikari/qzjs/tree/master/examples/httpserver)).

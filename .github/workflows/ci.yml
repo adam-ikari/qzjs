@@ -38,9 +38,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -107,9 +109,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -150,9 +154,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -188,9 +194,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -230,10 +238,12 @@ jobs:
       - name: Install Node (polyfill rebuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure
         run: |
@@ -272,10 +282,12 @@ jobs:
       - name: Install Node (polyfill rebuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure
         run: |
@@ -292,8 +304,8 @@ jobs:
         working-directory: build
 
   # ============================================================================
-  # Non-UTF encodings: QZ_WITH_NONUTF_ENCODINGS=ON adds Latin-1/replacement
-  # labels to TextDecoder and rebuilds the polyfill with them enabled.
+  # Non-UTF encodings: explicitly enable the full WHATWG legacy encoding set
+  # (already the default) to keep the ON build path covered in CI.
   # ============================================================================
   nonutf-encodings:
     runs-on: ubuntu-latest
@@ -314,10 +326,12 @@ jobs:
       - name: Install Node (polyfill rebuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure
         run: |
@@ -357,9 +371,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -404,9 +420,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (ASan)
         run: |
           cmake -B build -G Ninja \
@@ -519,9 +537,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (UBSan)
         run: |
           cmake -B build -G Ninja \
@@ -585,9 +605,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (Release)
         run: |
           cmake -B build -G Ninja \
@@ -627,10 +649,12 @@ jobs:
       - name: Install Node (polyfill build)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (Release, real-libuv CLI)
         run: |
@@ -692,10 +716,12 @@ jobs:
       - name: Install Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Benchmark HTTP/2 client stack
         run: |
@@ -758,10 +784,12 @@ jobs:
       - name: Install Node (polyfill build)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (Release, real-libuv CLI)
         run: |
@@ -861,10 +889,12 @@ jobs:
       - name: Install Node (pinned for baseline reproducibility)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (Release, real-libuv CLI)
         run: |
           cmake -B build -G Ninja \
@@ -911,6 +941,139 @@ jobs:
           path: /tmp/cross-runtime.json
 
   # ============================================================================
+  # AOT cross-runtime performance: same bench/aot-product workload and TS->wasm
+  # + wamrc AOT path measured locally, recorded on CI with qzjs interp/AOT, Node,
+  # Bun (+ bun --compile), and QuickJS. Record-only (continue-on-error) so runner
+  # variance never blocks; authoritative numbers come from this job's artifact.
+  # ============================================================================
+  aot-cross-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    name: AOT cross-runtime perf (qzjs-AOT/node/bun/quickjs)
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/ccache-setup
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config ninja-build \
+            binaryen clang lld zlib1g-dev wasi-libc curl
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install npm deps (polyfill + qzc TypeScript)
+        run: |
+          npm ci --prefix src/polyfill
+          npm ci
+
+      - name: Install wamrc 2.4.5
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/wamrc-2.4.5
+          curl -fsSL --retry 3 --connect-timeout 20 \
+            -o /tmp/wamrc-2.4.5.tar.gz \
+            https://github.com/wasm-micro-runtime/wasm-micro-runtime/releases/download/WAMR-2.4.5/wamrc-2.4.5-x86_64-ubuntu-22.04.tar.gz
+          tar -xzf /tmp/wamrc-2.4.5.tar.gz -C /tmp/wamrc-2.4.5
+          WAMRC=$(find /tmp/wamrc-2.4.5 -type f -name wamrc -print -quit)
+          test -n "$WAMRC"
+          chmod +x "$WAMRC"
+          "$WAMRC" --version
+          cp "$WAMRC" /tmp/wamrc
+          echo "WAMRC=/tmp/wamrc" >> "$GITHUB_ENV"
+
+      - name: Install wasm-merge (binaryen release)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/binaryen
+          curl -fsSL --retry 3 --connect-timeout 20 \
+            -o /tmp/binaryen.tar.gz \
+            https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          tar -xzf /tmp/binaryen.tar.gz -C /tmp/binaryen --strip-components=1
+          M=$(find /tmp/binaryen -type f -name wasm-merge -print -quit)
+          test -n "$M"
+          chmod +x "$M"
+          "$M" --version
+          echo "WASM_MERGE=$M" >> "$GITHUB_ENV"
+
+      - name: Configure and build qzjs / qzc / QuickJS (Release, WAMR + qzc TS)
+        env:
+          WAMRC: /tmp/wamrc
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQZ_BUILD_TESTS=OFF \
+            -DQZ_WITH_WAMR=ON \
+            -DQZ_QZC_TS=ON
+          cmake --build build --target qz_cli qz_qzc qjs_exe --parallel
+
+      - name: Build in-module guest (libqzvm.wasm)
+        run: |
+          cmake -S . -B build-inmod -G Ninja \
+            -DQZ_PROFILE=in-module \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/wasm32.cmake
+          cmake --build build-inmod --target qzvm-guest --parallel
+
+      - name: Install Bun
+        run: curl -fsSL https://bun.sh/install | bash
+
+      - name: Benchmark AOT cross-runtime
+        env:
+          QZJS: ${{ github.workspace }}/build/qzjs
+          QZC: ${{ github.workspace }}/build/qzc
+          QZC_TRACE_AOT: "1"
+          WAMRC: /tmp/wamrc
+          WASM_MERGE: ${{ env.WASM_MERGE }}
+          LIBQZVM: ${{ github.workspace }}/build-inmod/src/qzvm/libqzvm.wasm
+          QJS: ${{ github.workspace }}/build/deps/quickjs-ng/qjs
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.bun/bin:$PATH"
+          BUN="$(command -v bun)" node bench/aot-product/run_wamr.js --json /tmp/aot-cross-runtime.json \
+            2>&1 | tee /tmp/aot-cross-runtime.out
+
+      - name: Summarize
+        run: |
+          python3 - <<'EOF'
+          import json
+          d = json.load(open('/tmp/aot-cross-runtime.json'))
+          tiers = ('qzjs-interp', 'qzc-wasm-AOT', 'quickjs', 'node-JS', 'bun', 'bun-compile')
+          for tier in tiers:
+              rows = [r for r in d['rows'] if r['tier'] == tier]
+              print('%-13s %s' % (tier, '  '.join(
+                  '%s=%s' % (r['load'], r['p50_ms']) for r in rows)))
+          print('ratios vs qzjs-interp:', json.dumps(d['ratios_vs_qzjs_interp']))
+          EOF
+
+      - name: Verify AOT rows and artifact
+        run: |
+          grep -q 'qzjs-interp' /tmp/aot-cross-runtime.out
+          grep -q 'node-JS' /tmp/aot-cross-runtime.out
+          grep -q 'quickjs' /tmp/aot-cross-runtime.out
+          grep -q 'bun-compile' /tmp/aot-cross-runtime.out
+          grep -q 'qzc-wasm-AOT' /tmp/aot-cross-runtime.out
+          grep -q 'qzc: using sibling AOT' /tmp/aot-cross-runtime.out
+          test -s /tmp/aot-cross-runtime.json
+          if grep -q 'wamrc failed\|no RESULT\|qzc compile failed\|bun build failed' /tmp/aot-cross-runtime.out; then
+            echo 'AOT cross-runtime tier missing'; exit 1
+          fi
+
+      - name: Upload perf JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aot-cross-runtime-json
+          path: |
+            /tmp/aot-cross-runtime.json
+            /tmp/aot-cross-runtime.out
+
+  # ============================================================================
   # JS-API perf: test/bench_js_api.mjs (streams / crypto / compress / fs / wasm)
   # across qzjs / node / bun. Record-only — no thresholds; first run establishes
   # a baseline. qzjs runs with --iters 0.25 (interpreter) and a long timeout.
@@ -935,10 +1098,12 @@ jobs:
       - name: Install Node (polyfill build + bench driver)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (Release, real-libuv CLI)
         run: |
@@ -1016,10 +1181,12 @@ jobs:
       - name: Install Node (polyfill build + ws client)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (Release, CLI + TLS + gRPC)
         run: |
@@ -1101,10 +1268,12 @@ jobs:
       - name: Install Node (harnesses + polyfill esbuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (real-libuv CLI)
         run: |
@@ -1224,6 +1393,15 @@ jobs:
           bash test/test_mp3_port_e2e.sh ./build/qzjs
           bash test/test_mp4_storage_crash_e2e.sh ./build/qzjs
           bash test/test_mr2_composition_e2e.sh ./build/qzjs
+          # Graceful worker drain (incl. the self-closed-worker case), orphan
+          # watchdog and non-blocking async fs: local verify already runs these.
+          bash test/test_mp4_drain_e2e.sh ./build/qzjs
+          bash test/test_parent_death_watchdog_e2e.sh ./build/qzjs
+          bash test/test_fs_async_nonblocking_e2e.sh ./build/qzjs
+          bash test/test_strict_worker_e2e.sh ./build/qzjs
+          # THREAD worker must not mount the process Web Storage proxy (K2:
+          # calloc-zeroed worker config reported PROCESS under ISOLATED).
+          bash test/test_worker_thread_storage_e2e.sh ./build/qzjs
 
       # M-P7：邮箱宿主契约（库零回调；宿主经 qz_recv_message/qz_message_fd 消费）。
       - name: e2e — mailbox host contract (M-P7)
@@ -1289,10 +1467,12 @@ jobs:
       - name: Install Node (harnesses + polyfill esbuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (QZ_WITH_GRPC=ON)
         run: |
@@ -1338,7 +1518,7 @@ jobs:
       - name: Install Node (WASI host shim)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: e2e — in-module guest async reflow (§10.4)
         run: bash test/test_inmodule_guest_e2e.sh
@@ -1365,7 +1545,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install qzc build dependencies
         run: |
@@ -1449,7 +1629,7 @@ jobs:
       - name: Install Node (aot 编译器工具链)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       # build.js(compile) 需要 typescript（emitter.js require）；qzjs 构建期
       # polyfill add_custom_command 亦需 src/polyfill 依赖。CI 无 node_modules。
@@ -1483,9 +1663,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (Coverage)
         run: |
           cmake -B build -G Ninja \
@@ -1535,7 +1717,9 @@ jobs:
           sudo apt-get install -y build-essential cmake pkg-config ninja-build
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -1556,7 +1740,7 @@ jobs:
       - name: Install Node (extension e2e)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install extension deps
         run: npm --prefix vscode/qzjs-debug ci
@@ -1600,9 +1784,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -1640,9 +1826,11 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (clang-tidy)
         run: |
           cmake -B build -G Ninja \

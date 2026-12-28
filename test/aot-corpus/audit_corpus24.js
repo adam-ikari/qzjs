@@ -1,4 +1,4 @@
-// 差分审计语料（第二十四批）：Math 特殊值 / 数组方法链 / 泛化数组方法 / 位运算边界 / typeof 矩阵 / 混合解构进阶。
+// Differential audit corpus (batch 24): Math special values / array method chains / generic array methods / bitwise edges / typeof matrix / advanced mixed destructuring.
 module.exports = [
   { name: "math-extrema", fn: "f", ts: `export function f(): any {
   const out: any = [];

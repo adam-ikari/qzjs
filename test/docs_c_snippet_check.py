@@ -1,41 +1,55 @@
 #!/usr/bin/env python3
-"""docs C 片段编译门 —— 把文档里的 ```c 块真的编译一遍。
+"""Docs C snippet compile gate - actually compile every ```c block in the docs.
 
-动机：文档里的 C 示例腐化是静默的——公共 API 改个名字、把 `timeout_ms` 语义写反，
-文档照旧发布，用户照抄照踩。M-P7 评审里 `qz_get_jsctx`（函数根本不存在）、
-`qz_post_message` 长度字面量 26（应 29）、event-loop 示例第 3 步不回流（逻辑错、
-编译得过）都是这么活下来的。
+Motivation: rot in documented C examples is silent - a public API gets
+renamed, `timeout_ms` semantics get inverted, the docs ship as before and
+users copy the mistakes. In the M-P7 review `qz_get_jsctx` (the function did
+not exist at all), the `qz_post_message` length literal 26 (should be 29),
+and the event-loop example whose step 3 never fed back (logically wrong yet
+compilable) all survived this way.
 
-**这个门覆盖什么、不覆盖什么**（这一段是实测出来的，不是推测）：
-  覆盖：函数改名、参数个数/类型变化、返回值语义、类型不兼容、缺 return、
-        用到不存在的结构体字段、隐式函数声明。
-  **不覆盖「少个 include」**。预置头无条件 include 了 qzjs/uv/stdio/stdlib/
-        string/unistd/stdint/errno/poll——片段里少写 `#include <stdio.h>` 照样
-        编得过。要真抓这个，只能另加一档「不带 include 块的预置头」，那是另一
-        套判据（而且会让大量片段因为省略 include 而红）。早先的注释宣称覆盖
-        这一项，属于**门声称的比门实际测的多**——那类不一致最难发现，所以写明。
+**What this gate covers and does not cover** (measured, not guessed):
+  covers: function renames, parameter count/type changes, return-value
+        semantics, incompatible types, missing return, nonexistent struct
+        fields, implicit function declarations.
+  does **not cover "missing include"**. The preamble unconditionally
+        includes qzjs/uv/stdio/stdlib/string/unistd/stdint/errno/poll - a
+        snippet without `#include <stdio.h>` still compiles. Catching that
+        for real would need a second mode with an include-free preamble and
+        a different criterion (and would turn many snippets red for merely
+        omitting includes). An earlier comment claimed this was covered: the
+        gate claiming more than it measures, the hardest kind of mismatch to
+        notice, hence spelled out.
 
-三种编译姿势，按顺序试，任一通过即算该块「可编译」：
-  A  原样编译       —— 完整翻译单元（含 main）
-  B  包进函数体编译 —— 语句片段
-  D  同 B 但去掉函数定义的 static —— 嵌套函数（GNU 扩展），C 搞不定时兜底
+Three compile modes, tried in order; the block counts as "compilable" if any
+passes:
+  A  compile as-is        - a complete translation unit (with main)
+  B  wrap in a function   - statement snippets
+  D  like B but drop `static` from function definitions - nested functions
+     (GNU extension), the fallback when plain C cannot cope
 
-实测独占贡献（99 块里「只有它能过」的数量）：A 2 块、D 6 块、B 0 块。B 目前不
-独占任何一块，但只一行且与 D 共用实现，作为语句片段的兜底保留。
-**早先还有姿势 C（顶层定义外提 + 剩余语句包进函数，40 行 bespoke 启发式）**，
-实测独占 0 块，且它的说明自称是「混合片段的唯一解」——那实际是 D 在干的事。
-够不到的启发式加一段不属实的说明是纯负债，已删。
+Measured exclusive contribution (how many of 99 blocks only that mode passes):
+A 2, D 6, B 0. B currently passes nothing exclusively, but it is one line and
+shares its implementation with D, so it stays as the statement-snippet
+fallback. **There used to be a mode C (hoist top-level definitions + wrap the
+rest in a function, 40 lines of bespoke heuristics)**; it passed 0 blocks
+exclusively and its description claimed to be "the only solution for mixed
+snippets" - which D actually was. An unreachable heuristic plus an untrue
+description is pure liability; it is gone.
 
-B/D 都预置 `qz_config_t cfg`（宿主自有的配置结构，片段按「已在 main 里」写）。
+B/D both predeclare `qz_config_t cfg` (host-owned config struct; snippets are
+written as if already inside main).
 
-预置头只提供头文件与「契约桩」（宿主自有的 loop/句柄变量等）。qzjs API 一律
-从真头文件解析——不桩掉，否则这个门就把自己要守的东西挡在门外了。
+The preamble only provides headers and "contract stubs" (host-owned loop/handle
+variables etc.). qzjs APIs always resolve from the real headers - never
+stubbed, or the gate would block the very thing it guards.
 
-用法：
-  python3 test/docs_c_snippet_check.py            # 打印每块结果与统计
-  python3 test/docs_c_snippet_check.py --ratchet  # 低于 .docs-snippet-baseline 则失败（CI 用）
+Usage:
+  python3 test/docs_c_snippet_check.py            # print per-block results and stats
+  python3 test/docs_c_snippet_check.py --ratchet  # fail if below .docs-snippet-baseline (CI)
 
-退出码：0 全过（--ratchet 且未跌破基线时也算过），1 有块编译不过或跌破基线。
+Exit code: 0 all pass (also passes with --ratchet if above the baseline), 1 if
+a block fails to compile or the baseline is breached.
 """
 
 import os
@@ -46,16 +60,19 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# 归档目录与历史设计稿不在维护面内（术语裁决：docs/archive/ 不在范围）。
-# 只列真会命中的：md_files() 只走 docs/ + README.md，deps/ 与 polyfill/ 永远
-# 不在候选里，写进来只会让人以为门扫过它们。
+# Archive dirs and historical design drafts are out of the maintained surface
+# (terminology ruling: docs/archive/ is out of scope). List only what can
+# actually match: md_files() only walks docs/ + README.md, so deps/ and
+# polyfill/ are never candidates and listing them would only suggest the gate
+# scanned them.
 SKIP_DIRS = ("docs/.vitepress/",)
-# qwrt-architecture-design.md 是历史设计稿（内容已被 docs/architecture/ 取代），
-# 它的片段按当初写的样子编译不过，不在维护面内；zh 镜像同源同样跳过。
+# qwrt-architecture-design.md is a historical design draft (superseded by
+# docs/architecture/); its snippets do not compile as originally written and it
+# is out of the maintained surface; the zh mirror is the same source, also skipped.
 SKIP_FILES = ("docs/qwrt-architecture-design.md", "docs/zh/qwrt-architecture-design.md")
 
-# 契约桩：宿主自己拥有的东西，片段里直接用。只桩「宿主侧变量」，
-# 不桩任何 qzjs/uv API —— 那正是这个门要验的。
+# Contract stubs: things the host owns, used directly by snippets. Only stub
+# "host-side variables", never any qzjs/uv API - that is exactly what this gate checks.
 PREAMBLE = r"""
 #include <qzjs/qzjs.h>
 #include <uv.h>
@@ -67,13 +84,13 @@ PREAMBLE = r"""
 #include <errno.h>
 #include <poll.h>
 
-/* 宿主自有（片段按「已经在 main 里」写） */
+/* Host-owned (snippets are written as if already inside main) */
 static uv_loop_t *doc_uv_loop;
 static qz_t *doc_rt;
 #define uv_loop doc_uv_loop
 #define rt      doc_rt
 
-/* 片段里常见的宿主侧自定义回调 —— 签名随用随改，桩到能编过为止 */
+/* Common host-side custom callback in snippets - adjust the signature as needed, stub until it compiles */
 static void doc_handle(char *json, size_t len) { (void)json; (void)len; }
 #define handle doc_handle
 """
@@ -82,7 +99,7 @@ BLOCK_RE = re.compile(r"^```c[ \t]*$")
 
 
 def md_files():
-    """维护面内的 markdown：README.md + docs/ 全部（排除归档与构建产物）。"""
+    """Markdown in the maintained surface: README.md + all of docs/ (minus archives and build products)."""
     out = []
     for relf in sorted(
         os.path.join(dp, fn).replace(os.sep, "/")
@@ -102,7 +119,7 @@ def md_files():
 
 
 def extract(path):
-    """返回 [(起始行号, 代码文本)]，仅 ```c 块。"""
+    """Return [(start line number, code text)] for ```c blocks only."""
     blocks = []
     inb = False
     start = 0
@@ -119,19 +136,22 @@ def extract(path):
             if inb:
                 buf.append(line)
     if inb:
-        # 未闭合围栏原来是把整块**静默丢掉**：只在遇到闭合围栏时才 append，文件在
-        # 块内 EOF 就无声消失。ratchet 靠 ok 下降能兜住（这本来就是它的用法），但
-        # 哪天 --ratchet 从 CI 摘掉，覆盖损失就彻底不可见。宁可报出来。
+        # An unclosed fence used to **silently drop** the whole block: it was
+        # appended only when a closing fence showed up, so EOF inside the block
+        # made it vanish. The ratchet catches it via the ok count dropping (that
+        # is its purpose), but if --ratchet is ever removed from CI the coverage
+        # loss becomes invisible. Better to report it.
         sys.stderr.write(
-            "FAIL %s:%d 有一个未闭合的 ```c 围栏（从第 %d 行到文件末尾都没闭合）\n"
+            "FAIL %s:%d has an unclosed ```c fence (never closed from line %d to end of file)\n"
             % (path, start, start))
         return None
     return blocks
 
 
 def cfg_decl(code):
-    """片段按「已经在 main 里」写，常直接用 cfg。宿主自有配置结构，补一个局部
-    声明；但片段自己声明了就别补（同名重复声明是硬错误）。"""
+    """Snippets are written as if already inside main and often use cfg directly.
+    The host owns that config struct, so add a local declaration; but never when
+    the snippet declares it itself (a duplicate same-name declaration is a hard error)."""
     if re.search(r"\bqz_config_t\s+cfg\b", code):
         return ""
     return "    qz_config_t cfg;\n"
@@ -149,8 +169,8 @@ def compile_modes(code, tmpdir, tag):
     def as_body(src, drop_static):
         t = src
         if drop_static:
-            # 嵌套函数不能是 static —— 文件作用域的 static 定义搬进函数体后
-            # 得去掉这个关键字，否则 gcc 报错。
+            # Nested functions cannot be static - a file-scope static definition
+            # moved into a function body must drop the keyword or gcc errors.
             t = re.sub(r"^static\s+(void|int|char|size_t|long)\s+", r"\1 ", t, flags=re.M)
         return "int __doc_body(void) {\n" + cfg_decl(src) + t + "\n}\n"
 
@@ -159,7 +179,7 @@ def compile_modes(code, tmpdir, tag):
         "B": as_body(code, False),
         "D": as_body(code, True),
     }
-    # 片段里的缩进/未用参数不该算错：只留真正会挡住腐化的诊断。
+    # Indentation/unused parameters in snippets should not count as errors: keep only diagnostics that really catch rot.
     warn = [
         "-Werror=implicit-function-declaration",
         "-Werror=incompatible-pointer-types",
@@ -198,7 +218,7 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         for i, rel in enumerate(md_files()):
             blocks = extract(rel)
-            if blocks is None:          # extract 已报出未闭合围栏
+            if blocks is None:          # extract already reported the unclosed fence
                 return 1
             for j, (line, code) in enumerate(blocks):
                 if not code.strip():
@@ -214,21 +234,24 @@ def main():
         print("FAIL %s:%d" % (rel, line))
         for l in err.split("\n")[:8]:
             print("     " + l.replace(os.path.join(ROOT, "") + "/", ""))
-    print("\n%d/%d 片段可编译，%d 不过" % (ok, total, len(fails)))
+    print("\n%d/%d snippets compile, %d failed" % (ok, total, len(fails)))
 
     if fails:
         return 1
-    # 棘轮只防一件事：**有人为了让门变绿而删掉过不了的片段**。块数变少不等于
-    # 「腐化了」——恰恰相反，块数变少是覆盖率被删。它检测不到「加 3 个坏块同时
-    # 删 3 个好块」这种对冲，所以是廉价信号不是保证；真正的保证是上面那行
-    # `if fails: return 1`（任何一块编不过就红，与计数无关）。
+    # The ratchet guards exactly one thing: **someone deleting uncompilable
+    # snippets to make the gate green**. Fewer blocks does not mean "rot" - the
+    # opposite, fewer blocks means coverage was deleted. It cannot detect
+    # hedging like "add 3 bad blocks while deleting 3 good ones", so it is a
+    # cheap signal, not a guarantee; the real guarantee is `if fails: return 1`
+    # above (any block failing is red, independent of counts).
     if ratchet:
         bp = os.path.join(ROOT, "test", ".docs-snippet-baseline")
         if os.path.exists(bp):
             base = int(open(bp).read().strip())
             if ok < base:
-                print("FAIL 可编译片段数从基线 %d 掉到 %d——有片段被删掉了。"
-                      "删片段让门变绿等于偷偷放弃覆盖；要删就同时下调基线并说清理由。"
+                print("FAIL compilable snippets dropped from baseline %d to %d - snippets were deleted. "
+                      "Deleting snippets to make the gate green is quietly giving up coverage; "
+                      "if you must delete, lower the baseline too and say why."
                       % (base, ok))
                 return 1
     return 0

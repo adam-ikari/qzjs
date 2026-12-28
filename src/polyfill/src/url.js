@@ -9,6 +9,43 @@
  */
 
 export function setupURL() {
+/* A port equal to the scheme's default is not serialized (http://h:80 -> http://h). */
+const SPECIAL_SCHEMES = { http: 1, https: 1, ws: 1, wss: 1, ftp: 1 };
+const DEFAULT_PORTS = { http: '80', https: '443', ws: '80', wss: '443', ftp: '21' };
+function stripDefaultPort(scheme, port) {
+    return DEFAULT_PORTS[scheme] === port ? '' : port;
+}
+  /* UTF-8 bytes of one code point (percent-encoding works on bytes). */
+  function utf8Bytes(cp) {
+    if (cp < 0x80) return [cp];
+    if (cp < 0x800) return [0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)];
+    if (cp < 0x10000) return [0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)];
+    return [0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)];
+  }
+  /* WHATWG percent-encode: C0 controls and everything above U+007E plus the
+   * component's extra set. '%' is never in a set, so existing escapes survive. */
+  function percentEncode(str, extra) {
+    let out = '';
+    for (let i = 0; i < str.length; i++) {
+      const cp = str.codePointAt(i);
+      if (cp > 0xffff) i++;   /* consume the surrogate pair */
+      const ch = String.fromCodePoint(cp);
+      if (cp < 0x20 || cp > 0x7e || (extra && extra.indexOf(ch) >= 0)) {
+        const bytes = utf8Bytes(cp);
+        for (const b of bytes) out += '%' + ((b < 16 ? '0' : '') + b.toString(16).toUpperCase());
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  }
+  /* The path and userinfo use the path set; the query adds ' for special URLs;
+   * the fragment only encodes the C0 set plus space " < > `. */
+  const PATH_SET = ' "<>`{}?';
+  const QUERY_SET = ' "#<>';
+  const FRAGMENT_SET = ' "<>`';
+  const USERINFO_SET = PATH_SET + '/:;=@[\\]^|';
+
   /**
    * URLSearchParams class
    *
@@ -33,7 +70,7 @@ export function setupURL() {
           // Sequence of [key, value] pairs
           for (const pair of init) {
             if (Array.isArray(pair) && pair.length >= 1) {
-              /* 单元素 pair [name] → value ''（WHATWG） */
+              /* Single-element pair [name] -> value '' (WHATWG) */
               this._params.push([String(pair[0]), pair.length >= 2 ? String(pair[1]) : '']);
             }
           }
@@ -236,10 +273,11 @@ export function setupURL() {
     }
 
     _parse(url, baseUrl) {
-      /* WebIDL:构造器/`href=` 的参数先转 USVString 再解析。浏览器里
-       * `new URL(window.location)` 走 location.toString() → href;数字、
-       * 带 toString 的对象同理。此前对非字符串直接抛 "URL must be a string",
-       * docs.python.org 的 sphinx_highlight.js 因此整段中断(实测 warn)。 */
+      /* WebIDL: constructor/`href=` arguments are converted to USVString before
+       * parsing. In browsers `new URL(window.location)` goes through
+       * location.toString() -> href; numbers and objects with toString behave the
+       * same. We used to throw "URL must be a string" for non-strings, which broke
+       * sphinx_highlight.js on docs.python.org entirely (observed as a warning). */
       url = String(url).trim();
 
       // Regex for URL parsing
@@ -258,10 +296,10 @@ export function setupURL() {
       if (!protocol && !baseUrl) {
         throw new TypeError('Relative URL without base: ' + url);
       }
-      /* WHATWG "special authority ignoring"：special scheme 后无 '//' 时，
-       * 第一个路径段即 host（'http:foo' → 'http://foo/'、'http:/foo' → 'http://foo/'）。
-       * 非 special scheme（mailto:/data: 等）保持原样。 */
-      const SPECIAL_SCHEMES = { http: 1, https: 1, ws: 1, wss: 1, ftp: 1 };
+      /* WHATWG "special authority ignoring": for a special scheme without '//',
+       * the first path segment is the host ('http:foo' -> 'http://foo/',
+       * 'http:/foo' -> 'http://foo/'). Non-special schemes (mailto:/data: etc.)
+       * are left as-is. */
       const protoName = protocol ? protocol.toLowerCase() : '';
       if (protoName && SPECIAL_SCHEMES[protoName] && !host && path) {
         let rest = path;
@@ -270,7 +308,7 @@ export function setupURL() {
         if (sl < 0) { host = rest; path = '/'; }
         else { host = rest.slice(0, sl); path = rest.slice(sl); }
       }
-      /* special scheme（file 除外）必须有非空 host；空 host 抛 TypeError */
+      /* A special scheme (except file) must have a non-empty host; empty host throws TypeError */
       if (protoName && SPECIAL_SCHEMES[protoName] && !host && protoName !== 'file') {
         throw new TypeError('Invalid URL: ' + url);
       }
@@ -299,22 +337,22 @@ export function setupURL() {
 
       // Store parsed components
       this._protocol = (protocol || '').toLowerCase();
-      this._username = username || '';
-      this._password = password || '';
-      /* host 统一 lowercase（含 IPv6 十六进制）；port 校验 0-65535 */
+      this._username = percentEncode(username || '', USERINFO_SET);
+      this._password = percentEncode(password || '', USERINFO_SET);
+      /* host is lowercased uniformly (including IPv6 hex); port validated 0-65535 */
       const hostName = host ? String(host).toLowerCase() : '';
       let portStr = port || '';
       if (portStr !== '') {
         const portNum = Number(portStr);
         if (!Number.isInteger(portNum) || portNum < 0 || portNum > 65535) {
-          portStr = '';   /* 越界 → 忽略（validation error） */
+          portStr = '';   /* Out of range -> ignore (validation error) */
         }
       }
       this._host = hostName;
-      this._port = portStr;
-      this._pathname = path || '/';
-      this._search = query || '';
-      this._hash = hash || '';
+      this._port = stripDefaultPort(this._protocol, portStr);
+      this._pathname = percentEncode(path || '/', PATH_SET);
+      this._search = percentEncode(query || '', QUERY_SET + ((SPECIAL_SCHEMES[protoName] || protoName === 'file') ? "'" : ''));
+      this._hash = percentEncode(hash || '', FRAGMENT_SET);
 
       // Create searchParams with back-link
       this._searchParams = new URLSearchParams(this._search);
@@ -351,8 +389,10 @@ export function setupURL() {
     }
 
     get origin() {
-      if (!this._host) return '';
-      return this._protocol + '//' + this._host + (this._port ? ':' + this._port : '');
+      // Opaque origins (file:, data:, no authority) serialize as "null".
+      if (this._protocol === 'file' || !this._host) return 'null';
+      // _protocol stores the bare scheme ("http"); origin needs "http://".
+      return this._protocol + '://' + this._host + (this._port ? ':' + this._port : '');
     }
 
     get protocol() { return this._protocol + ':'; }
@@ -373,6 +413,8 @@ export function setupURL() {
       v = String(v).toLowerCase();
       if (v.endsWith(':')) v = v.slice(0, -1);
       this._protocol = v;
+      // The spec drops a port that became the new scheme's default.
+      this._port = stripDefaultPort(v, this._port);
     }
 
     set username(v) {
@@ -387,7 +429,7 @@ export function setupURL() {
       v = String(v);
       let hostPart = v, portPart = '';
       if (v[0] === '[') {
-        /* IPv6 括号形式：[::1] 或 [::1]:8080 */
+        /* Bracketed IPv6 form: [::1] or [::1]:8080 */
         const close = v.indexOf(']');
         if (close >= 0) {
           hostPart = v.slice(0, close + 1);
@@ -403,10 +445,10 @@ export function setupURL() {
       }
       if (portPart !== '') {
         const pn = Number(portPart);
-        if (!Number.isInteger(pn) || pn < 0 || pn > 65535) return;   /* 非法 → no-op */
+        if (!Number.isInteger(pn) || pn < 0 || pn > 65535) return;   /* Invalid -> no-op */
       }
       this._host = hostPart.toLowerCase();
-      this._port = portPart === '' ? '' : String(Number(portPart));
+      this._port = stripDefaultPort(this._protocol, portPart === '' ? '' : String(Number(portPart)));
     }
 
     set hostname(v) {
@@ -418,19 +460,21 @@ export function setupURL() {
       if (v === '') { this._port = ''; return; }
       const pn = Number(v);
       if (Number.isInteger(pn) && pn >= 0 && pn <= 65535) {
-        this._port = String(pn);
+        this._port = stripDefaultPort(this._protocol, String(pn));
       }
-      /* 非法端口：no-op（规范） */
+      /* Invalid port: no-op (per spec) */
     }
 
     set pathname(v) {
       v = String(v);
-      this._pathname = v[0] === '/' ? v : '/' + v;
+      this._pathname = percentEncode(v[0] === '/' ? v : '/' + v, PATH_SET);
     }
 
     set search(v) {
       v = String(v);
-      this._search = v[0] === '?' ? v.slice(1) : v;
+      const q = v[0] === '?' ? v.slice(1) : v;
+      // Same encoding as the parser (special schemes also encode "'").
+      this._search = percentEncode(q, QUERY_SET + ((SPECIAL_SCHEMES[this._protocol] || this._protocol === 'file') ? "'" : ''));
       /* Update existing searchParams in-place (keeps the back-link) */
       if (this._searchParams) {
         this._searchParams._params = [];
@@ -440,7 +484,7 @@ export function setupURL() {
 
     set hash(v) {
       v = String(v);
-      this._hash = v[0] === '#' ? v.slice(1) : v;
+      this._hash = percentEncode(v[0] === '#' ? v.slice(1) : v, FRAGMENT_SET);
     }
 
     set href(v) {
@@ -450,7 +494,9 @@ export function setupURL() {
     toString() {
       let result = this._protocol + ':';
 
-      if (this._host) {
+      /* Special schemes always serialize the authority, even with an empty host:
+       * file URLs are file:///path, and Node's url.pathToFileURL relies on it. */
+      if (this._host || this._protocol === 'file') {
         result += '//';
         if (this._username) {
           result += this._username;

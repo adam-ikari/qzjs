@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 "use strict";
-/* 有限 number 的 %（含零余数）应留在 wasm，且零余数符号随被除数（-4%2 === -0）。 */
+/* Finite number % (including zero remainders) must stay in wasm, and the zero remainder takes the dividend's sign (-4%2 === -0). */
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

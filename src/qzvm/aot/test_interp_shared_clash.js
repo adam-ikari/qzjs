@@ -1,7 +1,8 @@
-// 定向诊断：modInterpBindings 的 clash 检查。构造「wasm 函数 inc() 突变模块级可变 `counter`」+
-//「async 闭包 readAsync()（modInterpBinding）读同一变量」。
-// 期望：clash 检查捕获 → 整模块退 interp（单域，无双状态）→ 零漂移。若未捕获（partial），则运行期漂移。
-//   运行：node src/qzvm/aot/test_interp_shared_clash.js   （0 = 冲突被捕获/无漂移；2 = 漂移复现）
+// Targeted diagnosis: modInterpBindings clash check. Constructs "wasm function inc() mutates the
+// module-level mutable `counter`" + "async closure readAsync() (modInterpBinding) reads the same variable".
+// Expected: clash check catches it → whole module falls back to interp (single domain, no dual state) → zero drift.
+// If not caught (partial), drift appears at runtime.
+//   Run: node src/qzvm/aot/test_interp_shared_clash.js   (0 = clash caught/no drift; 2 = drift reproduced)
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
@@ -34,11 +35,11 @@ console.log("  whole-module interp? " + (wholeModule ? "YES (clash caught -> rol
   if (r.interpJs) qz.bindInterp(imap);
   qz.bindClasses(instance.exports, r.classMeta);
 
-  // inc：整模块 interp 时走 interp 副本；partial 时走 wasm 导出。
+  // inc: uses the interp copy when whole-module interp; the wasm export when partial.
   const inc = wholeModule ? imap.inc : instance.exports.inc;
   let wasmCounter = 0;
   for (let i = 0; i < 3; i++) { const v = inc(wholeModule ? undefined : qz._fromJS(0)); const n = typeof v === "bigint" ? Number(v) : v; if (Number.isFinite(n)) wasmCounter = n; }
-  // readAsync：读 interp 副本。整模块 interp 时 inc 与 readAsync 同一副本 → 必然一致。
+  // readAsync: reads the interp copy. Under whole-module interp, inc and readAsync share one copy → always consistent.
   const interpCounter = await imap.readAsync();
   const drift = wasmCounter !== interpCounter && !wholeModule;
   console.log("  inc counter =", Number(wasmCounter), "| readAsync() =", interpCounter);

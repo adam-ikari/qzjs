@@ -1,19 +1,19 @@
-// 差分审计语料（第四十五批）：类静态字段的「类键」与静态方法内 this 的接收者语义。
-// 本轮修复的静默错值：
-//   1) in-module（C 档）静态字段表以 clsId 为类键，静态初始化写入却用类名 strId →
-//      `this.x`（static_get_dyn 按 clsId 查）在 strId(类名)≠clsId 时静默读 0。
-//      现两档统一经 _staticClassKey（C 档 clsId / 独立档类名 strId）。
-//   2) 静态方法/访问器内 this.x 的接收者是运行时代（B 继承 A.m 时 this = B）：
-//      写 this.x 曾落到定义类 A（A/B 双错）→ 新增 static_set_dyn 写接收者自有静态；
-//      C 档 static_get_dyn 曾不沿父链查 → 派生类读父类静态字段静默 0。
-//   3) 静态 getter/setter 直调路径 self 曾传 undefined（setter 内 this.x 写无效）；
-//      且只初始化接收者自身的静态 → 父链字段未初始化（undefined）。现 self = 接收者类、
-//      守卫覆盖整条父链（_emitStaticsChainGuard）。
-//   4) this.#n（静态方法内私有静态）曾按实例字段槽读 → 静默 undefined；现走
-//      static_get_dyn(#定义类#名)。
-// 类表达式的静态字段/静态块：静态表按类名共享且只初始化一次，但类表达式每次求值、
-// 嵌套 class 每次进入定义点都应有独立静态状态 → 此前静默串味/读不到初值；
-// 现仅支持模块顶层 `const/let C = class {…}`（求值一次、类名稳定），其余编译期 loud。
+// Differential audit corpus (batch 45): the "class key" of class static fields and the receiver semantics of `this` inside static methods.
+// Silent wrong values fixed this round:
+//   1) The in-module (C tier) static field table keys by clsId, but static initialization wrote with the class-name strId ->
+//      `this.x` (looked up by clsId in static_get_dyn) silently read 0 when strId(class name) != clsId.
+//      Both tiers now go through _staticClassKey (clsId in the C tier / class-name strId in the standalone tier).
+//   2) The receiver of this.x inside static methods/accessors is the runtime class (when B inherits A.m, this = B):
+//      writing this.x used to land on the defining class A (both A and B wrong) -> static_set_dyn was added to write the receiver's own statics;
+//      in the C tier static_get_dyn did not walk the parent chain -> a derived class silently read 0 for a parent static field.
+//   3) The direct-call path for static getters/setters used to pass undefined as self (writes to this.x inside the setter had no effect);
+//      and only the receiver's own statics were initialized -> parent-chain fields stayed uninitialized (undefined). self = receiver class now,
+//      with the guard covering the whole parent chain (_emitStaticsChainGuard).
+//   4) this.#n (a private static inside a static method) used to read the instance field slot -> silent undefined; it now goes through
+//      static_get_dyn(#defining class#name).
+// Static fields/static blocks of class expressions: the static table is shared by class name and initialized only once, but a class expression is evaluated every time
+// and a nested class should have independent static state each time its definition point is entered -> previously they silently bled together or missed initial values;
+// only module-top-level `const/let C = class {...}` (evaluated once, stable class name) is supported now; everything else is loud at compile time.
 module.exports = [
   { name: "static-plain-this-after-preceding-class", fn: "run", ts: `
 class B { static y = 1; }

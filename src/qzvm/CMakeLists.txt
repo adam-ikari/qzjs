@@ -52,15 +52,17 @@ if(QZ_IN_MODULE)
         ${CMAKE_CURRENT_SOURCE_DIR}/context.c
         ${CMAKE_CURRENT_SOURCE_DIR}/vm_core.c
         ${CMAKE_CURRENT_SOURCE_DIR}/ext_lifecycle.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/guest_entry.c)
+        ${CMAKE_CURRENT_SOURCE_DIR}/guest_entry.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../ext/qz_text_encoding.c)
     # QZ_WITH_* 全 0：内核不引任何扩展符号（qz_default_exts 全 NULL 槽）。
     # QZ_VM_GUEST 下发条件编译；QZ_EXTENSIONS 留默认（QZ_EXT_IF_WITH 解析为
     # NULL 占位，不引用未编入的扩展符号）。
     target_compile_definitions(qzvm-guest PRIVATE
+        _POSIX_C_SOURCE=200809L
         QZ_VM_GUEST
         QZ_WITH_WAMR=0 QZ_WITH_WASM3=0
         QZ_WITH_COMPRESS=0 QZ_WITH_CRYPTO_EXT=0 QZ_WITH_TEXTCODEC=0
-        QZ_WITH_TLS=0 QZ_WITH_NONUTF_ENCODINGS=0 QZ_WITH_SQLITE=0
+        QZ_WITH_TLS=0 QZ_WITH_NONUTF_ENCODINGS=1 QZ_WITH_SQLITE=0
         QZ_POLYFILL_MODE=0)
     # include 根：src/（"base/qz_rt.h"）、include/（"qzjs/..."）、
     # deps/quickjs-ng（<quickjs.h>）。QUICKJS_DIR 顶层 add_subdirectory 前设。
@@ -86,6 +88,10 @@ if(QZ_IN_MODULE)
     target_link_options(qzvm-guest PRIVATE
         -mexec-model=reactor
         -Wl,--initial-memory=67108864
+        # wasm-ld 默认栈 64 KiB，QuickJS 默认允许 1 MiB C 栈；不显式加大时
+        # 深层 JS 调用会先冲穿阴影栈写坏 .bss/全局状态而不是抛栈溢出。
+        # guest_entry.c 把 QuickJS 栈上限设为 512 KiB，留出宿主 wasm 栈余量。
+        -Wl,-z,stack-size=2097152
         -Wl,--export=malloc -Wl,--export=free
         # M6b: 导出 funcref 表供 emitter 产物 import 共享（跨模块 call_indirect
         # 回调闭包体/类方法）。表内本模块函数由 wasm-ld 自动填 elem 段；
@@ -105,12 +111,14 @@ if(QZ_IN_MODULE)
             ${CMAKE_CURRENT_SOURCE_DIR}/vm_core.c
             ${CMAKE_CURRENT_SOURCE_DIR}/ext_lifecycle.c
             ${CMAKE_CURRENT_SOURCE_DIR}/guest_entry.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/guest_qzjs_host.c)
+            ${CMAKE_CURRENT_SOURCE_DIR}/guest_qzjs_host.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../ext/qz_text_encoding.c)
         target_compile_definitions(qzvm-qzjs-guest PRIVATE
+            _POSIX_C_SOURCE=200809L
             QZ_VM_GUEST QZ_QZJS_GUEST
             QZ_WITH_WAMR=0 QZ_WITH_WASM3=0
             QZ_WITH_COMPRESS=0 QZ_WITH_CRYPTO_EXT=0 QZ_WITH_TEXTCODEC=0
-            QZ_WITH_NONUTF_ENCODINGS=0 QZ_WITH_SQLITE=0 QZ_WITH_TLS=0
+            QZ_WITH_NONUTF_ENCODINGS=1 QZ_WITH_SQLITE=0 QZ_WITH_TLS=0
             QZ_POLYFILL_MODE=0)
         target_include_directories(qzvm-qzjs-guest PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/..
@@ -124,6 +132,7 @@ if(QZ_IN_MODULE)
         target_link_options(qzvm-qzjs-guest PRIVATE
             -mexec-model=reactor
             -Wl,--initial-memory=67108864
+            -Wl,-z,stack-size=2097152
             -Wl,--export=malloc -Wl,--export=free
             -Wl,--export-table
             -Wl,--growable-table

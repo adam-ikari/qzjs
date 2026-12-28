@@ -1,5 +1,5 @@
-// test_sqlite_gtest.cpp — QZ_WITH_SQLITE 的扩展契约：内存/文件库、绑定类型、
-// 查询结果形状、错误可捕获、非法路径。
+// test_sqlite_gtest.cpp -- the QZ_WITH_SQLITE extension contract: in-memory/file databases, bound types,
+// query result shapes, catchable errors, invalid paths.
 #include "test_host.h"
 #include <string>
 
@@ -13,12 +13,12 @@ protected:
     }
     void TearDown() override { host_destroy(h); }
 
-    /* 语句：只看成功与否 */
+    /* statement: only care whether it succeeds */
     void run(const char *code) {
         std::string out;
         EXPECT_TRUE(host_eval(h, code, &out)) << out;
     }
-    /* 表达式：取解码后的值 */
+    /* expression: take the decoded value */
     std::string val(const char *code) {
         std::string out;
         EXPECT_TRUE(host_value(h, code, &out)) << out;

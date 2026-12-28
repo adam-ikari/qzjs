@@ -140,8 +140,9 @@ function buildNumericVars(f, checker) {
     const walk = (n) => {
         if (!n) return;
         if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
-            // 显式 : number 注解优先（LICM 外提的合成声明带此注解；AST 重建后 checker
-            // 可能无符号信息，此时按注解认定 numeric，与 TS 类型系统一致）。
+            // Explicit : number annotation wins (LICM-hoisted synthetic declarations carry it;
+            // after AST reconstruction the checker may lack symbol info, so trust the annotation
+            // as numeric, consistent with the TS type system).
             if (n.type && n.type.kind === ts.SyntaxKind.NumberKeyword) {
                 numericVars.add(n.name.text);
             } else if (checker && isNumericTypeAt(n.name, checker, ts)) {

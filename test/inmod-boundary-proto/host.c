@@ -1,11 +1,11 @@
-/* in-module 跨界 ABI 原型宿主驱动（对应 IN_MODULE_DESIGN.md §10）
+/* in-module cross-boundary ABI prototype host driver (see IN_MODULE_DESIGN.md section 10)
  *
- * 用 vendored WAMR (libiwasm.a) 加载 guest.wasm，注册 qz_host.* natives，
- * 验证：
- *   (1) guest 经 import 调宿主（greet → qz_host.log）
- *   (2) 回流形态：pull_now → qz_host.now → 写回内存 → host 侧读回
+ * Uses the vendored WAMR (libiwasm.a) to load guest.wasm and register qz_host.* natives,
+ * verifying:
+ *   (1) the guest calls the host through imports (greet -> qz_host.log)
+ *   (2) reflow shape: pull_now -> qz_host.now -> write back to memory -> host reads it back
  *
- * §10.4 的"import 拉"模型：host 不持 JSValue，只搬字节。此原型无 JS。
+ * The section 10.4 "import pull" model: the host holds no JSValue, it moves bytes only. No JS in this prototype.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,9 +14,9 @@
 #include <time.h>
 #include "wasm_export.h"
 
-/* ---- 宿主能力实现（§10.3 原语） ---- */
+/* ---- host capability implementations (section 10.3 primitives) ---- */
 
-/* qz_host.log(level, ptr, len) —— 从 wasm 内存读字节，不碰 JSValue */
+/* qz_host.log(level, ptr, len) - read bytes from wasm memory, never touch JSValue */
 static void host_log(wasm_exec_env_t exec_env, int32_t level, int32_t ptr, int32_t len)
 {
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
@@ -28,7 +28,7 @@ static void host_log(wasm_exec_env_t exec_env, int32_t level, int32_t ptr, int32
     fflush(out);
 }
 
-/* qz_host.now() -> i64 —— 宿主时钟（模拟 uv_now / uv_hrtime） */
+/* qz_host.now() -> i64 - host clock (mimics uv_now / uv_hrtime) */
 static int64_t host_now(wasm_exec_env_t exec_env)
 {
     (void)exec_env;
@@ -37,7 +37,7 @@ static int64_t host_now(wasm_exec_env_t exec_env)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* 注册表：逻辑名 → 实现 + WAMR 签名串 */
+/* registry: logical name -> implementation + WAMR signature string */
 static NativeSymbol qz_host_natives[] = {
     { "log", (void *)host_log, "(iii)", NULL },
     { "now", (void *)host_now, "()I",   NULL },  /* I = i64 */
@@ -48,7 +48,7 @@ int main(int argc, char **argv)
     const char *wasm_path = (argc > 1) ? argv[1] : "guest.wasm";
     char err[256];
 
-    /* 读 wasm 文件 */
+    /* read the wasm file */
     FILE *f = fopen(wasm_path, "rb");
     if (!f) { fprintf(stderr, "open %s: %m\n", wasm_path); return 1; }
     fseek(f, 0, SEEK_END);
@@ -58,7 +58,7 @@ int main(int argc, char **argv)
     if (fread(buf, 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "read failed\n"); return 1; }
     fclose(f);
 
-    /* 初始化 WAMR + 注册 natives（§10.3：import module 名 "qz_host"） */
+    /* init WAMR + register natives (section 10.3: import module name "qz_host") */
     RuntimeInitArgs init;
     memset(&init, 0, sizeof(init));
     init.mem_alloc_type = Alloc_With_System_Allocator;
@@ -72,7 +72,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    /* 加载 + 实例化 */
+    /* load + instantiate */
     wasm_module_t module = wasm_runtime_load(buf, (uint32_t)n, err, sizeof(err));
     if (!module) { fprintf(stderr, "load failed: %s\n", err); return 1; }
     wasm_module_inst_t inst = wasm_runtime_instantiate(module, 8192, 8192, err, sizeof(err));
@@ -80,18 +80,18 @@ int main(int argc, char **argv)
     wasm_exec_env_t env = wasm_runtime_create_exec_env(inst, 8192);
     if (!env) { fprintf(stderr, "create_exec_env failed\n"); return 1; }
 
-    /* ---- 验证 1：同步跨界调宿主 log ---- */
-    printf("=== 验证 1: guest → qz_host.log ===\n");
+    /* ---- check 1: synchronous cross-boundary call to host log ---- */
+    printf("=== check 1: guest -> qz_host.log ===\n");
     wasm_function_inst_t greet = wasm_runtime_lookup_function(inst, "greet");
     if (!greet) { fprintf(stderr, "lookup greet failed\n"); return 1; }
     if (!wasm_runtime_call_wasm(env, greet, 0, NULL)) {
         fprintf(stderr, "call greet failed: %s\n", wasm_runtime_get_exception(inst));
         return 1;
     }
-    printf("  → greet 调用成功（上方 stderr 应见 'hello from wasm guest'）\n");
+    printf("  -> greet call succeeded (stderr above should show 'hello from wasm guest')\n");
 
-    /* ---- 验证 2：回流形态（host 值 → wasm 内存 → host 读回） ---- */
-    printf("=== 验证 2: guest 调 qz_host.now 并写回内存 ===\n");
+    /* ---- check 2: reflow shape (host value -> wasm memory -> host reads back) ---- */
+    printf("=== check 2: guest calls qz_host.now and writes back to memory ===\n");
     wasm_function_inst_t pull = wasm_runtime_lookup_function(inst, "pull_now");
     if (!pull) { fprintf(stderr, "lookup pull_now failed\n"); return 1; }
     uint32_t results[1] = {0};
@@ -101,10 +101,10 @@ int main(int argc, char **argv)
     }
     int32_t buf_ptr = (int32_t)results[0];
     int64_t *t = (int64_t *)wasm_runtime_addr_app_to_native(inst, (uint64_t)buf_ptr);
-    printf("  → pull_now 返回 buf_ptr=%d, 读回 i64 now=%lld\n", buf_ptr, (long long)*t);
-    printf("  → host 侧从 wasm 内存读到值（无 JSValue，纯字节）\n");
+    printf("  -> pull_now returned buf_ptr=%d, read back i64 now=%lld\n", buf_ptr, (long long)*t);
+    printf("  -> host side read the value from wasm memory (no JSValue, pure bytes)\n");
 
-    printf("\nOK: 跨界 ABI 原型两条路径均通\n");
+    printf("\nOK: both cross-boundary ABI prototype paths work\n");
 
     wasm_runtime_destroy_exec_env(env);
     wasm_runtime_deinstantiate(inst);

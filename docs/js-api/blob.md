@@ -53,15 +53,6 @@ let bytes = new Uint8Array(buffer);
 console.log(bytes[0]); // 72 (ASCII 'H')
 ```
 
-### bytes()
-
-Returns a `Uint8Array` directly (newer API, alternative to `arrayBuffer`):
-
-```js
-let bytes = await blob.bytes();
-console.log(bytes); // Uint8Array(13)
-```
-
 ### slice(start?, end?, contentType?)
 
 Create a new Blob from a range of the original:
@@ -69,17 +60,6 @@ Create a new Blob from a range of the original:
 ```js
 let partial = blob.slice(0, 5);  // "Hello"
 let withType = blob.slice(7, 12, 'text/html');  // "World"
-```
-
-### stream()
-
-Returns a `ReadableStream` of the blob data:
-
-```js
-let stream = blob.stream();
-let reader = stream.getReader();
-let { value } = await reader.read();
-// value is Uint8Array
 ```
 
 ## File
@@ -103,7 +83,7 @@ file.size;            // 14
 file.type;            // "text/plain"
 ```
 
-File inherits all Blob methods (`text()`, `arrayBuffer()`, `bytes()`, `slice()`, `stream()`).
+File inherits all Blob methods (`text()`, `arrayBuffer()`, `slice()`).
 
 ## FormData
 

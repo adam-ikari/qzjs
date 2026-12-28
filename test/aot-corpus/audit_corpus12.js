@@ -1,4 +1,4 @@
-// 差分审计语料（第十二批）：>4 形参闭包 ABI / 调用元数语义 / rest·默认值·解构形参组合 / 高阶函数。
+// Differential audit corpus (batch 12): closure ABI for >4 parameters / call arity semantics / rest, default and destructured parameter combinations / higher-order functions.
 module.exports = [
   { name: "many-params-nested-decl", fn: "f", ts: `export function f(): any {
   function six(a: any, b: any, c: any, d: any, e: any, g: any): any { return [a, b, c, d, e, g].join("-"); }

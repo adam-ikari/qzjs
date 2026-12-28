@@ -1,4 +1,4 @@
-// 差分审计语料（第三十一批）：数组高维/嵌套、正则进阶、错误处理矩阵、数值边界、字符串 Unicode/编码、日期/时间（loud 观察）、生成器/异步（loud 观察）、类静态&继承进阶、函数参数边界。
+// Differential audit corpus (batch 31): high-dimensional/nested arrays, advanced regexp, error handling matrix, numeric edges, string Unicode/encoding, date/time (loud observation), generators/async (loud observation), advanced class statics & inheritance, function parameter edges.
 module.exports = [
   { name: "array-nested-matrix", fn: "f", ts: `export function f(): any {
   const out: any = [];

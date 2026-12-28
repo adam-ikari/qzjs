@@ -15,7 +15,7 @@ flowchart TB
     subgraph B["WinterTC 运行时"]
         direction LR
         C["fetch<br/>console<br/>URL<br/>qzjs.fs"]
-        D["crypto<br/>timers<br/>Blob<br/>qzjs.store"]
+        D["crypto<br/>timers<br/>Blob<br/>qzjs.storage"]
         E["streams<br/>TextEncoder<br/>EventTarget<br/>navigator"]
     end
     B --> G["运行时自有的 libuv 循环<br/>（ISOLATED: qzjs-rt 进程 · THREAD: 内部 qzjs 线程）"]
@@ -33,7 +33,7 @@ qzjs 实现的 WinterCG 兼容 Web API 子集。
 |-----|--------|
 | [console](/zh/js-api/console) | `console` |
 | [performance](/zh/js-api/performance) | `performance` |
-| [timers](/zh/js-api/timers) | `setTimeout`、`setInterval`、`clearTimeout`、`clearInterval` |
+| [timers](/zh/js-api/timers) | `setTimeout`、`setInterval`、`clearTimeout`、`clearInterval`、`setImmediate`、`clearImmediate`、`requestAnimationFrame`、`cancelAnimationFrame` |
 | [EventTarget](/zh/js-api/events) | `EventTarget`、`Event`、`CustomEvent`、`ErrorEvent` |
 | [AbortController](/zh/js-api/abort) | `AbortController`、`AbortSignal`、`DOMException` |
 | [URL](/zh/js-api/url) | `URL`、`URLSearchParams`、`URLPattern` |
@@ -81,9 +81,9 @@ qzjs 目标是 [WinterTC](https://wintercg.org/) 兼容性 — 与 Cloudflare Wo
 
 以下浏览器 API 被明确排除：
 
-- **DOM**：`document`、`window`、`HTMLElement`、全局对象上的 `addEventListener`
+- **DOM**：`document`、`window`、`HTMLElement`
 - **CSS**：`CSSStyleSheet`、`getComputedStyle`、CSSOM
-- **布局**：`requestAnimationFrame`、`IntersectionObserver`、`ResizeObserver`
+- **布局**：`IntersectionObserver`、`ResizeObserver`
 - **媒体**：`WebRTC`、`AudioContext`
 - **存储**：`indexedDB`（用 `qzjs.storage`）
 
@@ -109,7 +109,7 @@ let url = new URL('https://example.com/path?key=value');
 console.log(url.searchParams.get('key')); // "value"
 
 // 文件系统（平台扩展）
-let content = await qzjs.fs.read('/app/config.json');
+let content = await qzjs.fs.readFile('/app/config.json');
 
 // 存储（平台扩展）
 await qzjs.storage.set('session_token', 'abc123');

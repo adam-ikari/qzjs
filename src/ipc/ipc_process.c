@@ -24,7 +24,7 @@
 #include <sys/socket.h>
 #include <poll.h>
 #include <time.h>
-#include <sched.h>   /* sched_yield: qz_proc_ping 的自旋等待 */
+#include <sched.h>   /* sched_yield: spin wait in qz_proc_ping */
 #include <stdio.h>
 
 /* ── Helpers ── */
@@ -158,12 +158,14 @@ size_t qz_ipc_build_ack(char *out, size_t cap, int ok)
 
 /* ── Handshake / ack parsing ──
  *
- * 为何必须在 C 层：两个调用点都在 JS 不可重入窗口——父进程 qz_proc_spawn
- * 的同步握手窗口、子进程 rt_main 的启动顺序 handshake/ack（生命周期步骤 2）
- * 先于 qz_t init（步骤 3），JS context 尚不存在，JS_ParseJSON 不可用
- * （裁决：docs/architecture/c-js-layering.md §6.6）。字段提取用 vendored
- * cJSON（用户指令：不手写）。消息由本文件 build_handshake/build_ack 生成，
- * 格式自产自销。 */
+ * Why this must live in C: both call sites are in windows where JS is not
+ * reentrant -- the synchronous handshake window of the parent's qz_proc_spawn, and
+ * the child's rt_main startup order, where handshake/ack (lifecycle step 2) comes
+ * before qz_t init (step 3), so no JS context exists yet and JS_ParseJSON is
+ * unavailable (ruling: docs/architecture/c-js-layering.md §6.6). Field extraction
+ * uses vendored cJSON (user instruction: do not hand-roll). The messages are produced
+ * by build_handshake/build_ack in this file, so the format is self-produced and
+ * self-consumed. */
 
 int qz_ipc_parse_handshake(const char *json, int *out_v,
                              int *out_role, int *out_id)
@@ -200,9 +202,10 @@ int qz_ipc_parse_ack(const char *json, int *out_ok, int *out_v)
     return rc;
 }
 
-/* 跨层 ping 的 "tp" 数组提取（{"qzjs":1,"ping":N,"tp":[...]} / PONG 回显同
- * 字段）。返回元素数（0 = 无 tp = 单跳形态）。栈缓冲 + cJSON（与 classify
- * 同裁决：不手写解析）；读回调/主RT g_rx 两侧共用。 */
+/* Extract the "tp" array of a cross-level ping ({"qzjs":1,"ping":N,"tp":[...]} / same
+ * field echoed in PONG). Returns the element count (0 = no tp = single-hop form).
+ * Stack buffer + cJSON (same ruling as classify: no hand-rolled parsing); shared by
+ * the read callback and main RT g_rx sides. */
 int qz_ipc_ping_tp(const uint8_t *payload, uint32_t len,
                      int32_t *out, int cap)
 {
@@ -309,10 +312,11 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
     int kill_err = QZ_ERR_GENERIC;   /* refined per failure cause below */
 
     int oom = 0;
-    /* strict 模式：忽略 JS 传的任意 binary_path（那等于任意 execv）。强制走
-     * resolve_binary(NULL) 的默认链——QZ_RT_SERVER / /proc/self/exe 旁挂的
-     * qzjs-rt / 编译期 QZ_RT_PATH，三者都是宿主控制的路径，不是 JS 能选的。
-     * 嵌套 worker（再 spawn）因此照常可用。 */
+    /* strict mode: ignore any binary_path from JS (that would be arbitrary execv).
+     * Force the default chain of resolve_binary(NULL) -- QZ_RT_SERVER / the qzjs-rt
+     * sitting next to /proc/self/exe / the compile-time QZ_RT_PATH; all three are
+     * host-controlled paths, not something JS can choose. Nested workers (spawning
+     * again) therefore keep working. */
     if (parent && parent->config.strict_mode) exe = NULL;
     char *path = resolve_binary(exe, &oom);
     if (!path) return oom ? QZ_ERR_NO_MEMORY : QZ_ERR_NOT_FOUND;
@@ -338,10 +342,11 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
     if (pid == 0) {
         /* ── Child ── */
         close(sv[0]);
-        /* 固定子端通道 fd：调用方拼的 argv 里 --parent-fd 写的是
-         * QZ_IPC_CHANNEL_FD（3），故 exec 前必须把 socketpair 子端搬到该
-         * fd。dup2 无条件覆盖（child 拥有自己的 fd 表）并自动清除 CLOEXEC；
-         * sv[1] 恰为固定 fd 时已在上方清过 CLOEXEC，直接保留。 */
+        /* Fixed child channel fd: caller-built argv writes --parent-fd as
+         * QZ_IPC_CHANNEL_FD (3), so before exec the child end of the socketpair must be
+         * moved onto that fd. dup2 overwrites unconditionally (the child has its own fd
+         * table) and clears CLOEXEC automatically; if sv[1] already is the fixed fd,
+         * CLOEXEC was cleared above, so just keep it. */
         if (sv[1] != QZ_IPC_CHANNEL_FD) {
             dup2(sv[1], QZ_IPC_CHANNEL_FD);
             close(sv[1]);
@@ -361,12 +366,12 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
         close(sv[0]);
         goto kill_fail;
     }
-    proc->pipe_inited = 1;   /* init 过即标记：free 时须 uv_close 该 handle */
-    /* Outbound spill-buffer flush timer (lossless backpressure). 紧随 pipe
-     * init：qz_proc_free 以 pipe_inited 为"pipe 与 tx timer 均已 init"的
-     * 不变量（两者都要 uv_close，proc 内存在最后一个 close 回调里释放）。
-     * 若排在 pipe_open 之后，pipe_open 失败走 kill_fail → free 会对未 init
-     * 的 timer 调 uv_close → UB。 */
+    proc->pipe_inited = 1;   /* mark once inited: free must uv_close this handle */
+    /* Outbound spill-buffer flush timer (lossless backpressure). Right after pipe
+     * init: qz_proc_free relies on pipe_inited as the invariant "pipe and tx timer
+     * are both inited" (both must be uv_close'd; proc memory is freed in the last
+     * close callback). If this came after pipe_open, a pipe_open failure would take
+     * kill_fail → free, which would uv_close an uninited timer → UB. */
     proc->tx.fd = -1;
     uv_timer_init(loop, &proc->tx.timer);
     if (uv_pipe_open(&proc->pipe, sv[0]) != 0) {
@@ -392,8 +397,9 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
             goto kill_fail;
         }
     }
-    /* 启动字节码（二进制）：紧跟源码帧之后写。child 端按 --script-stdin /
-     * --bytecode-stdin 两个 flag 各读一帧，顺序固定为「源码 → 字节码」。 */
+    /* Startup bytecode (binary): written right after the source frame. The child reads
+     * one frame per flag (--script-stdin / --bytecode-stdin) in the fixed order
+     * "source → bytecode". */
     if (bytecode_src && bytecode_len > 0) {
         if (qz_ipc_write_frame_deadline(sv[0], (const uint8_t *)bytecode_src,
                                         bytecode_len, startup_deadline) < 0) {
@@ -403,8 +409,9 @@ int qz_proc_spawn(qz_t *parent, qz_proc_t *proc,
     }
 
     /* ── Handshake (§3.3): child sends first, parent validates, replies ack.
-     * 仅当 require_handshake 且 role>=0（调用方要求 qzjs 信封协议握手）；
-     * 任意可执行文件（不 speak 信封协议）以 require_handshake=0 直接 RUN。 */
+     * Only when require_handshake and role>=0 (the caller wants the qzjs envelope
+     * protocol handshake); an arbitrary executable (one that does not speak the
+     * envelope protocol) runs directly with require_handshake=0. */
     if (require_handshake && role >= 0) {
         uv_os_fd_t osfd;
         int pfd;
@@ -479,8 +486,9 @@ kill_fail:
         if (kr == 0 || errno == ESRCH) proc_reap_blocking(proc->pid);
         proc->pid = -1;
     }
-    /* 不在此 uv_close：pipe 已在 loop 上，调用方随后 qz_proc_free 会统一
-     * uv_close(proc_on_closed) 异步回收 proc 内存。二次 close 会 assert。 */
+    /* Do not uv_close here: the pipe is already on the loop, and the caller's
+     * subsequent qz_proc_free will uv_close(proc_on_closed) uniformly and reclaim
+     * proc memory asynchronously. A second close would assert. */
     return kill_err;
 }
 
@@ -583,9 +591,11 @@ static void qz_tx_flush(qz_tx_t *tx)
         ssize_t n = send(tx->fd, tx->buf + off, tx->len - off, MSG_NOSIGNAL);
         if (n < 0) {
             if (errno == EINTR) continue;
-            /* ENOBUFS 是 socket 缓冲耗尽（同 EAGAIN），不是永久错误——libuv
-             * uv__try_write 也把 ENOBUFS 当背压。硬当错误会把整个 spill buffer
-             * 丢弃：洪水下间歇性丢帧 → echo 数不清 → 挂死。 */
+            /* ENOBUFS is socket-buffer exhaustion (same as EAGAIN), not a permanent
+             * error -- libuv's uv__try_write also treats ENOBUFS as backpressure.
+             * Treating it as an error would drop the whole spill buffer:
+             * intermittent frame loss under flood → echo counts no longer add up →
+             * hang. */
             if (errno == EAGAIN || errno == EWOULDBLOCK ||
                 errno == ENOBUFS) break;
             /* EPIPE/ECONNRESET: peer gone — drop the backlog; the read side
@@ -676,7 +686,7 @@ int qz_proc_post(qz_proc_t *proc,
                            payload, payload_len);
 }
 
-/* 宿主侧：M-P2 CONTROL 协议消息（source=宿主 0, target=主RT 1）。 */
+/* Host side: M-P2 CONTROL protocol message (source=host 0, target=main RT 1). */
 int qz_proc_post_ctl(qz_proc_t *proc, const char *json)
 {
     if (!json) return -1;
@@ -688,11 +698,12 @@ int qz_proc_post_ctl(qz_proc_t *proc, const char *json)
 
 /* ── Destroy & Free (libuv-idiomatic self-reclaim) ── */
 
-/* proc 内嵌两个 handle（pipe + tx flush timer），qz_proc_free 对两者都
- * uv_close；close_pending 归零（最后一个 close 回调）才释放 proc 内存。
- * 若只关 pipe 就 free，tx timer 的 handle_queue 节点残留成悬垂 → uv_walk
- * （wait_idle 的 idle 检测）遍历到已释放内存 SIGSEGV —— PROCESS 后端高负载
- * 崩溃根因。 */
+/* proc embeds two handles (pipe + tx flush timer); qz_proc_free uv_close's both,
+ * and proc memory is released only when close_pending reaches zero (the last close
+ * callback). If proc were freed right after closing just the pipe, the tx timer's
+ * handle_queue node would remain dangling → uv_walk (wait_idle's idle detection)
+ * would walk freed memory and SIGSEGV -- the root cause of PROCESS backend crashes
+ * under load. */
 static void proc_reclaim(qz_proc_t *proc)
 {
     if (proc && --proc->close_pending == 0) {
@@ -704,15 +715,15 @@ static void proc_reclaim(qz_proc_t *proc)
     }
 }
 
-static void proc_on_closed(uv_handle_t *h)   /* pipe 的 close cb */
+static void proc_on_closed(uv_handle_t *h)   /* pipe's close cb */
 {
     proc_reclaim((qz_proc_t *)h->data);
 }
 
-static void proc_tx_timer_on_closed(uv_handle_t *h)  /* tx flush timer 的 close cb */
+static void proc_tx_timer_on_closed(uv_handle_t *h)  /* tx flush timer's close cb */
 {
-    /* timer.data 归 qz_tx_timer_cb 用（qz_tx_t*），不能复用——用
-     * container_of 从内嵌地址回推 proc。 */
+    /* timer.data belongs to qz_tx_timer_cb (qz_tx_t*) and cannot be reused -- use
+     * container_of to recover proc from the embedded address. */
     proc_reclaim((qz_proc_t *)((char *)h - offsetof(qz_proc_t, tx.timer)));
 }
 
@@ -729,7 +740,7 @@ void qz_proc_destroy(qz_proc_t *proc)
 
 void qz_proc_free(qz_proc_t *proc)
 {
-    if (!proc || proc->freed) return;   /* 幂等：防重复 free / 二次 uv_close */
+    if (!proc || proc->freed) return;   /* idempotent: no double free / second uv_close */
     proc->freed = 1;
     qz_proc_destroy(proc);
     if (proc->tx.timer_active)
@@ -740,8 +751,9 @@ void qz_proc_free(qz_proc_t *proc)
         uv_read_stop((uv_stream_t *)&proc->pipe);
         proc->pipe.data = proc;
         proc->pipe_inited = 0;
-        /* libuv pattern: proc memory（内含两个 handle）在最后一个 close 回调
-         * 里释放，两个 handle 都经 uv__finish_close 从 loop 摘除后才行。 */
+        /* libuv pattern: proc memory (holding two handles) is released in the last
+         * close callback, only after both handles have been removed from the loop by
+         * uv__finish_close. */
         proc->close_pending = 2;
         uv_close((uv_handle_t *)&proc->pipe, proc_on_closed);
         uv_close((uv_handle_t *)&proc->tx.timer, proc_tx_timer_on_closed);
@@ -785,9 +797,10 @@ int qz_ipc_child_emit(int32_t source, int32_t target, int8_t kind,
                            payload, payload_len);
 }
 
-/* ── M-P4 同步 storage RPC（§10.2）：实现驻留 rt_main.c（独占子进程管道
- * 读状态），libqzjs 侧经函数指针调度——CLI/宿主进程不注册，调用即 -1
- * （worker 进程之外不可达，与 set_channel 同构）。 */
+/* ── M-P4 synchronous storage RPC (§10.2): the implementation lives in rt_main.c
+ * (which owns the child pipe read state); the libqzjs side dispatches through a
+ * function pointer -- the CLI/host process never registers it, so calls return -1
+ * (unreachable outside a worker process, isomorphic to set_channel). */
 static qz_ipc_storage_sync_fn g_storage_sync = NULL;
 
 void qz_ipc_child_set_storage_sync(qz_ipc_storage_sync_fn fn)
@@ -803,7 +816,7 @@ int qz_ipc_child_storage_sync(qz_t *rt, const uint8_t *payload,
     return g_storage_sync(rt, payload, payload_len, out_reply, out_reply_len);
 }
 
-/* 主RT 进程侧：M-P2 CONTROL 协议消息（source=主RT 1, target=宿主 0）。 */
+/* Main RT process side: M-P2 CONTROL protocol message (source=main RT 1, target=host 0). */
 int qz_ipc_child_emit_ctl(const char *json)
 {
     if (!json) return -1;
@@ -813,10 +826,12 @@ int qz_ipc_child_emit_ctl(const char *json)
                                (const uint8_t *)json, (uint32_t)strlen(json));
 }
 
-/* ── M-P4 同步 storage RPC 用：出站缓冲的同步排空/查询 ──
- * child_storage_sync 在等待期间不跑 uv_run（flush timer 回调只在 loop 里
- * 触发），请求帧若落进 spill buffer 就必须当场排空；仍背压则快速失败
- * （等 timer 会死锁）。 */
+/* ── For M-P4 synchronous storage RPC: synchronous drain/query of the outbound
+ * buffer ──
+ * child_storage_sync does not run uv_run while waiting (flush timer callbacks only
+ * fire inside the loop), so if request frames land in the spill buffer they must be
+ * drained on the spot; if still backpressured, fail fast (waiting for the timer would
+ * deadlock). */
 void qz_ipc_child_tx_flush(void)
 {
     qz_tx_flush(&g_child_tx);
@@ -826,13 +841,14 @@ int qz_ipc_child_tx_pending(void)
 {
     return g_child_tx.len > 0;
 }
-/* ── M-P4 同步 storage RPC 用：阻塞整帧发送 ──
- * 异步 emit（qz_tx_send）把 EAGAIN 帧塞进 spill buffer，由 1ms timer 在
- * uv_run 里排空——但同步 RPC 的等待循环不跑 uv_run（否则 JS timer 重入），
- * 大 payload（quota 内可达 ~5MB，远超 socket 缓冲）会永久滞留在 buffer 里。
- * 本函数：先 poll(POLLOUT) 排空 spill buffer（保持 FIFO 顺序），再直接
- * poll+send 循环发完整帧，父进程死亡（POLLHUP/EOF）→ 返回 -1（§9.4 孤儿
- * 自杀路径由调用方触发）。 */
+/* ── For M-P4 synchronous storage RPC: blocking whole-frame send ──
+ * Async emit (qz_tx_send) puts EAGAIN frames into the spill buffer, drained by a
+ * 1ms timer inside uv_run -- but the synchronous RPC wait loop does not run uv_run
+ * (that would reenter JS timers), so a large payload (up to ~5MB within quota, far
+ * beyond the socket buffer) would sit in the buffer forever. This function: first
+ * poll(POLLOUT)-drains the spill buffer (preserving FIFO order), then sends the
+ * complete frame with a direct poll+send loop; parent process dead (POLLHUP/EOF) →
+ * returns -1 (§9.4: the caller triggers the orphan-suicide path). */
 int qz_ipc_child_emit_sync(int32_t source, int32_t target, int8_t kind,
                              int32_t corr,
                              const uint8_t *payload, uint32_t payload_len)
@@ -840,7 +856,7 @@ int qz_ipc_child_emit_sync(int32_t source, int32_t target, int8_t kind,
     if (g_child_tx.fd < 0) return -1;
     int fd = g_child_tx.fd;
 
-    /* 排空既有 spill buffer（先发先序） */
+    /* Drain the existing spill buffer (first-in first-out) */
     for (;;) {
         struct pollfd pfd = { .fd = fd, .events = POLLOUT };
         int pr = poll(&pfd, 1, 200);
@@ -924,11 +940,11 @@ static void proc_peer_dead(qz_proc_t *proc)
         } else if (r == 0) {
             int kr = kill(proc->pid, SIGKILL);
             if (kr == 0 || errno == ESRCH) proc_reap_blocking(proc->pid);
-            proc->pid = -1;   /* ECHILD — 已被别处收割 */
+            proc->pid = -1;   /* ECHILD -- already reaped elsewhere */
         }
     }
     if (proc->msg_cb)
-        proc->msg_cb(proc->msg_user, 0, 0, 0, NULL, 0);  /* EOF 通知（JS-managed） */
+        proc->msg_cb(proc->msg_user, 0, 0, 0, NULL, 0);  /* EOF notification (JS-managed) */
 }
 
 static void proc_process_rx(qz_proc_t *proc)
@@ -952,9 +968,10 @@ static void proc_process_rx(qz_proc_t *proc)
         if (proc->frame_len > 0) {
             ipc_envelope_view_t view;
             if (ipc_envelope_decode(proc->rbuf, proc->frame_len, &view) == 0) {
-                /* CTL-1（§2.2）：命令类 CONTROL 信封在本节点树路由（worker 的
-                 * 回执上行 / 命令下行），不进 JS 层；系统级 CONTROL（握手/
-                 * idle/shutdown）与非 CONTROL 帧照旧走 msg_cb / msgq。 */
+                /* CTL-1 (§2.2): command-class CONTROL envelopes are tree-routed at this
+                 * node (worker receipts upward / commands downward) and never reach the
+                 * JS layer; system-level CONTROL (handshake/idle/shutdown) and non-CONTROL
+                 * frames go through msg_cb / msgq as before. */
                 int ctl_routed = 0;
                 if (view.kind == IPC_ENV_KIND_CONTROL &&
                     view.payload_len > 0) {
@@ -963,13 +980,15 @@ static void proc_process_rx(qz_proc_t *proc)
                         qz_ipc_ctl_classify(view.payload, view.payload_len,
                                               &cval);
                     if (ck == QZ_IPC_CTL_PONG || ck == QZ_IPC_CTL_PFAIL) {
-                        /* 跨层帧（qz_ping_path 家族）：PONG 带 tp = 过境
-                         * 标记 → 沿本节点父通道上行转发（corr/payload 保持，
-                         * 信封 source = 本节点槽位）；pfail（中间节点转发
-                         * 失败回执）同理直接上行。无 tp 的 PONG = 单跳
-                         * qz_proc_ping 的直回应答 → 拦截回填 proc->pong_seq
-                         * （c734194d：宿主主RT 通道 ctl_route_id==0 的 PONG
-                         * 必须走 msg_cb，否则劫走宿主 PONG 致其永远超时）。 */
+                        /* Cross-level frames (qz_ping_path family): a PONG with tp is a
+                         * pass-through marker → forwarded up this node's parent channel
+                         * (corr/payload preserved, envelope source = this node's slot);
+                         * pfail (an intermediate node's forward-failure receipt) likewise
+                         * goes straight up. A PONG without tp is the direct reply of a
+                         * single-hop qz_proc_ping → intercepted and stored into
+                         * proc->pong_seq (c734194d: a PONG on the host main RT channel
+                         * with ctl_route_id==0 must go through msg_cb, otherwise hijacking
+                         * the host's PONG makes it time out forever). */
                         int32_t tp[QZ_SELF_PATH_MAX];
                         int tpn = (ck == QZ_IPC_CTL_PONG)
                                       ? qz_ipc_ping_tp(view.payload,
@@ -992,9 +1011,9 @@ static void proc_process_rx(qz_proc_t *proc)
                                              __ATOMIC_RELEASE);
                             ctl_routed = 1;
                         }
-                        /* ctl_route_id==0（宿主主RT 通道）：PONG/pfail 一律
-                         * 不拦截 → 交 msg_cb（host_proc_msg_cb 回填
-                         * rt->pong_seq/ping_fail）——守卫回归 3e733e12。 */
+                        /* ctl_route_id==0 (host main RT channel): never intercept
+                         * PONG/pfail → hand to msg_cb (host_proc_msg_cb fills in
+                         * rt->pong_seq/ping_fail) -- guard regression 3e733e12. */
                     } else if (proc->ctl_route_id > 0 &&
                                ck == QZ_IPC_CTL_NONE) {
                         qz_control_route((qz_t *)proc->parent_rt,
@@ -1005,9 +1024,10 @@ static void proc_process_rx(qz_proc_t *proc)
                     }
                 }
                 if (!ctl_routed && proc->msg_cb) {
-                    /* JS-managed 模式：信封解码 → 直接回调（bridge.c 的
-                     * pal.processOnMessage 消费者）。payload 指向 rbuf 内
-                     * 部，回调返回后即失效，JS_Call 需同步复制成 ArrayBuffer。 */
+                    /* JS-managed mode: envelope decoded → direct callback (bridge.c's
+                     * pal.processOnMessage consumer). payload points inside rbuf and
+                     * is invalid after the callback returns, so JS_Call must copy it to
+                     * an ArrayBuffer synchronously. */
                     proc->msg_cb(proc->msg_user, view.kind, view.source,
                                  view.corr,
                                  view.payload, view.payload_len);
@@ -1081,8 +1101,9 @@ void qz_proc_start_read_cb(qz_proc_t *proc, qz_proc_msg_cb_t cb,
     proc->pipe.data = proc;
     uv_read_start((uv_stream_t *)&proc->pipe, proc_alloc_cb, proc_read_cb);
 
-    /* 重放 create 期暂存的 pre-ready 帧（FIFO 序先于后续读回调帧）。重放走
-     * cb 直调（读回调已注册但此刻无新帧：同一宿主线程内顺序执行）。 */
+    /* Replay pre-ready frames staged during create (FIFO order, ahead of later read
+     * callback frames). The replay calls cb directly (the read callback is registered
+     * but there are no new frames right now: all runs sequentially on the host thread). */
     for (int i = 0; i < proc->n_pre_frames; i++) {
         struct qz_proc_pre_frame *pf = &proc->pre_frames[i];
         cb(user_data, pf->kind, pf->source, pf->corr, pf->payload, pf->len);
@@ -1094,17 +1115,19 @@ void qz_proc_start_read_cb(qz_proc_t *proc, qz_proc_msg_cb_t cb,
     proc->cap_pre_frames = 0;
 }
 
-/* 宿主 create 握手后半（ISOLATED）：见 ipc_process.h 声明处注释。与 spawn
- * 握手同一 raw-fd 路径（uv_read_start 尚未注册，帧不会与读回调抢字节）。 */
+/* Host-side second half of the create handshake (ISOLATED): see the comment at the
+ * declaration in ipc_process.h. Same raw-fd path as the spawn handshake (uv_read_start
+ * is not registered yet, so frames cannot race the read callback for bytes). */
 int qz_proc_wait_ready_raw(qz_proc_t *proc, int64_t deadline_ms, int *out_ok)
 {
     if (!proc || proc->state != QZ_PROC_RUN || !out_ok) return -1;
     uv_os_fd_t osfd;
     if (uv_fileno((uv_handle_t *)&proc->pipe, &osfd) != 0) return -1;
 
-    /* 循环吃帧直到 CONTROL{ready}：主RT 初始脚本的顶层 postMessage 会先于
-     * ready 落通道（eval 在 emit ready 之前），这些 pre-ready 帧暂存到
-     * proc->pre_frames，由 qz_proc_start_read_cb 注册读回调后按 FIFO 重放。 */
+    /* Consume frames in a loop until CONTROL{ready}: the main RT initial script's
+     * top-level postMessage lands on the channel before ready (eval precedes emit
+     * ready), so those pre-ready frames are staged in proc->pre_frames and replayed in
+     * FIFO order once qz_proc_start_read_cb registers the read callback. */
     for (;;) {
         uint8_t *frame = NULL;
         size_t flen = 0;
@@ -1128,7 +1151,7 @@ int qz_proc_wait_ready_raw(qz_proc_t *proc, int64_t deadline_ms, int *out_ok)
         }
         if (proc->n_pre_frames >= QZ_PROC_PRE_FRAMES_MAX) {
             free(frame);
-            return -1;   /* 协议异常：ready 前堆积过多帧 = 显式失败（§5.3） */
+            return -1;   /* protocol anomaly: too many frames piled up before ready = explicit failure (§5.3) */
         }
         if (proc->n_pre_frames >= proc->cap_pre_frames) {
             int cap = proc->cap_pre_frames ? proc->cap_pre_frames * 2 : 8;
@@ -1151,12 +1174,14 @@ int qz_proc_wait_ready_raw(qz_proc_t *proc, int64_t deadline_ms, int *out_ok)
     }
 }
 
-/* 恒活动 IPC pipe 的 idle 豁免检查（spawn 分层化 Phase C + M-P2）：
- *   - JS-managed 进程 worker 句柄（pal.processSpawn）的 pipe 随 child 生命周期
- *     保持打开 —— 宿主脚本在进程 worker 存活时仍须能判 idle 退出；
- *   - M-P2 主RT 进程的宿主通道读管道（parent-fd）同样恒活动 —— 不豁免则主RT
- *     在自己事件循环里永不判 idle，CONTROL{idle} 永远不会到达。
- * 替代已随 C 层进程 worker 分流移除的 qz_worker_is_proc_handle。 */
+/* Idle exemption check for always-active IPC pipes (spawn layering Phase C + M-P2):
+ *   - the pipe of a JS-managed process worker handle (pal.processSpawn) stays open for
+ *     the child's lifetime -- the host script must still be able to judge idle exit
+ *     while a process worker is alive;
+ *   - the host channel read pipe (parent-fd) of the M-P2 main RT process is likewise
+ *     always active -- without the exemption the main RT would never judge itself idle
+ *     in its own event loop, and CONTROL{idle} would never arrive.
+ * Replaces qz_worker_is_proc_handle, removed with the C-layer process worker split. */
 int qz_proc_handle_is_pipe(qz_t *rt, uv_handle_t *h)
 {
     if (!rt || !h) return 0;
@@ -1170,14 +1195,17 @@ int qz_proc_handle_is_pipe(qz_t *rt, uv_handle_t *h)
     return 0;
 }
 
-/* ── Liveness ping（worker 进程→sub worker，镜像 rt_host.c 的 qz_ping）──
- * 发 CONTROL{"qzjs":1,"ping":seq}（corr = seq，schema 零破坏）→ 阻塞等待
- * sub worker C 层读回调直回的 PONG（不经 JS/msgq——pong 延迟反映对端 uv loop
- * 健康度）。等待期间 uv 读回调不跑（JS 同步调用栈内），本函数自 poll+recv
- * 驱动：收到的字节进 rbuf 累加器逐帧解析，PONG 按 corr 配对（pong_seq 回
- * 填），非 PONG 帧留在 rbuf 原样待读回调下次活动正常消费（无 JS 重入、零丢
- * 帧）。POLLHUP/read==0 = 对端死 → -1（EOF 路径）。单飞行：同一 proc 同
- * 时至多一个 ping（JS 同步调用无并发，无需加锁）。 */
+/* ── Liveness ping (worker process→sub worker, mirrors qz_ping in rt_host.c) ──
+ * Send CONTROL{"qzjs":1,"ping":seq} (corr = seq, no schema breakage) → block waiting
+ * for the PONG the sub worker's C read callback sends back directly (bypassing
+ * JS/msgq -- pong latency reflects the peer uv loop's health). While waiting, uv read
+ * callbacks do not run (we are on the JS synchronous call stack), so this function
+ * drives poll+recv itself: received bytes accumulate in the rbuf and are parsed frame
+ * by frame, PONG is paired by corr (pong_seq is filled in), non-PONG frames stay in
+ * rbuf untouched for the read callback to consume normally on its next activity (no
+ * JS reentry, zero frame loss). POLLHUP/read==0 = peer dead → -1 (EOF path). Single
+ * flight: at most one ping per proc at a time (JS calls are synchronous, no
+ * concurrency, no locking needed). */
 int qz_proc_ping(qz_proc_t *proc, int32_t timeout_ms)
 {
     if (!proc || proc->state != QZ_PROC_RUN) return -1;
@@ -1196,9 +1224,9 @@ int qz_proc_ping(qz_proc_t *proc, int32_t timeout_ms)
     uint8_t chunk[4096];
     for (;;) {
         if (__atomic_load_n(&proc->pong_seq, __ATOMIC_ACQUIRE) >= seq)
-            return 0;   /* deadline 内 PONG 命中 = 对端 loop 通畅 */
+            return 0;   /* PONG hit within the deadline = peer loop responsive */
         int64_t remain = deadline - qz_now_ms();
-        if (remain <= 0) return 1;   /* 超时 = 对端 loop 阻塞 */
+        if (remain <= 0) return 1;   /* timeout = peer loop blocked */
         struct pollfd pfd = { .fd = fd, .events = POLLIN };
         int pr = poll(&pfd, 1, (int)(remain > 100 ? 100 : remain));
         if (pr < 0) {
@@ -1206,7 +1234,8 @@ int qz_proc_ping(qz_proc_t *proc, int32_t timeout_ms)
             return -1;
         }
         if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) {
-            /* 可能在 HUP 前还有残余数据：照常尝试读一轮，读不到再判死。 */
+            /* There may be residual data before HUP: try one read as usual, and only
+             * declare death if nothing comes. */
             if (!(pfd.revents & POLLIN)) return -1;
         }
         if (pfd.revents & POLLIN) {
@@ -1215,9 +1244,10 @@ int qz_proc_ping(qz_proc_t *proc, int32_t timeout_ms)
                 if (errno == EINTR || errno == EAGAIN) continue;
                 return -1;
             }
-            if (n == 0) return -1;   /* EOF = 对端死 */
-            /* 喂 rbuf 累加器并逐帧解析（与 proc_process_rx 同逻辑，仅在此
-             * 等待窗口内联——PONG 回填 pong_seq，非 PONG 帧留在 rbuf）。 */
+            if (n == 0) return -1;   /* EOF = peer dead */
+            /* Feed the rbuf accumulator and parse frame by frame (same logic as
+             * proc_process_rx, just inlined for this wait window -- PONG fills in
+             * pong_seq, non-PONG frames stay in rbuf). */
             size_t need = proc->rbuf_len + (size_t)n;
             if (need > proc->rbuf_cap) {
                 size_t ncap = proc->rbuf_cap ? proc->rbuf_cap : 4096;
@@ -1237,8 +1267,9 @@ int qz_proc_ping(qz_proc_t *proc, int32_t timeout_ms)
                     if (proc->rbuf_len > 0)
                         memmove(proc->rbuf, proc->rbuf + 4, proc->rbuf_len);
                     if (proc->frame_len > 256u * 1024 * 1024) {
-                        /* 与 proc_process_rx 一致：协议错误按对端死亡处理
-                         * （收尸 + 释放槽位），不留垃圾 frame_len 卡死通道。 */
+                        /* Same as proc_process_rx: a protocol error is treated
+                         * as peer death (reap + release slot), so a garbage
+                         * frame_len cannot wedge the channel. */
                         proc_peer_dead(proc);
                         return -1;
                     }
@@ -1256,9 +1287,11 @@ int qz_proc_ping(qz_proc_t *proc, int32_t timeout_ms)
                             is_pong = 1;
                     }
                     if (!is_pong) {
-                        /* 非 PONG 帧保留在 rbuf（frame_len 不归零）：读回调
-                         * 下次活动按完整帧正常消费——ping 等待窗口不吞应用
-                         * 帧（MESSAGE/STORAGE/CONTROL 命令），零丢失。 */
+                        /* Keep non-PONG frames in rbuf (frame_len not reset):
+                         * the read callback consumes them as complete frames on
+                         * its next activity -- the ping wait window never
+                         * swallows application frames (MESSAGE/STORAGE/CONTROL
+                         * commands), zero loss. */
                         break;
                     }
                     __atomic_store_n(&proc->pong_seq, (int32_t)v.corr,

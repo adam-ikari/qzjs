@@ -1,4 +1,4 @@
-/* SW-3 e2e service worker — 版本 A（首次注册）：/who → 'A'，install/activate 即刻完成 */
+/* SW-3 e2e service worker - version A (first registration): /who -> 'A', install/activate complete immediately */
 self.addEventListener('install', function () {
   console.log('SW3-A install');
 });

@@ -1,5 +1,5 @@
-// 差分审计语料（第三十五批）：原型访问器（defineProperty on prototype）、静态继承与 super、解构形参+默认值+rest、
-// catch 解构、自定义迭代器、JSON.toJSON、Date 确定性操作、数组排序边界、类实例的属性描述符、delete/in/typeof 组合、闭包 + do-while、互递归。
+// Differential audit corpus (batch 35): prototype accessors (defineProperty on prototype), static inheritance and super, destructured parameters+defaults+rest,
+// catch destructuring, custom iterators, JSON.toJSON, deterministic Date operations, array sort edges, property descriptors of class instances, delete/in/typeof combinations, closures + do-while, mutual recursion.
 module.exports = [
   { name: "proto-accessors", fn: "f", ts: `export function f(): any {
   const proto: any = {};

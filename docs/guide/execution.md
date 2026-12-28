@@ -22,11 +22,11 @@ of four ways:
 thread/process) before it returns. A throw makes `qz_create` return `NULL`:
 
 ```c
-qz_config_t cfg = {
-    .initial_script =
-        "console.log('hello from qzjs');"
-        "globalThis.onmessage = function (e) { postMessage('got: ' + e.data); };",
-};
+qz_config_t cfg;
+qz_config_init(&cfg);
+cfg.initial_script =
+    "console.log('hello from qzjs');"
+    "globalThis.onmessage = function (e) { postMessage('got: ' + e.data); };";
 qz_t *rt = qz_create(&cfg);   // NULL if initial_script threw
 ```
 
@@ -72,6 +72,11 @@ w.postMessage("start");
 Under `-DQZ_PROCESS_MODEL=THREAD` a worker runs on a parallel thread; under
 the default `ISOLATED` model it runs as a dedicated child process (`qzjs-rt`
 spawned as a child process). See [Multi-Context](/guide/multi-context).
+
+`worker.terminate()` also stops a worker stuck in an unyielding JS loop: the
+runtime sets an interrupt flag that makes the engine abort the running script
+(uncatchable), so the worker thread can be joined instead of blocking teardown
+forever.
 
 ## 4. Extension Globals
 

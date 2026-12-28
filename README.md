@@ -180,8 +180,11 @@ make test-offline    # offline label — right default on a fresh clone
 ## Standalone CLI
 
 qzjs ships a standalone runtime executable (built by default, `QZ_BUILD_CLI=ON`)
-that runs WinterTC Web APIs directly — no Node.js APIs (`process`, `require`,
-`Buffer` are absent by design).
+that runs WinterTC Web APIs directly — Node.js APIs (`process`, `require`,
+`Buffer`) are not built into the runtime. An optional Node compatibility layer
+lives as a consumer on top of the public API (`examples/node-compat/`,
+`docs/dev/node-compat.md`); it implements the Node JS API surface only, not full
+Node compatibility or native addons.
 
 ```bash
 make build                       # produces build/qzjs build/qzc/ build/qzjs-rt
@@ -226,8 +229,10 @@ npx esbuild entry.js --bundle --format=iife --platform=browser --outfile=bundled
 host messaging API). The `examples/fs/fs.js` samples follow this pattern
 (`(async () => { ... })()`).
 
-`process`, `Buffer`, and `__dirname` are absent by design (WinterTC scope);
-use `globalThis.arguments` and `globalThis.env` instead (see above).
+`process`, `Buffer`, and `__dirname` are absent from the runtime itself (WinterTC
+scope); use `globalThis.arguments` and `globalThis.env` instead (see above). For
+Node JS API programs, use the optional compatibility layer under
+`examples/node-compat/` (`docs/dev/node-compat.md`).
 
 ## Architecture
 

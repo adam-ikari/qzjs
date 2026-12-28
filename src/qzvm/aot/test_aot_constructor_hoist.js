@@ -28,7 +28,7 @@ try {
     const stdout = execFileSync(path.join(root, "build/qzjs"), ["zodctor.glue.js"],
         { cwd: out, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180000 });
     assert.match(stdout, /bench\(1\) = 1\b/);
-    console.log("PASS: $constructor 类值 hoist 后 zod AOT 可执行");
+    console.log("PASS: zod AOT executable after hoisting $constructor class values");
 } finally {
     fs.rmSync(out, { recursive: true, force: true });
 }

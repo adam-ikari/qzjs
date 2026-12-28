@@ -1,0 +1,8 @@
+{
+  "name": "node-compat",
+  "private": true,
+  "description": "Node compatibility layer seed for qzjs",
+  "dependencies": {
+    "readable-stream": "^4.7.0"
+  }
+}

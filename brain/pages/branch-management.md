@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [git, workflow, branch, protection]
 created: "2026-10-06T00:07:17"
-updated: "2026-10-06T00:16:27"
+updated: "2026-12-21T14:53:08"
 ---
 
 <!-- compiled_truth -->
@@ -65,4 +65,10 @@ updated: "2026-10-06T00:16:27"
   kind: decision
   summary: "补充已删分支的完整 SHA + 恢复命令，防 /tmp 丢失后无法找回"
   source: "2026-10 分支治理收尾：SHA 固化进 brain"
+  affects: [branch-management]
+
+- time: 2026-12-21T14:53:08
+  kind: evidence
+  summary: "远端与镜像（2026-12-21）：origin feat/guest-event-bridge 已推到 4a4ebb9d（258 个提交，第一次 push 即成功，指数退避未派上用场）；GitHub 直连可用。镜像探测：https://gh-proxy.com/https://github.com/adam-ikari/qzjs.git 可读（ls-remote HEAD 与 origin 相同 d653a7a）；kkgithub、gitclone、ghproxy.net、hub.gitmirror、ghfast.top、github.moeyy.xyz 均连接失败；gitee 无该仓库且需认证。推送仍走 origin 直连。"
+  source: "git push 2026-12-21; mirror ls-remote probes"
   affects: [branch-management]

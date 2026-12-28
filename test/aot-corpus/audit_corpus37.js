@@ -1,5 +1,5 @@
-// 差分审计语料（第三十七批）：Unicode 字符串、Math 扩展、数组空洞与排序、Object.create(null)/描述符往返、
-// 迭代器提前退出、错误 cause、标签块、switch 块级作用域、Map NaN 键、位运算截断、IIFE 记忆化、trampoline。
+// Differential audit corpus (batch 37): Unicode strings, Math extensions, array holes and sorting, Object.create(null)/descriptor round trips,
+// early iterator exit, error cause, labeled blocks, switch block scope, Map NaN keys, bitwise truncation, IIFE memoization, trampoline.
 module.exports = [
   { name: "string-unicode", fn: "f", ts: `export function f(): any {
   const out: any = [];

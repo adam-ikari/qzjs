@@ -1,4 +1,4 @@
-/* 4MB sync storage RPC 基准：worker 侧计时 setItem 往返，postMessage 结果 */
+/* 4MB sync storage RPC benchmark: time the setItem round trip on the worker side and postMessage the result */
 onmessage = function () {
   var size = (self.benchSize || 4 * 1024 * 1024);
   var s = 'x'.repeat(size);

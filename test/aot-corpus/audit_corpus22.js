@@ -1,4 +1,4 @@
-// 差分审计语料（第二十二批）：默认参数间依赖 / 原型与描述符 / 迭代协议细节 / 正则分组 / 错误链 / 类字段与静态块。
+// Differential audit corpus (batch 22): dependencies between default parameters / prototypes and descriptors / iteration protocol details / regexp groups / error chains / class fields and static blocks.
 module.exports = [
   { name: "default-params-depend", fn: "f", ts: `function g(a: any, b: any = a * 2, c: any = a + b): any { return [a, b, c].join(","); }
 export function f(): any {
@@ -128,10 +128,10 @@ export function f(): any {
   out.push(objs.slice().sort((a: any, b: any) => a.n - b.n).map((o: any) => o.n).join(","));
   return out.join("|");
 }` },
-  // 「不区分大小写」比较器对 "Apple"/"apple" 两个方向都返回 -1|1 ⇒ 非严格弱序，
-  // ES 不规定结果。两档由自实现的确定性归并给出唯一值（钉住），不追 V8 TimSort 的序。
+  // The "case-insensitive" comparator returns -1|1 in both directions for "Apple"/"apple" => not a strict weak order,
+  // and ES does not specify the result. Both tiers get a unique value from our own deterministic merge sort (pinned); we do not chase V8 TimSort's order.
   { name: "string-compare-sort-tiebreak", fn: "f",
-    impldiff: "comparator 对相等元素恒返 ±1（非严格弱序）→ 结果规范未定；两档必须同值",
+    impldiff: "the comparator always returns ±1 for equal elements (not a strict weak order) -> the result is unspecified; both tiers must agree",
     want: "apple,Apple,banana,cherry", ts: `export function f(): any {
   const words: any = ["banana", "Apple", "cherry", "apple"];
   return words.slice().sort((a: any, b: any) => a.toLowerCase() < b.toLowerCase() ? -1 : 1).join(",");

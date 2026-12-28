@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [deps, policy, oss]
 created: "2026-09-04T13:27:08"
-updated: "2026-09-14T05:34:30"
+updated: "2026-12-19T06:25:42"
 ---
 
 <!-- compiled_truth -->
@@ -97,3 +97,9 @@ updated: "2026-09-14T05:34:30"
   kind: decision
   summary: "政策翻转：从「禁止引入外部 npm/JS 依赖」改为「polyfill 的 npm 包必须能用 esbuild 无缝 IIFE bundle；若库只提供 ESM/CJS 且与 esbuild IIFE 冲突（如 whatwg-url 的 __esModule 导出模式时序阻断），或其依赖链过大（tr46 IDNA 485KB），则保留自研」。已引入三库：urlpattern-polyfill@10.1.0（MIT）、@ungap/structured-clone@1.4.0（ISC）、web-streams-polyfill@4.3.0（MIT）——均为零依赖 + esbuild IIFE 无缝 bundle。保留自研项：url.js（whatwg-url 不可引入：tr46 IDNA 485KB 依赖链过大 + __esModule 与 IIFE 冲突，git show f350fbff）。体积变化：polyfill bytecode 139KB → 264.5KB（+125KB，qjsc 常量表膨胀，用户已接受）。完整提交链：24d34452/71c3a6ea/86258431/eb1f251e/d56bb2cc/f350fbff。"
   affects: [oss-library-policy]
+
+- time: 2026-12-19T06:25:42
+  kind: evidence
+  summary: "触发复核：url.js 实测解析 bug（origin 缺冒号、默认端口未剔除、search/hash setter 未编码，commit e28ddf4b/9ebfe5d5）。复核结论维持自研：whatwg-url 仍因 tr46 IDNA 依赖链过大与 __esModule/esbuild IIFE 冲突被否决；已用 parity 扩展到 124 例并修完。"
+  source: "2026-12-19 URL 对拍"
+  affects: [oss-library-policy, node-compat-layer]

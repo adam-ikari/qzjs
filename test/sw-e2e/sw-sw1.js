@@ -1,8 +1,8 @@
-/* SW-1 e2e service worker — fetch 拦截三场景：
- * /sw-intercept   → 合成 Response（respondWith）
- * /sw-passthrough → fetch(event.request) 透传（SW 内 fetch 不递归拦截，
- *                    走真实网络到主线程 serve()）
- * 其它            → 不调用 respondWith → 主线程回退网络 */
+/* SW-1 e2e service worker - three fetch interception scenarios:
+ * /sw-intercept   -> synthesized Response (respondWith)
+ * /sw-passthrough -> fetch(event.request) passes through (fetch inside the SW is not
+ *                    recursively intercepted; it goes over the real network to main-thread serve())
+ * others          -> no respondWith -> main thread falls back to the network */
 self.addEventListener('install', function () {
   console.log('SW1 install');
 });
@@ -23,5 +23,5 @@ self.addEventListener('fetch', function (event) {
     event.respondWith(fetch(event.request));
     return;
   }
-  /* fallthrough：无 respondWith → 网络回退 */
+  /* fallthrough: no respondWith -> network fallback */
 });

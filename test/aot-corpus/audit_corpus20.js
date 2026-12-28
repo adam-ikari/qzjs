@@ -1,4 +1,4 @@
-// 差分审计语料（第二十批）：错误类型/迭代协议/数值边界/切片语义/splice/描述符/作用域提升/运算符细节。
+// Differential audit corpus (batch 20): error types/iteration protocol/number edges/slice semantics/splice/descriptors/hoisting/operator details.
 module.exports = [
   { name: "error-subclass-instanceof", fn: "f", ts: `class AppError extends Error { code: any; constructor(msg: any, code: any) { super(msg); this.code = code; this.name = "AppError"; } }
 export function f(): any {
@@ -46,7 +46,7 @@ export function f(): any {
   out.push(Math.pow(2, 10), 2 ** 10, Math.sqrt(16), Math.exp(0));
   out.push(Math.PI > 3.14 ? 1 : 0, Math.E > 2.7 ? 1 : 0, Math.sqrt(-1) !== Math.sqrt(-1) ? 1 : 0);
   return out.join("|");
-}`, envdiff: "Math.cbrt 精度是实现相关（ECMA 允许近似）：qzjs/quickjs-ng 给 3.0000000000000004，V8 oracle 给 3" },
+}`, envdiff: "Math.cbrt precision is implementation-defined (ECMA allows approximation): qzjs/quickjs-ng gives 3.0000000000000004, the V8 oracle gives 3" },
   { name: "string-slice-negatives", fn: "f", ts: `export function f(): any {
   const out: any = [];
   const s = "abcdef";

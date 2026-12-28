@@ -1,8 +1,10 @@
 #!/bin/bash
-# SW-3 e2e — 更新机制三验证门：①同 URL 字节未变不触发 install
-# ②字节变化 → install→activate→替换 ③新 SW install 期间旧 SW 仍拦截（无控制真空）。
-# 脚本副本放在 /tmp（mktemp）并以参数传给 main-sw3.js（I3）——对工作树零污染、
-# 并行安全。期望输出逐行匹配。用法: bash test/service_worker_sw3_e2e.sh <path-to-qzjs>
+# SW-3 e2e - three update-mechanism gates: (1) same URL, unchanged bytes -> no
+# install (2) bytes changed -> install->activate->replace (3) old SW still
+# intercepts while the new SW installs (no control vacuum).
+# The script copy lives in /tmp (mktemp) and is passed to main-sw3.js as an
+# argument (I3) - zero pollution of the worktree, parallel-safe.
+# Expected output is matched line by line. Usage: bash test/service_worker_sw3_e2e.sh <path-to-qzjs>
 set -u
 AM="${1:-./build_grpc2/qzjs}"
 DIR="$(cd "$(dirname "$0")/sw-e2e" && pwd)"

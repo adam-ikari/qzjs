@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, performance, memory, baseline, ci]
 created: "2026-11-23T17:32:36"
-updated: "2026-12-10T00:20:44"
+updated: "2026-12-28T11:45:20"
 ---
 
 <!-- compiled_truth -->
@@ -74,3 +74,15 @@ CI 每次发布 artifact；后续 PR 调用 `test/compare_perf.py --baseline tes
   summary: "AOT 性能矩阵 2026-12-10：8 个负载 qzc-wasm-AOT 全部快于 qzjs-interp（4.92×–719×）"
   source: "run 48344978439（master d6df3498）"
   affects: [aot-perf-memory-baseline]
+
+- time: 2026-12-28T11:23:40
+  kind: decision
+  summary: "CI ci.yml 新增 aot-cross-runtime job（record-only，artifact aot-cross-runtime-json）：同一 bench/aot-product 8 负载覆盖 qzjs-interp / qzc-wasm-AOT / node / bun / bun-compile / quickjs；aot-perf.yml Tier A 同步加入 bun/bun-compile 与 JSON 输出。本地用 run_wamr.js --json 验证通过，权威数值待 CI run。"
+  source: ci aot-cross-runtime integration
+  affects: [aot-perf-memory-baseline, runtime-perf-baseline]
+
+- time: 2026-12-28T11:45:20
+  kind: evidence
+  summary: "CI run 52218420824（PR merge 1e7032416c）新 job aot-cross-runtime 成功，artifact aot-cross-runtime-json 首组数据：qzc-wasm-AOT vs qzjs-interp p50 computeWork 10.475→3ms (3.49×), mixed 10.327→3ms (3.44×), hpack 19.681→4ms (4.92×), varint 24.022→5ms (4.80×), hash 5.569→3ms (1.86×), json/validation/policy 达 Date.now 毫秒分辨率下限（<0.1ms）；Node/Bun 在 compute/mixed/hpack/varint/hash 多数仍快于 AOT，validation/policy 由 AOT 领先。Tier RSS(MiB): qzjs-interp 8.6, qzc-AOT 37.9, node 51.8, bun 40.7, bun-compile 40.1, quickjs 8.7。构建 compile 430ms / merge 138ms / wamrc 21674ms，合并 wasm 1.46MB / aot 2.46MB。"
+  source: "CI run 52218420824, artifact aot-cross-runtime-json"
+  affects: [aot-perf-memory-baseline, runtime-perf-baseline]

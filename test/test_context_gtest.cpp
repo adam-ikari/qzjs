@@ -1,13 +1,13 @@
-// test_context_gtest.cpp — Task 5: 多上下文 JS API（qzContext）
+// test_context_gtest.cpp -- Task 5: multi-context JS API (qzContext)
 //
-// 宿主只见主 context；子 context 由 qzContext.spawn 建立（返回 ctx id），
-// destroy 释放槽位，suspend/resume 见 test_suspend_gtest.cpp。
-// 全部经 host_eval 命令通道驱动，子 context 不与宿主直接通信（避免 eval
-// 进行中子 context 的同步 postMessage 打乱回复匹配）。
+// The host only sees the main context; child contexts are created by qzContext.spawn (returning a ctx id),
+// destroy frees the slot, and suspend/resume is covered in test_suspend_gtest.cpp.
+// Everything is driven through the host_eval command channel; a child context never talks to the host directly (to avoid a synchronous
+// postMessage from a child context during an eval scrambling reply matching).
 #include "test_host.h"
 
-// spawn 返回首个空闲槽（主 context 占槽 0 → 子 context id = 1）；子 context
-// 的全局不泄漏到主 context；主 context 不受影响、继续工作。
+// spawn returns the first free slot (the main context occupies slot 0 -> child context id = 1); a child context's
+// globals do not leak into the main context; the main context is unaffected and keeps working.
 TEST(context_, spawn_isolation) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -26,7 +26,7 @@ TEST(context_, spawn_isolation) {
     host_destroy(h);
 }
 
-// destroy 释放槽位：destroy(1) 后再 spawn 复用同一 id；主 context 仍正常。
+// destroy frees the slot: after destroy(1), spawn reuses the same id; the main context still works.
 TEST(context_, spawn_destroy_reuse_slot) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);
@@ -45,8 +45,8 @@ TEST(context_, spawn_destroy_reuse_slot) {
     host_destroy(h);
 }
 
-// 挂起正在执行的主 context（active=0）被拒（QZ_ERR_BUSY）——不能销毁/挂起
-// 自己正在运行的 context；错误经 throw 传播给调用方。
+// Suspending the running main context (active=0) is rejected (QZ_ERR_BUSY) -- you cannot destroy/suspend
+// the context you are running in; the error propagates to the caller via throw.
 TEST(context_, cannot_suspend_active_ctx) {
     HostCtx *h = host_create();
     ASSERT_NE(nullptr, h);

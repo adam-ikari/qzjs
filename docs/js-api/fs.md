@@ -26,7 +26,7 @@ let config = JSON.parse(content);
 
 Returns: `Promise<string>` with the file contents.
 
-Errors — rejects with a **string** (not an Error object): `'file not found'`, `'not found'`, `'write error'`, `'unknown error'`.
+Errors — rejects with an `Error` that carries a DOMException-style `name` (`NotFoundError`, `NotAllowedError`, `TypeMismatchError` or `UnknownError`), keeping the original message, e.g. `NotFoundError: file not found`.
 
 ### `qzjs.fs.readFileBinary(path)`
 
@@ -41,7 +41,14 @@ Returns: `Promise<ArrayBuffer>`.
 
 ### `qzjs.fs.readFileSync(path)`
 
-Throws `Error: 'Synchronous fs operations not supported in qzjs'`. Use `readFile` / `readFileBinary`.
+Read a file synchronously as a string. The synchronous surface also covers
+`readFileBinarySync`, `writeFileSync`, `existsSync`, `statSync`, `lstatSync`,
+`mkdirSync`, `readdirSync`, `unlinkSync`, `rmdirSync`, `renameSync`,
+`realpathSync`, `readlinkSync`, `symlinkSync`, `linkSync`, `chmodSync`, `utimesSync`, `fchmodSync`, `futimesSync`, `accessSync`, `openSync` / `closeSync`,
+`readSync` / `writeSync`, `preadSync` / `pwriteSync`, `fstatSync`,
+`ftruncateSync`, `fsyncSync` and `sizeSync`.
+
+Prefer the async methods in event-loop code: a synchronous call blocks the loop.
 
 ### `qzjs.fs.writeFile(path, data)`
 
@@ -54,7 +61,7 @@ await qzjs.fs.writeFile('/app/state.json', JSON.stringify({ step: 5, done: false
 
 Returns: `Promise<void>`.
 
-Errors — rejects with a **string** (not an Error object): `'file not found'`, `'not found'`, `'write error'`, `'unknown error'`.
+Errors — rejects with an `Error` that carries a DOMException-style `name` (`NotFoundError`, `NotAllowedError`, `TypeMismatchError` or `UnknownError`), keeping the original message, e.g. `NotFoundError: file not found`.
 
 ### `qzjs.fs.exists(path)`
 
@@ -79,7 +86,7 @@ await qzjs.fs.unlink('/tmp/temp.dat');
 
 Returns: `Promise<void>`.
 
-Errors — rejects with a **string** (not an Error object): `'file not found'`, `'not found'`, `'write error'`, `'unknown error'`.
+Errors — rejects with an `Error` that carries a DOMException-style `name` (`NotFoundError`, `NotAllowedError`, `TypeMismatchError` or `UnknownError`), keeping the original message, e.g. `NotFoundError: file not found`.
 
 ### `qzjs.fs.readdir(path)`
 
@@ -87,7 +94,7 @@ List the contents of a directory.
 
 ```js
 let entries = await qzjs.fs.readdir('/app');
-// entries: ["main.js", "lib", ...]  — 字符串数组
+// entries: ["main.js", "lib", ...]  — array of strings
 
 for (let name of entries) {
     console.log('entry:', name);
@@ -96,7 +103,7 @@ for (let name of entries) {
 
 Returns: `Promise<string[]>` — directory entry names.
 
-Errors — rejects with a **string** (not an Error object): `'file not found'`, `'not found'`, `'write error'`, `'unknown error'`.
+Errors — rejects with an `Error` that carries a DOMException-style `name` (`NotFoundError`, `NotAllowedError`, `TypeMismatchError` or `UnknownError`), keeping the original message, e.g. `NotFoundError: file not found`.
 
 ## Complete Example
 
@@ -129,10 +136,9 @@ await updateConfig('theme', 'dark');
 
 Filesystem operations run inside the runtime, on its own libuv loop (the
 `qzjs-rt` process under ISOLATED, the internal `qzjs` thread under THREAD),
-backed by libuv's asynchronous file I/O. On failure the methods reject with a
-plain **string**
-message (see each method's Errors section) — there are no error codes or
-`DOMException` types.
+backed by libuv's asynchronous file I/O. On failure the methods reject with an
+`Error` carrying a DOMException-style `name` (`NotFoundError`, `NotAllowedError`,
+`TypeMismatchError`, `UnknownError`) rather than a bare string or an error code.
 
 ## Notes
 
