@@ -1,16 +1,16 @@
 ---
 title: 性能基准
-description: qzjs 性能基准套件——六个 CI 驱动的基准，覆盖 HTTP 服务器、HTTP/2 客户端、worker 运行时、跨运行时对照、JS API 原语与 TLS/WS/gRPC 服务器，配合提交进仓库的基线与逐指标 Δ% 漂移报告。
+description: qzjs 性能基准套件——七个 CI 驱动的基准，覆盖 HTTP 服务器、HTTP/2 客户端、worker 运行时、跨运行时对照、AOT 跨运行时对照、JS API 原语与 TLS/WS/gRPC 服务器，配合提交进仓库的基线与逐指标 Δ% 漂移报告。
 ---
 
 # 性能基准
 
-qzjs 的基准套件全部跑在 CI 里。每次推送到 `master` 会跑六个 benchmark job，
+qzjs 的基准套件全部跑在 CI 里。每次推送到 `master` 会跑七个 benchmark job，
 把数字记进 JSON artifact、和仓库里的基线对比，在 job 日志里打出逐指标 Δ% 表。
 这些 job 都不卡阈值（record-only，`continue-on-error: true`），慢 runner 不会
 让 CI 变红。要发现回归靠的是基线对比，不是硬阈值。
 
-## 六个 CI 基准
+## 七个 CI 基准
 
 | Job | 脚本 | 测什么 |
 |-----|------|--------|
@@ -18,11 +18,12 @@ qzjs 的基准套件全部跑在 CI 里。每次推送到 `master` 会跑六个 
 | `h2-client-perf` | `test/bench_h2_client.mjs` | 纯 JS HTTP/2 客户端栈 rps（tiny / small / medium / 8 流并发）。带阈值。 |
 | `runtime-perf` | `test/bench_runtime.py` | R1 冷启动、R2 spawn ready、R4 IPC 吞吐、R5 峰值 RSS、R6 eval M ops/s。Record-only。 |
 | `cross-runtime` | `test/bench_cross_runtime.py` | qzjs vs node vs bun：启动 / eval / RSS，加 `--js-api` 扩展在三运行时上跑 `bench_js_api.mjs`。Record-only。 |
+| `aot-cross-runtime` | `bench/aot-product/run_wamr.js` | qzjs 解释器 vs qzjs AOT（qzc + wamrc）vs node vs bun vs `bun --compile` vs QuickJS，共用 8 个 AOT 负载。Record-only。 |
 | `js-api-perf` | `test/bench_js_api.mjs` | 五个 JS-API 模式（streams / crypto / compress / fs / wasm）× qzjs/node/bun。Record-only。 |
 | `tls-ws-grpc-perf` | `test/bench_tls_server.py` + `bench_ws_server.mjs` + `bench_grpc_unary.py` | TLS 服务器（wrk）、WebSocket echo、gRPC unary。qzjs 原生。Record-only。 |
 
 前两个（`httpserver-perf`、`h2-client-perf`）带显式阈值（基线 50%）——捕捉明显回归。
-其余四个是 record-only：JSON 数字上传为 artifact 并与基线对比，但永远不 fail。
+其余五个是 record-only：JSON 数字上传为 artifact 并与基线对比，但永远不 fail。
 
 ## 基线 + 漂移对比
 
@@ -126,5 +127,6 @@ wasm 模式自动校准到 ~1s 墙钟。
 | `tls-ws-grpc-perf` | `tls-ws-grpc-perf-json`（`tls.out`、`ws.out`、`ws-8.out`、`grpc.out`） |
 | `runtime-perf` | `runtime-perf-json` |
 | `cross-runtime` | `cross-runtime-json` |
+| `aot-cross-runtime` | `aot-cross-runtime-json`（`aot-cross-runtime.json`、`.out`） |
 
 用 `gh run download <run-id> -n <artifact-name>` 下载。

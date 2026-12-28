@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, performance, memory, baseline, ci]
 created: "2026-11-23T17:32:36"
-updated: "2026-12-10T00:20:44"
+updated: "2026-12-28T11:23:40"
 ---
 
 <!-- compiled_truth -->
@@ -74,3 +74,9 @@ CI 每次发布 artifact；后续 PR 调用 `test/compare_perf.py --baseline tes
   summary: "AOT 性能矩阵 2026-12-10：8 个负载 qzc-wasm-AOT 全部快于 qzjs-interp（4.92×–719×）"
   source: "run 48344978439（master d6df3498）"
   affects: [aot-perf-memory-baseline]
+
+- time: 2026-12-28T11:23:40
+  kind: decision
+  summary: "CI ci.yml 新增 aot-cross-runtime job（record-only，artifact aot-cross-runtime-json）：同一 bench/aot-product 8 负载覆盖 qzjs-interp / qzc-wasm-AOT / node / bun / bun-compile / quickjs；aot-perf.yml Tier A 同步加入 bun/bun-compile 与 JSON 输出。本地用 run_wamr.js --json 验证通过，权威数值待 CI run。"
+  source: ci aot-cross-runtime integration
+  affects: [aot-perf-memory-baseline, runtime-perf-baseline]

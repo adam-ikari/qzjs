@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [perf, worker, runtime, baseline]
 created: "2026-09-08T16:56:22"
-updated: "2026-09-09T01:01:11"
+updated: "2026-12-28T11:23:40"
 ---
 
 <!-- compiled_truth -->
@@ -105,3 +105,9 @@ updated: "2026-09-09T01:01:11"
   summary: "基准测试策略：仅 CI 环境（用户拍板 2026-09-09）；本机数值降级为历史参考"
   source: brain update-truth
   affects: [runtime-perf-baseline]
+
+- time: 2026-12-28T11:23:40
+  kind: decision
+  summary: "CI 跨运行时对比新增 AOT 档：ci.yml aot-cross-runtime job 复用 bench/aot-product/run_wamr.js，记录 qzjs-interp/qzc-wasm-AOT/node/bun/bun-compile/quickjs 的 8 负载 p50/p95/RSS，artifact aot-cross-runtime-json（record-only）；普通 cross-runtime job 保持不变。"
+  source: ci aot-cross-runtime integration
+  affects: [runtime-perf-baseline, aot-perf-memory-baseline]
