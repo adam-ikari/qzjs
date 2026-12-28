@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-12-28T15:28:35"
+updated: "2026-12-28T16:19:59"
 ---
 
 <!-- compiled_truth -->
@@ -904,4 +904,10 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
   kind: evidence
   summary: "ES2023 兼容性批次（未经 CI 权威性能测量）：新增 test/aot-corpus/audit_corpus48.js（14 例），修复 array copy-methods densify、findLast/findLastIndex 实时读取与 thisArg、WeakMap/WeakSet Symbol key、WeakRef/FinalizationRegistry 内建与 require-new 可捕获 TypeError、Error.cause（自定义 Error 子类）、函数表达式 this 合成 receiver。qzvm.js 的 call_value/closure_call 宿主抛错转 __err；guest_entry.c 补 findLast/i32 is_object、C 档 qz.guest call_value/closure_call 处理 0x7FFD 与异常转 g_throw、clsmeta 增 builtinParentStrId（HDR 40）、跨 0x7FF9/0x7FFD 表句柄严格相等；clsmeta_ser 修正 lamsynth 行 stride=16B（slot,synth,n,rest）。验证：audit_corpus48 14/14、corpus4/8/9/15/22/27/30/31/37/38/47 全 0 diff、test_aot ALL PASS、ts-direct 6 PASS、in-module guest ES2023 harness + mix/class/bsub e2e PASS。已知边界：Error cause 显式 undefined 的 own-property 存在性仍近似；in-module guest 未缓存 POJO 物化对象（对象作 WeakMap key/WeakRef deref 的恒等仍是既有近似，symbol/primitive 路径通过）。"
   source: "2026-12-28 AOT ES2023 audit + in-module guest harness"
+  affects: [aot-roadmap, aot-cross-tier-semantics]
+
+- time: 2026-12-28T16:19:59
+  kind: reversal
+  summary: "推翻早先记录的 in-module guest POJO 物化身份边界：qz_pojo_materialize 增加 256 项按偏移缓存，命中时先清空自有可枚举属性再按当前内存块重灌（防 arena 复用陈旧值），冻结/密封块不缓存；qz_strict_eq 对内存对象与表句柄物化后按 JS 引用比较。同时修复 C guest 数组洞哨兵误判：qz_arr_fill/qz_arr_writeback/delete_index 现在把 HOLE=0x7FF9000000000002 作为缺属性，显式 undefined=low0 仍为自有属性（此前 HOLE 落入 qz_tojs 句柄表 idx=2 垃圾值，导致 Object.hasOwn/in 假 true 与 join 脏值）。验证：host audit_corpus48 14/14；临时 in-module 逐例对比器 corpus48 14/14；test/m6b-poc 15 个 e2e（含新增 POJO WeakMap/WeakRef 身份断言）全 PASS；test_aot ALL PASS。"
+  source: "src/qzvm/guest_entry.c + test/m6b-poc/e2e_pojo.mjs + test/aot-corpus/audit_corpus48.js"
   affects: [aot-roadmap, aot-cross-tier-semantics]

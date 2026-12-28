@@ -63,6 +63,8 @@ export function ents(): number { const o = { a: 1, b: 2 }; return Object.entries
 export function instKeys(): string { const p = new Pt(3, 4); return Object.keys(p).join(","); }
 export function instMeth(): number { return new Pt(3, 4).sum(); }
 export function frozenMeth(): number { const p = new Pt(3, 4); Object.freeze(p); return p.sum(); }   /* methods still callable after freeze (methods live on the prototype) */
+export function ident(): string { const o = { a: 1 }; const wm = new WeakMap(); wm.set(o, 9);
+  JSON.stringify(o); const wr = new WeakRef(o); return wm.get(o) + "," + wm.has(o) + "," + (wr.deref() === o) + "," + wr.deref().a; }
 `);
 const info = compileTS(tsPath, wasmPath, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
 setStrTab(info.strings || []);
@@ -103,6 +105,7 @@ chk('Object.entries({a,b}).length', unbox(call(() => P.ents())), 2);
 chk('Object.keys(new Pt(3,4)) excludes methods', readStr(call(() => P.instKeys())), 'x,y');
 chk('instance method call', unbox(call(() => P.instMeth())), 7);
 chk('methods still callable after freezing instance', unbox(call(() => P.frozenMeth())), 7);
+chk('POJO identity across materialization (WeakMap key / WeakRef.deref)', readStr(call(() => P.ident())), '9,true,true,1');
 
 if (failed) { console.error(`FAIL: ${failed} assertion(s)`); process.exit(1); }
 console.log('PASS: in-module POJO materialization (keys/values/entries/json/instances/freeze/methods)');

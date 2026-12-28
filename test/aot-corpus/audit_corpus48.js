@@ -108,7 +108,8 @@ module.exports = [
   wm.set(o, 9);
   out.push(wm.get(o));
   const wr: any = new WeakRef(s1);
-  out.push(wr.deref() === s1);
+  const wr2: any = new WeakRef(o);
+  out.push(wr.deref() === s1, wr2.deref() === o);
   return out.join("|");
 }`,
   },
