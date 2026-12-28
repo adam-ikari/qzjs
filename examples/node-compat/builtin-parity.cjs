@@ -788,13 +788,14 @@ t("fs.constants-native", () => [
 t("fs.chown-own", () => {
     const p = "/tmp/qz-parity-own-" + process.pid;
     fs.writeFileSync(p, "x");
-    fs.chownSync(p, process.getuid(), process.getgid());
+    const own = fs.statSync(p);
+    fs.chownSync(p, own.uid, own.gid);
     const fd = fs.openSync(p, "r+");
-    fs.fchownSync(fd, process.getuid(), process.getgid());
+    fs.fchownSync(fd, own.uid, own.gid);
     fs.closeSync(fd);
     const st = fs.statSync(p);
     fs.unlinkSync(p);
-    return [st.uid === process.getuid(), st.gid === process.getgid(), st.isFile()];
+    return [st.uid === own.uid, st.gid === own.gid, st.isFile()];
 });
 t("fs.readdir-options", () => {
     const d = "/tmp/qz-parity-rd-" + process.pid;

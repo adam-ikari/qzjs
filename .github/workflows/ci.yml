@@ -38,7 +38,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -109,7 +109,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -154,7 +154,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -194,7 +194,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -238,7 +238,7 @@ jobs:
       - name: Install Node (polyfill rebuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -282,7 +282,7 @@ jobs:
       - name: Install Node (polyfill rebuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -326,7 +326,7 @@ jobs:
       - name: Install Node (polyfill rebuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -371,7 +371,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -420,7 +420,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -537,7 +537,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -605,7 +605,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -649,7 +649,7 @@ jobs:
       - name: Install Node (polyfill build)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -716,7 +716,7 @@ jobs:
       - name: Install Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -784,7 +784,7 @@ jobs:
       - name: Install Node (polyfill build)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -889,7 +889,7 @@ jobs:
       - name: Install Node (pinned for baseline reproducibility)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -966,7 +966,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install npm deps (polyfill + qzc TypeScript)
         run: |
@@ -1098,7 +1098,7 @@ jobs:
       - name: Install Node (polyfill build + bench driver)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -1181,7 +1181,7 @@ jobs:
       - name: Install Node (polyfill build + ws client)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -1268,7 +1268,7 @@ jobs:
       - name: Install Node (harnesses + polyfill esbuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -1467,7 +1467,7 @@ jobs:
       - name: Install Node (harnesses + polyfill esbuild)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install polyfill deps (esbuild)
         run: |
@@ -1518,7 +1518,7 @@ jobs:
       - name: Install Node (WASI host shim)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: e2e — in-module guest async reflow (§10.4)
         run: bash test/test_inmodule_guest_e2e.sh
@@ -1545,7 +1545,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install qzc build dependencies
         run: |
@@ -1629,7 +1629,7 @@ jobs:
       - name: Install Node (aot 编译器工具链)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       # build.js(compile) 需要 typescript（emitter.js require）；qzjs 构建期
       # polyfill add_custom_command 亦需 src/polyfill 依赖。CI 无 node_modules。
@@ -1663,7 +1663,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -1740,7 +1740,7 @@ jobs:
       - name: Install Node (extension e2e)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install extension deps
         run: npm --prefix vscode/qzjs-debug ci
@@ -1784,7 +1784,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -1826,7 +1826,7 @@ jobs:
       - name: Install Node (polyfill toolchain)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install polyfill deps (esbuild)
         run: |
           npm --prefix src/polyfill ci
@@ -2011,7 +2011,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install npm deps (polyfill, AOT emitter, pinned zod source)
         run: |

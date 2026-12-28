@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **fix(ci): run offline tests on Node 24 and fix chown parity on non-1000 runners**. The builtin-parity oracle now matches the Node 24 features qzjs implements (URLPattern, mkdtempDisposable, worker_threads.locks); the chown case uses the temp file's actual owner instead of qzjs's virtual uid 1000, fixing CI runner uid 1001.
 - **fix(ci): install `examples/node-compat` dependencies in offline test jobs**. The node-compat layer requires `readable-stream`, but CI only installed `src/polyfill`; `node_compat_builtin-parity`, `node_compat_selftest` and `node_compat_exit-check` failed to bundle across the matrix. CI now runs `npm --prefix examples/node-compat ci` and tracks its lockfile.
 - **feat(ci): AOT cross-runtime benchmark job**. `ci.yml` gains `aot-cross-runtime` (record-only, artifact `aot-cross-runtime-json`) comparing qzjs interpreter, qzjs AOT (qzc + wamrc), Node, Bun, `bun --compile`, and QuickJS on the shared 8-load `bench/aot-product` workload; `run_wamr.js` now accepts `BUN` and `--json`, and `aot-perf.yml` Tier A includes Bun/Bun compile plus `perf-wamr.json`. Docs updated EN/ZH.
 - **fix(aot): wasm guest builds with newer wasi-libc**. `qzvm-guest` and `qzvm-qzjs-guest` now define `_POSIX_C_SOURCE=200809L` so `guest_entry.c`'s `clock_gettime` declaration is visible under Clang 21 / strict C99; fixes the qzc guest build failure on CI.
