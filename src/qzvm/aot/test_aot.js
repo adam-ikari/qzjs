@@ -59,6 +59,16 @@ function pow0neg(a: number): number { return 0 ** a; }          // 0^-1=Infinity
 // ?? nullish：num 模式值恒为 f64（永非 null/undefined）→ 结果恒 = 左操作数
 function nnNum(a: number, b: number): number { return a ?? b; }
 function nanOr(a: number, b: number): number { const x = a / b; return x || 9; }
+// 位运算 ToInt32 快路径/越界回退与条件上下文直发 i32。
+function bits(a: number): number { return (a >>> 0) ^ (a | 0) ^ (a & 15) ^ ((a << 3) >> 1) ^ (a >>> 7) ^ (a ^ 255) ^ (a & 3.9); }
+function bitVar(a: number, b: number): number { return (a ^ b) + (a << b) + (a >>> b); }
+function tilde(a: number): number { return ~a; }
+function condShort(a: number): number { let k = 0; if (a && ((k = 1) > 0)) return k + 10; return k; }
+function condOr(a: number): number { let k = 0; if (a || ((k = 2) > 0)) return k + 20; return k; }
+function condWhile(a: number, n: number): number { let c = 0; while (a < n && n > 0) { a++; c++; } return c; }
+function condDo(a: number): number { let c = 0; do { c++; a++; } while (a < 3 && a > 0); return c; }
+function condFor(a: number): number { let c = 0; for (let i = 0; i < 4 && a < 10; i++) { a += 2; c++; } return c * 10 + a; }
+function cmpNaN(a: number, b: number): number { if (a == b) return 1; if (a < b) return 3; if (a >= b) return 4; if (a != b) return 2; return 0; }
 `;
 
 async function runNum() {
@@ -67,7 +77,7 @@ async function runNum() {
     const wasm = path.join(os.tmpdir(), "qz_aot_num.wasm");
     compileTS(tmp, wasm, {});
     const bytes = fs.readFileSync(wasm);
-    const stub = new Proxy({}, { get: (_, k) => k === "math_pow" ? Math.pow : k === "math_rem" ? ((a, b) => a % b) : (..._a) => 0 });
+    const stub = new Proxy({}, { get: (_, k) => k === "math_pow" ? Math.pow : k === "math_rem" ? ((a, b) => a % b) : k === "to_i32" ? ((x) => x | 0) : (..._a) => 0 });
     const { instance } = await WebAssembly.instantiate(bytes, { qz: stub, env: stub });
     const e = instance.exports;
     check("big(5)", e.big(5), 5e9);
@@ -123,6 +133,42 @@ async function runNum() {
     check("nnNum(0,9)", e.nnNum(0, 9), 0);
     check("nnNum(5,9)", e.nnNum(5, 9), 5);
     check("nnNum(0/0,9)", isNaN(e.nnNum(0 / 0, 9)), true);
+    // 位运算：常量右操作数折叠 + 范围内直转 + 越界/NaN/Inf 回退宿主；逐点对齐 JS ToInt32。
+    check("bits(-1)", e.bits(-1), 33554191);
+    check("bits(NaN)", e.bits(NaN), 255);
+    check("bits(Inf)", e.bits(Infinity), 255);
+    check("bits(1e10)", e.bits(1e10), -2071174345);
+    check("bits(3.9)", e.bits(3.9), 240);
+    check("bits(-3.9)", e.bits(-3.9), 33554181);
+    check("bits(2^31)", e.bits(2147483648), -2130706177);
+    check("bits(-2^31-1)", e.bits(-2147483649), -2130706673);
+    check("bitVar(123456789,7)", e.bitVar(123456789, 7), -1252978900);
+    check("bitVar(-5.5,33)", e.bitVar(-5.5, 33), 2147483597);
+    check("bitVar(NaN,1)", e.bitVar(NaN, 1), 1);
+    check("tilde(3.9)", e.tilde(3.9), -4);
+    check("tilde(NaN)", e.tilde(NaN), -1);
+    check("tilde(2^31)", e.tilde(2147483648), 2147483647);
+    check("tilde(1e10)", e.tilde(1e10), -1410065409);
+    // 条件上下文：&& / || 短路与副作用、for/while/do 条件、比较 NaN。
+    check("condShort(0)", e.condShort(0), 0);
+    check("condShort(5)", e.condShort(5), 11);
+    check("condShort(NaN)", e.condShort(NaN), 0);
+    check("condOr(0)", e.condOr(0), 22);
+    check("condOr(5)", e.condOr(5), 20);
+    check("condOr(NaN)", e.condOr(NaN), 22);
+    check("condWhile(0,5)", e.condWhile(0, 5), 5);
+    check("condWhile(5,1)", e.condWhile(5, 1), 0);
+    check("condWhile(0,-1)", e.condWhile(0, -1), 0);
+    check("condDo(0)", e.condDo(0), 3);
+    check("condDo(2)", e.condDo(2), 1);
+    check("condDo(5)", e.condDo(5), 1);
+    check("condFor(0)", e.condFor(0), 48);
+    check("condFor(8)", e.condFor(8), 20);
+    check("condFor(-5)", e.condFor(-5), 43);
+    check("cmpNaN(NaN,1)", e.cmpNaN(NaN, 1), 2);
+    check("cmpNaN(1,2)", e.cmpNaN(1, 2), 3);
+    check("cmpNaN(2,2)", e.cmpNaN(2, 2), 1);
+    check("cmpNaN(3,2)", e.cmpNaN(3, 2), 4);
 }
 
 async function runTagged() {

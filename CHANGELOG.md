@@ -3,6 +3,7 @@
 All notable changes to qzjs.
 
 ## [Unreleased]
+- **perf(aot): inline num-mode conditions and bitwise ToInt32**. Num-mode branches, comparisons, `!`, `&&`/`||`, and `for`/`while`/`do` conditions now emit native i32 conditions instead of round-tripping through f64 0/1 plus NaN truthiness checks. Bitwise ops and `~` fold numeric-literal right operands at compile time and use an in-range `i32.trunc_f64_s` fast path, falling back to `qz.to_i32` only for out-of-range/NaN/Infinity values; drops the redundant i32→f64→i32 conversion. `test_aot.js` covers literal/out-of-range/NaN bit ops, `~`, short-circuit side effects, loop conditions, and comparison NaN.
 - **test(debugger): update breakpoint-scope e2e to public `qzjs.evalScript`**. The helper source test still called removed `__native__.nativeEvalScript`, so the second-file breakpoint never hit; it now passes and exercises the per-file breakpoint table.
 - **test(docs): refresh option and API coverage checks**. `QZ_QZJS_GUEST` is a documented build option (not internal), the internal `internal.*` global namespace is excluded from JS API coverage, and the missing timer globals plus strict-config setters are documented.
 - **fix(ci): run offline tests on Node 24 and fix chown parity on non-1000 runners**. The builtin-parity oracle now matches the Node 24 features qzjs implements (URLPattern, mkdtempDisposable, worker_threads.locks); the chown case uses the temp file's actual owner instead of qzjs's virtual uid 1000, fixing CI runner uid 1001.
