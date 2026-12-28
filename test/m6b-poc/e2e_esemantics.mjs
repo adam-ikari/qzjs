@@ -1,0 +1,92 @@
+// In-module tier differential check: compile each TS corpus case (ES2023 explicit-undefined,
+// array holes/copy methods, object key order/reflection) with the in-module emitter, run it on
+// libqzvm.wasm, and compare against V8. Catches C-side materialization / key-list / POJO cache drift.
+import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WASI } from 'node:wasi';
+import { createRequire } from 'node:module';
+import { serializeClassMeta, serializeFields, serializeLamSynth } from './clsmeta_ser.mjs';
+
+const args = process.argv.slice(2);
+const gi = args.indexOf('--libqzvm');
+if (gi < 0) { console.error('usage: --libqzvm <libqzvm.wasm>'); process.exit(2); }
+const LIB = args[gi + 1];
+
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+const { compileTS } = await import('../../src/qzvm/aot/emitter.js');
+
+const wasi = new WASI({ version: 'preview1' });
+const li = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(LIB)),
+  { wasi_snapshot_preview1: wasi.wasiImport, qz_host: { fs_read: () => 0, drain: () => 0 } });
+wasi.initialize(li);
+const L = li.exports, mem = L.memory;
+if (!L.qz_create(0, 0)) { console.error('FAIL: qz_create returned 0'); process.exit(1); }
+
+const memToJS = (b) => {
+  const u = BigInt.asUintN(64, b), hi = u >> 48n, off = Number(u & 0xFFFFFFFFn);
+  if (hi === 0x7FFAn) { const l = new DataView(mem.buffer).getUint32(off, true);
+    return new TextDecoder().decode(new Uint8Array(mem.buffer, off + 4, l)); }
+  if (hi === 0x7FF9n) return off === 1 ? null : undefined;
+  if (hi === 0x7FFCn) return !!(u & 1n);
+  const d = new DataView(new ArrayBuffer(8)); d.setBigInt64(0, BigInt.asIntN(64, b)); return d.getFloat64(0);
+};
+
+const oracle = (src, fn) => {
+  const out = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
+  const exp = {};
+  new Function('exports', out)(exp);
+  return exp[fn]();
+};
+
+const corpus = [
+  ...require('../../test/aot-corpus/audit_corpus48.js'),
+  { name: 'pojo-identity', fn: 'f', ts: `export function f(): any {
+  const a: any = { x: 1 }, b: any = { x: 1 };
+  const m: any = new Map();
+  m.set(a, "A"); m.set(b, "B");
+  return m.get(a) + "," + m.get(b) + "," + m.size + "," + (a === b ? 1 : 0);
+}` },
+];
+
+let fail = 0;
+for (const c of corpus) {
+  const dir = mkdtempSync(join(tmpdir(), 'qzsem-'));
+  const tsPath = join(dir, 'c.ts'), wp = join(dir, 'c.wasm');
+  writeFileSync(tsPath, c.ts + '\n');
+  try {
+    const info = compileTS(tsPath, wp, { inModuleLink: true, inModuleTableCap: L.__indirect_function_table.length });
+    {
+      const names = info.strings || [], blob = names.map(n => Buffer.from(n, 'utf8'));
+      const tbl = 4 + blob.length * 8;
+      const base = L.alloc(tbl + blob.reduce((a, b) => a + b.length, 0) + 16);
+      const v = new DataView(mem.buffer);
+      v.setUint32(base, blob.length, true); let cur = base + tbl;
+      blob.forEach((b, i) => { v.setUint32(base + 4 + i * 8, cur, true); v.setUint32(base + 8 + i * 8, b.length, true);
+        new Uint8Array(mem.buffer, cur, b.length).set(b); cur += b.length; });
+      L.__set_strtab(base);
+    }
+    if (info.fields) serializeFields(L, mem, info.fields);
+    if (info.classMeta && info.classMeta.length) serializeClassMeta(L, mem, info.classMeta);
+    if (info.trampSlots && info.lamMeta) serializeLamSynth(L, mem, info.lamMeta, info.trampSlots);
+    const prod = new WebAssembly.Module(readFileSync(wp));
+    const qz = { memory: mem, __indirect_function_table: L.__indirect_function_table };
+    for (const im of WebAssembly.Module.imports(prod))
+      if (im.module === 'qz' && im.kind === 'function') qz[im.name] = L[im.name];
+    const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
+    if (P.__module_init) P.__module_init();
+    if (P.__bump_seal) P.__bump_seal();
+    const m = info.funcMeta.find(f => f.name === c.fn);
+    if (P.__bump_reset) P.__bump_reset();
+    const res = P[c.fn](...(c.args || []));
+    const g = P.__err;
+    if (g && BigInt(g.value) !== 0n) throw new Error('__err set');
+    const got = m.mode === 'num' ? res : memToJS(res);
+    const want = oracle(c.ts, c.fn);
+    if (JSON.stringify(got) !== JSON.stringify(want)) { fail++; console.log(`DIFF ${c.name} got=${JSON.stringify(got)} want=${JSON.stringify(want)}`); }
+    else console.log(`ok ${c.name}`);
+  } catch (e) { fail++; console.log(`ERR ${c.name} ${e.message}`); }
+}
+if (fail) { console.error(`FAIL: ${fail}/${corpus.length} in-module semantics mismatches`); process.exit(1); }
+console.log(`PASS: e2e_esemantics (${corpus.length}/${corpus.length} in-module match)`);

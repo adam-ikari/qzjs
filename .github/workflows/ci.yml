@@ -1523,6 +1523,12 @@ jobs:
       - name: e2e — in-module guest async reflow (§10.4)
         run: bash test/test_inmodule_guest_e2e.sh
 
+      - name: Install npm deps (TypeScript emitter for ES semantics e2e)
+        run: npm ci
+
+      - name: e2e — in-module ES semantics (explicit undefined / key order / array holes)
+        run: node test/m6b-poc/e2e_esemantics.mjs --libqzvm build-inmod/src/qzvm/libqzvm.wasm
+
   # ============================================================================
   # qzc TypeScript toolchain：driver/guest contract、两文件产物与真实 qzjs 运行。
   # ============================================================================

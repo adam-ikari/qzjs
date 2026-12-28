@@ -87,6 +87,8 @@ extern void qz_host_sqlite_close(int32_t db);
  * 完整 in-module 流程: host 调 qz_create→qz_eval→JS 调 emitter→emitter 调
  * qz.add→qz_guest_add 读 g_current_rt→qz_get_active_jsctx→ctx→JS_Add。 */
 static qz_t *g_current_rt = NULL;
+static JSAtom g_pojo_keys_atom = JS_ATOM_NULL;
+static JSContext *g_pojo_keys_ctx = NULL;
 /* M6b: 宿主写入的字符串表基址（0=未设置，此时 i32 id 按偏移直读）。
  * 由宿主经导出 __set_strtab(base:i32) 设定，见 qzvm.js。*/
 static uint32_t g_strtab_base = 0;
@@ -387,6 +389,8 @@ void qz_guest_destroy(uint32_t h)
     }
     free(g_result); g_result = NULL; g_result_len = 0;
     { JSContext *jctx = qz_get_active_jsctx(rt); if (jctx) qz_pojo_cache_clear(jctx); }
+    g_pojo_keys_atom = JS_ATOM_NULL;
+    g_pojo_keys_ctx = NULL;
     for (int i = 0; i < QZ_MAX_CONTEXTS; i++) {
         if (rt->contexts[i]) qz_ctx_destroy(rt, rt->contexts[i]);
     }
@@ -933,9 +937,9 @@ static JSValue qz_closure_materialize(JSContext *ctx, uint32_t off)
  * 内建（Object.keys/JSON.stringify/WeakMap…）必须物化成真 JS 对象。
  * 按偏移缓存同一 JS 对象以保持引用恒等（WeakMap 对象键、WeakRef.deref() === o）；
  * 命中时必须先按当前内存块清空旧自有属性再重灌——arena 块地址会被回收复用，
- * 只返回缓存会读到上一个对象的属性（静默错值）。冻结/密封块不缓存（每次新建
- * 再 freeze/seal，避免刷新时写保护失败/陈旧对象）。内建对物化对象的原地变异
- * 不回写内存（已知边界，见 IN_MODULE_DESIGN）。*/
+ * 只返回缓存会读到上一个对象的属性（静默错值）。冻结/密封块首次物化后把 JS
+ * 对象冻结/密封并保留缓存（冻结带块内容签名，识别同位复用）；密封块每次刷新
+ * 既有属性值。内建对物化对象的原地变异不回写内存（已知边界，见 IN_MODULE_DESIGN）。*/
 
 /* in-module 档内存块偏移下界：libqzvm 段 [0, 12MiB)，产物 bump 从 12MiB 起
  * （emitter INMOD_HOST_LIMIT）。句柄表索引 < 65536，故 0x7FF9|低32 借此分离
@@ -973,7 +977,9 @@ static void qz_pojo_set_flags(uint32_t off, int flags)
 }
 
 #define QZ_POJO_CACHE_MAX 256
-static struct { uint32_t off; JSValue js; } g_pojo_cache[QZ_POJO_CACHE_MAX];
+/* state: 0=可变, 1=已 JS 冻结, 2=已 JS 密封。frozen 缓存带块内容签名 sig，
+ * 用于识别 arena 同位复用（复用后签名变 → 重建，避免返回旧冻结对象）。*/
+static struct { uint32_t off; int32_t sz; int state; uint64_t sig; JSValue js; } g_pojo_cache[QZ_POJO_CACHE_MAX];
 static int g_pojo_cache_n = 0;
 
 static void qz_pojo_cache_clear(JSContext *ctx)
@@ -991,16 +997,153 @@ static void qz_pojo_cache_evict(JSContext *ctx, int i)
     g_pojo_cache_n--;
     if (i != g_pojo_cache_n) g_pojo_cache[i] = g_pojo_cache[g_pojo_cache_n];
     g_pojo_cache[g_pojo_cache_n].off = 0;
+    g_pojo_cache[g_pojo_cache_n].sz = 0;
+    g_pojo_cache[g_pojo_cache_n].state = 0;
+    g_pojo_cache[g_pojo_cache_n].sig = 0;
     g_pojo_cache[g_pojo_cache_n].js = JS_UNDEFINED;
 }
 
-/* 把块内字段槽灌进已有 JS 对象。返回 0 成功，-1 失败（异常已清理）。 */
+/* 块内容签名（跳过 __cls 写保护槽 off+8..15；含 size 与全部字段槽）。 */
+static uint64_t qz_pojo_sig(uint32_t off, int32_t sz)
+{
+    uint64_t h = 1469598103934665603ULL;
+    const unsigned char *p = (const unsigned char *)(uintptr_t)off;
+    if (sz > 0 && sz < 16) sz = 0;
+    for (int32_t i = 4; i < sz; i++) {
+        if (i >= 8 && i < 16) continue;
+        h ^= (uint64_t)p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+/* ── 键序/显式属性名单：隐藏数组挂在私有 Symbol 键上（JS 反射不可见）── */
+static JSAtom qz_pojo_keys_atom(JSContext *ctx)
+{
+    if (g_pojo_keys_atom != JS_ATOM_NULL && g_pojo_keys_ctx == ctx) return g_pojo_keys_atom;
+    JSValue sym = JS_NewPrivateSymbol(ctx, "qz_keys");
+    if (JS_IsException(sym)) { JS_FreeValue(ctx, JS_GetException(ctx)); return JS_ATOM_NULL; }
+    JSAtom atom = JS_ValueToAtom(ctx, sym);
+    JS_FreeValue(ctx, sym);
+    g_pojo_keys_atom = atom;
+    g_pojo_keys_ctx = ctx;
+    return atom;
+}
+
+static JSValue qz_pojo_keys_get(JSContext *ctx, JSValue obj)
+{
+    JSAtom atom = qz_pojo_keys_atom(ctx);
+    if (atom == JS_ATOM_NULL) return JS_UNDEFINED;
+    return JS_GetProperty(ctx, obj, atom);
+}
+
+static void qz_pojo_keys_define(JSContext *ctx, JSValue obj, JSValue arr)
+{
+    JSAtom atom = qz_pojo_keys_atom(ctx);
+    if (atom == JS_ATOM_NULL) { JS_FreeValue(ctx, arr); return; }
+    JS_DefinePropertyValue(ctx, obj, atom, arr, 0);
+}
+
+/* 名字是否在显式键名单里（区分「未赋值槽」与「显式 undefined」）。 */
+static int qz_pojo_key_listed(JSContext *ctx, JSValue o, const char *name, size_t nlen)
+{
+    if (!JS_IsObject(o) || !name) return 0;
+    JSValue arr = qz_pojo_keys_get(ctx, o);
+    if (JS_IsException(arr)) { JS_FreeValue(ctx, JS_GetException(ctx)); return 0; }
+    int found = 0;
+    if (JS_IsArray(arr)) {
+        JSValue lv = JS_GetPropertyStr(ctx, arr, "length");
+        double f = 0; JS_ToFloat64(ctx, &f, lv);
+        JS_FreeValue(ctx, lv);
+        uint32_t n = (uint32_t)f;
+        for (uint32_t i = 0; i < n && !found; i++) {
+            JSValue e = JS_GetPropertyUint32(ctx, arr, i);
+            size_t elen = 0;
+            const char *es = JS_ToCStringLen(ctx, &elen, e);
+            if (es && elen == nlen && memcmp(es, name, nlen) == 0) found = 1;
+            JS_FreeCString(ctx, es);
+            JS_FreeValue(ctx, e);
+        }
+    }
+    JS_FreeValue(ctx, arr);
+    return found;
+}
+
+static void qz_keys_del_name(JSContext *ctx, JSValue o, const char *ks, size_t klen)
+{
+    if (!JS_IsObject(o) || !ks) return;
+    JSValue arr = qz_pojo_keys_get(ctx, o);
+    if (JS_IsException(arr)) { JS_FreeValue(ctx, JS_GetException(ctx)); return; }
+    if (JS_IsArray(arr)) {
+        JSValue lv = JS_GetPropertyStr(ctx, arr, "length");
+        double f = 0; JS_ToFloat64(ctx, &f, lv);
+        JS_FreeValue(ctx, lv);
+        uint32_t n = (uint32_t)f, w = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            JSValue e = JS_GetPropertyUint32(ctx, arr, i);
+            size_t elen = 0;
+            const char *es = JS_ToCStringLen(ctx, &elen, e);
+            int same = es && elen == klen && memcmp(es, ks, klen) == 0;
+            JS_FreeCString(ctx, es);
+            if (!same) { if (w != i) JS_SetPropertyUint32(ctx, arr, w, JS_DupValue(ctx, e)); w++; }
+            JS_FreeValue(ctx, e);
+        }
+        JS_SetPropertyStr(ctx, arr, "length", JS_NewFloat64(ctx, (double)w));
+    }
+    JS_FreeValue(ctx, arr);
+}
+
+static int qz_pojo_fill_field(JSContext *ctx, JSValue o, uint32_t off, int32_t sz,
+                              const char *name, uint32_t nlen, uint32_t foff)
+{
+    (void)sz;
+    int64_t raw = 0;
+    memcpy(&raw, (const void *)(uintptr_t)(off + foff), 8);
+    int is_undef = raw == (int64_t)0x7FF9000000000000ULL;
+    JSAtom a = JS_NewAtomLen(ctx, name, nlen);   /* 名不保证 NUL 结尾 */
+    JSValue v = is_undef ? JS_UNDEFINED : qz_tojs(ctx, raw);
+    int rc = JS_SetProperty(ctx, o, a, v);
+    JS_FreeAtom(ctx, a);
+    if (rc < 0) { JS_FreeValue(ctx, JS_GetException(ctx)); return -1; }
+    return 0;
+}
+
+/* 把块内字段槽灌进已有 JS 对象。返回 0 成功，-1 失败（异常已清理）。
+ * 先按显式键名单（插入序）建属性，再补未登记但有值的槽：Object.keys 顺序才符合 JS。 */
 static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t sz)
 {
     if (!(g_fields_base && sz > 8)) return 0;
     const unsigned char *b = (const unsigned char *)(uintptr_t)g_fields_base;
     int32_t count = 0;
     memcpy(&count, b, 4);
+    JSValue keys = qz_pojo_keys_get(ctx, o);
+    if (JS_IsException(keys)) { JS_FreeValue(ctx, JS_GetException(ctx)); keys = JS_UNDEFINED; }
+    if (JS_IsArray(keys)) {
+        JSValue lv = JS_GetPropertyStr(ctx, keys, "length");
+        double f = 0; JS_ToFloat64(ctx, &f, lv);
+        JS_FreeValue(ctx, lv);
+        uint32_t kn = (uint32_t)f;
+        for (uint32_t k = 0; k < kn; k++) {
+            JSValue e = JS_GetPropertyUint32(ctx, keys, k);
+            size_t elen = 0;
+            const char *es = JS_ToCStringLen(ctx, &elen, e);
+            for (int32_t i = 0; i < count && es; i++) {
+                uint32_t noff, nlen;
+                memcpy(&noff, b + 4 + i * 8, 4);
+                memcpy(&nlen, b + 8 + i * 8, 4);
+                if (nlen != elen || memcmp((const void *)(uintptr_t)noff, es, nlen) != 0) continue;
+                uint32_t foff = (uint32_t)(i + 1) * 8;
+                if (foff + 8 <= (uint32_t)sz && qz_pojo_fill_field(ctx, o, off, sz, es, (uint32_t)elen, foff) < 0) {
+                    JS_FreeCString(ctx, es); JS_FreeValue(ctx, e); JS_FreeValue(ctx, keys);
+                    return -1;
+                }
+                break;
+            }
+            JS_FreeCString(ctx, es);
+            JS_FreeValue(ctx, e);
+        }
+    }
+    JS_FreeValue(ctx, keys);
     for (int32_t i = 0; i < count; i++) {
         uint32_t noff, nlen;
         memcpy(&noff, b + 4 + i * 8, 4);
@@ -1010,11 +1153,8 @@ static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t s
         if (foff + 8 > (uint32_t)sz) continue;
         int64_t raw = 0;
         memcpy(&raw, (const void *)(uintptr_t)(off + foff), 8);
-        if (raw == (int64_t)0x7FF9000000000000ULL) continue;   /* 未赋值槽（分配时填 undefined）不是自有属性 */
-        JSAtom a = JS_NewAtomLen(ctx, (const char *)(uintptr_t)noff, nlen);   /* 名不保证 NUL 结尾 */
-        int rc = JS_SetProperty(ctx, o, a, qz_tojs(ctx, raw));
-        JS_FreeAtom(ctx, a);
-        if (rc < 0) { JS_FreeValue(ctx, JS_GetException(ctx)); return -1; }
+        if (raw == (int64_t)0x7FF9000000000000ULL) continue;   /* 显式 undefined 已在名单 pass 建过 */
+        if (qz_pojo_fill_field(ctx, o, off, sz, (const char *)(uintptr_t)noff, nlen, foff) < 0) return -1;
     }
     return 0;
 }
@@ -1047,16 +1187,50 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off)
     int32_t sz = 0;
     memcpy(&sz, (const void *)(uintptr_t)(off + 4), 4);
     int flags = qz_pojo_flags(off);
+    uint64_t sig = (flags == QZ_POJO_FROZEN) ? qz_pojo_sig(off, sz) : 0;
     int hit = -1;
     for (int i = 0; i < g_pojo_cache_n; i++) {
         if (g_pojo_cache[i].off == off) { hit = i; break; }
     }
     if (hit >= 0) {
+        JSValue cached = g_pojo_cache[hit].js;
+        int st = g_pojo_cache[hit].state;
         if (flags == 0) {
-            JSValue cached = g_pojo_cache[hit].js;
-            if (qz_pojo_clear_props(ctx, cached) == 0 &&
+            /* 可变块：缓存对象必须仍可变（state=0），否则是复用前的冻结/密封旧对象 → 重建。 */
+            if (st == 0 && qz_pojo_clear_props(ctx, cached) == 0 &&
                 qz_pojo_fill_props(ctx, cached, off, sz) == 0) {
+                g_pojo_cache[hit].sz = sz;
                 return JS_DupValue(ctx, cached);
+            }
+        } else if (flags == QZ_POJO_FROZEN) {
+            if (st == 1) {
+                if (g_pojo_cache[hit].sig == sig && g_pojo_cache[hit].sz == sz)
+                    return JS_DupValue(ctx, cached);
+            } else if (st == 0) {
+                /* 首次遇到冻结：刷新一次再冻结（保住私有键名单与显式 undefined 属性）。 */
+                if (qz_pojo_clear_props(ctx, cached) == 0 &&
+                    qz_pojo_fill_props(ctx, cached, off, sz) == 0) {
+                    JS_FreezeObject(ctx, cached);
+                    g_pojo_cache[hit].state = 1;
+                    g_pojo_cache[hit].sig = sig;
+                    g_pojo_cache[hit].sz = sz;
+                    return JS_DupValue(ctx, cached);
+                }
+            }
+        } else { /* QZ_POJO_SEALED */
+            if (st == 2) {
+                if (qz_pojo_fill_props(ctx, cached, off, sz) == 0) {
+                    g_pojo_cache[hit].sz = sz;
+                    return JS_DupValue(ctx, cached);
+                }
+            } else if (st == 0) {
+                if (qz_pojo_clear_props(ctx, cached) == 0 &&
+                    qz_pojo_fill_props(ctx, cached, off, sz) == 0) {
+                    JS_SealObject(ctx, cached);
+                    g_pojo_cache[hit].state = 2;
+                    g_pojo_cache[hit].sz = sz;
+                    return JS_DupValue(ctx, cached);
+                }
             }
         }
         qz_pojo_cache_evict(ctx, hit);
@@ -1067,14 +1241,16 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off)
         JS_FreeValue(ctx, o);
         return JS_NewObject(ctx);
     }
-    if (flags == QZ_POJO_FROZEN) JS_FreezeObject(ctx, o);
-    else if (flags == QZ_POJO_SEALED) JS_SealObject(ctx, o);
-    else {
-        if (g_pojo_cache_n >= QZ_POJO_CACHE_MAX) qz_pojo_cache_clear(ctx);
-        g_pojo_cache[g_pojo_cache_n].off = off;
-        g_pojo_cache[g_pojo_cache_n].js = JS_DupValue(ctx, o);
-        g_pojo_cache_n++;
-    }
+    int state = 0;
+    if (flags == QZ_POJO_FROZEN) { JS_FreezeObject(ctx, o); state = 1; }
+    else if (flags == QZ_POJO_SEALED) { JS_SealObject(ctx, o); state = 2; }
+    if (g_pojo_cache_n >= QZ_POJO_CACHE_MAX) qz_pojo_cache_clear(ctx);
+    g_pojo_cache[g_pojo_cache_n].off = off;
+    g_pojo_cache[g_pojo_cache_n].sz = sz;
+    g_pojo_cache[g_pojo_cache_n].state = state;
+    g_pojo_cache[g_pojo_cache_n].sig = sig;
+    g_pojo_cache[g_pojo_cache_n].js = JS_DupValue(ctx, o);
+    g_pojo_cache_n++;
     return o;
 }
 
@@ -2095,8 +2271,8 @@ void qz_guest_object_set(int64_t obj, int32_t keyId, int64_t val)
 
 /* ── M6b: 属性写/删、下标访问、长度、对象合并、键序登记 ──────────────
  * 键有两种来源：i32 strId（编译期字符串表）与 i64 字符串句柄（运行期字符串）。
- * 键序登记（field_order 系列）落对象自身的隐藏数组 __qz_keys：AOT 侧只要求
- * 「按插入序枚举」，JS 自身属性枚举即有序，故它是可读的冗余名单。*/
+ * 键序/显式属性登记（field_order 系列）落对象自身的私有 Symbol 隐藏数组：
+ * 承载插入序与「显式 undefined 自有属性」存在性，JS 反射不可见。*/
 
 /* 取属性（缺失即 undefined，不抛异常）。*/
 static JSValue qz_get_prop_key(JSContext *ctx, JSValue obj, JSValue key)
@@ -2139,6 +2315,12 @@ static uint32_t g_fields_base = 0;
 __attribute__((export_name("__set_fields")))
 void qz_guest_set_fields(int32_t base)
 {
+    /* 新模块换字段表：各模块 bump 从同一 INMOD_STR_BUMP 起，偏移会复用；旧缓存 JS 对象
+     * 的身份/私有键序名单属于上一模块，必须清掉，否则新模块物化会沿用旧键序。 */
+    if (g_current_rt && g_fields_base != (uint32_t)base) {
+        JSContext *ctx = qz_get_active_jsctx(g_current_rt);
+        if (ctx) qz_pojo_cache_clear(ctx);
+    }
     g_fields_base = (uint32_t)base;
 }
 
@@ -2337,7 +2519,17 @@ void qz_guest_prop_delete(int64_t obj, int32_t keyId)
     const char *knm = qz_str_by_id(keyId, &klen);
     if (knm) qz_acc_delete_named(obj, knm, klen);   /* 自有访问器条目随删除一起摘除 */
     uint32_t moff;
-    if (knm && qz_mem_block_of(obj, &moff)) { qz_slot_delete(moff, knm, klen); return; }
+    if (knm && qz_mem_block_of(obj, &moff)) {
+        qz_slot_delete(moff, knm, klen);
+        JSValue mo = qz_tojs(ctx, obj);   /* 同步物化副本：移除显式键名单并删属性 */
+        if (JS_IsObject(mo)) {
+            qz_keys_del_name(ctx, mo, knm, klen);
+            JSAtom atom = JS_NewAtomLen(ctx, knm, klen);
+            if (atom != JS_ATOM_NULL) { JS_DeleteProperty(ctx, mo, atom, 0); JS_FreeAtom(ctx, atom); }
+        }
+        JS_FreeValue(ctx, mo);
+        return;
+    }
     JSValue o = qz_tojs(ctx, obj);
     JSValue k = qz_strval(ctx, keyId);
     if (JS_IsObject(o) && !JS_IsSymbol(k)) {
@@ -2500,6 +2692,13 @@ int64_t qz_guest_delete_index(int64_t obj, int64_t key)
                 if (qz_mem_block_of(obj, &moff)) {
                     qz_acc_delete_named(obj, knm, knlen);
                     qz_slot_delete(moff, knm, knlen);
+                    JSValue mo = qz_tojs(ctx, obj);   /* 同步物化副本：移除显式键名单并删属性 */
+                    if (JS_IsObject(mo)) {
+                        qz_keys_del_name(ctx, mo, knm, knlen);
+                        JSAtom atom = JS_NewAtomLen(ctx, knm, knlen);
+                        if (atom != JS_ATOM_NULL) { JS_DeleteProperty(ctx, mo, atom, 0); JS_FreeAtom(ctx, atom); }
+                    }
+                    JS_FreeValue(ctx, mo);
                     done = 1;
                 }
             }
@@ -2617,23 +2816,31 @@ int64_t qz_guest_arr_set_index(int64_t arr, int64_t key, int64_t val)
     return r;
 }
 
-/* ── 键序登记：隐藏数组 __qz_keys（非枚举，不污染 for..in）── */
-#define QZ_KEYS "__qz_keys"
-
+/* ── 键序登记：隐藏数组挂私有 Symbol 键（JS 反射不可见）── */
 static void qz_note_key(JSContext *ctx, JSValue obj, const char *name, size_t len)
 {
     if (!JS_IsObject(obj) || !name) return;
-    JSValue arr = JS_GetPropertyStr(ctx, obj, QZ_KEYS);
+    JSValue arr = qz_pojo_keys_get(ctx, obj);
     if (!JS_IsArray(arr)) {
         JS_FreeValue(ctx, arr);
         arr = JS_NewArray(ctx);
         if (JS_IsException(arr)) { JS_FreeValue(ctx, arr); return; }
-        JS_DefinePropertyValueStr(ctx, obj, QZ_KEYS, JS_DupValue(ctx, arr), 0);  /* 不可枚举/不可写 */
+        qz_pojo_keys_define(ctx, obj, JS_DupValue(ctx, arr));
     }
     JSValue lv = JS_GetPropertyStr(ctx, arr, "length");
     double f = 0; JS_ToFloat64(ctx, &f, lv);
     JS_FreeValue(ctx, lv);
-    JS_SetPropertyUint32(ctx, arr, (uint32_t)f, JS_NewStringLen(ctx, name, len));
+    uint32_t n = (uint32_t)f;
+    for (uint32_t i = 0; i < n; i++) {   /* 重复登记保持原位置（spread 覆盖不移动键序） */
+        JSValue e = JS_GetPropertyUint32(ctx, arr, i);
+        size_t elen = 0;
+        const char *es = JS_ToCStringLen(ctx, &elen, e);
+        int same = es && elen == len && memcmp(es, name, len) == 0;
+        JS_FreeCString(ctx, es);
+        JS_FreeValue(ctx, e);
+        if (same) { JS_FreeValue(ctx, arr); return; }
+    }
+    JS_SetPropertyUint32(ctx, arr, n, JS_NewStringLen(ctx, name, len));
     JS_FreeValue(ctx, arr);
 }
 
@@ -2686,6 +2893,23 @@ void qz_guest_field_order_lit(int64_t obj, int32_t strId)
     JS_FreeValue(ctx, o);
 }
 
+/* 测试/诊断用：读出隐藏的显式键名单数组（JS 反射不可见的私有 Symbol 属性）。 */
+__attribute__((export_name("__order_keys")))
+int64_t qz_guest_order_keys(int64_t obj)
+{
+    if (!g_current_rt) return 0;
+    JSContext *ctx = qz_get_active_jsctx(g_current_rt);
+    if (!ctx) return 0;
+    JSValue o = qz_tojs(ctx, obj);
+    JSValue arr = qz_pojo_keys_get(ctx, o);
+    if (JS_IsException(arr)) { JS_FreeValue(ctx, JS_GetException(ctx)); arr = JS_UNDEFINED; }
+    if (!JS_IsArray(arr)) { JS_FreeValue(ctx, arr); arr = JS_NewArray(ctx); }
+    int64_t r = qz_ret(ctx, arr);
+    JS_FreeValue(ctx, o);
+    JS_FreeValue(ctx, arr);
+    return r;
+}
+
 __attribute__((export_name("field_order_del")))
 void qz_guest_field_order_del(int64_t obj, int64_t keyStr)
 {
@@ -2695,26 +2919,7 @@ void qz_guest_field_order_del(int64_t obj, int64_t keyStr)
     JSValue o = qz_tojs(ctx, obj), k = qz_tojs(ctx, keyStr);
     size_t klen = 0;
     const char *ks = JS_ToCStringLen(ctx, &klen, k);
-    if (ks && JS_IsObject(o)) {
-        JSValue arr = JS_GetPropertyStr(ctx, o, QZ_KEYS);
-        if (JS_IsArray(arr)) {
-            JSValue lv = JS_GetPropertyStr(ctx, arr, "length");
-            double f = 0; JS_ToFloat64(ctx, &f, lv);
-            JS_FreeValue(ctx, lv);
-            uint32_t n = (uint32_t)f, w = 0;
-            for (uint32_t i = 0; i < n; i++) {
-                JSValue e = JS_GetPropertyUint32(ctx, arr, i);
-                size_t elen = 0;
-                const char *es = JS_ToCStringLen(ctx, &elen, e);
-                int same = es && elen == klen && memcmp(es, ks, klen) == 0;
-                JS_FreeCString(ctx, es);
-                if (!same) { if (w != i) JS_SetPropertyUint32(ctx, arr, w, JS_DupValue(ctx, e)); w++; }
-                JS_FreeValue(ctx, e);
-            }
-            JS_SetPropertyStr(ctx, arr, "length", JS_NewFloat64(ctx, (double)w));
-        }
-        JS_FreeValue(ctx, arr);
-    }
+    if (ks) qz_keys_del_name(ctx, o, ks, klen);
     JS_FreeCString(ctx, ks);
     JS_FreeValue(ctx, o); JS_FreeValue(ctx, k);
 }
@@ -2729,7 +2934,7 @@ void qz_guest_spread_order(int64_t dst, int64_t src)
     if (qz_clsvalue_of(src) >= 0 || qz_clsvalue_of(dst) >= 0) { qz_clsval_loud(ctx, "展开类值（{...C}）"); return; }
     JSValue d = qz_tojs(ctx, dst), s = qz_tojs(ctx, src);
     if (JS_IsObject(d) && JS_IsObject(s)) {
-        JSValue arr = JS_GetPropertyStr(ctx, s, QZ_KEYS);
+        JSValue arr = qz_pojo_keys_get(ctx, s);
         if (JS_IsArray(arr)) {
             JSValue lv = JS_GetPropertyStr(ctx, arr, "length");
             double f = 0; JS_ToFloat64(ctx, &f, lv);

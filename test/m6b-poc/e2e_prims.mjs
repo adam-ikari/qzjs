@@ -150,16 +150,16 @@ eqv('length_of("hello")', unbox(vm.length_of(str('hello'))), 5);
   const k = vm.object_new();
   vm.field_order(k, str('x'));
   vm.order_note(k, 1);                        // strId 1 = "z"
-  const keys = vm.get_index(k, str('__qz_keys'));
+  const keys = vm.__order_keys(k);
   eqv('field_order+order_note key count', unbox(vm.length_of(keys)), 2);
   eqv('  item 0', strOf(vm.get_index(keys, box(0))), 'x');
   eqv('  item 1 (order_note reads string table)', strOf(vm.get_index(keys, box(1))), 'z');
   vm.field_order_del(k, str('x'));
-  eqv('key count after field_order_del', unbox(vm.length_of(vm.get_index(k, str('__qz_keys')))), 1);
+  eqv('key count after field_order_del', unbox(vm.length_of(vm.__order_keys(k))), 1);
 
   const lit = vm.object_new();
   vm.field_order_lit(lit, 2);                 // strId 2 = "a\0b\0c" -> 3 items
-  const lk = vm.get_index(lit, str('__qz_keys'));
+  const lk = vm.__order_keys(lit);
   eqv('field_order_lit split key count', unbox(vm.length_of(lk)), 3);
   eqv('  joined', [0, 1, 2].map((i) => strOf(vm.get_index(lk, box(i)))).join(','), 'a,b,c');
 
@@ -168,7 +168,7 @@ eqv('length_of("hello")', unbox(vm.length_of(str('hello'))), 5);
   vm.field_order(s2, str('s1'));
   vm.field_order(s2, str('s2'));
   vm.spread_order(d2, s2);
-  const dk = vm.get_index(d2, str('__qz_keys'));
+  const dk = vm.__order_keys(d2);
   eqv('spread_order appends key order', [0, 1, 2].map((i) => strOf(vm.get_index(dk, box(i)))).join(','), 'd1,s1,s2');
 }
 

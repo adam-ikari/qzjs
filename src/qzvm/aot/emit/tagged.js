@@ -846,8 +846,9 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                     Ma.i32Const(this.usesDynAcc ? 0 : 1); Ma.i32And();   // 程序内存在运行时访问器（defineProperty）→ 一律走 obj_merge（槽级合并会丢访问器键）
                     Ma.ifBlock("void");
                     // 槽级合并：仅当源槽≠undefined 才写入（JS：后展开段只覆盖其自有键；undefined 槽不覆盖）
-                    Ma.localGet(ta.a); Ma.i32Const(8); Ma.i32Add(); Ma.localSet(ta.b);        // dst 游标（a 保留 = 新对象）
-                    Ma.localGet(ta.w); Ma.i32WrapI64(); Ma.i32Const(8); Ma.i32Add(); Ma.localSet(ta.c);   // src 游标
+                    // 槽 0（偏移 8 = __cls）是类/写保护标记，不是用户字段；复制从偏移 16 起，否则源冻结标志会抄进 dst
+                    Ma.localGet(ta.a); Ma.i32Const(16); Ma.i32Add(); Ma.localSet(ta.b);        // dst 游标（a 保留 = 新对象）
+                    Ma.localGet(ta.w); Ma.i32WrapI64(); Ma.i32Const(16); Ma.i32Add(); Ma.localSet(ta.c);   // src 游标
                     Ma.localGet(ta.a); Ma.i32Const(cap); Ma.i32Add(); Ma.localSet(ta.d);      // dst 末尾
                     Ma.block("void"); Ma.loop("void");
                     Ma.localGet(ta.b); Ma.localGet(ta.d); Ma.i32GeU(); Ma.brIf(1);            // 到尾 → 退出
@@ -1223,6 +1224,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                 M2.localGet(0); M2.i32WrapI64();
                 M2.localGet(optT.v); M2.i32Const(this._strId("cause")); M2.call("qz.prop_get");
                 M2.i64Store(3, this._fieldIndex("cause"));
+                if (this.usesKeyOrder) { M2.localGet(0); this._emitStrLitHandle("cause"); M2.call("qz.field_order"); }   // cause: undefined 也是自有属性
                 M2.end();
                 M2.end();
             }
@@ -2099,9 +2101,6 @@ Emitter.prototype._emitStoreProp = function (left) {
     }
     this.emitTaggedExpr(left.expression);         // obj 句柄
     M.localSet(t.v);
-    if (this.usesKeyOrder) {                      // 插入序登记（Object.keys/for-in/JSON 依赖）
-        M.localGet(t.v); this._emitStrLitHandle(left.name.text); M.call("qz.field_order");
-    }
     if (this.usesFreeze) {                        // freeze/seal/preventExtensions 出现在程序内 → 写前查写保护（strict：抛 TypeError）
         M.localGet(t.v); M.i32Const(this._strId(left.name.text)); M.call("qz.prot_check");
         this._emitErrCheck(false);
@@ -2137,6 +2136,9 @@ Emitter.prototype._emitStoreProp = function (left) {
     M.end();
     M.end();
     this._emitErrCheck(false);                    // undefined/null 写属性 → TypeError（转入本函数 catch；链外检查避免嵌套深度问题）
+    if (this.usesKeyOrder) {                      // 写入成功后登记插入序（失败写入不得留下键）
+        M.localGet(t.v); this._emitStrLitHandle(left.name.text); M.call("qz.field_order");
+    }
     M.localGet(t.w);                              // 赋值表达式返回所赋之值
     this._expLeave();
 };

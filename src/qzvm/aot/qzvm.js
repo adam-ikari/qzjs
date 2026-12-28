@@ -265,11 +265,10 @@ function makeQzvm(strings, opts) {
         let v;
         if (e2) v = toJS(dv.getBigInt64(off + e2[1], true));
         else { syncExtras(); const x2 = extras.get(off + "|" + name); v = x2 === undefined ? undefined : toJS(x2); }   // 运行期新增键（extras）
-        if (v !== undefined) {
-          if (nonEnum.has(off + "|" + name)) { Object.defineProperty(o, name, { value: v, writable: true, enumerable: false, configurable: true }); }   // 非枚举自有属性（defineProperty enumerable:false）
-          else { o[name] = v; }
-          setNow.add(name);
-        }
+        // 名单里的键是显式属性（含赋值为 undefined）：必须写入自有属性，否则 Object.hasOwn/in/keys 丢键。
+        if (nonEnum.has(off + "|" + name)) { Object.defineProperty(o, name, { value: v, writable: true, enumerable: false, configurable: true }); }   // 非枚举自有属性（defineProperty enumerable:false）
+        else { o[name] = v; }
+        setNow.add(name);
       }
     }
     for (const [name, idx] of fieldEntries) {
@@ -284,8 +283,11 @@ function makeQzvm(strings, opts) {
     for (const [k, v] of extras) {                        // 运行期新增字段
       const bar = k.indexOf("|");
       if (Number(k.slice(0, bar)) !== off) continue;
+      const nm = k.slice(bar + 1);
       const jv = toJS(v);
-      if (jv !== undefined) { o[k.slice(bar + 1)] = jv; setNow.add(k.slice(bar + 1)); }
+      if (nonEnum.has(off + "|" + nm)) { Object.defineProperty(o, nm, { value: jv, writable: true, enumerable: false, configurable: true }); }
+      else { o[nm] = jv; }
+      setNow.add(nm);
     }
     { const m = symProps.get(off);                       // 符号键属性（own enumerable symbol）
       if (m) for (const [sy, tv] of m) Object.defineProperty(o, sy, { value: toJS(tv), enumerable: true, writable: true, configurable: true }); }
@@ -2127,7 +2129,8 @@ function makeQzvm(strings, opts) {
             const raw = BigInt.asUintN(64, new DataView(mem.buffer).getBigInt64(off0 + e2[1], true));
             if (raw !== TAG) { has = true; val = toJS(raw); }
           }
-          if (!has) { syncExtras(); const x2 = extras.get(off0 + "|" + key); if (x2 !== undefined) { has = true; val = toJS(x2); } }
+          if (!has) { syncOrder(); const ord0 = orderMap.get(off0); if (ord0 && ord0.indexOf(key) >= 0) { has = true; val = undefined; } }   // 显式 undefined 自有属性
+          if (!has) { syncExtras(); if (extras.has(off0 + "|" + key)) { has = true; val = toJS(extras.get(off0 + "|" + key)); } }
           if (!has) return TAG;
           syncPropFlags(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1);
           const fl = propFlags.get(off0 + "|" + key) || {};
@@ -2138,14 +2141,15 @@ function makeQzvm(strings, opts) {
       if (name === "Object.getOwnPropertyDescriptors" && a0 !== undefined) {
         const h0 = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
         if ((h0 === TAG_HI && off0 >= 8) || h0 === INST_HI) {
-          syncExtras(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); syncDynAcc(); syncPropFlags();
+          syncExtras(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); syncDynAcc(); syncPropFlags(); syncOrder();
+          const ord0 = orderMap.get(off0) || [];
           const dv2 = mem ? new DataView(mem.buffer) : null;
           const size2 = dv2 ? dv2.getInt32(off0 + 4, true) : 0;
           const keys = [];
           for (const [n, idx] of fieldEntries) {
             if (idx >= size2) continue;
             if (typeof n === "string" && n.charCodeAt(0) === 35) continue;
-            if (BigInt.asUintN(64, dv2.getBigInt64(off0 + idx, true)) !== TAG) keys.push(String(n));
+            if (BigInt.asUintN(64, dv2.getBigInt64(off0 + idx, true)) !== TAG || ord0.indexOf(n) >= 0 || nonEnum.has(off0 + "|" + n)) keys.push(String(n));
           }
           for (const [k] of extras) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0 && keys.indexOf(k.slice(bar + 1)) < 0) keys.push(k.slice(bar + 1)); }
           for (const k of dynAcc.keys()) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0 && keys.indexOf(k.slice(bar + 1)) < 0) keys.push(k.slice(bar + 1)); }
@@ -2166,7 +2170,8 @@ function makeQzvm(strings, opts) {
                 const raw = BigInt.asUintN(64, dv2.getBigInt64(off0 + e2[1], true));
                 if (raw !== TAG) { has = true; val = toJS(raw); }
               }
-              if (!has) { const x2 = extras.get(off0 + "|" + key); if (x2 !== undefined) { has = true; val = toJS(x2); } }
+              if (!has && (ord0.indexOf(key) >= 0 || nonEnum.has(off0 + "|" + key))) has = true;
+              if (!has && extras.has(off0 + "|" + key)) { has = true; val = toJS(extras.get(off0 + "|" + key)); }
               if (!has) continue;
               out[key] = { value: val, writable: fl.w !== false, enumerable: !nonEnum.has(off0 + "|" + key), configurable: fl.c !== false };
             }
@@ -2178,14 +2183,15 @@ function makeQzvm(strings, opts) {
       if (name === "Object.getOwnPropertyNames" && a0 !== undefined) {
         const h = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
         if ((h === TAG_HI && off0 >= 8) || h === INST_HI) {
-          syncExtras(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1);
+          syncExtras(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); syncOrder();
+          const ord0 = orderMap.get(off0) || [];
           const dv2 = mem ? new DataView(mem.buffer) : null;
           const size2 = dv2 ? dv2.getInt32(off0 + 4, true) : 0;
           const out2 = [];
           for (const [n, idx] of fieldEntries) {
             if (idx >= size2) continue;
             if (typeof n === "string" && n.charCodeAt(0) === 35) continue;   // 私有字段（#C#name）：不出现在 getOwnPropertyNames（JS 私有槽）
-            if (BigInt.asUintN(64, dv2.getBigInt64(off0 + idx, true)) !== TAG) out2.push(n);
+            if (BigInt.asUintN(64, dv2.getBigInt64(off0 + idx, true)) !== TAG || ord0.indexOf(n) >= 0 || nonEnum.has(off0 + "|" + n)) out2.push(n);
           }
           for (const [k] of extras) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0) out2.push(k.slice(bar + 1)); }
           { syncDynAcc(); for (const k of dynAcc.keys()) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0 && out2.indexOf(k.slice(bar + 1)) < 0) out2.push(k.slice(bar + 1)); } }   // defineProperty 访问器也是自有属性
