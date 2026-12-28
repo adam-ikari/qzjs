@@ -299,6 +299,9 @@ uint32_t qz_guest_create(uint32_t cfg_ptr, uint32_t cfg_len)
     rt->active_ctx_id = -1;
     rt->jsrt = JS_NewRuntime();
     if (!rt->jsrt) { free(rt); return 0; }
+    /* Half the 2 MiB wasm shadow stack: deep JS/C recursion reports a
+     * catchable RangeError before the host wasm stack or .bss is exhausted. */
+    JS_SetMaxStackSize(rt->jsrt, 512 * 1024);
     /* qz_get_rt_from_ctx() reads JS_GetRuntimeOpaque(); without this the guest
      * has no way back to qz_t and qz_text_encoding_init() silently returns
      * (host qz_create sets it in src/host/qzjs.c). */

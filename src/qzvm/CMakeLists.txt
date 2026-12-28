@@ -87,6 +87,10 @@ if(QZ_IN_MODULE)
     target_link_options(qzvm-guest PRIVATE
         -mexec-model=reactor
         -Wl,--initial-memory=67108864
+        # wasm-ld 默认栈 64 KiB，QuickJS 默认允许 1 MiB C 栈；不显式加大时
+        # 深层 JS 调用会先冲穿阴影栈写坏 .bss/全局状态而不是抛栈溢出。
+        # guest_entry.c 把 QuickJS 栈上限设为 512 KiB，留出宿主 wasm 栈余量。
+        -Wl,-z,stack-size=2097152
         -Wl,--export=malloc -Wl,--export=free
         # M6b: 导出 funcref 表供 emitter 产物 import 共享（跨模块 call_indirect
         # 回调闭包体/类方法）。表内本模块函数由 wasm-ld 自动填 elem 段；
@@ -126,6 +130,7 @@ if(QZ_IN_MODULE)
         target_link_options(qzvm-qzjs-guest PRIVATE
             -mexec-model=reactor
             -Wl,--initial-memory=67108864
+            -Wl,-z,stack-size=2097152
             -Wl,--export=malloc -Wl,--export=free
             -Wl,--export-table
             -Wl,--growable-table

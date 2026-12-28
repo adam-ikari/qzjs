@@ -7,6 +7,7 @@ globalThis.__dirname = "__PI_ROOT__/@mariozechner/pi-coding-agent";
 globalThis.__filename = globalThis.__dirname + "/dist/cli.js";
 
 require("__REPO__/examples/pi-port/intl-shim.js");
+require("__REPO__/examples/pi-port/web-shim.js");
 require("__REPO__/examples/node-compat/index.ts");
 
 // esbuild's IIFE output has no import.meta.resolve; pi's extension loader

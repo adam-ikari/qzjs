@@ -4,15 +4,15 @@ title: "pi 移植与 AOT 实测（@mariozechner/pi 0.73.1）"
 category: project
 status: active
 created: "2026-12-19T14:07:04"
-updated: "2026-12-21T13:03:40"
+updated: "2026-12-28T09:34:06"
 ---
 
 <!-- compiled_truth -->
 pi（badlogic/pi-mono，@mariozechner/pi 0.73.1）经 Node 兼容层在 qzjs 上可运行：pi --version / --help / list，以及用 faux provider 跑完整 agent turn（agent_start…agent_end，2 条消息）。可运行产物在 examples/pi-port/，完整报告见 docs/dev/pi-port.md。
 
-移植改动：兼容层补 readline/readline-promises、diagnostics_channel.tracingChannel、process.stdin；Intl（pi 只用 Segmenter）由移植垫片近似。未解决：process.exit 不能真退出、proper-lockfile 打印栈、child_process/worker_threads 直接抛、无 TTY、原生 addon（clipboard/photon-node/koffi）不可加载。
+移植改动：兼容层补 readline/readline-promises、diagnostics_channel.tracingChannel、process.stdin；Intl（pi 只用 Segmenter）与 AOT 所需 AbortController/AbortSignal/structuredClone 由 examples/pi-port 的垫片近似/补齐，宿主已有时 no-op。未解决：process.exit 不能真退出、proper-lockfile 打印栈、child_process/worker_threads 直接抛、无 TTY、原生 addon（clipboard/photon-node/koffi）不可加载。
 
-AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB wasm），但运行无输出。最小探针：var x = Promise.resolve(1) 在模块初始化失败（TypeError: not an object），setTimeout 在编译期报“未定义函数”。AOT 目前只覆盖纯计算，需要先补 Promise 与 timer 的宿主原语才能跑异步入口。
+AOT 结论：qzc --wasm 编译 6.4MB agent 入口（约 2 分钟，约 60MB wasm），QZJS=build_rt/qzjs QZC=build/qzc node examples/pi-port/run.mjs aot 已端到端跑通 faux agent turn（EVENTS agent_start…agent_end、MESSAGES 2、LAST [{"type":"text","text":"hello from pi"}]），输出与宿主路径一致（message_update 条数随随机分块变化）。此前阻塞是三处叠加：wasm guest 默认 64KiB 栈小于 QuickJS 1MiB 栈假设且栈上限失效，模块初始化写坏 .bss/全局状态（已链接 2MiB 栈 + JS 上限 512KiB）；guest 无 qzjs polyfill 导致 node-compat 顶层读 globalThis.qzjs.fs 失败（node-compat 缺 qzjs 时改用 __qzcReadFileSync 同步读兜底）；AOT guest 缺 AbortController/AbortSignal/structuredClone（pi-port web-shim 补齐）。guest 仍不运行 qzjs polyfill。
 
 
 ## Timeline
@@ -88,3 +88,21 @@ AOT 结论：qzc --wasm 能编译 6.3MB 的 agent 入口（约 2 分钟，60MB w
   summary: "方向裁定（quadra）：wasm 引擎本身即沙箱，不需要额外隔离；wasm 内的内存信息一律经 qz_host 导入的 qzjs API 获取，不在 wasm 外部探测。现状核查：process.memoryUsage/resourceUsage/cpuUsage 实现在宿主引擎侧的 pal（给 wasm 外的 polyfill 用），没有在 wasm 内探测宿主内存或 wasm 线性内存；AOT interp 若需要内存信息，应新增 qz_host.memory_usage 由 qzjs 实现，而不是外部读取。"
   source: quadra ruling 2026-12-21
   affects: [pi-ports]
+
+- time: 2026-12-28T09:34:06
+  kind: decision
+  summary: "pi AOT 端到端跑通：guest 栈/缺失全局三处修复"
+  source: "commit pending; pi AOT run 2026-12-28"
+  affects: [pi-port]
+
+- time: 2026-12-28T09:34:06
+  kind: reversal
+  summary: "推翻 2026-12-21「不是 wasm 栈问题」的结论：stack=64KiB 冲穿 .bss 导致 JSRuntime.class_array 变 0x40016，JS_CreateProperty 越界读（agent.wasm func[498] offset 0x5b682）是 OOB 真根因；修 fs TypeError 后暴露。修复：guest 链接 2MiB 栈 + QuickJS 上限 512KiB（2MiB 时 1MiB 上限在 Node 宿主 wasm 栈先溢出，512KiB 可抛可捕获 RangeError）。验证：pi AOT 真实运行输出 EVENTS/MESSAGES 2/LAST hello from pi。"
+  source: "pi AOT 2026-12-28; test_qzc_guest_contract"
+  affects: [pi-port]
+
+- time: 2026-12-28T09:34:06
+  kind: decision
+  summary: "边界裁决落地：guest 不运行 qzjs polyfill。examples/node-compat 在缺 globalThis.qzjs 时用 __qzcReadFileSync/存在检查兜底 fs 模块初始化（pi agent 路径无 fs 调用）；pi 额外需要的纯 JS web 全局用 examples/pi-port/web-shim.js（AbortController/AbortSignal/structuredClone，宿主已定义时 no-op）。验证：QZJS=build_rt/qzjs QZC=build/qzc node examples/pi-port/run.mjs aot rc=0，输出与 run.mjs agent 一致。"
+  source: pi AOT 2026-12-28
+  affects: [pi-port]

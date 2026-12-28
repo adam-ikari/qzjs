@@ -2555,7 +2555,14 @@ registerBuiltin("worker_threads", {
 // against the compat layer's virtual cwd first (the host process's real cwd is
 // not the same as process.cwd()).
 if (!g.__nodeBuiltins.fs) {
-    const qfs: any = g.qzjs.fs;
+    // qzjs host exposes the full fs surface; the qzc guest only has the sync
+    // read primitive, so keep the compat layer loadable there (pi AOT).
+    const qfs: any = (g.qzjs && g.qzjs.fs) || {
+        readFileSync: function (p: string): string { return g.__qzcReadFileSync(String(p)); },
+        existsSync: function (p: string): boolean {
+            try { g.__qzcReadFileSync(String(p)); return true; } catch (e) { return false; }
+        },
+    };
     function abs(p: any): string { return path.isAbsolute(String(p)) ? String(p) : path.resolve(g.process.cwd(), String(p)); }
     function encOf(opts: any): string {
         return typeof opts === "string" ? opts : (opts && opts.encoding) || "";

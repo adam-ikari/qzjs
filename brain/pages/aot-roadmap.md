@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-12-23T16:35:13"
+updated: "2026-12-28T09:34:06"
 ---
 
 <!-- compiled_truth -->
@@ -893,3 +893,9 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
   summary: "重写：AOT 第一要求改为完全兼容 TS 代码；G1–G5 仅作兼容性之后的性能目标；撤回热点计算专用收缩条款"
   source: "用户 2026-12-23 裁决"
   affects: [aot-roadmap]
+
+- time: 2026-12-28T09:34:06
+  kind: evidence
+  summary: "wasm guest 栈基线：wasm-ld 默认 64KiB 远小于 QuickJS 1MiB 栈假设，且 stack_top<stack_size 时 QuickJS 关闭栈检查；深层 interp 模块初始化（pi ~96KiB）静默写坏 .bss。现已对 qzvm-guest/qzvm-qzjs-guest 链接 2MiB 栈，qz_guest_create 设 JS_SetMaxStackSize(512KiB)（可抛 RangeError 且不与宿主 wasm 栈冲突）；回归在 test_qzc_guest_contract.sh。"
+  source: 2026-12-28 pi AOT fix
+  affects: [pi-port]

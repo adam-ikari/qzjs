@@ -67,24 +67,19 @@ agent 用例跑的是 pi-agent-core 的真实循环 + pi-ai 注册的 faux provi
 
 ## AOT 结果
 
-`qzc` 接受移植 bundle（`--wasm`），所以 pi 的 agent 入口确实走了一遍 AOT 编译器：
+`qzc` 接受移植 bundle（`--wasm`），pi 的 agent 入口在 AOT 编译器产出的 wasm guest 里已经能端到端跑通：
 
-- 输入：打包后的 agent 入口 6.3 MB。
-- 输出：`agent.js`（24 KB loader）+ `agent.wasm`（**60.3 MB**），编译约 1.5–2.5 分钟。
-- 在 qzjs 上运行 loader：退出码 0，**没有任何输出**。
+- 输入：打包后的 agent 入口 6.4 MB。
+- 输出：`agent.js`（loader）+ `agent.wasm`（**约 60 MB**），编译约 1.5–2.5 分钟。
+- `QZJS=build_rt/qzjs QZC=build/qzc node examples/pi-port/run.mjs aot` 退出码 0，输出与宿主路径一致：
+  `EVENTS agent_start,turn_start,message_start,message_end,message_start,message_update,...,message_end,turn_end,agent_end`，
+  `MESSAGES 2`，`LAST [{"type":"text","text":"hello from pi"}]`（`message_update` 的条数随 faux provider 的随机分块变化）。
 
-最小探针把原因钉在 AOT 运行时而不是 pi：
+此前卡住并已修掉的三处问题：
 
-| 探针 | 结果 |
-|---|---|
-| `console.log("AOT hello", 1 + 2)` | 正常输出 |
-| `var x = Promise.resolve(1)` | 正常解析（`[object Promise]`） |
-| `new Promise(res => res(1)).then(v => console.log(v))` | executor 同步执行，`then` 回调在微任务队列运行 |
-| `setTimeout(fn, 0)` | 正常 arm 宿主定时器；回调由 tick 循环（in-module）或 JS 事件循环触发 |
-| `async function f(){ await Promise.resolve(); console.log("done") }` | 打印 `done` |
-| `async function f(){ await new Promise(r => setTimeout(r, 0)); console.log("done") }` | 打印 `done`（interp 代码也能看到定时器全局） |
-
-Promise 构造、定时器与 await 续体现在在最小程序里都能工作：闭包实参物化为 JS 函数，宿主持有由 `qz_tick`（in-module）或原生事件循环（JS 宿主）驱动的定时器表，interp 代码也能看到定时器全局。pi 入口的 AOT 运行仍然没有输出，但失败已定位：求值 interp 副本时抛 `TypeError: cannot read property 'fs' of undefined`，因为打包代码读取 `globalThis.qzjs.fs`。该全局属于 qzjs 的 polyfill，按分层规则只由 wasm 之外的宿主 JS 引擎提供；wasm 内的引擎（qzvm）不提供它。因此这是边界问题，不能靠在 guest 内运行 polyfill 来「修」。AOT 是把 interp 代码交给宿主引擎，还是拒绝依赖 polyfill 的模块，需要设计裁决。
+- **wasm guest 栈**：wasm-ld 默认只给 64 KiB C 栈，远小于 QuickJS 假设的 1 MiB；且 `stack_top < stack_size` 让 JS 栈上限失效，深层 interp 初始化（约 96 KiB）冲穿阴影栈写坏 `.bss` 与 `JSRuntime`，表现为 `JS_CreateProperty` 的越界读。guest 目标现链接 2 MiB 栈，`qz_guest_create` 把 QuickJS 上限定为 512 KiB，深递归会抛可捕获的 `RangeError`。
+- **guest 没有 `globalThis.qzjs`**：按分层规则 guest 不跑 qzjs polyfill。`examples/node-compat` 在 `globalThis.qzjs` 缺失时用 guest 的同步读原语（`__qzcReadFileSync`）兜底 `readFileSync`/`existsSync`；pi agent 路径本身不做 fs 调用（已通过宿主路径打点验证）。
+- **AOT guest 缺 web 全局**：`examples/pi-port/web-shim.js` 在 qzjs polyfill 缺失时补齐 `AbortController`/`AbortSignal`（pi-agent-core 生命周期）与 `structuredClone`（pi-ai 消息拷贝/校验）；在 qzjs 宿主上自动 no-op。
 
 ## qzjs 需要补的能力
 
@@ -97,7 +92,7 @@ Promise 构造、定时器与 await 续体现在在最小程序里都能工作�
 5. **TTY / raw-mode readline** 供交互式 TUI。
 6. **原生 addon 的替代**：剪贴板（可选）、图像处理、FFI。
 7. **HTTP 客户端的地址族回退**（双栈 `localhost`）。
-8. **依赖 qzjs polyfill 的 interp 代码如何处置的设计裁决**（如 `globalThis.qzjs.fs`）：polyfill 只在 wasm 外的宿主引擎，guest 不能运行它。可把 interp 交给宿主引擎，或拒绝此类模块。
+8. **guest 内仅宿主 `qzjs` 才有的 API**：pi 路径只用到同步文件读（加上纯 JS 的 `AbortController`/`structuredClone` 垫片），已由 node-compat 兜底。依赖其余 `qzjs` 面的模块在 AOT guest 内仍需经由 `qz_host.*` 桥接，或留在宿主引擎上运行。
 
 ## 复现
 

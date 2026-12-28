@@ -8,9 +8,9 @@
 //   node examples/pi-port/run.mjs aot          # qzc --wasm the agent entry, run it
 //
 // PI_ROOT must contain @mariozechner/pi-{coding-agent,agent-core,ai,tui}.
-// QZJS selects the runtime binary (default build/qzjs); ESBUILD the bundler.
-// The aot mode documents the current result: qzc compiles, the async agent
-// pipeline does not run (Promise construction fails in the AOT runtime).
+// QZJS selects the runtime binary (default build/qzjs); QZC the AOT compiler;
+// ESBUILD the bundler. The aot mode compiles with qzc --wasm and runs the
+// resulting loader on QZJS; the faux-provider agent turn completes there.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

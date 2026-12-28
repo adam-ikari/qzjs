@@ -91,33 +91,30 @@ Open gaps (not fixed):
 
 ## AOT result
 
-`qzc` accepts the port bundle (`--wasm`), so the pi agent entry really goes through the AOT compiler:
+`qzc` accepts the port bundle (`--wasm`), so the pi agent entry really goes through the AOT compiler
+and runs end to end in the wasm guest:
 
-- Input: the 6.3 MB bundled agent entry.
-- Output: `agent.js` (24 KB loader) + `agent.wasm` (**60.3 MB**), compile ~1.5-2.5 min.
-- Running the loader on qzjs: exits 0 with **no output** - the agent's async pipeline never progresses.
+- Input: the 6.4 MB bundled agent entry.
+- Output: `agent.js` (loader) + `agent.wasm` (**~60 MB**), compile ~1.5-2.5 min.
+- `QZJS=build_rt/qzjs QZC=build/qzc node examples/pi-port/run.mjs aot` exits 0 and prints the same
+  agent result as the host path: `EVENTS agent_start,turn_start,message_start,message_end,message_start,message_update,...,message_end,turn_end,agent_end`,
+  `MESSAGES 2`, `LAST [{"type":"text","text":"hello from pi"}]` (the number of `message_update`
+  events varies with the faux provider's random chunk sizes).
 
-Minimal probes pin the cause to the AOT runtime, not to pi:
+Getting there fixed three issues:
 
-| Probe | Result |
-|---|---|
-| `console.log("AOT hello", 1 + 2)` | prints |
-| `var x = Promise.resolve(1)` | resolves (`[object Promise]`) |
-| `new Promise(res => res(1)).then(v => console.log(v))` | executor runs synchronously, `then` callback runs on the microtask queue |
-| `setTimeout(fn, 0)` | arms a host timer; the callback fires from the tick loop (in-module) or the JS event loop |
-| `async function f(){ await Promise.resolve(); console.log("done") }` | prints `done` |
-| `async function f(){ await new Promise(r => setTimeout(r, 0)); console.log("done") }` | prints `done` (timer globals exist for interp code) |
-
-Promise construction, timers and the await continuation now work in minimal programs: closure
-arguments are materialized as JS functions, the host owns a timer table driven by `qz_tick`
-(in-module) or the native event loop (JS host), and interp code sees the timer globals. The AOT run
-of the pi entry still prints nothing, and the failure is now isolated: evaluating the interp copy
-throws `TypeError: cannot read property 'fs' of undefined` because the bundled code reads
-`globalThis.qzjs.fs`. That global belongs to the qzjs polyfill, which by the layering rule is
-provided only by the host JS engine outside wasm; qzvm (the engine inside wasm) does not provide
-it. The pi entry therefore depends on the polyfill from inside the guest, which the boundary does
-not allow us to "fix" by running the polyfill there. Whether AOT should delegate interp code to
-the host engine, or reject modules that need the polyfill, is a design decision.
+- **wasm guest stack**: wasm-ld's default 64 KiB C stack was far smaller than QuickJS's 1 MiB stack
+  assumption; `stack_top < stack_size` disabled the JS stack limit, so deep interp initialization
+  (~96 KiB) overran the shadow stack into `.bss`, corrupted `JSRuntime`, and surfaced as an
+  out-of-bounds load in `JS_CreateProperty`. The guest targets now link a 2 MiB stack and
+  `qz_guest_create` caps QuickJS at 512 KiB, so deep recursion throws a catchable `RangeError`.
+- **node-compat without `globalThis.qzjs`**: the guest has no qzjs polyfill by the layering rule.
+  `examples/node-compat` now falls back to the guest's synchronous read primitive
+  (`__qzcReadFileSync`) for `readFileSync`/`existsSync` when `globalThis.qzjs` is absent; the pi
+  agent path itself makes no fs calls (verified by tracing the host path).
+- **web globals in the AOT guest**: `examples/pi-port/web-shim.js` provides
+  `AbortController`/`AbortSignal` (pi-agent-core lifecycle) and `structuredClone` (pi-ai message
+  clone/validation) when qzjs's polyfill is absent; it is a no-op on qzjs itself.
 
 ## Capabilities qzjs needs
 
@@ -130,7 +127,10 @@ Ordered by what blocks pi the most:
 5. **A TTY / raw-mode readline** for the interactive TUI.
 6. **Native addon alternatives**: clipboard (optional), image processing, FFI.
 7. **Address-family fallback** in the HTTP client (dual-stack `localhost`).
-8. **A design decision for interp code that needs the qzjs polyfill** (e.g. `globalThis.qzjs.fs`): the polyfill lives only in the host engine outside wasm, so the guest cannot run it. Delegate interp to the host engine or reject such modules.
+8. **qzjs-polyfill-only APIs inside the guest**: the pi path only needed synchronous file reads
+   (plus pure-JS `AbortController`/`structuredClone` shims), which node-compat now covers without
+   the polyfill. Modules that need the rest of the host `qzjs` surface inside an AOT guest still
+   require a host bridge (`qz_host.*`) or must stay on the host engine.
 
 ## Reproduction
 
