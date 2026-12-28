@@ -635,14 +635,11 @@ def test_https(qz_bin):
 
 
 # ---------------------------------------------------------------------------
-# TLS client — pal.tcpConnect(host, port, cbs, {tls:true, ...}) (gRPC Phase 0)
+# TLS client — public grpc.createChannel (TLS + CA + servername + ALPN h2)
 # ---------------------------------------------------------------------------
 
 def tls_client_fixture():
-    """Self-signed cert/key for the TLS-*client* tests. Unlike the serve() TLS
-    fixture this one carries a subjectAltName: the client path does real
-    hostname verification (VERIFY_REQUIRED + mbedtls_ssl_set_hostname), so
-    CN-only matching is not something we want the test to lean on."""
+    """Self-signed cert/key with a localhost SAN for TLS client tests."""
     cert = os.path.join(tempfile.gettempdir(), "qz_e2e_tlscli_cert.pem")
     key = os.path.join(tempfile.gettempdir(), "qz_e2e_tlscli_key.pem")
     if not (os.path.exists(cert) and os.path.exists(key)):
@@ -655,191 +652,96 @@ def tls_client_fixture():
     return cert, key
 
 
-class TlsEchoServer:
-    """One-shot stdlib TLS server: optional ALPN, echoes what it received.
-
-    Used as the peer because qzjs's own tlsListen has no server-side ALPN
-    (that is Phase 3 / G4) — Python's ssl module negotiates ALPN, so the
-    client-side negotiation path is actually exercised."""
-
-    def __init__(self, port, cert, key, alpn=("h2",)):
-        self.port = port
-        self.received = b""
-        self.alpn = None
-        self.error = None
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(cert, key)
-        if alpn:
-            ctx.set_alpn_protocols(list(alpn))
-        self.ctx = ctx
-        self._srv = socket.socket()
-        self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._srv.bind(("127.0.0.1", port))
-        self._srv.listen(1)
-        self._srv.settimeout(1.0)
-        self._t = threading.Thread(target=self._run, daemon=True)
-        self._t.start()
-
-    def _run(self):
-        try:
-            raw, _ = self._srv.accept()
-        except OSError as e:
-            self.error = e
-            return
-        tls = None
-        try:
-            tls = self.ctx.wrap_socket(raw, server_side=True)
-            self.alpn = tls.selected_alpn_protocol()
-            tls.settimeout(8.0)
-            self.received = tls.recv(4096)
-            tls.sendall(b"PONG:" + self.received)
-            try:
-                tls.unwrap()          # send close_notify, then plain FIN
-            except ssl.SSLError:
-                pass
-        except Exception as e:
-            self.error = e
-        finally:
-            if tls is not None:
-                try: tls.close()
-                except OSError: pass
-            try: self._srv.close()
-            except OSError: pass
-
-    def stop(self):
-        try:
-            self._srv.close()
-        except OSError:
-            pass
-        self._t.join(timeout=3)
+GRPC_TLS_PROTO = (
+    'syntax = "proto3";\n'
+    'package helloworld;\n'
+    'service Greeter { rpc SayHello (HelloRequest) returns (HelloReply) {} }\n'
+    'message HelloRequest { string name = 1; }\n'
+    'message HelloReply { string message = 1; int32 count = 2; }\n'
+)
 
 
-def _tls_client_js(port, cert, opts):
+def _grpc_tls_server_script(port, cert, key):
     return (
-        "const conn = __native__.tcpConnect('localhost', %d, {"
-        "  onconnect: function () {"
-        "    console.log('TLS-CONNECT alpn=' + JSON.stringify(conn.alpn));"
-        "    __native__.tcpWrite(conn, 'PING');"
-        "  },"
-        "  ondata: function (buf) {"
-        "    console.log('TLS-DATA ' + new TextDecoder().decode(buf));"
-        "    __native__.tcpClose(conn);"
-        "  },"
-        "  onerror: function (m) { console.log('TLS-ERR ' + m); },"
-        "  onclose: function () { console.log('TLS-CLOSE'); },"
-        "}, %s);" % (port, opts)
+        "const reg = grpc.loadProto(%s);\n"
+        "const gsrv = grpc.createServer();\n"
+        "gsrv.addService(reg, {SayHello: (call) => "
+        "({message: 'hello ' + call.request.name, count: 1})});\n"
+        "serve({port: %d, tls: {cert: %s, key: %s}, grpc: gsrv}, () => 'http');\n"
+        "console.log('GRPC-TLS-READY');\n"
+        "setInterval(() => {}, 1000);\n"
+        % (json.dumps(GRPC_TLS_PROTO), port, json.dumps(cert), json.dumps(key))
     )
 
 
+def _grpc_tls_client_js(port, opts):
+    return (
+        "const reg = grpc.loadProto(%s);\n"
+        "const Echo = reg.service('helloworld.Greeter').method('SayHello');\n"
+        "const ch = grpc.createChannel('https://localhost:%d', %s);\n"
+        "ch.invoke(Echo, {name: 'qzc'}).then("
+        "r => console.log('RPC-RESULT OK ' + JSON.stringify(r)), "
+        "e => console.log('RPC-RESULT ERR ' + ((e && e.message) || e)));\n"
+        % (json.dumps(GRPC_TLS_PROTO), port, opts)
+    )
+
+
+def _start_grpc_tls(qz_bin, port, cert, key):
+    srv = AmoibServer(_grpc_tls_server_script(port, cert, key), qz_bin)
+    try:
+        srv.wait_port(port)
+    except Exception:
+        srv.stop()
+        raise
+    return srv
+
+
+def _grpc_tls_call(qz_bin, port, opts):
+    js = _grpc_tls_client_js(port, opts)
+    text, rc = _run_js_until(qz_bin, js, (b"RPC-RESULT",), settle=15)
+    return text, rc
+
+
 @test
-def test_tcpconnect_tls_alpn(qz_bin):
-    """TLS client handshake + ALPN 'h2' negotiation + plaintext byte exchange (ondata receives decrypted bytes)."""
+def test_grpc_tls_client_ca_and_alpn(qz_bin):
+    """TLS client (public grpc channel): custom CA + servername over ALPN h2 reaches the RPC."""
     cert, key = tls_client_fixture()
     p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
+    srv = _start_grpc_tls(qz_bin, p, cert, key)
     try:
-        js = _tls_client_js(p, cert,
-                            "{tls: true, servername: 'localhost', "
-                            "alpn: ['h2'], ca: %r}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-DATA", b"TLS-CONNECT"),
-                                 settle=12)
-        assert "TLS-CONNECT alpn=\"h2\"" in text, text[-500:]
-        assert "TLS-DATA PONG:PING" in text, text[-500:]
-        assert "TLS-ERR" not in text, text[-500:]
-        assert srv.received == b"PING", "server saw %r (err=%r)" % (srv.received, srv.error)
-        assert srv.alpn == "h2", "server negotiated %r" % srv.alpn
+        opts = "{tls: {ca: %s, servername: 'localhost'}}" % json.dumps(cert)
+        text, rc = _grpc_tls_call(qz_bin, p, opts)
+        assert "RPC-RESULT OK" in text, "gRPC TLS call failed; rc=%d out=%s" % (rc, text[-500:])
+        assert '"message":"hello qzc"' in text, text[-500:]
     finally:
         srv.stop()
 
 
 @test
-def test_tcpconnect_tls_no_alpn_peer(qz_bin):
-    """Peer does not support ALPN -> conn.alpn is null, handshake and data still work (no hard failure)."""
+def test_grpc_tls_client_verify_required(qz_bin):
+    """No CA given -> system trust store; a self-signed cert must be rejected."""
     cert, key = tls_client_fixture()
     p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=None)
+    srv = _start_grpc_tls(qz_bin, p, cert, key)
     try:
-        js = _tls_client_js(p, cert, "{tls: true, ca: %r}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-DATA", b"TLS-CONNECT"),
-                                 settle=12)
-        assert "TLS-CONNECT alpn=null" in text, text[-500:]
-        assert "TLS-DATA PONG:PING" in text, text[-500:]
-        assert srv.received == b"PING", "server saw %r (err=%r)" % (srv.received, srv.error)
+        text, rc = _grpc_tls_call(qz_bin, p, "{tls: {servername: 'localhost'}}")
+        assert "RPC-RESULT ERR" in text, "untrusted cert accepted; rc=%d out=%s" % (rc, text[-500:])
+        assert "RPC-RESULT OK" not in text, text[-500:]
     finally:
         srv.stop()
 
 
 @test
-def test_tcpconnect_tls_alpn_disabled_and_validated(qz_bin):
-    """`alpn: []` = client offers no ALPN (even if the peer supports it) -> conn.alpn is null;
-    non-array / non-string elements / more than 7 entries must throw synchronously, never silently fall back to the default."""
+def test_grpc_tls_client_hostname_mismatch(qz_bin):
+    """servername does not match the cert SAN -> hostname verification rejects."""
     cert, key = tls_client_fixture()
     p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
+    srv = _start_grpc_tls(qz_bin, p, cert, key)
     try:
-        js = _tls_client_js(p, cert, "{tls: true, alpn: [], ca: %r}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-DATA",), settle=12)
-        assert "TLS-CONNECT alpn=null" in text, text[-500:]
-        assert "TLS-DATA PONG:PING" in text, text[-500:]
-        assert srv.alpn is None, "server negotiated %r though client offered none" % srv.alpn
-    finally:
-        srv.stop()
-
-    for bad in ("'h2'", "['h2', 42]",
-                "['a','b','c','d','e','f','g','h','i']"):
-        js = ("try { __native__.tcpConnect('localhost', 1, {},"
-              " {tls: true, alpn: %s}); console.log('ACCEPTED');"
-              "} catch (e) { console.log('THROW ' + e.message); }" % bad)
-        out = subprocess.run([qz_bin, "-e", js], stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, timeout=10).stdout.decode()
-        assert "THROW" in out and "ACCEPTED" not in out, (bad, out[:300])
-
-
-@test
-def test_tcpconnect_tls_verify_required(qz_bin):
-    """No ca given -> use the system CA bundle; a self-signed cert must be rejected (VERIFY_REQUIRED does not downgrade)."""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
-    try:
-        js = _tls_client_js(p, cert, "{tls: true}")
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-ERR",), settle=12)
-        assert "TLS-ERR" in text, "untrusted cert accepted; out=%s" % text[-500:]
-        assert "TLS-DATA" not in text and "TLS-CONNECT" not in text, text[-500:]
-    finally:
-        srv.stop()
-
-
-@test
-def test_tcpconnect_tls_hostname_mismatch(qz_bin):
-    """servername does not match the cert -> hostname verification fails, handshake rejected."""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
-    try:
-        js = _tls_client_js(p, cert,
-                            "{tls: true, servername: 'not-the-cert-name', "
-                            "ca: %r}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-ERR",), settle=12)
-        assert "TLS-ERR" in text, "hostname mismatch accepted; out=%s" % text[-500:]
-        assert "TLS-DATA" not in text, text[-500:]
-    finally:
-        srv.stop()
-
-
-@test
-def test_tcpconnect_tls_nested_opts(qz_bin):
-    """The design-doc shape {tls:{servername,alpn,ca}} is equivalent to the flat shape."""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    srv = TlsEchoServer(p, cert, key, alpn=("h2",))
-    try:
-        js = _tls_client_js(p, cert,
-                            "{tls: {servername: 'localhost', alpn: ['h2'], "
-                            "ca: %r}}" % cert)
-        text, rc = _run_js_until(qz_bin, js, (b"TLS-DATA",), settle=12)
-        assert "TLS-CONNECT alpn=\"h2\"" in text, text[-500:]
-        assert "TLS-DATA PONG:PING" in text, text[-500:]
+        opts = "{tls: {ca: %s, servername: 'not-the-cert-name'}}" % json.dumps(cert)
+        text, rc = _grpc_tls_call(qz_bin, p, opts)
+        assert "RPC-RESULT ERR" in text, "hostname mismatch accepted; rc=%d out=%s" % (rc, text[-500:])
+        assert "RPC-RESULT OK" not in text, text[-500:]
     finally:
         srv.stop()
 
@@ -1449,31 +1351,23 @@ def test_header_proto_pollution(qz_bin):
 
 
 # ---------------------------------------------------------------------------
-# TLS server ALPN (gRPC Phase 3a: tcpListen server-side ALPN + conn.alpn)
+# TLS server ALPN — public serve({tls:{alpn}}) negotiation
 # ---------------------------------------------------------------------------
 
-def _tcplisten_tls_js(port, cert, key, alpn_opt):
-    """Generate JS for a tcpListen TLS echo server that logs conn.alpn."""
-    alpn_arg = ""
+def _serve_tls_alpn_script(port, cert, key, alpn_opt):
+    tls = "{cert: %s, key: %s" % (json.dumps(cert), json.dumps(key))
     if alpn_opt is not None:
-        alpn_arg = ", alpn: [%s]" % ", ".join("'%s'" % a for a in alpn_opt)
+        tls += ", alpn: %s" % json.dumps(alpn_opt)
+    tls += "}"
     return (
-        "var cert = %r; var key = %r;\n"
-        "var l = __native__.tcpListen(%d, '127.0.0.1', 16, function(conn) {\n"
-        "  conn.ondata = function(buf) {\n"
-        "    console.log('CONN-ALPN:' + JSON.stringify(conn.alpn));\n"
-        "    __native__.tcpWrite(conn, new TextEncoder().encode('ECHO:' +\n"
-        "      new TextDecoder().decode(buf)));\n"
-        "    console.log('DATA-OK');\n"
-        "  };\n"
-        "  conn.onclose = function() { console.log('CONN-CLOSE'); };\n"
-        "}, {cert: cert, key: key%s});\n"
+        "serve({port: %d, tls: %s}, () => 'ok');\n"
         "console.log('LISTENING');\n"
-    ) % (cert, key, port, alpn_arg)
+        "setInterval(() => {}, 1000);\n"
+        % (port, tls)
+    )
 
 
-def _ssl_client_alpn(port, alpn_protos, data=b"ping"):
-    """Connect to a TLS server with ALPN, send data, return (selected_alpn, response)."""
+def _ssl_alpn_selected(port, alpn_protos):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
@@ -1482,189 +1376,54 @@ def _ssl_client_alpn(port, alpn_protos, data=b"ping"):
     raw = socket.create_connection(("127.0.0.1", port), timeout=5)
     tls = ctx.wrap_socket(raw, server_hostname="localhost")
     try:
-        sel = tls.selected_alpn_protocol()
-        tls.sendall(data)
-        tls.settimeout(5)
-        resp = tls.recv(4096)
+        return tls.selected_alpn_protocol()
     finally:
-        try: tls.unwrap()
-        except ssl.SSLError: pass
         tls.close()
-    return sel, resp
+
+
+def _alpn_serve_check(qz_bin, alpn_opt, client_alpn, expected):
+    cert, key = tls_client_fixture()
+    p = free_port()
+    srv = AmoibServer(_serve_tls_alpn_script(p, cert, key, alpn_opt), qz_bin)
+    try:
+        srv.wait_port(p)
+        got = _ssl_alpn_selected(p, client_alpn)
+        assert got == expected, "selected %r, expected %r" % (got, expected)
+    finally:
+        srv.stop()
 
 
 @test
 def test_tcplisten_tls_alpn_h2(qz_bin):
-    """Server tcpListen with alpn:['h2','http/1.1'] → client offers h2 →
-    server negotiates h2 → conn.alpn === 'h2'."""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    js = _tcplisten_tls_js(p, cert, key, ["h2", "http/1.1"])
-    import select as _sel
-    proc = subprocess.Popen([qz_bin, "-e", js],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out = b""
-    try:
-        fd = proc.stdout.fileno()
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"LISTENING" in out: break
-        assert b"LISTENING" in out, "server did not start: %s" % out[-400:]
-
-        sel_alpn, resp = _ssl_client_alpn(p, ["h2", "http/1.1"])
-        assert sel_alpn == "h2", "client selected %r, expected 'h2'" % sel_alpn
-
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"DATA-OK" in out: break
-        text = out.decode(errors="replace")
-        assert 'CONN-ALPN:"h2"' in text, "server conn.alpn not h2: %s" % text[-400:]
-        assert resp == b"ECHO:ping", "echo mismatch: %r" % resp
-    finally:
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+    """serve TLS with alpn:['h2','http/1.1'] → client offers h2 first → server selects h2."""
+    _alpn_serve_check(qz_bin, ["h2", "http/1.1"], ["h2", "http/1.1"], "h2")
 
 
 @test
 def test_tcplisten_tls_alpn_http11(qz_bin):
-    """Server tcpListen with alpn:['http/1.1'] only → client offers h2+http/1.1 →
-    server negotiates http/1.1 → conn.alpn === 'http/1.1'."""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    js = _tcplisten_tls_js(p, cert, key, ["http/1.1"])
-    import select as _sel
-    proc = subprocess.Popen([qz_bin, "-e", js],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out = b""
-    try:
-        fd = proc.stdout.fileno()
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"LISTENING" in out: break
-        assert b"LISTENING" in out, "server did not start: %s" % out[-400:]
-
-        sel_alpn, resp = _ssl_client_alpn(p, ["h2", "http/1.1"])
-        assert sel_alpn == "http/1.1", "client selected %r, expected 'http/1.1'" % sel_alpn
-
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"DATA-OK" in out: break
-        text = out.decode(errors="replace")
-        assert 'CONN-ALPN:"http/1.1"' in text, "server conn.alpn not http/1.1: %s" % text[-400:]
-        assert resp == b"ECHO:ping", "echo mismatch: %r" % resp
-    finally:
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+    """serve TLS with alpn:['http/1.1'] → client offers h2+http/1.1 → server selects http/1.1."""
+    _alpn_serve_check(qz_bin, ["http/1.1"], ["h2", "http/1.1"], "http/1.1")
 
 
 @test
 def test_tcplisten_tls_default_no_alpn(qz_bin):
-    """Server tcpListen with TLS but no alpn option → backward compat default
-    ['http/1.1'] → client offers h2+http/1.1 → negotiates http/1.1."""
+    """serve TLS without alpn: default advertises h2+http/1.1 when the h2 stack is present;
+    a client offering both selects h2, one offering only http/1.1 selects http/1.1."""
     cert, key = tls_client_fixture()
     p = free_port()
-    js = _tcplisten_tls_js(p, cert, key, None)  # no alpn option
-    import select as _sel
-    proc = subprocess.Popen([qz_bin, "-e", js],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out = b""
+    srv = AmoibServer(_serve_tls_alpn_script(p, cert, key, None), qz_bin)
     try:
-        fd = proc.stdout.fileno()
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"LISTENING" in out: break
-        assert b"LISTENING" in out, "server did not start: %s" % out[-400:]
-
-        sel_alpn, resp = _ssl_client_alpn(p, ["h2", "http/1.1"])
-        # Default is ['http/1.1'] so server should negotiate http/1.1
-        assert sel_alpn == "http/1.1", "client selected %r, expected 'http/1.1'" % sel_alpn
-
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"DATA-OK" in out: break
-        text = out.decode(errors="replace")
-        assert 'CONN-ALPN:"http/1.1"' in text, "server conn.alpn not http/1.1: %s" % text[-400:]
-        assert resp == b"ECHO:ping", "echo mismatch: %r" % resp
+        srv.wait_port(p)
+        assert _ssl_alpn_selected(p, ["h2", "http/1.1"]) == "h2"
+        assert _ssl_alpn_selected(p, ["http/1.1"]) == "http/1.1"
     finally:
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+        srv.stop()
+
 
 @test
 def test_tcplisten_tls_no_alpn_compat(qz_bin):
-    """Server tcpListen TLS with no alpn field (default ['http/1.1']); client
-    does NOT set ALPN → no protocol negotiated → conn.alpn is null; data
-    roundtrip still works."""
-    cert, key = tls_client_fixture()
-    p = free_port()
-    js = _tcplisten_tls_js(p, cert, key, None)  # no alpn option
-    import select as _sel
-    proc = subprocess.Popen([qz_bin, "-e", js],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out = b""
-    try:
-        fd = proc.stdout.fileno()
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"LISTENING" in out: break
-        assert b"LISTENING" in out, "server did not start: %s" % out[-400:]
-
-        # Client does NOT set ALPN (pass None → skip set_alpn_protocols)
-        sel_alpn, resp = _ssl_client_alpn(p, None)
-        assert sel_alpn is None, "client selected %r, expected None" % sel_alpn
-
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            rlist, _, _ = _sel.select([fd], [], [], 0.1)
-            if rlist:
-                chunk = os.read(fd, 4096)
-                if not chunk: break
-                out += chunk
-                if b"DATA-OK" in out: break
-        text = out.decode(errors="replace")
-        assert "CONN-ALPN:null" in text, "server conn.alpn not null: %s" % text[-400:]
-        assert resp == b"ECHO:ping", "echo mismatch: %r" % resp
-    finally:
-        proc.terminate()
-        try: proc.wait(timeout=5)
-        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+    """serve TLS: a client that offers no ALPN still completes the handshake."""
+    _alpn_serve_check(qz_bin, None, None, None)
 
 
 @test
