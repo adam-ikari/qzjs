@@ -445,7 +445,7 @@ export function setupWorker(pal) {
 
   // Route inbound messages: source 0 = host JSON, > 0 = THREAD worker bytes.
   // (PROCESS worker inbound bypasses this — processOnMessage callback.)
-  var hostDispatch = self.__qz_dispatch__;
+  var hostDispatch = internal.__qz_dispatch__;
   internal.__qz_dispatch__ = function (data, source, kind) {
     if (source === 0) {
       /* Nested spawn: this worker also loaded the Worker polyfill → use the overridden dispatch; parent

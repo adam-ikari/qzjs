@@ -188,11 +188,9 @@ TEST(qz_suspend_, skipped_uncloneable_stable) {
     EXPECT_NE(std::string::npos, b.find("data")) << "second snapshot is missing data (round trip lost data)";
     EXPECT_NE(std::string::npos, a.find("fn")) << "first snapshot did not record fn in skipped";
     EXPECT_EQ(std::string::npos, b.find("fn")) << "fn must not appear in the snapshot after restore";
-    /* Baseline skipped entry: __native__ is always there (polyfill infrastructure, a common prefix of
-       both snapshots). CryptoKey/SubtleCrypto/WebAssembly vary with the build's extension set (e.g. an
-       ASan build may lack the wasm extension), so they are not hard-coded. */
-    EXPECT_NE(std::string::npos, a.find("__native__")) << "first snapshot is missing __native__";
-    EXPECT_NE(std::string::npos, b.find("__native__")) << "second snapshot is missing __native__";
+    /* No baseline global-skipped entry is hard-coded: the internal pal no longer lives on globalThis
+       (and extension-provided names vary with the build's extension set, e.g. CryptoKey/SubtleCrypto/
+       WebAssembly). The cloneable data assertions above cover the round trip. */
     ASSERT_TRUE(host_value(h, "typeof globalThis.data", &out));
     EXPECT_EQ("undefined", out);
     host_destroy(h);

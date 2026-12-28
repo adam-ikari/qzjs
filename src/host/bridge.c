@@ -630,6 +630,12 @@ static bool bridge_validate_path(qz_t *rt, const char *path)
 
     char resolved[PATH_MAX];
     if (!realpath(path, resolved)) {
+        /* A dangling/looping symlink at the final component makes realpath fail
+         * (ENOENT/ELOOP) yet the entry exists; open(O_CREAT) and friends would
+         * follow it to a target that never went through the allowlist (write
+         * escape). Reject whenever the final component exists without resolving. */
+        struct stat lst;
+        if (lstat(path, &lst) == 0) return false;
         /* Target may not exist yet (write/mkdir): resolve its parent and append
          * the basename. The ".." components were already rejected above. */
         char dup[PATH_MAX];
@@ -2759,6 +2765,71 @@ static void bridge_free_argv(char **argv, int n)
     free(argv);
 }
 
+static bool bridge_argv_push(char **argv, int *k, const char *s)
+{
+    char *d = strdup(s);
+    if (!d) return false;
+    argv[(*k)++] = d;
+    return true;
+}
+
+/* strict mode in an ISOLATED build: the child qzjs-rt process learns its
+ * confinement only from argv/env (rt_main.c), and worker.js builds the worker
+ * argv without the parent's strict config. Append the parent's copied strict
+ * fields here so strict cannot silently degrade across the process boundary.
+ * Reuses the element pointers of argv and frees the old array; returns NULL on
+ * OOM with the old array still owned by the caller. */
+static char **bridge_argv_append_strict(qz_t *rt, char **argv, int n, int *out_n)
+{
+    int extra = 1; /* --strict */
+    if (rt->strict_root) extra += 2;
+    if (rt->strict_fs_allow)
+        for (char *const *p = rt->strict_fs_allow; *p; p++) extra += 2;
+    int env_n = 0;
+    if (rt->strict_env_allow)
+        for (char *const *p = rt->strict_env_allow; *p; p++) env_n++;
+    extra += (env_n > 0 ? env_n : 1) * 2;   /* --env-allow; "" means deny all */
+    if (rt->hardware_concurrency > 0) extra += 2;
+
+    char **na = (char **)calloc((size_t)(n + extra + 1), sizeof(char *));
+    if (!na) return NULL;
+    int k = 0;
+    for (int i = 0; i < n; i++) na[k++] = argv[i];
+
+    char hcbuf[32];
+    if (rt->hardware_concurrency > 0)
+        snprintf(hcbuf, sizeof hcbuf, "%u", rt->hardware_concurrency);
+
+    bool ok = bridge_argv_push(na, &k, "--strict");
+    if (ok && rt->strict_root)
+        ok = bridge_argv_push(na, &k, "--sandbox-root") &&
+             bridge_argv_push(na, &k, rt->strict_root);
+    if (ok && rt->strict_fs_allow)
+        for (char *const *p = rt->strict_fs_allow; ok && *p; p++)
+            ok = bridge_argv_push(na, &k, "--fs-allow") &&
+                 bridge_argv_push(na, &k, *p);
+    if (ok && env_n > 0) {
+        for (char *const *p = rt->strict_env_allow; ok && *p; p++)
+            ok = bridge_argv_push(na, &k, "--env-allow") &&
+                 bridge_argv_push(na, &k, *p);
+    } else if (ok) {
+        ok = bridge_argv_push(na, &k, "--env-allow") &&
+             bridge_argv_push(na, &k, "");
+    }
+    if (ok && rt->hardware_concurrency > 0)
+        ok = bridge_argv_push(na, &k, "--hardware-concurrency") &&
+             bridge_argv_push(na, &k, hcbuf);
+    if (!ok) {
+        for (int i = n; i < k; i++) free(na[i]);
+        free(na);
+        return NULL;
+    }
+    na[k] = NULL;
+    free(argv);   /* element pointers moved into na */
+    *out_n = k;
+    return na;
+}
+
 static qz_proc_handle_t *bridge_proc_handle_get(qz_t *rt, int id)
 {
     for (int i = 0; i < QZ_MAX_PROC_HANDLES; i++) {
@@ -2888,6 +2959,19 @@ static JSValue js_pal_process_spawn(JSContext *ctx, JSValueConst this_val,
             script_src = JS_ToCStringLen(ctx, &script_len, jsrc);
         }
         JS_FreeValue(ctx, jsrc);
+    }
+
+    if (rt->config.strict_mode) {
+        int sn = 0;
+        char **scargv = bridge_argv_append_strict(rt, cargv, nargv, &sn);
+        if (!scargv) {
+            if (script_src) JS_FreeCString(ctx, script_src);
+            bridge_free_argv(cargv, nargv);
+            if (exe) JS_FreeCString(ctx, exe);
+            return JS_ThrowOutOfMemory(ctx);
+        }
+        cargv = scargv;
+        nargv = sn;
     }
 
     qz_proc_t *proc = qz_proc_new();

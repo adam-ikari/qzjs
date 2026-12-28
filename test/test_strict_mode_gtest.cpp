@@ -290,3 +290,34 @@ TEST_F(StrictModeTest, StrictFsWriteOpenCreateAndSymlinkEscape) {
     unlink(inside.c_str());
     rmdir(newdir.c_str());
 }
+
+// A dangling symlink inside the allowlist must not let a write escape: realpath
+// fails (target missing) but open(O_CREAT) follows the link outside.
+TEST_F(StrictModeTest, DanglingSymlinkWriteDenied) {
+    host_destroy(h);
+    std::string allowed = g_sandbox;
+    const char *allow[2] = { allowed.c_str(), nullptr };
+    h = host_create_strict_allow(allow);
+    ASSERT_NE(nullptr, h);
+
+    std::string dangling = g_sandbox + "/dangling.txt";
+    std::string outside_new = g_outside + ".dangling";
+    unlink(outside_new.c_str());
+    ASSERT_EQ(0, symlink(outside_new.c_str(), dangling.c_str()));
+
+    std::string v;
+    std::string code =
+        "var r=[]; "
+        "try { var fd=qzjs.fs.openSync(" + JSON_string(dangling.c_str()) + ",'w'); qzjs.fs.closeSync(fd); r.push('open-w'); } catch(e) { r.push('open-'+e.name); } "
+        "try { qzjs.fs.writeFileSync(" + JSON_string(dangling.c_str()) + ",'no'); r.push('write'); } catch(e) { r.push('write-'+e.name); } "
+        "try { qzjs.fs.readFileSync(" + JSON_string(dangling.c_str()) + "); r.push('read'); } catch(e) { r.push('read-'+e.name); } "
+        "JSON.stringify(r)";
+    ASSERT_TRUE(host_value(h, code.c_str(), &v));
+    EXPECT_NE(std::string::npos, v.find("open-TypeError")) << v;
+    EXPECT_NE(std::string::npos, v.find("write-TypeError")) << v;
+    EXPECT_NE(std::string::npos, v.find("read-TypeError")) << v;
+    struct stat st;
+    EXPECT_NE(0, lstat(outside_new.c_str(), &st)) << "write escaped through dangling symlink";
+    unlink(dangling.c_str());
+    unlink(outside_new.c_str());
+}
