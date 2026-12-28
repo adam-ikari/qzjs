@@ -40,7 +40,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -109,7 +111,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -152,7 +156,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -190,7 +196,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -233,7 +241,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure
         run: |
@@ -275,7 +285,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure
         run: |
@@ -317,7 +329,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure
         run: |
@@ -359,7 +373,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -406,7 +422,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (ASan)
         run: |
           cmake -B build -G Ninja \
@@ -521,7 +539,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (UBSan)
         run: |
           cmake -B build -G Ninja \
@@ -587,7 +607,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (Release)
         run: |
           cmake -B build -G Ninja \
@@ -630,7 +652,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (Release, real-libuv CLI)
         run: |
@@ -695,7 +719,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Benchmark HTTP/2 client stack
         run: |
@@ -761,7 +787,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (Release, real-libuv CLI)
         run: |
@@ -864,7 +892,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (Release, real-libuv CLI)
         run: |
           cmake -B build -G Ninja \
@@ -1071,7 +1101,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (Release, real-libuv CLI)
         run: |
@@ -1152,7 +1184,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (Release, CLI + TLS + gRPC)
         run: |
@@ -1237,7 +1271,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (real-libuv CLI)
         run: |
@@ -1434,7 +1470,9 @@ jobs:
           node-version: 22
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
 
       - name: Configure (QZ_WITH_GRPC=ON)
         run: |
@@ -1627,7 +1665,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (Coverage)
         run: |
           cmake -B build -G Ninja \
@@ -1677,7 +1717,9 @@ jobs:
           sudo apt-get install -y build-essential cmake pkg-config ninja-build
 
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -1744,7 +1786,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure
         run: |
           cmake -B build -G Ninja \
@@ -1784,7 +1828,9 @@ jobs:
         with:
           node-version: 22
       - name: Install polyfill deps (esbuild)
-        run: npm --prefix src/polyfill ci
+        run: |
+          npm --prefix src/polyfill ci
+          npm --prefix examples/node-compat ci
       - name: Configure (clang-tidy)
         run: |
           cmake -B build -G Ninja \
