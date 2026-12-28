@@ -180,7 +180,8 @@ class Emitter {
                     return;
                 }
                 if (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)) {
-                    this._emitLambdaNew(d.initializer, name.text);   // 传绑定名 → 自递归可直调 wasm 函数
+                    const lam = (this._synthLambdas && this._synthLambdas.get(d.initializer)) || d.initializer;
+                    this._emitLambdaNew(lam, name.text);   // 传绑定名 → 自递归可直调 wasm 函数
                     this._emitVarStore(name.text, this.scratchB); this.m.drop();
                     return;
                 }
@@ -315,10 +316,11 @@ class Emitter {
             if (ts.isArrowFunction(n)) { if (isModInterpInit(n)) return; out.push(n); }
             else if (ts.isFunctionExpression(n)) {
                 if (isModInterpInit(n)) return;   // 模块级 const 绑 async/generator 闭包 → 走 interp_fn_value，不收 lambda
-                // 对象属性值位置且体内用 `this`（`parse: function _parse(){ …this… }`）：
-                // 运行时 this = receiver，须走合成 self 形参的闭包，否则无 `this` 槽位。
-                const isPropVal = ts.isPropertyAssignment(n.parent) && n.parent.initializer === n;
-                if (isPropVal && this._usesThis(n.body)) out.push(this._synthSelfFn(n));
+                // 体内用 `this`（对象属性值 / 回调参数 / 变量初值等）：运行时 this = receiver，
+                // 须走合成 self 形参的闭包，否则无 `this` 槽位。已自带 TS `this` 形参的
+                // 函数表达式走既有的显式 this 槽路径，不重复合成。
+                const hasThisParam = n.parameters.some(p => ts.isIdentifier(p.name) && p.name.text === "this");
+                if (!hasThisParam && this._usesThis(n.body)) out.push(this._synthSelfFn(n));
                 else { out.push(n); }
             }
             else if (ts.isFunctionDeclaration(n) && n.name && n.body && !(this.hoistedFns && this.hoistedFns.has(n))) { out.push(n); }   // 无 body = 重载签名，不是 lambda
@@ -2314,6 +2316,7 @@ class Emitter {
             const c = this.classes.get(cname);
             for (const f of c.fields) this._fieldIndex(f.name);
             if (c.parent && !this.classes.has(c.parent)) { this._fieldIndex("message"); this._fieldIndex("name"); }   // 内建父类（extends Error）：super() 写 message/name，须在所有 new 分配前登记（否则实例 size 偏小 → 物化时越界丢弃）
+            if (c.parent && !this.classes.has(c.parent) && /^(Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError)$/.test(c.parent)) this._fieldIndex("cause");   // ES2023 Error.cause (super(msg, {cause}))
         }
         // 叶类 = 无子类的类。其方法/构造器内 `this` 静态类精确（new C 永不产 C 之外的实例）。
         this._leafClasses = new Set(this._classList);

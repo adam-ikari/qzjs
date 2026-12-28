@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [aot, roadmap, emitter, reference]
 created: "2026-10-18T06:06:51"
-updated: "2026-12-28T09:34:06"
+updated: "2026-12-28T15:28:35"
 ---
 
 <!-- compiled_truth -->
@@ -899,3 +899,9 @@ wasm JIT 与 wasm AOT 必须分别单独测；每档都要同时与 qzjs 纯解�
   summary: "wasm guest 栈基线：wasm-ld 默认 64KiB 远小于 QuickJS 1MiB 栈假设，且 stack_top<stack_size 时 QuickJS 关闭栈检查；深层 interp 模块初始化（pi ~96KiB）静默写坏 .bss。现已对 qzvm-guest/qzvm-qzjs-guest 链接 2MiB 栈，qz_guest_create 设 JS_SetMaxStackSize(512KiB)（可抛 RangeError 且不与宿主 wasm 栈冲突）；回归在 test_qzc_guest_contract.sh。"
   source: 2026-12-28 pi AOT fix
   affects: [pi-port]
+
+- time: 2026-12-28T15:28:35
+  kind: evidence
+  summary: "ES2023 兼容性批次（未经 CI 权威性能测量）：新增 test/aot-corpus/audit_corpus48.js（14 例），修复 array copy-methods densify、findLast/findLastIndex 实时读取与 thisArg、WeakMap/WeakSet Symbol key、WeakRef/FinalizationRegistry 内建与 require-new 可捕获 TypeError、Error.cause（自定义 Error 子类）、函数表达式 this 合成 receiver。qzvm.js 的 call_value/closure_call 宿主抛错转 __err；guest_entry.c 补 findLast/i32 is_object、C 档 qz.guest call_value/closure_call 处理 0x7FFD 与异常转 g_throw、clsmeta 增 builtinParentStrId（HDR 40）、跨 0x7FF9/0x7FFD 表句柄严格相等；clsmeta_ser 修正 lamsynth 行 stride=16B（slot,synth,n,rest）。验证：audit_corpus48 14/14、corpus4/8/9/15/22/27/30/31/37/38/47 全 0 diff、test_aot ALL PASS、ts-direct 6 PASS、in-module guest ES2023 harness + mix/class/bsub e2e PASS。已知边界：Error cause 显式 undefined 的 own-property 存在性仍近似；in-module guest 未缓存 POJO 物化对象（对象作 WeakMap key/WeakRef deref 的恒等仍是既有近似，symbol/primitive 路径通过）。"
+  source: "2026-12-28 AOT ES2023 audit + in-module guest harness"
+  affects: [aot-roadmap, aot-cross-tier-semantics]
