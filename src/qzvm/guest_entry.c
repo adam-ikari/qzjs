@@ -274,6 +274,7 @@ void qz_guest_destroy(uint32_t h);   /* 定义在下方，shim 失败时清理 *
  * 与 Node 的 globalThis.performance 同形（undici/pi 用它计时）。 */
 static int64_t qz_ret(JSContext *ctx, JSValue r);
 static JSValue qz_tojs(JSContext *ctx, int64_t b);
+static void qz_pojo_cache_clear(JSContext *ctx);
 static JSValue js_guest_timer_arm(JSContext *ctx, JSValueConst this_val, int argc,
                                  JSValueConst *argv, int magic);
 static JSValue js_guest_timer_clear(JSContext *ctx, JSValueConst this_val, int argc,
@@ -385,6 +386,7 @@ void qz_guest_destroy(uint32_t h)
         }
     }
     free(g_result); g_result = NULL; g_result_len = 0;
+    { JSContext *jctx = qz_get_active_jsctx(rt); if (jctx) qz_pojo_cache_clear(jctx); }
     for (int i = 0; i < QZ_MAX_CONTEXTS; i++) {
         if (rt->contexts[i]) qz_ctx_destroy(rt, rt->contexts[i]);
     }
@@ -928,10 +930,12 @@ static JSValue qz_closure_materialize(JSContext *ctx, uint32_t off)
 
 /* ── in-module POJO/实例物化 ──────────────────────────────────────────
  * in-module 档对象字面量/实例是 wasm 线性内存块（不在句柄表里）。交给 C 侧
- * 内建（Object.keys/JSON.stringify…）必须物化成真 JS 对象。
- * 不做跨调用缓存：bump 堆在每次宿主调用前复位，偏移会被复用 → 按偏移缓存
- * 会把上一轮的对象当成这一轮的内容（静默错值）。同一调用内多次物化得到等值
- * 对象；内建对物化对象的原地变异不回写内存（已知边界，见 IN_MODULE_DESIGN）。*/
+ * 内建（Object.keys/JSON.stringify/WeakMap…）必须物化成真 JS 对象。
+ * 按偏移缓存同一 JS 对象以保持引用恒等（WeakMap 对象键、WeakRef.deref() === o）；
+ * 命中时必须先按当前内存块清空旧自有属性再重灌——arena 块地址会被回收复用，
+ * 只返回缓存会读到上一个对象的属性（静默错值）。冻结/密封块不缓存（每次新建
+ * 再 freeze/seal，避免刷新时写保护失败/陈旧对象）。内建对物化对象的原地变异
+ * 不回写内存（已知边界，见 IN_MODULE_DESIGN）。*/
 
 /* in-module 档内存块偏移下界：libqzvm 段 [0, 12MiB)，产物 bump 从 12MiB 起
  * （emitter INMOD_HOST_LIMIT）。句柄表索引 < 65536，故 0x7FF9|低32 借此分离
@@ -968,36 +972,109 @@ static void qz_pojo_set_flags(uint32_t off, int flags)
     memcpy((void *)(uintptr_t)(off + QZ_POJO_FLAGS_FOFF), &raw, 8);
 }
 
+#define QZ_POJO_CACHE_MAX 256
+static struct { uint32_t off; JSValue js; } g_pojo_cache[QZ_POJO_CACHE_MAX];
+static int g_pojo_cache_n = 0;
+
+static void qz_pojo_cache_clear(JSContext *ctx)
+{
+    if (ctx) {
+        for (int i = 0; i < g_pojo_cache_n; i++)
+            JS_FreeValue(ctx, g_pojo_cache[i].js);
+    }
+    g_pojo_cache_n = 0;
+}
+
+static void qz_pojo_cache_evict(JSContext *ctx, int i)
+{
+    JS_FreeValue(ctx, g_pojo_cache[i].js);
+    g_pojo_cache_n--;
+    if (i != g_pojo_cache_n) g_pojo_cache[i] = g_pojo_cache[g_pojo_cache_n];
+    g_pojo_cache[g_pojo_cache_n].off = 0;
+    g_pojo_cache[g_pojo_cache_n].js = JS_UNDEFINED;
+}
+
+/* 把块内字段槽灌进已有 JS 对象。返回 0 成功，-1 失败（异常已清理）。 */
+static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t sz)
+{
+    if (!(g_fields_base && sz > 8)) return 0;
+    const unsigned char *b = (const unsigned char *)(uintptr_t)g_fields_base;
+    int32_t count = 0;
+    memcpy(&count, b, 4);
+    for (int32_t i = 0; i < count; i++) {
+        uint32_t noff, nlen;
+        memcpy(&noff, b + 4 + i * 8, 4);
+        memcpy(&nlen, b + 8 + i * 8, 4);
+        if (nlen == 5 && memcmp((const void *)(uintptr_t)noff, "__cls", 5) == 0) continue;  /* 头槽不是属性 */
+        uint32_t foff = (uint32_t)(i + 1) * 8;
+        if (foff + 8 > (uint32_t)sz) continue;
+        int64_t raw = 0;
+        memcpy(&raw, (const void *)(uintptr_t)(off + foff), 8);
+        if (raw == (int64_t)0x7FF9000000000000ULL) continue;   /* 未赋值槽（分配时填 undefined）不是自有属性 */
+        JSAtom a = JS_NewAtomLen(ctx, (const char *)(uintptr_t)noff, nlen);   /* 名不保证 NUL 结尾 */
+        int rc = JS_SetProperty(ctx, o, a, qz_tojs(ctx, raw));
+        JS_FreeAtom(ctx, a);
+        if (rc < 0) { JS_FreeValue(ctx, JS_GetException(ctx)); return -1; }
+    }
+    return 0;
+}
+
+/* 清空缓存对象自有可枚举字符串属性（刷新前的旧布局/旧值必须消失）。 */
+static int qz_pojo_clear_props(JSContext *ctx, JSValue o)
+{
+    JSPropertyEnum *tab = NULL;
+    uint32_t n = 0;
+    if (JS_GetOwnPropertyNames(ctx, &tab, &n, o, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return -1;
+    }
+    int ok = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (ok == 0 && JS_DeleteProperty(ctx, o, tab[i].atom, 0) < 0) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            ok = -1;
+        }
+        JS_FreeAtom(ctx, tab[i].atom);
+    }
+    js_free(ctx, tab);
+    return ok;
+}
+
 /* 物化：块内每个字段槽 → JS 对象属性。属性顺序 = g_fields_base 的全局顺序
  * （emitter fieldMap 冻结序），足以支撑 Object.keys/JSON.stringify。*/
 static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off)
 {
-    JSValue o = JS_NewObject(ctx);
-    if (JS_IsException(o)) return o;
     int32_t sz = 0;
     memcpy(&sz, (const void *)(uintptr_t)(off + 4), 4);
     int flags = qz_pojo_flags(off);
-    if (g_fields_base && sz > 8) {
-        const unsigned char *b = (const unsigned char *)(uintptr_t)g_fields_base;
-        int32_t count = 0;
-        memcpy(&count, b, 4);
-        for (int32_t i = 0; i < count; i++) {
-            uint32_t noff, nlen;
-            memcpy(&noff, b + 4 + i * 8, 4);
-            memcpy(&nlen, b + 8 + i * 8, 4);
-            if (nlen == 5 && memcmp((const void *)(uintptr_t)noff, "__cls", 5) == 0) continue;  /* 头槽不是属性 */
-            uint32_t foff = (uint32_t)(i + 1) * 8;
-            if (foff + 8 > (uint32_t)sz) continue;
-            int64_t raw = 0;
-            memcpy(&raw, (const void *)(uintptr_t)(off + foff), 8);
-            if (raw == (int64_t)0x7FF9000000000000ULL) continue;   /* 未赋值槽（分配时填 undefined）不是自有属性 */
-            JSAtom a = JS_NewAtomLen(ctx, (const char *)(uintptr_t)noff, nlen);   /* 名不保证 NUL 结尾 */
-            JS_SetProperty(ctx, o, a, qz_tojs(ctx, raw));
-            JS_FreeAtom(ctx, a);
+    int hit = -1;
+    for (int i = 0; i < g_pojo_cache_n; i++) {
+        if (g_pojo_cache[i].off == off) { hit = i; break; }
+    }
+    if (hit >= 0) {
+        if (flags == 0) {
+            JSValue cached = g_pojo_cache[hit].js;
+            if (qz_pojo_clear_props(ctx, cached) == 0 &&
+                qz_pojo_fill_props(ctx, cached, off, sz) == 0) {
+                return JS_DupValue(ctx, cached);
+            }
         }
+        qz_pojo_cache_evict(ctx, hit);
+    }
+    JSValue o = JS_NewObject(ctx);
+    if (JS_IsException(o)) return o;
+    if (qz_pojo_fill_props(ctx, o, off, sz) < 0) {
+        JS_FreeValue(ctx, o);
+        return JS_NewObject(ctx);
     }
     if (flags == QZ_POJO_FROZEN) JS_FreezeObject(ctx, o);
     else if (flags == QZ_POJO_SEALED) JS_SealObject(ctx, o);
+    else {
+        if (g_pojo_cache_n >= QZ_POJO_CACHE_MAX) qz_pojo_cache_clear(ctx);
+        g_pojo_cache[g_pojo_cache_n].off = off;
+        g_pojo_cache[g_pojo_cache_n].js = JS_DupValue(ctx, o);
+        g_pojo_cache_n++;
+    }
     return o;
 }
 
@@ -1038,10 +1115,15 @@ static void qz_arr_writeback(uint32_t aoff, JSValue arr)
     }
     memcpy((void *)(uintptr_t)aoff, &jlen, 4);
     for (int32_t i = 0; i < cap; i++) {
-        int64_t el = ((int64_t)0x7FF9) << 48;      /* 洞/超出新长度 → undefined */
+        int64_t el = (int64_t)0x7FF9000000000002ULL;   /* HOLE：洞/超出长度 */
         if (i < jlen) {
-            JSValue v = JS_GetPropertyUint32(ctx, arr, (uint32_t)i);
-            el = qz_ret(ctx, v);
+            JSAtom a = JS_NewAtomUInt32(ctx, (uint32_t)i);
+            int has = (a != JS_ATOM_NULL) ? JS_HasProperty(ctx, arr, a) : 0;
+            if (a != JS_ATOM_NULL) JS_FreeAtom(ctx, a);
+            if (has > 0) {
+                JSValue v = JS_GetPropertyUint32(ctx, arr, (uint32_t)i);
+                el = qz_ret(ctx, v);
+            }
         }
         memcpy((void *)(uintptr_t)((uint32_t)dataOff + i * 8), &el, 8);
     }
@@ -1072,11 +1154,10 @@ static void qz_arr_fill(JSContext *ctx, JSValue arr, int32_t alen, uint32_t data
     for (int32_t i = 0; i < alen; i++) {
         int64_t el = 0;
         memcpy(&el, (const void *)(uintptr_t)(dataOff + (uint32_t)i * 8u), 8);
-        if (el == (int64_t)0x7FF9000000000000ULL) {
-            /* undefined 槽 = 洞（`delete a[i]` 与稀疏字面量的表示）。JS 数组的洞与
-             * 显式 undefined 在本表示法里同形（与 POJO 字段槽同一边界）：值语义一致
-             * （读都得 undefined、join/JSON 都得空/null），只有 map/forEach 这类
-             * 「跳过洞」的遍历差别可观测。 */
+        if (el == (int64_t)0x7FF9000000000002ULL) {
+            /* HOLE（0x7FF9|2）→ 缺属性；显式 undefined（0x7FF9|0）仍是自有属性。
+             * 之前只把 low=0 当洞，HOLE 落进 qz_tojs 句柄表 idx=2 的垃圾值 →
+             * 洞变自有属性（Object.hasOwn/in 假 true，join 打印脏值）。 */
             JSAtom a = JS_NewAtomUInt32(ctx, (uint32_t)i);
             if (a != JS_ATOM_NULL) { JS_DeleteProperty(ctx, arr, a, 0); JS_FreeAtom(ctx, a); }
             continue;
@@ -1517,6 +1598,16 @@ int64_t qz_guest_ge(int64_t a, int64_t b)
     return r;
 }
 
+/* 内存对象：POJO 0x7FF9(偏移>=QZ_POJO_MIN_OFF) 或类实例 0x7FFE(非类值)。 */
+static int qz_is_mem_obj(int64_t v)
+{
+    uint16_t tag = (uint16_t)((uint64_t)v >> 48);
+    uint32_t low = (uint32_t)((uint64_t)v & 0xFFFFFFFFu);
+    if (tag == 0x7FF9 && low >= QZ_POJO_MIN_OFF) return 1;
+    if (tag == 0x7FFE && low != 0 && qz_clsvalue_of(v) < 0) return 1;
+    return 0;
+}
+
 /* 严格相等的共享实现（=== / !==）。JS 语义：
  *   类型不同 → false；数值 → 位型相等（NaN!==NaN；+0===-0）；
  *   字符串/对象/其他 → 同类型下按值或引用相等。
@@ -1541,11 +1632,14 @@ static int qz_strict_eq(JSContext *ctx, int64_t a, int64_t b)
     /* 句柄表里的真实 JS 值（0x7FFD；0x7FF9 的 idx 2..QZ_POJO_MIN_OFF-1）：
      * 同一个值可能经 qz_ret(0x7FF9) 与 qz_host_obj_handle(0x7FFD) 拿到不同 tag/索引，
      * 必须先按底层 JS 值严格相等比较（不能先判 tag 不同）。0x7FF9 的 0/1 是
-     * undefined/null，>= QZ_POJO_MIN_OFF 是内存块（物化每次新建对象，仍按偏移比较）；
+     * undefined/null，>= QZ_POJO_MIN_OFF 是内存块；内存块对象与表句柄（如
+     * WeakRef(o).deref() 的 0x7FF9 句柄）也要物化后按 JS 引用比较，缓存保证同一
+     * 内存对象得到同一 JS 对象（同 tag 两个内存对象仍可按偏移直比）。
      * 闭包 0x7FFF 不可物化，不在此列。 */
     int aTab = (ta == 0x7FFD) || (ta == 0x7FF9 && (uint32_t)ua >= 2 && (uint32_t)ua < QZ_POJO_MIN_OFF);
     int bTab = (tb == 0x7FFD) || (tb == 0x7FF9 && (uint32_t)ub >= 2 && (uint32_t)ub < QZ_POJO_MIN_OFF);
-    if (aTab && bTab) {
+    int aMem = qz_is_mem_obj(a), bMem = qz_is_mem_obj(b);
+    if ((aTab && bTab) || (aTab && bMem) || (bTab && aMem) || (aMem && bMem && ta != tb)) {
         JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
         int same = JS_IsStrictEqual(ctx, va, vb);
         JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb);
@@ -2397,7 +2491,7 @@ int64_t qz_guest_delete_index(int64_t obj, int64_t key)
                     if (all) idx = v;
                 }
                 if (dataOff && idx >= 0 && idx < alen) {
-                    int64_t u = (int64_t)0x7FF9 << 48;
+                    int64_t u = (int64_t)0x7FF9000000000002ULL;
                     memcpy((void *)(uintptr_t)((uint32_t)dataOff + (uint32_t)idx * 8u), &u, 8);
                     done = 1;
                 }
