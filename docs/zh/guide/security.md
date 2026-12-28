@@ -78,6 +78,10 @@ qz_t *rt = qz_create(&cfg);
 
 CLI：`qzjs --strict-sandbox=/srv/sandbox script.js`（白名单默认 `PATH,HOME,LANG`，用 `QZ_STRICT_ENV=KEY1,KEY2` 覆盖）。
 
+这些字段在 `qzjs.h` 中同样提供便捷 setter：`qz_config_set_strict`、
+`qz_config_set_sandbox_root`、`qz_config_set_fs_allowlist`、
+`qz_config_set_env_allowlist` 与 `qz_config_set_hardware_concurrency`。
+
 **严格模式不覆盖**（仍需 OS 层隔离）：出站网络（tcp/http）、DAP 调试器面、CTL 控制面端点（后者用其自有的 `LOCAL` + `SO_PEERCRED` 档位）。
 
 ## 部署指引

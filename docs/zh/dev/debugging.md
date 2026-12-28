@@ -309,7 +309,7 @@ CI 两个门都跑：`debugger` job 执行 `ctest -L dap` 与这些 e2e 测试
   break/continue），并断言精确的停顿序列——任何语句行悄悄丢失 pc→行号
   条目都会让该测试失败。
 - `vscode/qzjs-debug/test/breakpoint-scope.mjs` —— 两个真实源（入口脚本 + 经
-  `__native__.nativeEvalScript` 命名的辅助文件）外加对第三个文件的
+  `qzjs.evalScript` 命名的辅助文件）外加对第三个文件的
   set/clear 请求：两个文件的断点都要命中，且第三个文件的请求不得清掉
   它们。
 - `vscode/qzjs-debug/test/verified.mjs` —— `verified:false` 语义：超出文件末尾的行、缺失的

@@ -391,7 +391,7 @@ e2e tests (`QZJS_RUNTIME` points it at that job's `build/qzjs`).
   break/continue) asserting the exact stop sequence — a statement line that
   silently loses its pc→line entry fails the test.
 - `vscode/qzjs-debug/test/breakpoint-scope.mjs` — two real sources (entry script + a helper
-  file named via `__native__.nativeEvalScript`) plus a third file's set/clear
+  file named via `qzjs.evalScript`) plus a third file's set/clear
   requests: both files' breakpoints must fire, and the other file's requests
   must not wipe them.
 - `vscode/qzjs-debug/test/verified.mjs` — `verified:false` semantics: a line past EOF, a

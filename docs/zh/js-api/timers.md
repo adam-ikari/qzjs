@@ -15,6 +15,9 @@ description: qzjs 中的定时器 API —— setTimeout、clearTimeout、setInte
 | `clearTimeout(id)` | 取消一个 timeout |
 | `setInterval(callback, delay, ...args)` | 每隔 `delay` 毫秒运行 `callback` |
 | `clearInterval(id)` | 取消一个 interval |
+| `setImmediate(callback, ...args)` | 在当前 poll 阶段之后运行 `callback`（宿主循环上的零延迟定时器） |
+| `clearImmediate(id)` | 取消待执行的 `setImmediate` |
+| `requestAnimationFrame(callback)` / `cancelAnimationFrame(id)` | 调度或取消下一帧回调（由运行时定时器循环驱动） |
 
 ## setTimeout
 

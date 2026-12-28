@@ -1381,7 +1381,18 @@ def _ssl_alpn_selected(port, alpn_protos):
         tls.close()
 
 
-def _alpn_serve_check(qz_bin, alpn_opt, client_alpn, expected):
+def _tls_http11_request(port, alpn_protos):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    if alpn_protos:
+        ctx.set_alpn_protocols(alpn_protos)
+    st, _, body = raw_request(port, "GET", "/", tls_ctx=ctx)
+    assert st == 200 and body == b"ok", (
+        "HTTP/1.1 over TLS failed: status=%r body=%r" % (st, body))
+
+
+def _alpn_serve_check(qz_bin, alpn_opt, client_alpn, expected, http11=False):
     cert, key = tls_client_fixture()
     p = free_port()
     srv = AmoibServer(_serve_tls_alpn_script(p, cert, key, alpn_opt), qz_bin)
@@ -1389,6 +1400,8 @@ def _alpn_serve_check(qz_bin, alpn_opt, client_alpn, expected):
         srv.wait_port(p)
         got = _ssl_alpn_selected(p, client_alpn)
         assert got == expected, "selected %r, expected %r" % (got, expected)
+        if http11:
+            _tls_http11_request(p, client_alpn)
     finally:
         srv.stop()
 
@@ -1401,8 +1414,9 @@ def test_tcplisten_tls_alpn_h2(qz_bin):
 
 @test
 def test_tcplisten_tls_alpn_http11(qz_bin):
-    """serve TLS with alpn:['http/1.1'] → client offers h2+http/1.1 → server selects http/1.1."""
-    _alpn_serve_check(qz_bin, ["http/1.1"], ["h2", "http/1.1"], "http/1.1")
+    """serve TLS with alpn:['http/1.1'] → client offers h2+http/1.1 → server selects http/1.1
+    and serves an HTTP/1.1 request on that connection."""
+    _alpn_serve_check(qz_bin, ["http/1.1"], ["h2", "http/1.1"], "http/1.1", http11=True)
 
 
 @test
@@ -1416,14 +1430,16 @@ def test_tcplisten_tls_default_no_alpn(qz_bin):
         srv.wait_port(p)
         assert _ssl_alpn_selected(p, ["h2", "http/1.1"]) == "h2"
         assert _ssl_alpn_selected(p, ["http/1.1"]) == "http/1.1"
+        _tls_http11_request(p, ["http/1.1"])
     finally:
         srv.stop()
 
 
 @test
 def test_tcplisten_tls_no_alpn_compat(qz_bin):
-    """serve TLS: a client that offers no ALPN still completes the handshake."""
-    _alpn_serve_check(qz_bin, None, None, None)
+    """serve TLS: a client that offers no ALPN still completes the handshake
+    and can make an HTTP/1.1 request."""
+    _alpn_serve_check(qz_bin, None, None, None, http11=True)
 
 
 @test

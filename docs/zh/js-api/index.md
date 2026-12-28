@@ -33,7 +33,7 @@ qzjs 实现的 WinterCG 兼容 Web API 子集。
 |-----|--------|
 | [console](/zh/js-api/console) | `console` |
 | [performance](/zh/js-api/performance) | `performance` |
-| [timers](/zh/js-api/timers) | `setTimeout`、`setInterval`、`clearTimeout`、`clearInterval` |
+| [timers](/zh/js-api/timers) | `setTimeout`、`setInterval`、`clearTimeout`、`clearInterval`、`setImmediate`、`clearImmediate`、`requestAnimationFrame`、`cancelAnimationFrame` |
 | [EventTarget](/zh/js-api/events) | `EventTarget`、`Event`、`CustomEvent`、`ErrorEvent` |
 | [AbortController](/zh/js-api/abort) | `AbortController`、`AbortSignal`、`DOMException` |
 | [URL](/zh/js-api/url) | `URL`、`URLSearchParams`、`URLPattern` |
@@ -83,7 +83,7 @@ qzjs 目标是 [WinterTC](https://wintercg.org/) 兼容性 — 与 Cloudflare Wo
 
 - **DOM**：`document`、`window`、`HTMLElement`
 - **CSS**：`CSSStyleSheet`、`getComputedStyle`、CSSOM
-- **布局**：`requestAnimationFrame`、`IntersectionObserver`、`ResizeObserver`
+- **布局**：`IntersectionObserver`、`ResizeObserver`
 - **媒体**：`WebRTC`、`AudioContext`
 - **存储**：`indexedDB`（用 `qzjs.storage`）
 

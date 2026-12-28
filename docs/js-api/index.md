@@ -83,7 +83,7 @@ These browser APIs are explicitly excluded:
 
 - **DOM**: `document`, `window`, `HTMLElement`
 - **CSS**: `CSSStyleSheet`, `getComputedStyle`, CSSOM
-- **Layout**: `requestAnimationFrame`, `IntersectionObserver`, `ResizeObserver`
+- **Layout**: `IntersectionObserver`, `ResizeObserver`
 - **Media**: `WebRTC`, `AudioContext`
 - **Storage**: `indexedDB` (use `qzjs.storage`)
 
