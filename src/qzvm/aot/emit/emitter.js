@@ -1686,13 +1686,15 @@ class Emitter {
         const capNames = this.mode === "tagged"
             ? this._probeCaptured(f.body, ownCapNames, locals) : [];
         const envDecls = capNames.length ? ["i32"] : [];
+        const bitTmpDecls = this.mode === "num" ? ["i32"] : [];
         const decls = locals.map(() => vt).concat([vt, vt, vt]).concat(extra).concat(sT).concat(objPool).concat(restKeyPool)
-            .concat(["i32"]).concat(forOfLocals).concat(cloSlots).concat(["i64"]).concat(loopSaveDecls).concat(fnArenaDecls).concat(needsArgs0 ? ["i64"] : []).concat(envDecls).concat(numArrDecls);
+            .concat(["i32"]).concat(forOfLocals).concat(cloSlots).concat(["i64"]).concat(loopSaveDecls).concat(fnArenaDecls).concat(needsArgs0 ? ["i64"] : []).concat(envDecls).concat(numArrDecls).concat(bitTmpDecls);
         // num 数组的 base/len local 索引（一对 i32/名字）
         {
-            let base = f.parameters.length + decls.length - numArrDecls.length;
+            let base = f.parameters.length + decls.length - numArrDecls.length - bitTmpDecls.length;
             for (const [name] of this._numArr) { this._numArr.get(name).base = base; this._numArr.get(name).len = base + 1; base += 2; }
         }
+        this.bitTmp = bitTmpDecls.length ? f.parameters.length + decls.length - 1 : undefined;
         this._argsLocal = needsArgs0 ? f.parameters.length + decls.length - 1 - envDecls.length : undefined;
         this.m.startBody(f.name.text, decls, localNames, this._line(f));
         this.envLocal = capNames.length ? f.parameters.length + decls.length - 1 : undefined;   // 参数在 local 0..n-1 之后
@@ -2652,7 +2654,7 @@ class Emitter {
             return;
         }
         if (ts.isIfStatement(s)) {
-            this.emitExpr(s.expression !== undefined ? s.expression : s.condition); this.emitCond();
+            this.emitCondition(s.expression !== undefined ? s.expression : s.condition);
             this.m.ifBlock();          // 语句 if 无返回值
             this.depth++;
             this.emitStmt(s.thenStatement);
@@ -2714,8 +2716,7 @@ class Emitter {
         this.m.block(); this.depth++;
         this.m.loop(); this.depth++;
         this.labels.push({ brk: this.depth - 1, cont: this.depth, label: this._curLabel() });
-        this.emitExpr(s.expression !== undefined ? s.expression : s.condition);
-        this.emitCond();
+        this.emitCondition(s.expression !== undefined ? s.expression : s.condition);
         this.m.i32Eqz();
         this.m.brIf(1);                     // 退出外层 block（条件为假）
         this.emitStmt(s.statement);
@@ -2734,7 +2735,7 @@ class Emitter {
         // continue 跳到 incrementor 前（cont block 末尾），否则会跳过 incrementor → 死循环。
         this.m.block(); this.depth++;
         this.m.loop(); this.depth++;
-        if (s.condition) { this.emitExpr(s.condition); this.emitCond(); this.m.i32Eqz(); this.m.brIf(1); }
+        if (s.condition) { this.emitCondition(s.condition); this.m.i32Eqz(); this.m.brIf(1); }
         this.m.block(); this.depth++;
         this.labels.push({ brk: this.depth - 2, cont: this.depth, label: this._curLabel() });
         if (s.statement) this.emitStmt(s.statement);
@@ -2762,7 +2763,7 @@ class Emitter {
         this.depth--; M.end();                             // end cont block
         this._arenaLoopLeave(saveSlot);                    // continue 也经过此处
         if (tagged) this.emitCondI32(s.expression !== undefined ? s.expression : s.condition);
-        else { this.emitExpr(s.expression !== undefined ? s.expression : s.condition); this.emitCond(); }
+        else this.emitCondition(s.expression !== undefined ? s.expression : s.condition);
         M.brIf(0);                                         // 条件真 → 回 loop 顶
         this.depth--; M.end();                             // end loop
         this.depth--; M.end();                             // end brk block
@@ -2808,8 +2809,8 @@ class Emitter {
             this.emitExpr(e.operand);
             if (e.operator === ts.SyntaxKind.MinusToken) { this.m.f64Neg(); }
             else if (e.operator === ts.SyntaxKind.PlusToken) { /* noop: +number 恒等 */ }
-            else if (e.operator === ts.SyntaxKind.ExclamationToken) { this.emitCond(); this.m.i32Eqz(); this.m.f64ConvertI32S(); }   // !x = !ToBoolean(x)：NaN/0/-0 为假（emitCond 已排除 NaN）
-            else if (e.operator === ts.SyntaxKind.TildeToken) { this.m.call("qz.to_i32"); this.m.i32Const(-1); this.m.i32Xor(); this.m.f64ConvertI32S(); }   // ~x = ~ToInt32(x)，32 位语义（ToInt32 走宿主，越界不 trap）
+            else if (e.operator === ts.SyntaxKind.ExclamationToken) { this.emitCondition(e.operand); this.m.i32Eqz(); this.m.f64ConvertI32S(); }   // !x = !ToBoolean(x)：NaN/0/-0 为假（emitCond 已排除 NaN）
+            else if (e.operator === ts.SyntaxKind.TildeToken) { this.m.localSet(this.scratchA); this._emitToI32From(this.scratchA); this.m.i32Const(-1); this.m.i32Xor(); this.m.f64ConvertI32S(); }   // ~x = ~ToInt32(x)，32 位语义（范围内直转，越界回退宿主）
             else throw new Error("不支持的一元运算符: " + ts.SyntaxKind[e.operator]);
             return;
         }
@@ -2832,7 +2833,7 @@ class Emitter {
         }
         if (ts.isBinaryExpression(e)) { this.emitBinary(e); return; }
         if (ts.isConditionalExpression(e)) {
-            this.emitExpr(e.condition); this.emitCond();
+            this.emitCondition(e.condition);
             this.m.ifBlock("f64"); this.depth++;
             this.emitExpr(e.whenTrue);
             this.m.else_(); this.emitExpr(e.whenFalse);
@@ -3053,6 +3054,51 @@ class Emitter {
         this.emitBinaryOperandValue(e.right);
         this.emitBinaryOp(op, e.right);
     }
+    // 条件上下文求值：栈顶 i32 真值（0/1）。比较/! /&&/|| 直接发原生 i32 逻辑，
+    // 避免 f64 0/1 往返 + NaN truthy 检查；其余表达式回退 emitExpr + emitCond。
+    emitCondition(e) {
+        if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e)
+            || ts.isSatisfiesExpression(e) || ts.isTypeAssertionExpression(e))
+            return this.emitCondition(e.expression);
+        if (e.kind === ts.SyntaxKind.TrueKeyword) { this.m.i32Const(1); return; }
+        if (e.kind === ts.SyntaxKind.FalseKeyword) { this.m.i32Const(0); return; }
+        if (ts.isNumericLiteral(e)) {
+            const v = Number(e.text.replace(/_/g, ""));
+            this.m.i32Const(v !== 0 && !Number.isNaN(v) ? 1 : 0);
+            return;
+        }
+        if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
+            this.emitCondition(e.operand); this.m.i32Eqz(); return;
+        }
+        if (ts.isBinaryExpression(e)) {
+            const op = e.operatorToken.kind;
+            switch (op) {
+                case ts.SyntaxKind.LessThanToken: this.emitExpr(e.left); this.emitExpr(e.right); this.m.f64Lt(); return;
+                case ts.SyntaxKind.GreaterThanToken: this.emitExpr(e.left); this.emitExpr(e.right); this.m.f64Gt(); return;
+                case ts.SyntaxKind.LessThanEqualsToken: this.emitExpr(e.left); this.emitExpr(e.right); this.m.f64Le(); return;
+                case ts.SyntaxKind.GreaterThanEqualsToken: this.emitExpr(e.left); this.emitExpr(e.right); this.m.f64Ge(); return;
+                case ts.SyntaxKind.EqualsEqualsToken: case ts.SyntaxKind.EqualsEqualsEqualsToken:
+                    this.emitExpr(e.left); this.emitExpr(e.right); this.m.f64Eq(); return;
+                case ts.SyntaxKind.ExclamationEqualsToken: case ts.SyntaxKind.ExclamationEqualsEqualsToken:
+                    this.emitExpr(e.left); this.emitExpr(e.right); this.m.f64Ne(); return;
+                case ts.SyntaxKind.AmpersandAmpersandToken:
+                    this.emitCondition(e.left);
+                    this.m.ifBlock("i32"); this.depth++;
+                    this.emitCondition(e.right);
+                    this.m.else_(); this.m.i32Const(0);
+                    this.m.end(); this.depth--;
+                    return;
+                case ts.SyntaxKind.BarBarToken:
+                    this.emitCondition(e.left);
+                    this.m.ifBlock("i32"); this.depth++;
+                    this.m.i32Const(1);
+                    this.m.else_(); this.emitCondition(e.right);
+                    this.m.end(); this.depth--;
+                    return;
+            }
+        }
+        this.emitExpr(e); this.emitCond();
+    }
     // 条件求值：栈顶 f64 → i32（truthy）。JS ToBoolean(number): false iff 0/-0/NaN。
     // (x != 0) 排除 0/-0（IEEE: -0==0）；(x == x) 排除 NaN（IEEE: NaN≠NaN → eq=false）。AND = truthy。
     // 此前仅 `x != 0` → NaN 误判 truthy（NaN≠0 为 true）→ `NaN ? 1 : 7` 得 1 而非 7。
@@ -3081,28 +3127,49 @@ class Emitter {
             case ts.SyntaxKind.EqualsEqualsToken: case ts.SyntaxKind.EqualsEqualsEqualsToken: this.m.f64Eq(); this.m.f64ConvertI32S(); break;
             case ts.SyntaxKind.ExclamationEqualsToken: case ts.SyntaxKind.ExclamationEqualsEqualsToken: this.m.f64Ne(); this.m.f64ConvertI32S(); break;
             // 位运算：JS 语义 32 位整数 → i32 截断、运算、回 f64（>>> 无符号）
-            case ts.SyntaxKind.AmpersandToken: this.emitBitI32(() => this.m.i32And(), false); break;
-            case ts.SyntaxKind.BarToken: this.emitBitI32(() => this.m.i32Or(), false); break;
-            case ts.SyntaxKind.CaretToken: this.emitBitI32(() => this.m.i32Xor(), false); break;
-            case ts.SyntaxKind.LessThanLessThanToken: this.emitBitI32(() => this.m.i32Shl(), false); break;
-            case ts.SyntaxKind.GreaterThanGreaterThanToken: this.emitBitI32(() => this.m.i32ShrS(), false); break;
-            case ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken: this.emitBitI32(() => this.m.i32ShrU(), true); break;
+            case ts.SyntaxKind.AmpersandToken: this.emitBitI32(() => this.m.i32And(), false, rhs); break;
+            case ts.SyntaxKind.BarToken: this.emitBitI32(() => this.m.i32Or(), false, rhs); break;
+            case ts.SyntaxKind.CaretToken: this.emitBitI32(() => this.m.i32Xor(), false, rhs); break;
+            case ts.SyntaxKind.LessThanLessThanToken: this.emitBitI32(() => this.m.i32Shl(), false, rhs); break;
+            case ts.SyntaxKind.GreaterThanGreaterThanToken: this.emitBitI32(() => this.m.i32ShrS(), false, rhs); break;
+            case ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken: this.emitBitI32(() => this.m.i32ShrU(), true, rhs); break;
             // **：wasm 无原生 f64.pow → 宿主 import（Math.pow 语义含 NaN/0 幂特例）
             case ts.SyntaxKind.AsteriskAsteriskToken: this.m.call("qz.math_pow"); break;
             default: throw new Error("不支持的二元运算符: " + ts.SyntaxKind[op]);
         }
     }
+    // 栈上 f64 local → i32：常见范围直接 i32.trunc_f64_s，越界/NaN/Inf 才回退 qz.to_i32。
+    _emitToI32From(idx) {
+        const M = this.m;
+        M.localGet(idx); M.f64Const(-2147483648); M.f64Ge();
+        M.localGet(idx); M.f64Const(2147483648); M.f64Lt();
+        M.i32And();
+        M.ifBlock("i32"); this.depth++;
+        M.localGet(idx); M.i32TruncF64S();
+        M.else_();
+        M.localGet(idx); M.call("qz.to_i32");
+        M.end(); this.depth--;
+    }
     // 栈: a b（f64 f64）→ i32 op → f64。unsigned: >>> 结果按无符号回 f64。
-    // JS 位运算先对两个操作数做 ToInt32/ToUint32（mod 2^32 环绕，NaN/Inf → 0）；
-    // wasm 的 i32.trunc_f64_s 在 i32 范围外会 trap，所以转换走宿主 qz.to_i32。
-    emitBitI32(opFn, unsigned) {
-        // 栈: a b → b 转 ToInt32 存 f64 精确表示 → a 同理 → 取回各自 trunc（此时必在 i32 范围内）→ op → f64
-        this.m.call("qz.to_i32"); this.m.f64ConvertI32S(); this.m.localSet(this.scratchB);
-        this.m.call("qz.to_i32"); this.m.f64ConvertI32S(); this.m.localSet(this.scratchA);
-        this.m.localGet(this.scratchA); this.m.i32TruncF64S();
-        this.m.localGet(this.scratchB); this.m.i32TruncF64S();
+    // 右操作数为数字字面量时编译期求 ToInt32；其余操作数走范围快路径 + 越界回退。
+    emitBitI32(opFn, unsigned, rhs) {
+        const M = this.m;
+        if (rhs && ts.isNumericLiteral(rhs)) {
+            const k = Number(rhs.text.replace(/_/g, "")) | 0;
+            M.drop();
+            M.localSet(this.scratchA);
+            this._emitToI32From(this.scratchA);
+            M.i32Const(k);
+            opFn();
+            unsigned ? M.f64ConvertI32U() : M.f64ConvertI32S();
+            return;
+        }
+        M.localSet(this.scratchB); M.localSet(this.scratchA);
+        this._emitToI32From(this.scratchB); M.localSet(this.bitTmp);
+        this._emitToI32From(this.scratchA);
+        M.localGet(this.bitTmp);
         opFn();
-        unsigned ? this.m.f64ConvertI32U() : this.m.f64ConvertI32S();
+        unsigned ? M.f64ConvertI32U() : M.f64ConvertI32S();
     }
 
     // f64 取模：JS Number::remainder 语义（wasm 无 f64.rem）。路径：
