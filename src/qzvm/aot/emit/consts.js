@@ -72,6 +72,7 @@ const QZ = {
   object_set_method: { params: ["i64", "i32", "i64"], results: [] },     // object method (closure + self forwarding)
   object_set_method_key: { params: ["i64", "i64", "i64"], results: [] }, // computed-key method (Symbol.iterator etc.)
   typeof_host: { params: ["i64"], results: ["i32"] },                    // whether a host value is a JS function -> 0/1
+  is_clsvalue: { params: ["i64"], results: ["i32"] },                    // whether a tagged value is a class value -> 0/1
   is_symbol_host: { params: ["i64"], results: ["i32"] },                  // whether a host value is a JS symbol -> 0/1
   err_stack: { params: ["i64"], results: ["i64"] },                      // .stack of Error-family instances (synthesized)
   tagged_strings: { params: ["i64", "i64"], results: ["i64"] },          // user tagged template: cooked+raw -> strings object with .raw

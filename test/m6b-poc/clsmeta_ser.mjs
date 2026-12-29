@@ -29,15 +29,19 @@ export function serializeClassMeta(L, mem, classMeta) {
       getSlot: (c.staticGetters[name] || {}).slot ?? -1,
       setSlot: (c.staticSetters[name] || {}).slot ?? -1
     }));
-    const hdr = 40;
-    const staticFields = Object.values(c.staticFields || {}).map(f => ({ nameStrId: f.nameStrId }));
+    const hdr = 52;
+    const staticFields = (c.staticFieldOrder && c.staticFieldOrder.length
+      ? c.staticFieldOrder.map(id => ({ nameStrId: id }))
+      : Object.values(c.staticFields || {}).map(f => ({ nameStrId: f.nameStrId })));
+    const staticOrder = (c.staticOrder || []).map(id => ({ nameStrId: id }));
     const methodsBytes = methods.length * 16;
     const staticsBytes = statics.length * 12;
     const accessorsBytes = accessors.length * 12;
     const staticAccessorsBytes = staticAccessors.length * 12;
     const staticFieldsBytes = staticFields.length * 4;
-    return { c, methods, statics, accessors, staticAccessors, staticFields,
-             bytes: hdr + methodsBytes + staticsBytes + accessorsBytes + staticAccessorsBytes + staticFieldsBytes };
+    const staticOrderBytes = staticOrder.length * 4;
+    return { c, methods, statics, accessors, staticAccessors, staticFields, staticOrder,
+             bytes: hdr + methodsBytes + staticsBytes + accessorsBytes + staticAccessorsBytes + staticFieldsBytes + staticOrderBytes };
   });
   const idxSize = 4 + items.length * 4;
   let total = idxSize + items.reduce((a, b) => a + b.bytes, 0);
@@ -60,7 +64,10 @@ export function serializeClassMeta(L, mem, classMeta) {
     v.setUint32(cur + 28, it.staticAccessors.length, true);
     v.setUint32(cur + 32, it.staticFields.length, true);
     v.setInt32(cur + 36, c.builtinParentStrId ?? -1, true);
-    let q = cur + 40;
+    v.setInt32(cur + 40, c.nameStrId ?? -1, true);
+    v.setInt32(cur + 44, c.ctorLen ?? 0, true);
+    v.setUint32(cur + 48, it.staticOrder.length, true);
+    let q = cur + 52;
     for (const m of it.methods) {
       v.setUint32(q, m.nameStrId, true);
       v.setInt32(q + 4, m.slot, true);
@@ -88,6 +95,10 @@ export function serializeClassMeta(L, mem, classMeta) {
     }
     for (const sf of it.staticFields) {
       v.setUint32(q, sf.nameStrId, true);
+      q += 4;
+    }
+    for (const so of it.staticOrder) {
+      v.setUint32(q, so.nameStrId, true);
       q += 4;
     }
     cur += it.bytes;

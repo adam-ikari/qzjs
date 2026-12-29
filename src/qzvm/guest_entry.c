@@ -2304,6 +2304,21 @@ static int32_t qz_clsvalue_of(int64_t v);
 static void qz_clsval_loud(JSContext *ctx, const char *what);
 /* 类值的属性删除 = 静态属性删除（定义见 statics 节）。*/
 static void qz_static_delete(JSContext *ctx, int32_t clsId, int32_t nameStrId);
+static int32_t qz_sym_meta_sid(JSContext *ctx, JSValue sym);
+static int qz_class_set_static_impl(JSContext *ctx, int32_t clsId, int32_t nameId, int64_t val, int throw_on_fail);
+static int qz_class_delete_static_impl(JSContext *ctx, int32_t clsId, int32_t nameId, int throw_on_fail);
+static int64_t qz_class_get_prop(JSContext *ctx, int32_t clsId, int32_t nameId, int64_t recv, int *found);
+static int qz_class_has_prop(JSContext *ctx, int32_t clsId, JSValue key);
+typedef struct { int32_t sid; int is_sym; } qz_ckey_t;
+static int qz_class_own_kind_at(int32_t clsId, int32_t sid);
+static int qz_class_own_keys_list(int32_t clsId, qz_ckey_t *out, int cap);
+static JSValue qz_class_key_to_js(JSContext *ctx, qz_ckey_t k);
+static int32_t qz_class_key_sid(JSContext *ctx, int32_t clsId, JSValue key);
+static int64_t qz_class_method_fn_handle(JSContext *ctx, int32_t ownerClsId, int32_t slot, int kind);
+static void qz_class_assign_into(JSContext *ctx, int64_t dst, int32_t srcClsId);
+static JSValue qz_class_own_values_array(JSContext *ctx, int32_t clsId, int entries);
+static JSValue qz_class_gopds_obj(JSContext *ctx, int32_t clsId);
+static JSValue qz_class_desc_for_key(JSContext *ctx, int32_t clsId, JSValue key, int *found);
 /* 类值句柄构造（定义见 M6b 类元数据节）：实例 .constructor 要用。*/
 int64_t qz_guest_class_value(int32_t clsId);
 
@@ -2808,30 +2823,8 @@ int64_t qz_guest_in_op(int64_t key, int64_t obj)
     {
         int32_t clsVal = qz_clsvalue_of(obj);
         if (clsVal >= 0) {
-            /* 类值：`k in C` = 固有函数属性 ∪ classMeta 静态链（访问器/已初始化字段/声明字段/静态方法）。
-             * 此前一律 loud；反查 strId 后即可按名字查表。*/
             JSValue kc = qz_tojs(ctx, key);
-            size_t klen = 0;
-            const char *ks = JS_ToCStringLen(ctx, &klen, kc);
-            int found = 0;
-            if (ks) {
-                static const char *const fprops[] = { "prototype", "name", "length", "caller",
-                                                      "arguments", "constructor", "apply", "call", "bind", "toString" };
-                for (size_t i = 0; i < sizeof(fprops) / sizeof(fprops[0]); i++)
-                    if (strlen(fprops[i]) == klen && memcmp(fprops[i], ks, klen) == 0) { found = 1; break; }
-                if (!found) {
-                    int32_t sid = qz_str_id_of(ks, klen);
-                    if (sid >= 0) {
-                        int32_t f2 = 0;
-                        qz_clsmeta_static_accessor_chain(clsVal, sid, 0, &f2);
-                        if (f2) found = 1;
-                        if (!found) { int32_t hit = 0; qz_static_chain_get(clsVal, sid, &hit); if (hit) found = 1; }
-                        if (!found && qz_clsmeta_static_field_chain(clsVal, sid)) found = 1;
-                        if (!found) { int32_t mn = 0; if (qz_clsmeta_static_chain(clsVal, sid, &mn)) found = 1; }
-                    }
-                }
-                JS_FreeCString(ctx, ks);
-            }
+            int found = qz_class_has_prop(ctx, clsVal, kc);
             JS_FreeValue(ctx, kc);
             return (int64_t)(((uint64_t)0x7FFC << 48) | (found ? 1u : 0u));
         }
@@ -2887,6 +2880,7 @@ int64_t qz_guest_in_op(int64_t key, int64_t obj)
 __attribute__((export_name("typeof_host")))
 int32_t qz_guest_typeof_host(int64_t a)
 {
+    if (qz_clsvalue_of(a) >= 0) return 1;
     if (!g_current_rt) return 0;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return 0;
@@ -3231,6 +3225,8 @@ void qz_guest_prop_set(int64_t obj, int32_t keyId, int64_t val)
     if (!g_current_rt) return;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return;
+    { int32_t cv0 = qz_clsvalue_of(obj);
+      if (cv0 >= 0) { qz_class_set_static_impl(ctx, cv0, keyId, val, 1); return; } }
     JSValue o = qz_tojs(ctx, obj);
     JSValue k = qz_strval(ctx, keyId);
     /* 访问器优先：命中且有 setter → 调 setter(val)，不写底层属性 */
@@ -3462,10 +3458,15 @@ int64_t qz_guest_get_index(int64_t obj, int64_t key)
           JS_FreeCString(ctx, ks);
       }
       JS_FreeValue(ctx, kk); }
-    if (qz_clsvalue_of(obj) >= 0) {          // 类值：下标键是运行期值，解析不出 strId → 无法查静态表
-        qz_clsval_loud(ctx, "按索引读属性（下标键不是静态名）");
-        return 0;
-    }
+    { int32_t cvI = qz_clsvalue_of(obj);
+      if (cvI >= 0) {
+          JSValue kk = qz_tojs(ctx, key);
+          int32_t sid = qz_class_key_sid(ctx, cvI, kk);
+          JS_FreeValue(ctx, kk);
+          int found = 0;
+          int64_t rv = sid != -1 ? qz_class_get_prop(ctx, cvI, sid, obj, &found) : QZ_UNDEF_HANDLE;
+          return found ? rv : QZ_UNDEF_HANDLE;
+      } }
     JSValue o = qz_tojs(ctx, obj), k = qz_tojs(ctx, key);
     JSValue vr = qz_get_prop_key(ctx, o, k);
     int64_t r = qz_ret(ctx, vr);
@@ -3479,10 +3480,15 @@ void qz_guest_set_index(int64_t obj, int64_t key, int64_t val)
     if (!g_current_rt) return;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return;
-    if (qz_clsvalue_of(obj) >= 0) {
-        qz_clsval_loud(ctx, "按索引写属性（下标键不是静态名）");
-        return;
-    }
+    { int32_t cvI = qz_clsvalue_of(obj);
+      if (cvI >= 0) {
+          JSValue kk = qz_tojs(ctx, key);
+          int32_t sid = qz_class_key_sid(ctx, cvI, kk);
+          JS_FreeValue(ctx, kk);
+          if (sid != -1) qz_class_set_static_impl(ctx, cvI, sid, val, 1);
+          else qz_set_throw(ctx, JS_NewTypeError(ctx, "Cannot set property on class value"));
+          return;
+      } }
     /* 符号键（POJO/实例内存块）→ 符号属性旁表，独立于字符串字段槽。*/
     {
         uint32_t soff = 0;
@@ -3602,10 +3608,17 @@ int64_t qz_guest_delete_index(int64_t obj, int64_t key)
     if (!g_current_rt) return 0;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return 0;
-    if (qz_clsvalue_of(obj) >= 0) {
-        qz_clsval_loud(ctx, "按索引删除属性（下标键不是静态名）");
-        return 0;
-    }
+    { int32_t cvI = qz_clsvalue_of(obj);
+      if (cvI >= 0) {
+          JSValue kk = qz_tojs(ctx, key);
+          int32_t sid = qz_class_key_sid(ctx, cvI, kk);
+          JS_FreeValue(ctx, kk);
+          int ok = sid != -1 ? qz_class_delete_static_impl(ctx, cvI, sid, 1) : 1;
+          JSValue vr = JS_NewBool(ctx, ok);
+          int64_t rv = qz_ret(ctx, vr);
+          JS_FreeValue(ctx, vr);
+          return rv;
+      } }
     { JSValue k0 = qz_tojs(ctx, key);
       if (JS_IsSymbol(k0)) {
           uint32_t off = 0;
@@ -3736,6 +3749,8 @@ void qz_guest_obj_merge(int64_t dst, int64_t src)
     if (!g_current_rt) return;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return;
+    { int32_t scls = qz_clsvalue_of(src);
+      if (scls >= 0) { qz_class_assign_into(ctx, dst, scls); return; } }
     JSValue s = qz_tojs(ctx, src);
     if (!JS_IsObject(s)) { JS_FreeValue(ctx, s); return; }
     uint32_t doff = 0;
@@ -3794,6 +3809,8 @@ void qz_guest_merge_symbols(int64_t dst, int64_t src)
     if (!g_current_rt) return;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return;
+    { int32_t scls = qz_clsvalue_of(src);
+      if (scls >= 0) { qz_class_assign_into(ctx, dst, scls); return; } }
     JSValue s = qz_tojs(ctx, src);
     if (!JS_IsObject(s)) { JS_FreeValue(ctx, s); return; }
     uint32_t doff = 0;
@@ -4002,7 +4019,26 @@ void qz_guest_spread_order(int64_t dst, int64_t src)
     if (!g_current_rt) return;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return;
-    if (qz_clsvalue_of(src) >= 0 || qz_clsvalue_of(dst) >= 0) { qz_clsval_loud(ctx, "展开类值（{...C}）"); return; }
+    { int32_t scls = qz_clsvalue_of(src);
+      if (scls >= 0) {
+          JSValue d0 = qz_tojs(ctx, dst);
+          if (JS_IsObject(d0)) {
+              qz_ckey_t keys[384];
+              int nk = qz_class_own_keys_list(scls, keys, 384);
+              for (int ki = 0; ki < nk; ki++) {
+                  if (keys[ki].is_sym) continue;
+                  int kind = qz_class_own_kind_at(scls, keys[ki].sid);
+                  if (kind != 1 && kind != 4) continue;
+                  JSValue kv = qz_class_key_to_js(ctx, keys[ki]);
+                  size_t kl = 0; const char *ks = JS_ToCStringLen(ctx, &kl, kv);
+                  if (ks) { qz_note_key(ctx, d0, ks, kl); JS_FreeCString(ctx, ks); }
+                  JS_FreeValue(ctx, kv);
+              }
+          }
+          JS_FreeValue(ctx, d0);
+          return;
+      } }
+    if (qz_clsvalue_of(dst) >= 0) { qz_clsval_loud(ctx, "展开到类值"); return; }
     JSValue d = qz_tojs(ctx, dst), s = qz_tojs(ctx, src);
     if (JS_IsObject(d) && JS_IsObject(s)) {
         uint32_t soff = 0;
@@ -4149,6 +4185,12 @@ int64_t qz_guest_prop_get(int64_t recv, int32_t keyId)
     if (!g_current_rt) return 0;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return 0;
+    { int32_t cv0 = qz_clsvalue_of(recv);
+      if (cv0 >= 0) {
+          int found = 0;
+          int64_t rv = qz_class_get_prop(ctx, cv0, keyId, recv, &found);
+          return found ? rv : QZ_UNDEF_HANDLE;
+      } }
     JSValue o = qz_tojs(ctx, recv);
     JSValue k = qz_strval(ctx, keyId);
     /* 访问器优先：命中则调 getter（无 getter → undefined，与 JS 语义一致） */
@@ -4184,23 +4226,8 @@ int64_t qz_guest_prop_get(int64_t recv, int32_t keyId)
     if ((uint16_t)((uint64_t)recv >> 48) == 0x7FFE) {
         int32_t clsVal = qz_clsvalue_of(recv);   // 类值（静态顶层 / 动态工厂）：低 32 位是 clsId；实例返回 -1（低 32 位是内存 offset）
         if (clsVal >= 0) {
-            /* 类值读属性 = 静态属性读：静态访问器 → 静态字段（沿父链）→ 静态方法作值 loud。
-             * 此前只认 dynCls（工厂类表达式）→ 静态顶层类值落入实例逻辑读 memory[clsId] 垃圾（静默错值）。*/
-            int32_t found = 0;
-            int32_t slot = qz_clsmeta_static_accessor_chain(clsVal, keyId, 0, &found);
-            if (found) {
-                JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
-                return slot > 0 ? ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(recv, 0, 0, 0, 0)
-                                : (int64_t)((uint64_t)0x7FF9 << 48);   /* 只有 setter → undefined */
-            }
-            int32_t hit = 0;
-            int64_t sv = qz_static_chain_get(clsVal, keyId, &hit);
-            if (hit) { JS_FreeValue(ctx, k); JS_FreeValue(ctx, o); return sv; }
-            { int32_t mn = 0; int32_t mslot = qz_clsmeta_static_chain(clsVal, keyId, &mn);
-              if (mslot) { JS_FreeValue(ctx, k); JS_FreeValue(ctx, o); qz_set_throw(ctx, JS_NewTypeError(ctx, "C 档提取静态方法作值暂不支持")); return (int64_t)((uint64_t)0x7FF9 << 48); } }
-            qz_dyncls_loud(ctx, "读取静态属性");
             JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
-            return (int64_t)((uint64_t)0x7FF9 << 48);
+            return QZ_UNDEF_HANDLE;   /* 已在函数入口处理 */
         }
         int32_t clsId; memcpy(&clsId, (const unsigned char *)(uintptr_t)(uint32_t)(uint64_t)recv, 4);
         /* 实例 .constructor → 自身类值。物化副本的 constructor 是 Object，动态类的
@@ -4974,11 +5001,36 @@ int64_t qz_guest_obj_assign(int32_t id, int64_t dst, int64_t a0, int64_t a1, int
     if (!g_current_rt) return 0;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return 0;
-    if (qz_clsvalue_of(dst) >= 0 || qz_clsvalue_of(a0) >= 0 || qz_clsvalue_of(a1) >= 0
-        || qz_clsvalue_of(a2) >= 0) {
-        qz_clsval_loud(ctx, "Object.assign 读写类值");
-        return 0;
-    }
+    { int32_t dcls0 = qz_clsvalue_of(dst);
+      if (dcls0 >= 0 || qz_clsvalue_of(a0) >= 0 || qz_clsvalue_of(a1) >= 0 || qz_clsvalue_of(a2) >= 0) {
+          int64_t srcs0[3] = { a0, a1, a2 };
+          for (int si = 0; si < 3; si++) {
+              int32_t scls = qz_clsvalue_of(srcs0[si]);
+              if (scls >= 0) { qz_class_assign_into(ctx, dst, scls); continue; }
+              if (dcls0 < 0) continue;
+              JSValue sv = qz_tojs(ctx, srcs0[si]);
+              if (JS_IsNull(sv) || JS_IsUndefined(sv) || !JS_IsObject(sv)) { JS_FreeValue(ctx, sv); continue; }
+              JSPropertyEnum *tab = NULL; uint32_t pn = 0;
+              if (JS_GetOwnPropertyNames(ctx, &tab, &pn, sv,
+                      JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK | JS_GPN_ENUM_ONLY) == 0) {
+                  for (uint32_t pi = 0; pi < pn; pi++) {
+                      JSValue kv = JS_AtomToValue(ctx, tab[pi].atom);
+                      int32_t sid = qz_class_key_sid(ctx, dcls0, kv);
+                      if (sid != -1) {
+                          JSValue pv = JS_GetProperty(ctx, sv, tab[pi].atom);
+                          int64_t raw = qz_ret(ctx, pv);
+                          qz_class_set_static_impl(ctx, dcls0, sid, raw, 1);
+                          JS_FreeValue(ctx, pv);
+                      }
+                      JS_FreeValue(ctx, kv);
+                      JS_FreeAtom(ctx, tab[pi].atom);
+                  }
+                  js_free(ctx, tab);
+              }
+              JS_FreeValue(ctx, sv);
+          }
+          return dst;
+      } }
     JSValue d = qz_tojs(ctx, dst);
     int64_t srcs[3] = { a0, a1, a2 };
     JSValue undef = JS_UNDEFINED;
@@ -5133,12 +5185,15 @@ static uint32_t g_clsmeta_base = 0;
  * 项按 clsId 顺序紧密排列；索引表 = [count:i32][clsId0_itemOff:i32]×count，随后是项数据。
  * 静态访问器入表是后加的：类值（工厂类表达式）的 `C.gs` 只能按 clsId 反查表，
  * 早期只有序列化实例访问器，静态侧无从解析。*/
-#define QZ_CLSMETA_HDR 40   /* [nStaticFields:i32] at offset 32; [builtinParentStrId:i32] at offset 36 */
+#define QZ_CLSMETA_HDR 52   /* +[nameStrId:i32]@40 [ctorLen:i32]@44 [nStaticOrder:i32]@48; staticOrder ids follow staticFields */
 
-/* __set_clsmeta(base:i32)：宿主注入 classMeta 表。*/
+static void qz_class_state_reset(void);
+/* __set_clsmeta(base:i32)：宿主注入 classMeta 表。每次换程序重新注入 → 清空上一程序
+ * 的类静态值/墓碑/冻结标志/动态类克隆（clsId 与 nameStrId 都是按程序重新编号的）。*/
 __attribute__((export_name("__set_clsmeta")))
 void qz_guest_set_clsmeta(int32_t base)
 {
+    qz_class_state_reset();
     g_clsmeta_base = (uint32_t)base;
 }
 
@@ -5204,6 +5259,60 @@ static void qz_clsval_loud(JSContext *ctx, const char *what)
         "静态方法/访问器/字段的读写已支持", what));
 }
 
+/* 删除墓碑：已删除的自有静态成员（方法/访问器/字段）在 classMeta 只读表里仍存在，
+ * 反射/查找必须把它们当缺席（随后沿父链透出；重新赋值则清墓碑并落 g_statics）。
+ * 写保护：Object.freeze/seal/preventExtensions 对类值的状态（静态字段值在旁表，
+ * 原生 JS 冻结碰不到）。按 clsId 存。*/
+#define QZ_STATIC_DEL_CAP 128
+static struct { int32_t clsId, nameId; } g_static_del[QZ_STATIC_DEL_CAP];
+static int32_t g_static_del_n = 0;
+static int qz_static_is_deleted(int32_t clsId, int32_t nameId)
+{
+    for (int32_t i = 0; i < g_static_del_n; i++)
+        if (g_static_del[i].clsId == clsId && g_static_del[i].nameId == nameId) return 1;
+    return 0;
+}
+static void qz_static_set_deleted(int32_t clsId, int32_t nameId, int on)
+{
+    for (int32_t i = 0; i < g_static_del_n; i++)
+        if (g_static_del[i].clsId == clsId && g_static_del[i].nameId == nameId) {
+            if (!on) g_static_del[i] = g_static_del[--g_static_del_n];
+            return;
+        }
+    if (on && g_static_del_n < QZ_STATIC_DEL_CAP) {
+        g_static_del[g_static_del_n].clsId = clsId;
+        g_static_del[g_static_del_n].nameId = nameId;
+        g_static_del_n++;
+    }
+}
+#define QZ_CLSFLAG_CAP 64
+static struct { int32_t clsId; uint8_t frozen, sealed, nonext; } g_clsflags[QZ_CLSFLAG_CAP];
+static int32_t g_clsflags_n = 0;
+static int qz_clsflag_get(int32_t clsId, int which)
+{
+    for (int32_t i = 0; i < g_clsflags_n; i++)
+        if (g_clsflags[i].clsId == clsId)
+            return which == 0 ? g_clsflags[i].frozen : (which == 1 ? g_clsflags[i].sealed : g_clsflags[i].nonext);
+    return 0;
+}
+static void qz_clsflag_set(int32_t clsId, int which, int v)
+{
+    for (int32_t i = 0; i < g_clsflags_n; i++)
+        if (g_clsflags[i].clsId == clsId) {
+            if (which == 0) g_clsflags[i].frozen = (uint8_t)!!v;
+            else if (which == 1) g_clsflags[i].sealed = (uint8_t)!!v;
+            else g_clsflags[i].nonext = (uint8_t)!!v;
+            return;
+        }
+    if (g_clsflags_n < QZ_CLSFLAG_CAP) {
+        g_clsflags[g_clsflags_n].clsId = clsId;
+        g_clsflags[g_clsflags_n].frozen = which == 0 && v ? 1 : 0;
+        g_clsflags[g_clsflags_n].sealed = which == 1 && v ? 1 : 0;
+        g_clsflags[g_clsflags_n].nonext = which == 2 && v ? 1 : 0;
+        g_clsflags_n++;
+    }
+}
+
 /* 克隆一个类项为新动态类：新 clsId 的 parent 指向原类（语义 = 派生），返回新 clsId。
  * 方法/静态/访问器项按字节复制，故表槽（蹦床）共享——这正是工厂语义所需。*/
 static int32_t qz_clsmeta_clone(int32_t srcClsId)
@@ -5215,9 +5324,10 @@ static int32_t qz_clsmeta_clone(int32_t srcClsId)
     int32_t nMethods, nStatics, nAccessors, nStaticAcc;
     memcpy(&nMethods, p + 16, 4); memcpy(&nStatics, p + 20, 4); memcpy(&nAccessors, p + 24, 4);
     memcpy(&nStaticAcc, p + 28, 4);
-    int32_t nStaticFields; memcpy(&nStaticFields, p + 32, 4);
+    int32_t nStaticFields, nStaticOrder;
+    memcpy(&nStaticFields, p + 32, 4); memcpy(&nStaticOrder, p + 48, 4);
     int32_t nbytes = QZ_CLSMETA_HDR + nMethods * 16 + nStatics * 12
-        + nAccessors * 12 + nStaticAcc * 12 + nStaticFields * 4;
+        + nAccessors * 12 + nStaticAcc * 12 + nStaticFields * 4 + nStaticOrder * 4;
     unsigned char *dst = (unsigned char *)malloc((size_t)nbytes);
     if (!dst) return -1;
     memcpy(dst, p, (size_t)nbytes);
@@ -5358,8 +5468,10 @@ static int32_t qz_clsmeta_static_chain(int32_t clsId, int32_t nameStrId, int32_t
 {
     int32_t cur = clsId, guard = 0;
     while (cur >= 0 && guard++ < 64) {
-        int32_t slot = qz_clsmeta_static_slot(cur, nameStrId, n_out);
-        if (slot) return slot;
+        if (!qz_static_is_deleted(cur, nameStrId)) {
+            int32_t slot = qz_clsmeta_static_slot(cur, nameStrId, n_out);
+            if (slot) return slot;
+        }
         uint32_t off = qz_clsmeta_item_off(cur);
         if (!off) break;
         int32_t parent; memcpy(&parent, (const unsigned char *)(uintptr_t)off + 4, 4);
@@ -5395,8 +5507,10 @@ static int32_t qz_clsmeta_static_accessor_chain(int32_t clsId, int32_t nameStrId
     int32_t cur = clsId, guard = 0;
     if (found) *found = 0;
     while (cur >= 0 && guard++ < 64) {
-        int32_t slot = qz_clsmeta_static_accessor_slot(cur, nameStrId, wantSet);
-        if (slot != -2) { if (found) *found = 1; return slot; }
+        if (!qz_static_is_deleted(cur, nameStrId)) {
+            int32_t slot = qz_clsmeta_static_accessor_slot(cur, nameStrId, wantSet);
+            if (slot != -2) { if (found) *found = 1; return slot; }
+        }
         uint32_t off = qz_clsmeta_item_off(cur);
         if (!off) break;
         int32_t parent; memcpy(&parent, (const unsigned char *)(uintptr_t)off + 4, 4);
@@ -5413,6 +5527,11 @@ static int32_t qz_clsmeta_static_field_chain(int32_t clsId, int32_t nameStrId)
     while (cur >= 0 && guard++ < 64) {
         uint32_t off = qz_clsmeta_item_off(cur);
         if (!off) break;
+        if (qz_static_is_deleted(cur, nameStrId)) {
+            int32_t parent; memcpy(&parent, (const unsigned char *)(uintptr_t)(off + 4), 4);
+            cur = parent;
+            continue;
+        }
         const unsigned char *p = (const unsigned char *)(uintptr_t)off;
         int32_t nMethods, nStatics, nAccessors, nStaticAcc, nStaticFields;
         memcpy(&nMethods, p + 16, 4); memcpy(&nStatics, p + 20, 4);
@@ -6292,6 +6411,12 @@ int64_t qz_guest_class_value(int32_t clsId)
     return (int64_t)((uint64_t)0x7FFE << 48 | (uint32_t)clsId);
 }
 
+__attribute__((export_name("is_clsvalue")))
+int32_t qz_guest_is_clsvalue(int64_t v)
+{
+    return qz_clsvalue_of(v) >= 0 ? 1 : 0;
+}
+
 /* class_value_dyn(clsId, baseObj) → i64：动态父类（extends 一个运行时值）。
  * baseObj 是类值句柄(0x7FFE|baseClsId) → 记录运行时父链到 classMeta 的 parent 槽，
  * 让 method_call/super_method 的继承链查找能覆盖动态父类。*/
@@ -6816,6 +6941,15 @@ int64_t qz_guest_brand_check(int64_t x, int32_t clsId)
 static uint8_t g_static_ready[QZ_STATIC_CAP];
 static struct { int32_t clsId, nameId; int64_t val; } g_statics[QZ_STATIC_CAP];
 static int32_t g_static_n = 0;
+static void qz_class_state_reset(void)
+{
+    for (int32_t i = 0; i < g_dyncls_n; i++) free((void *)(uintptr_t)g_dyncls[i].off);
+    g_dyncls_n = 0; g_dyncls_next = -1;
+    g_static_del_n = 0;
+    g_clsflags_n = 0;
+    g_static_n = 0;
+    memset(g_static_ready, 0, sizeof g_static_ready);
+}
 
 static int32_t qz_static_find(int32_t clsId, int32_t nameStrId)
 {
@@ -6831,8 +6965,10 @@ static int64_t qz_static_chain_get(int32_t clsId, int32_t nameStrId, int32_t *hi
 {
     int32_t cid = clsId;
     for (int32_t depth = 0; cid >= 0 && depth < 64; depth++) {
-        int32_t k = qz_static_find(cid, nameStrId);
-        if (k >= 0) { if (hit) *hit = 1; return g_statics[k].val; }
+        if (!qz_static_is_deleted(cid, nameStrId)) {
+            int32_t k = qz_static_find(cid, nameStrId);
+            if (k >= 0) { if (hit) *hit = 1; return g_statics[k].val; }
+        }
         uint32_t off = qz_clsmeta_item_off(cid);
         if (!off) break;
         int32_t parent; memcpy(&parent, (const unsigned char *)(uintptr_t)(off + 4), 4);
@@ -6874,21 +7010,22 @@ __attribute__((export_name("static_get_dyn")))
 int64_t qz_guest_static_get_dyn(int64_t clsVal, int32_t nameStrId)
 {
     uint64_t u = (uint64_t)clsVal;
-    if ((uint16_t)(u >> 48) != 0x7FFE) return 0;
-    return qz_static_chain_get((int32_t)(u & 0xFFFFFFFFu), nameStrId, NULL);
+    if ((uint16_t)(u >> 48) != 0x7FFE) return QZ_UNDEF_HANDLE;
+    JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+    int found = 0;
+    int64_t rv = ctx ? qz_class_get_prop(ctx, (int32_t)(u & 0xFFFFFFFFu), nameStrId, clsVal, &found) : QZ_UNDEF_HANDLE;
+    return found ? rv : QZ_UNDEF_HANDLE;
 }
 
 __attribute__((export_name("static_set")))
 void qz_guest_static_set(int32_t clsId, int32_t nameStrId, int64_t val)
 {
-    int32_t k = qz_static_find(clsId, nameStrId);
-    if (k < 0) {
-        if (g_static_n >= QZ_STATIC_CAP) return;   /* 满：静默丢弃，不崩 */
-        k = g_static_n++;
-        g_statics[k].clsId = clsId;
-        g_statics[k].nameId = nameStrId;
+    JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+    if (ctx) qz_class_set_static_impl(ctx, clsId, nameStrId, val, 1);
+    else {
+        int ok = qz_class_set_static_impl(NULL, clsId, nameStrId, val, 0);
+        if (!ok) return;
     }
-    g_statics[k].val = val;
 }
 
 /* static_set_dyn(clsVal, nameStrId, val)：静态方法内 this.x = v —— JS 写到接收者类
@@ -6901,24 +7038,660 @@ void qz_guest_static_set_dyn(int64_t clsVal, int32_t nameStrId, int64_t val)
     qz_guest_static_set((int32_t)(u & 0xFFFFFFFFu), nameStrId, val);
 }
 
-/* 类值（静态或动态）的 `delete C.k` = 删除**自有**静态属性，与 JS 一致：
- *   · 静态字段 → 值本就在 g_statics，移除条目即真删；删除后沿父链查找会透出
- *     继承来的同名静态（qz_static_chain_get 语义），与 JS 原型链一致。
- *   · 静态方法 / 静态访问器 → 在 classMeta 只读表里，删不掉。留着旧值是静默错值
- *     （JS 里 `delete C.m` 后 C.m 变 undefined 或透出父类），故 loud。只查**自有**项：
- *     名字来自父类时 `delete C.m` 在 JS 里本就无效果，不该因父类有方法而炸。
- * 无此条目 → 删除不存在属性，JS 返回 true 且无副作用，这里静默通过。*/
-static void qz_static_delete(JSContext *ctx, int32_t clsId, int32_t nameStrId)
+/* ── 类值反射助手（静态字段/方法/访问器 + 固有 length/name/prototype） ─────
+ * 关键约束：0x7FFE|clsId 不能交给 qz_tojs（会被当成实例读内存垃圾）。
+ * 这里所有读写/枚举都按 classMeta + g_statics 走，只在产出 JS 值/描述符时
+ * 经 qz_tojs/qz_ret 包装标量或宿主对象。 */
+#define QZ_CKS_LENGTH (-1000001)
+#define QZ_CKS_NAME (-1000002)
+#define QZ_CKS_PROTOTYPE (-1000003)
+
+static void qz_static_store_raw(int32_t clsId, int32_t nameId, int64_t val)
 {
-    if (qz_clsmeta_static_accessor_slot(clsId, nameStrId, 0) != -2
-        || qz_clsmeta_static_accessor_slot(clsId, nameStrId, 1) != -2) {
-        qz_dyncls_loud(ctx, "删除静态访问器"); return;
+    int32_t k = qz_static_find(clsId, nameId);
+    if (k < 0) {
+        if (g_static_n >= QZ_STATIC_CAP) return;
+        k = g_static_n++;
+        g_statics[k].clsId = clsId; g_statics[k].nameId = nameId;
     }
-    if (qz_clsmeta_static_slot(clsId, nameStrId, NULL)) { qz_dyncls_loud(ctx, "删除静态方法"); return; }
-    int32_t k = qz_static_find(clsId, nameStrId);
+    g_statics[k].val = val;
+    qz_static_set_deleted(clsId, nameId, 0);
+}
+static void qz_static_remove_raw(int32_t clsId, int32_t nameId)
+{
+    int32_t k = qz_static_find(clsId, nameId);
     if (k < 0) return;
     for (int32_t i = k; i + 1 < g_static_n; i++) g_statics[i] = g_statics[i + 1];
     g_static_n--;
+    qz_static_set_deleted(clsId, nameId, 1);
+}
+static int qz_clsmeta_static_field_own(int32_t clsId, int32_t nameStrId)
+{
+    uint32_t off = qz_clsmeta_item_off(clsId);
+    if (!off) return 0;
+    const unsigned char *p = (const unsigned char *)(uintptr_t)off;
+    int32_t nMethods, nStatics, nAccessors, nStaticAcc, nStaticFields;
+    memcpy(&nMethods, p + 16, 4); memcpy(&nStatics, p + 20, 4);
+    memcpy(&nAccessors, p + 24, 4); memcpy(&nStaticAcc, p + 28, 4);
+    memcpy(&nStaticFields, p + 32, 4);
+    const unsigned char *q = p + QZ_CLSMETA_HDR + nMethods * 16 + nStatics * 12
+                              + nAccessors * 12 + nStaticAcc * 12;
+    for (int32_t i = 0; i < nStaticFields; i++) {
+        int32_t nid; memcpy(&nid, q + i * 4, 4);
+        if (nid == nameStrId) return 1;
+    }
+    return 0;
+}
+static int qz_sid_lit(int32_t sid, const char *lit)
+{
+    size_t len = strlen(lit);
+    if (sid == QZ_CKS_LENGTH) return !strcmp(lit, "length");
+    if (sid == QZ_CKS_NAME) return !strcmp(lit, "name");
+    if (sid == QZ_CKS_PROTOTYPE) return !strcmp(lit, "prototype");
+    if (sid < 0) return 0;
+    size_t l = 0;
+    const char *s = qz_str_by_id(sid, &l);
+    return s && l == len && !memcmp(s, lit, len);
+}
+static int qz_sid_inherent(int32_t sid)
+{
+    if (qz_sid_lit(sid, "length")) return 1;
+    if (qz_sid_lit(sid, "name")) return 2;
+    if (qz_sid_lit(sid, "prototype")) return 3;
+    return 0;
+}
+static int qz_class_name_internal(int32_t sid)
+{
+    if (sid < 0) return 0;
+    size_t l = 0;
+    const char *s = qz_str_by_id(sid, &l);
+    if (!s) return 1;
+    if (l && s[0] == '#') return 1;
+    if (l == 8 && !memcmp(s, "__qz_sei", 8)) return 1;
+    if (l >= 4 && !memcmp(s, "@@qz", 4)) return 1;
+    return 0;
+}
+static int qz_class_own_kind_at(int32_t clsId, int32_t sid)
+{
+    if (sid < 0) return 0;
+    if (qz_static_is_deleted(clsId, sid)) return 0;
+    if (qz_clsmeta_static_field_own(clsId, sid)) return 1;
+    int32_t gs = qz_clsmeta_static_accessor_slot(clsId, sid, 0);
+    int32_t ss = qz_clsmeta_static_accessor_slot(clsId, sid, 1);
+    if (gs != -2 || ss != -2) return 2;
+    if (qz_clsmeta_static_slot(clsId, sid, NULL)) return 3;
+    if (qz_static_find(clsId, sid) >= 0) return 4;
+    return 0;
+}
+static int64_t qz_static_own_raw(int32_t clsId, int32_t sid, int *has)
+{
+    *has = 0;
+    if (sid < 0) return QZ_UNDEF_HANDLE;
+    int32_t k = qz_static_find(clsId, sid);
+    if (k >= 0) { *has = 1; return g_statics[k].val; }
+    return QZ_UNDEF_HANDLE;
+}
+static int32_t qz_class_key_sid(JSContext *ctx, int32_t clsId, JSValue key)
+{
+    (void)clsId;
+    if (JS_IsSymbol(key)) return qz_sym_meta_sid(ctx, key);
+    if (!JS_IsString(key)) {
+        key = JS_ToString(ctx, key);
+        if (JS_IsException(key)) { JS_FreeValue(ctx, JS_GetException(ctx)); return -1; }
+    } else JS_DupValue(ctx, key);
+    size_t l = 0;
+    const char *s = JS_ToCStringLen(ctx, &l, key);
+    int32_t sid = -1;
+    if (s) {
+        sid = qz_str_id_of(s, l);
+        if (sid < 0) {
+            if (l == 6 && !memcmp(s, "length", 6)) sid = QZ_CKS_LENGTH;
+            else if (l == 4 && !memcmp(s, "name", 4)) sid = QZ_CKS_NAME;
+            else if (l == 9 && !memcmp(s, "prototype", 9)) sid = QZ_CKS_PROTOTYPE;
+        }
+        JS_FreeCString(ctx, s);
+    }
+    JS_FreeValue(ctx, key);
+    return sid;
+}
+static JSValue qz_class_proto_obj(JSContext *ctx, int32_t clsId)
+{
+    static struct { int32_t cid; JSValue obj; } cache[64];
+    static int n = 0;
+    for (int i = 0; i < n; i++)
+        if (cache[i].cid == clsId) return JS_DupValue(ctx, cache[i].obj);
+    JSValue o = JS_NewObject(ctx);
+    if (n < 64) { cache[n].cid = clsId; cache[n].obj = JS_DupValue(ctx, o); n++; }
+    return o;
+}
+static int32_t qz_clsmeta_name_sid(int32_t clsId)
+{
+    uint32_t off = qz_clsmeta_item_off(clsId);
+    if (!off) return -1;
+    int32_t sid = -1; memcpy(&sid, (const unsigned char *)(uintptr_t)(off + 40), 4);
+    return sid;
+}
+static int32_t qz_clsmeta_ctor_len(int32_t clsId)
+{
+    uint32_t off = qz_clsmeta_item_off(clsId);
+    if (!off) return 0;
+    int32_t n = 0; memcpy(&n, (const unsigned char *)(uintptr_t)(off + 44), 4);
+    return n;
+}
+/* 静态方法/访问器蹦床包装成 JS 可调用函数（缓存同 cid+slot+kind → === 恒等）。 */
+static JSValue qz_js_cls_fn_cb(JSContext *ctx, JSValueConst this_val, int argc,
+                               JSValueConst *argv, int magic, JSValueConst *func_data)
+{
+    (void)this_val;
+    int32_t clsId = 0, slot = 0;
+    JS_ToInt32(ctx, &clsId, func_data[0]);
+    JS_ToInt32(ctx, &slot, func_data[1]);
+    int64_t self = ((int64_t)0x7FFE << 48) | (uint32_t)clsId;
+    int64_t a0 = QZ_UNDEF_HANDLE, a1 = QZ_UNDEF_HANDLE, a2 = QZ_UNDEF_HANDLE, a3 = QZ_UNDEF_HANDLE;
+    if (magic == 2) {
+        if (argc > 0) a0 = qz_ret(ctx, argv[0]);
+        if (slot > 0) ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a0, a1, a2, a3);
+        return JS_UNDEFINED;
+    }
+    if (magic == 0) {
+        if (argc > 0) a0 = qz_ret(ctx, argv[0]);
+        if (argc > 1) a1 = qz_ret(ctx, argv[1]);
+        if (argc > 2) a2 = qz_ret(ctx, argv[2]);
+        if (argc > 3) a3 = qz_ret(ctx, argv[3]);
+    }
+    int64_t r = slot > 0 ? ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a0, a1, a2, a3) : QZ_UNDEF_HANDLE;
+    return qz_tojs(ctx, r);
+}
+static JSValue qz_cls_method_fn(JSContext *ctx, int32_t clsId, int32_t slot, int kind)
+{
+    static struct { int32_t cid, slot, kind; JSValue fn; } cache[128];
+    static int n = 0;
+    for (int i = 0; i < n; i++)
+        if (cache[i].cid == clsId && cache[i].slot == slot && cache[i].kind == kind)
+            return JS_DupValue(ctx, cache[i].fn);
+    JSValue data[2] = { JS_NewInt32(ctx, clsId), JS_NewInt32(ctx, slot) };
+    JSValue fn = JS_NewCFunctionData(ctx, qz_js_cls_fn_cb, 0, kind, 2, data);
+    if (n < 128) { cache[n].cid = clsId; cache[n].slot = slot; cache[n].kind = kind;
+                   cache[n].fn = JS_DupValue(ctx, fn); n++; }
+    return fn;
+}
+static int64_t qz_class_method_fn_handle(JSContext *ctx, int32_t ownerClsId, int32_t slot, int kind)
+{
+    JSValue fn = qz_cls_method_fn(ctx, ownerClsId, slot, kind);
+    int64_t h = qz_ret(ctx, fn);
+    JS_FreeValue(ctx, fn);
+    return h;
+}
+static int64_t qz_cls_invoke_slot(JSContext *ctx, int32_t slot, int64_t self, int64_t a0)
+{
+    (void)ctx;
+    if (slot <= 0) return QZ_UNDEF_HANDLE;
+    return ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a0, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE);
+}
+static int64_t qz_class_get_prop(JSContext *ctx, int32_t clsId, int32_t nameId, int64_t recv, int *found)
+{
+    if (found) *found = 0;
+    int32_t cur = clsId, guard = 0;
+    while (cur >= 0 && guard++ < 64) {
+        if (nameId >= 0 && !qz_static_is_deleted(cur, nameId)) {
+            int kind = qz_class_own_kind_at(cur, nameId);
+            if (kind) {
+                if (found) *found = 1;
+                if (kind == 1 || kind == 4) {
+                    int has = 0;
+                    int64_t raw = qz_static_own_raw(cur, nameId, &has);
+                    return has ? raw : QZ_UNDEF_HANDLE;
+                }
+                if (kind == 2) {
+                    int32_t g = qz_clsmeta_static_accessor_slot(cur, nameId, 0);
+                    return g > 0 ? qz_cls_invoke_slot(ctx, g, recv, QZ_UNDEF_HANDLE) : QZ_UNDEF_HANDLE;
+                }
+                int has = 0;
+                int64_t raw = qz_static_own_raw(cur, nameId, &has);
+                if (has) return raw;   /* 方法被动态赋值覆盖成数据属性 */
+                int32_t slot = qz_clsmeta_static_slot(cur, nameId, NULL);
+                return slot > 0 ? qz_class_method_fn_handle(ctx, cur, slot, 0) : QZ_UNDEF_HANDLE;
+            }
+        }
+        if (cur == clsId) {
+            int inh = qz_sid_inherent(nameId);
+            if (inh) {
+                if (nameId >= 0 && qz_static_is_deleted(cur, nameId)) { /* deleted own name */ }
+                else {
+                    if (found) *found = 1;
+                    if (inh == 1) return qz_ret(ctx, JS_NewInt32(ctx, qz_clsmeta_ctor_len(clsId)));
+                    if (inh == 2) {
+                        int32_t ns = qz_clsmeta_name_sid(clsId);
+                        size_t l = 0; const char *s = ns >= 0 ? qz_str_by_id(ns, &l) : NULL;
+                        if (!s) { s = "C"; l = 1; }
+                        JSValue sv = JS_NewStringLen(ctx, s, l);
+                        int64_t h = qz_ret(ctx, sv); JS_FreeValue(ctx, sv); return h;
+                    }
+                    JSValue po = qz_class_proto_obj(ctx, clsId);
+                    int64_t h = qz_ret(ctx, po); JS_FreeValue(ctx, po); return h;
+                }
+            }
+        }
+        uint32_t off = qz_clsmeta_item_off(cur);
+        if (!off) break;
+        int32_t parent; memcpy(&parent, (const unsigned char *)(uintptr_t)(off + 4), 4);
+        if (parent == cur) break;
+        cur = parent;
+    }
+    return QZ_UNDEF_HANDLE;
+}
+static int qz_class_set_static_impl(JSContext *ctx, int32_t clsId, int32_t nameId, int64_t val, int throw_on_fail)
+{
+    int ok = 0;
+    if (nameId >= 0) {
+        int32_t cur = clsId, guard = 0;
+        while (cur >= 0 && guard++ < 64) {
+            int deletedHere = qz_static_is_deleted(cur, nameId);
+            int kind = deletedHere ? 0 : qz_class_own_kind_at(cur, nameId);
+            if (kind) {
+                if (kind == 2) {
+                    int32_t ss = qz_clsmeta_static_accessor_slot(cur, nameId, 1);
+                    if (ss > 0) {
+                        int64_t recv = ((int64_t)0x7FFE << 48) | (uint32_t)clsId;
+                        qz_cls_invoke_slot(ctx, ss, recv, val);
+                        ok = 1;
+                    }
+                    break;
+                }
+                int own = (cur == clsId);
+                if (qz_clsflag_get(cur, 0)) { ok = 0; break; }   /* 冻结：writable=false */
+                if (!own) {
+                    if (qz_clsflag_get(clsId, 0) || qz_clsflag_get(clsId, 1) || qz_clsflag_get(clsId, 2)) { ok = 0; break; }
+                }
+                qz_static_store_raw(clsId, nameId, val);
+                ok = 1;
+                break;
+            }
+            uint32_t off = qz_clsmeta_item_off(cur);
+            if (!off) break;
+            int32_t parent; memcpy(&parent, (const unsigned char *)(uintptr_t)(off + 4), 4);
+            if (parent == cur) break;
+            cur = parent;
+        }
+    }
+    if (!ok && nameId >= 0 && !(qz_clsflag_get(clsId, 0) || qz_clsflag_get(clsId, 1) || qz_clsflag_get(clsId, 2))) {
+        /* 没有命中任何自有/继承属性：可扩展则新建自有动态静态属性 */
+        qz_static_store_raw(clsId, nameId, val);
+        ok = 1;
+    }
+    if (!ok && throw_on_fail && ctx) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx,
+            qz_clsflag_get(clsId, 0) ? "Cannot assign to read only property" : "Cannot add property, object is not extensible"));
+    }
+    return ok;
+}
+static int qz_class_delete_static_impl(JSContext *ctx, int32_t clsId, int32_t nameId, int throw_on_fail)
+{
+    int ok = 0;
+    if (nameId >= 0) {
+        int inh = qz_sid_inherent(nameId);
+        int kind = qz_class_own_kind_at(clsId, nameId);
+        if (inh && kind == 0) {
+            if (inh == 3) ok = 0;   /* prototype 不可配置 */
+            else if (qz_clsflag_get(clsId, 0) || qz_clsflag_get(clsId, 1)) ok = 0;
+            else { qz_static_set_deleted(clsId, nameId, 1); ok = 1; }
+        } else if (kind == 0) {
+            ok = 1;
+        } else if (qz_clsflag_get(clsId, 0) || qz_clsflag_get(clsId, 1)) {
+            ok = 0;   /* 冻结/密封：configurable=false */
+        } else {
+            qz_static_remove_raw(clsId, nameId);
+            qz_static_set_deleted(clsId, nameId, 1);
+            ok = 1;
+        }
+    }
+    if (!ok && throw_on_fail && ctx) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "Cannot delete property of object"));
+    }
+    return ok;
+}
+static void qz_static_delete(JSContext *ctx, int32_t clsId, int32_t nameStrId)
+{
+    qz_class_delete_static_impl(ctx, clsId, nameStrId, 1);
+}
+static JSValue qz_class_desc_obj(JSContext *ctx, int32_t clsId, int32_t sid, int *found)
+{
+    *found = 0;
+    int fr = qz_clsflag_get(clsId, 0), se = qz_clsflag_get(clsId, 1) || fr;
+    int kind = sid >= 0 ? qz_class_own_kind_at(clsId, sid) : 0;
+    if (sid >= 0 && qz_static_is_deleted(clsId, sid) && qz_sid_inherent(sid)) return JS_UNDEFINED;
+    if (kind) {
+        *found = 1;
+        JSValue d = JS_NewObject(ctx);
+        if (kind == 1 || kind == 4) {
+            int has = 0;
+            int64_t raw = qz_static_own_raw(clsId, sid, &has);
+            JSValue v = has ? qz_tojs(ctx, raw) : JS_UNDEFINED;
+            JS_SetPropertyStr(ctx, d, "value", v);
+            JS_SetPropertyStr(ctx, d, "writable", JS_NewBool(ctx, !fr));
+            JS_SetPropertyStr(ctx, d, "enumerable", JS_NewBool(ctx, 1));
+            JS_SetPropertyStr(ctx, d, "configurable", JS_NewBool(ctx, !se));
+        } else if (kind == 2) {
+            int32_t g = qz_clsmeta_static_accessor_slot(clsId, sid, 0);
+            int32_t ss = qz_clsmeta_static_accessor_slot(clsId, sid, 1);
+            JS_SetPropertyStr(ctx, d, "get", g > 0 ? qz_cls_method_fn(ctx, clsId, g, 1) : JS_UNDEFINED);
+            JS_SetPropertyStr(ctx, d, "set", ss > 0 ? qz_cls_method_fn(ctx, clsId, ss, 2) : JS_UNDEFINED);
+            JS_SetPropertyStr(ctx, d, "enumerable", JS_NewBool(ctx, 0));
+            JS_SetPropertyStr(ctx, d, "configurable", JS_NewBool(ctx, !se));
+        } else {
+            int has = 0;
+            int64_t raw = qz_static_own_raw(clsId, sid, &has);
+            if (has) {
+                JSValue v = qz_tojs(ctx, raw);
+                JS_SetPropertyStr(ctx, d, "value", v);
+                JS_SetPropertyStr(ctx, d, "writable", JS_NewBool(ctx, !fr));
+                JS_SetPropertyStr(ctx, d, "enumerable", JS_NewBool(ctx, 0));
+                JS_SetPropertyStr(ctx, d, "configurable", JS_NewBool(ctx, !se));
+            } else {
+                int32_t slot = qz_clsmeta_static_slot(clsId, sid, NULL);
+                JS_SetPropertyStr(ctx, d, "value", slot > 0 ? qz_cls_method_fn(ctx, clsId, slot, 0) : JS_UNDEFINED);
+                JS_SetPropertyStr(ctx, d, "writable", JS_NewBool(ctx, !fr));
+                JS_SetPropertyStr(ctx, d, "enumerable", JS_NewBool(ctx, 0));
+                JS_SetPropertyStr(ctx, d, "configurable", JS_NewBool(ctx, !se));
+            }
+        }
+        return d;
+    }
+    int inh = qz_sid_inherent(sid);
+    if (inh) {
+        if (sid >= 0 && qz_static_is_deleted(clsId, sid)) return JS_UNDEFINED;
+        *found = 1;
+        JSValue d = JS_NewObject(ctx);
+        if (inh == 1) {
+            JS_SetPropertyStr(ctx, d, "value", JS_NewInt32(ctx, qz_clsmeta_ctor_len(clsId)));
+            JS_SetPropertyStr(ctx, d, "writable", JS_NewBool(ctx, 0));
+            JS_SetPropertyStr(ctx, d, "enumerable", JS_NewBool(ctx, 0));
+            JS_SetPropertyStr(ctx, d, "configurable", JS_NewBool(ctx, !se));
+        } else if (inh == 2) {
+            int32_t ns = qz_clsmeta_name_sid(clsId);
+            size_t l = 0; const char *s = ns >= 0 ? qz_str_by_id(ns, &l) : NULL;
+            if (!s) { s = "C"; l = 1; }
+            JS_SetPropertyStr(ctx, d, "value", JS_NewStringLen(ctx, s, l));
+            JS_SetPropertyStr(ctx, d, "writable", JS_NewBool(ctx, 0));
+            JS_SetPropertyStr(ctx, d, "enumerable", JS_NewBool(ctx, 0));
+            JS_SetPropertyStr(ctx, d, "configurable", JS_NewBool(ctx, !se));
+        } else {
+            JS_SetPropertyStr(ctx, d, "value", qz_class_proto_obj(ctx, clsId));
+            JS_SetPropertyStr(ctx, d, "writable", JS_NewBool(ctx, 0));
+            JS_SetPropertyStr(ctx, d, "enumerable", JS_NewBool(ctx, 0));
+            JS_SetPropertyStr(ctx, d, "configurable", JS_NewBool(ctx, 0));
+        }
+        return d;
+    }
+    return JS_UNDEFINED;
+}
+static int qz_ckey_has(qz_ckey_t *arr, int n, int32_t sid)
+{
+    for (int i = 0; i < n; i++) if (arr[i].sid == sid) return 1;
+    return 0;
+}
+static void qz_ckey_add(qz_ckey_t *arr, int *n, int cap, int32_t sid)
+{
+    if (sid == -1 || *n >= cap || qz_ckey_has(arr, *n, sid)) return;
+    if (qz_class_name_internal(sid)) return;
+    int sym = 0;
+    if (sid >= 0) {
+        size_t l = 0; const char *s = qz_str_by_id(sid, &l);
+        if (s && l >= 2 && s[0] == '@' && s[1] == '@') sym = 1;
+    }
+    arr[*n].sid = sid; arr[*n].is_sym = sym; (*n)++;
+}
+static int qz_ckey_int_val(const qz_ckey_t *k)
+{
+    if (k->is_sym) return -1;
+    char buf[32]; size_t l = 0; const char *s = NULL;
+    if (k->sid == QZ_CKS_LENGTH) { s = "length"; l = 6; }
+    else if (k->sid == QZ_CKS_NAME) { s = "name"; l = 4; }
+    else if (k->sid == QZ_CKS_PROTOTYPE) { s = "prototype"; l = 9; }
+    else if (k->sid >= 0) s = qz_str_by_id(k->sid, &l);
+    if (!s || l == 0 || l >= sizeof(buf)) return -1;
+    memcpy(buf, s, l); buf[l] = '\0';
+    if (buf[0] == '0' && l > 1) return -1;
+    long long v = 0;
+    for (size_t i = 0; i < l; i++) {
+        if (buf[i] < '0' || buf[i] > '9') return -1;
+        v = v * 10 + (buf[i] - '0');
+        if (v > 4294967294LL) return -1;
+    }
+    return (int)v;
+}
+static void qz_ckey_sort_strings(qz_ckey_t *arr, int n)
+{
+    int idx[256], ni = 0;
+    for (int i = 0; i < n && i < 256; i++)
+        if (qz_ckey_int_val(&arr[i]) >= 0) idx[ni++] = i;
+    for (int i = 1; i < ni; i++) {
+        int v = idx[i]; int vi = qz_ckey_int_val(&arr[v]);
+        int j = i - 1;
+        while (j >= 0 && qz_ckey_int_val(&arr[idx[j]]) > vi) { idx[j + 1] = idx[j]; j--; }
+        idx[j + 1] = v;
+    }
+    qz_ckey_t tmp[256]; int m = 0;
+    for (int i = 0; i < ni && m < 256; i++) tmp[m++] = arr[idx[i]];
+    for (int i = 0; i < n && i < 256 && m < 256; i++)
+        if (qz_ckey_int_val(&arr[i]) < 0) tmp[m++] = arr[i];
+    for (int i = 0; i < m && i < 256; i++) arr[i] = tmp[i];
+}
+static int qz_class_own_keys_list(int32_t clsId, qz_ckey_t *out, int cap)
+{
+    int n = 0;
+    int32_t l_len = qz_str_id_of("length", 6), l_name = qz_str_id_of("name", 4), l_proto = qz_str_id_of("prototype", 9);
+    int32_t s_len = l_len >= 0 ? l_len : QZ_CKS_LENGTH;
+    int32_t s_name = l_name >= 0 ? l_name : QZ_CKS_NAME;
+    int32_t s_proto = l_proto >= 0 ? l_proto : QZ_CKS_PROTOTYPE;
+    if (!(s_len >= 0 && qz_static_is_deleted(clsId, s_len))) qz_ckey_add(out, &n, cap, s_len);
+    if (!(s_name >= 0 && qz_static_is_deleted(clsId, s_name))) qz_ckey_add(out, &n, cap, s_name);
+    if (!(s_proto >= 0 && qz_static_is_deleted(clsId, s_proto))) qz_ckey_add(out, &n, cap, s_proto);
+    uint32_t off = qz_clsmeta_item_off(clsId);
+    if (off) {
+        const unsigned char *p = (const unsigned char *)(uintptr_t)off;
+        int32_t nMethods, nStatics, nAccessors, nStaticAcc, nStaticFields, nStaticOrder;
+        memcpy(&nMethods, p + 16, 4); memcpy(&nStatics, p + 20, 4);
+        memcpy(&nAccessors, p + 24, 4); memcpy(&nStaticAcc, p + 28, 4);
+        memcpy(&nStaticFields, p + 32, 4);
+        memcpy(&nStaticOrder, p + 48, 4);
+        const unsigned char *qOrder = p + QZ_CLSMETA_HDR + nMethods * 16 + nStatics * 12
+                                      + nAccessors * 12 + nStaticAcc * 12 + nStaticFields * 4;
+        const unsigned char *qFields = p + QZ_CLSMETA_HDR + nMethods * 16 + nStatics * 12
+                                       + nAccessors * 12 + nStaticAcc * 12;
+        for (int32_t i = 0; i < nStaticOrder; i++) {
+            int32_t sid; memcpy(&sid, qOrder + i * 4, 4);
+            if (qz_class_own_kind_at(clsId, sid)) qz_ckey_add(out, &n, cap, sid);
+        }
+        for (int32_t i = 0; i < nStaticFields; i++) {
+            int32_t sid; memcpy(&sid, qFields + i * 4, 4);
+            if (qz_class_own_kind_at(clsId, sid)) qz_ckey_add(out, &n, cap, sid);
+        }
+    }
+    for (int32_t i = 0; i < g_static_n; i++) {
+        if (g_statics[i].clsId != clsId) continue;
+        int32_t sid = g_statics[i].nameId;
+        if (qz_static_is_deleted(clsId, sid)) continue;
+        if (qz_class_own_kind_at(clsId, sid)) qz_ckey_add(out, &n, cap, sid);
+    }
+    /* 字符串键：数字索引升序在前，其余保持插入序；符号键在其后。 */
+    qz_ckey_t str[256], sym[128];
+    int ns = 0, ny = 0;
+    for (int i = 0; i < n; i++) {
+        if (out[i].is_sym) { if (ny < 128) sym[ny++] = out[i]; }
+        else if (ns < 256) str[ns++] = out[i];
+    }
+    qz_ckey_sort_strings(str, ns);
+    for (int i = 0; i < ns && i < cap; i++) out[i] = str[i];
+    for (int i = 0; i < ny && ns + i < cap; i++) out[ns + i] = sym[i];
+    return ns + ny;
+}
+static JSValue qz_class_key_to_js(JSContext *ctx, qz_ckey_t k)
+{
+    if (k.is_sym) {
+        size_t l = 0;
+        const char *s = k.sid >= 0 ? qz_str_by_id(k.sid, &l) : NULL;
+        if (s && l >= 2 && s[0] == '@' && s[1] == '@') {
+            char nmbuf[64];
+            size_t nl = l - 2;
+            if (nl < sizeof(nmbuf)) {
+                memcpy(nmbuf, s + 2, nl); nmbuf[nl] = '\0';
+                JSValue g = JS_GetGlobalObject(ctx);
+                JSValue S = JS_GetPropertyStr(ctx, g, "Symbol");
+                JSValue v = JS_GetPropertyStr(ctx, S, nmbuf);
+                JS_FreeValue(ctx, S); JS_FreeValue(ctx, g);
+                if (JS_IsSymbol(v) || JS_IsObject(v)) return v;
+                JS_FreeValue(ctx, v);
+            }
+        }
+    }
+    if (k.sid == QZ_CKS_LENGTH) return JS_NewString(ctx, "length");
+    if (k.sid == QZ_CKS_NAME) return JS_NewString(ctx, "name");
+    if (k.sid == QZ_CKS_PROTOTYPE) return JS_NewString(ctx, "prototype");
+    size_t l = 0; const char *s = k.sid >= 0 ? qz_str_by_id(k.sid, &l) : NULL;
+    if (!s) return JS_NewString(ctx, "");
+    return JS_NewStringLen(ctx, s, l);
+}
+static JSValue qz_class_own_keys_array(JSContext *ctx, int32_t clsId, int enumOnly, int wantStrings, int wantSyms)
+{
+    qz_ckey_t keys[384];
+    int n = qz_class_own_keys_list(clsId, keys, 384);
+    JSValue arr = JS_NewArray(ctx);
+    uint32_t outLen = 0;
+    for (int i = 0; i < n; i++) {
+        if (keys[i].is_sym ? !wantSyms : !wantStrings) continue;
+        if (enumOnly && !(qz_class_own_kind_at(clsId, keys[i].sid) == 1 || qz_class_own_kind_at(clsId, keys[i].sid) == 4)) continue;
+        JS_SetPropertyUint32(ctx, arr, outLen++, qz_class_key_to_js(ctx, keys[i]));
+    }
+    return arr;
+}
+static int qz_class_own_is_enum(int32_t clsId, int32_t sid)
+{
+    int k = qz_class_own_kind_at(clsId, sid);
+    return k == 1 || k == 4;
+}
+static int64_t qz_class_own_value_raw(int32_t clsId, int32_t sid, int *found)
+{
+    *found = 0;
+    int kind = qz_class_own_kind_at(clsId, sid);
+    if (kind != 1 && kind != 4) return QZ_UNDEF_HANDLE;
+    *found = 1;
+    int has = 0;
+    int64_t raw = qz_static_own_raw(clsId, sid, &has);
+    return has ? raw : QZ_UNDEF_HANDLE;
+}
+static int qz_class_has_prop(JSContext *ctx, int32_t clsId, JSValue key)
+{
+    int32_t sid = qz_class_key_sid(ctx, clsId, key);
+    if (sid == -1) return 0;
+    int32_t cur = clsId, guard = 0;
+    while (cur >= 0 && guard++ < 64) {
+        if (sid >= 0 && !qz_static_is_deleted(cur, sid) && qz_class_own_kind_at(cur, sid)) return 1;
+        if (cur == clsId) {
+            int inh = qz_sid_inherent(sid);
+            if (inh && !(sid >= 0 && qz_static_is_deleted(cur, sid))) return 1;
+        }
+        uint32_t off = qz_clsmeta_item_off(cur);
+        if (!off) break;
+        int32_t parent; memcpy(&parent, (const unsigned char *)(uintptr_t)(off + 4), 4);
+        if (parent == cur) break;
+        cur = parent;
+    }
+    if (!JS_IsSymbol(key)) {
+        size_t l = 0;
+        const char *s = JS_IsString(key) ? JS_ToCStringLen(ctx, &l, key) : NULL;
+        if (s) {
+            static const char *const fp[] = { "caller", "arguments", "constructor", "apply", "call", "bind", "toString" };
+            int hit = 0;
+            for (size_t i = 0; i < sizeof(fp) / sizeof(fp[0]); i++)
+                if (strlen(fp[i]) == l && !memcmp(fp[i], s, l)) { hit = 1; break; }
+            JS_FreeCString(ctx, s);
+            if (hit) return 1;
+        }
+    }
+    return 0;
+}
+
+static JSValue qz_class_desc_for_key(JSContext *ctx, int32_t clsId, JSValue key, int *found)
+{
+    int32_t sid = qz_class_key_sid(ctx, clsId, key);
+    *found = 0;
+    if (sid == -1) return JS_UNDEFINED;
+    return qz_class_desc_obj(ctx, clsId, sid, found);
+}
+static JSValue qz_class_own_values_array(JSContext *ctx, int32_t clsId, int entries)
+{
+    qz_ckey_t keys[384];
+    int n = qz_class_own_keys_list(clsId, keys, 384);
+    JSValue arr = JS_NewArray(ctx);
+    uint32_t outLen = 0;
+    for (int i = 0; i < n; i++) {
+        if (keys[i].is_sym) continue;
+        int kind = qz_class_own_kind_at(clsId, keys[i].sid);
+        if (kind != 1 && kind != 4) continue;
+        int has = 0;
+        int64_t raw = qz_static_own_raw(clsId, keys[i].sid, &has);
+        JSValue v = has ? qz_tojs(ctx, raw) : JS_UNDEFINED;
+        if (entries) {
+            JSValue pair = JS_NewArray(ctx);
+            JS_SetPropertyUint32(ctx, pair, 0, qz_class_key_to_js(ctx, keys[i]));
+            JS_SetPropertyUint32(ctx, pair, 1, v);
+            JS_SetPropertyUint32(ctx, arr, outLen++, pair);
+        } else {
+            JS_SetPropertyUint32(ctx, arr, outLen++, v);
+        }
+    }
+    return arr;
+}
+static JSValue qz_class_gopds_obj(JSContext *ctx, int32_t clsId)
+{
+    qz_ckey_t keys[384];
+    int n = qz_class_own_keys_list(clsId, keys, 384);
+    JSValue out = JS_NewObject(ctx);
+    for (int i = 0; i < n; i++) {
+        int found = 0;
+        JSValue d = qz_class_desc_obj(ctx, clsId, keys[i].sid, &found);
+        if (!found) { JS_FreeValue(ctx, d); continue; }
+        JSValue kv = qz_class_key_to_js(ctx, keys[i]);
+        JSAtom a = JS_ValueToAtom(ctx, kv);
+        if (a != JS_ATOM_NULL) { JS_SetProperty(ctx, out, a, d); JS_FreeAtom(ctx, a); d = JS_UNDEFINED; }
+        JS_FreeValue(ctx, kv);
+        JS_FreeValue(ctx, d);
+    }
+    return out;
+}
+static void qz_class_assign_into(JSContext *ctx, int64_t dst, int32_t srcClsId)
+{
+    qz_ckey_t keys[384];
+    int n = qz_class_own_keys_list(srcClsId, keys, 384);
+    int32_t dstCls = qz_clsvalue_of(dst);
+    uint32_t doff = 0;
+    int dstMem = dstCls < 0 && qz_mem_block_of(dst, &doff);
+    JSValue djs = JS_UNDEFINED;
+    if (dstCls < 0 && !dstMem) djs = qz_tojs(ctx, dst);
+    for (int i = 0; i < n; i++) {
+        int kind = qz_class_own_kind_at(srcClsId, keys[i].sid);
+        if (kind != 1 && kind != 4) continue;
+        int has = 0;
+        int64_t raw = qz_static_own_raw(srcClsId, keys[i].sid, &has);
+        if (!has) raw = QZ_UNDEF_HANDLE;
+        if (dstCls >= 0) {
+            qz_class_set_static_impl(ctx, dstCls, keys[i].sid, raw, 1);
+            continue;
+        }
+        JSValue kv = qz_class_key_to_js(ctx, keys[i]);
+        JSValue v = qz_tojs(ctx, raw);
+        if (dstMem) {
+            JSAtom a = JS_ValueToAtom(ctx, kv);
+            if (a != JS_ATOM_NULL) { qz_mem_assign_atom(ctx, dst, doff, a, v); JS_FreeAtom(ctx, a); }
+        } else if (JS_IsObject(djs)) {
+            JSAtom a = JS_ValueToAtom(ctx, kv);
+            if (a != JS_ATOM_NULL) { JS_SetProperty(ctx, djs, a, v); JS_FreeAtom(ctx, a); }
+        }
+        JS_FreeValue(ctx, kv);
+        JS_FreeValue(ctx, v);
+    }
+    JS_FreeValue(ctx, djs);
 }
 
 __attribute__((export_name("statics_ready")))
@@ -6931,19 +7704,8 @@ int32_t qz_guest_statics_ready(int32_t clsId)
 __attribute__((export_name("statics_has")))
 int32_t qz_guest_statics_has(int32_t clsId, int32_t nameStrId)
 {
-    if (qz_static_find(clsId, nameStrId) >= 0) return 1;
-    uint32_t off = qz_clsmeta_item_off(clsId);
-    if (!off) return 0;
-    int32_t nStatics; memcpy(&nStatics, (const unsigned char *)(uintptr_t)off + 20, 4);
-    const unsigned char *q = (const unsigned char *)(uintptr_t)off + QZ_CLSMETA_HDR;
-    int32_t nMethods; memcpy(&nMethods, (const unsigned char *)(uintptr_t)off + 16, 4);
-    q += nMethods * 16;
-    for (int32_t i = 0; i < nStatics; i++) {
-        int32_t nid; memcpy(&nid, q, 4);
-        if (nid == nameStrId) return 1;
-        q += 12;
-    }
-    return 0;
+    if (qz_static_is_deleted(clsId, nameStrId)) return 0;
+    return qz_static_find(clsId, nameStrId) >= 0;
 }
 
 /* statics_mark(clsId)：标记该类静态已初始化。emitter 的 lazy 初始化序列是
@@ -7863,6 +8625,168 @@ int64_t qz_guest_builtin(int32_t id, int32_t n, int64_t a0, int64_t a1,
     if (!name || len >= 128) return 0;
     char nm[128];
     memcpy(nm, name, len); nm[len] = '\0';
+
+    /* 类值反射面（静态字段/方法/访问器 + 固有 length/name/prototype）。
+     * 类值不能进 qz_tojs（低 32 位是 clsId），必须在通用内建分派前分流。 */
+    {
+        int32_t cls0 = qz_clsvalue_of(a0);
+        int32_t ncls = n >= 0 ? n : 0;
+        if (!strcmp(nm, "Object.assign")) {
+            if (cls0 >= 0) {
+                int64_t rawArgs[4] = { a0, a1, a2, a3 };
+                for (int ai = 1; ai < ncls && ai < 4; ai++) {
+                    int32_t sc = qz_clsvalue_of(rawArgs[ai]);
+                    if (sc >= 0) { qz_class_assign_into(ctx, a0, sc); continue; }
+                    JSValue sv = qz_tojs(ctx, rawArgs[ai]);
+                    if (JS_IsNull(sv) || JS_IsUndefined(sv) || !JS_IsObject(sv)) { JS_FreeValue(ctx, sv); continue; }
+                    JSPropertyEnum *tab = NULL; uint32_t pn = 0;
+                    if (JS_GetOwnPropertyNames(ctx, &tab, &pn, sv,
+                            JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK | JS_GPN_ENUM_ONLY) == 0) {
+                        for (uint32_t pi = 0; pi < pn; pi++) {
+                            JSValue kv = JS_AtomToValue(ctx, tab[pi].atom);
+                            int32_t sid = qz_class_key_sid(ctx, cls0, kv);
+                            if (sid != -1) {
+                                JSValue pv = JS_GetProperty(ctx, sv, tab[pi].atom);
+                                qz_class_set_static_impl(ctx, cls0, sid, qz_ret(ctx, pv), 1);
+                                JS_FreeValue(ctx, pv);
+                            }
+                            JS_FreeValue(ctx, kv);
+                            JS_FreeAtom(ctx, tab[pi].atom);
+                        }
+                        js_free(ctx, tab);
+                    }
+                    JS_FreeValue(ctx, sv);
+                }
+                return a0;
+            }
+            if (ncls <= 4) {
+                int64_t rawArgs[4] = { a0, a1, a2, a3 };
+                int anyCls = 0;
+                for (int ai = 1; ai < ncls; ai++) if (qz_clsvalue_of(rawArgs[ai]) >= 0) anyCls = 1;
+                if (anyCls) {
+                    for (int ai = 1; ai < ncls; ai++) {
+                        int32_t sc = qz_clsvalue_of(rawArgs[ai]);
+                        if (sc >= 0) { qz_class_assign_into(ctx, a0, sc); continue; }
+                        JSValue srcv = qz_tojs(ctx, rawArgs[ai]);
+                        if (JS_IsNull(srcv) || JS_IsUndefined(srcv) || !JS_IsObject(srcv)) { JS_FreeValue(ctx, srcv); continue; }
+                        uint32_t aoff = 0;
+                        int dMem = qz_mem_block_of(a0, &aoff);
+                        JSValue dstv = dMem ? JS_UNDEFINED : qz_tojs(ctx, a0);
+                        JSPropertyEnum *tab = NULL; uint32_t pn = 0;
+                        if (JS_GetOwnPropertyNames(ctx, &tab, &pn, srcv,
+                                JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK | JS_GPN_ENUM_ONLY) == 0) {
+                            for (uint32_t pi = 0; pi < pn; pi++) {
+                                JSValue pv = JS_GetProperty(ctx, srcv, tab[pi].atom);
+                                if (dMem) qz_mem_assign_atom(ctx, a0, aoff, tab[pi].atom, pv);
+                                else if (JS_IsObject(dstv)) JS_SetProperty(ctx, dstv, tab[pi].atom, JS_DupValue(ctx, pv));
+                                JS_FreeValue(ctx, pv);
+                                JS_FreeAtom(ctx, tab[pi].atom);
+                            }
+                            js_free(ctx, tab);
+                        }
+                        JS_FreeValue(ctx, srcv);
+                        JS_FreeValue(ctx, dstv);
+                    }
+                    return a0;
+                }
+            }
+        }
+        if (cls0 >= 0) {
+            if (!strcmp(nm, "Object.freeze")) {
+                qz_clsflag_set(cls0, 0, 1); qz_clsflag_set(cls0, 1, 1); qz_clsflag_set(cls0, 2, 1);
+                return a0;
+            }
+            if (!strcmp(nm, "Object.seal")) {
+                qz_clsflag_set(cls0, 1, 1); qz_clsflag_set(cls0, 2, 1);
+                return a0;
+            }
+            if (!strcmp(nm, "Object.preventExtensions")) { qz_clsflag_set(cls0, 2, 1); return a0; }
+            if (!strcmp(nm, "Reflect.preventExtensions")) {
+                qz_clsflag_set(cls0, 2, 1);
+                return (int64_t)(((uint64_t)0x7FFC << 48) | 1u);
+            }
+            if (!strcmp(nm, "Object.isFrozen"))
+                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(qz_clsflag_get(cls0, 0) ? 1u : 0u));
+            if (!strcmp(nm, "Object.isSealed"))
+                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)((qz_clsflag_get(cls0, 1) || qz_clsflag_get(cls0, 0)) ? 1u : 0u));
+            if (!strcmp(nm, "Object.isExtensible") || !strcmp(nm, "Reflect.isExtensible")) {
+                int ex = !(qz_clsflag_get(cls0, 0) || qz_clsflag_get(cls0, 1) || qz_clsflag_get(cls0, 2));
+                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(ex ? 1u : 0u));
+            }
+            if (!strcmp(nm, "Object.getOwnPropertyNames")) {
+                JSValue arr = qz_class_own_keys_array(ctx, cls0, 0, 1, 0);
+                int64_t r = qz_ret(ctx, arr); JS_FreeValue(ctx, arr); return r;
+            }
+            if (!strcmp(nm, "Object.keys")) {
+                JSValue arr = qz_class_own_keys_array(ctx, cls0, 1, 1, 0);
+                int64_t r = qz_ret(ctx, arr); JS_FreeValue(ctx, arr); return r;
+            }
+            if (!strcmp(nm, "Object.values")) {
+                JSValue arr = qz_class_own_values_array(ctx, cls0, 0);
+                int64_t r = qz_ret(ctx, arr); JS_FreeValue(ctx, arr); return r;
+            }
+            if (!strcmp(nm, "Object.entries")) {
+                JSValue arr = qz_class_own_values_array(ctx, cls0, 1);
+                int64_t r = qz_ret(ctx, arr); JS_FreeValue(ctx, arr); return r;
+            }
+            if (!strcmp(nm, "Object.getOwnPropertySymbols")) {
+                JSValue arr = qz_class_own_keys_array(ctx, cls0, 0, 0, 1);
+                int64_t r = qz_ret(ctx, arr); JS_FreeValue(ctx, arr); return r;
+            }
+            if (!strcmp(nm, "Reflect.ownKeys")) {
+                JSValue arr = qz_class_own_keys_array(ctx, cls0, 0, 1, 1);
+                int64_t r = qz_ret(ctx, arr); JS_FreeValue(ctx, arr); return r;
+            }
+            if (!strcmp(nm, "Object.getOwnPropertyDescriptor") || !strcmp(nm, "Reflect.getOwnPropertyDescriptor")) {
+                JSValue key = qz_tojs(ctx, a1);
+                int found = 0;
+                JSValue d = qz_class_desc_for_key(ctx, cls0, key, &found);
+                JS_FreeValue(ctx, key);
+                if (!found) { JS_FreeValue(ctx, d); return QZ_UNDEF_HANDLE; }
+                int64_t r = qz_ret(ctx, d); JS_FreeValue(ctx, d); return r;
+            }
+            if (!strcmp(nm, "Object.getOwnPropertyDescriptors")) {
+                JSValue out = qz_class_gopds_obj(ctx, cls0);
+                int64_t r = qz_ret(ctx, out); JS_FreeValue(ctx, out); return r;
+            }
+            if (!strcmp(nm, "Object.hasOwn")) {
+                JSValue key = qz_tojs(ctx, a1);
+                int found = 0;
+                JSValue d = qz_class_desc_for_key(ctx, cls0, key, &found);
+                JS_FreeValue(ctx, d); JS_FreeValue(ctx, key);
+                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(found ? 1u : 0u));
+            }
+            if (!strcmp(nm, "Reflect.has")) {
+                JSValue key = qz_tojs(ctx, a1);
+                int hit = qz_class_has_prop(ctx, cls0, key);
+                JS_FreeValue(ctx, key);
+                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(hit ? 1u : 0u));
+            }
+            if (!strcmp(nm, "Reflect.get")) {
+                JSValue key = qz_tojs(ctx, a1);
+                int32_t sid = qz_class_key_sid(ctx, cls0, key);
+                int found = 0;
+                int64_t recv = n >= 3 ? a2 : a0;
+                int64_t rv = sid != -1 ? qz_class_get_prop(ctx, cls0, sid, recv, &found) : QZ_UNDEF_HANDLE;
+                JS_FreeValue(ctx, key);
+                return found ? rv : QZ_UNDEF_HANDLE;
+            }
+            if (!strcmp(nm, "Reflect.set")) {
+                JSValue key = qz_tojs(ctx, a1);
+                int32_t sid = qz_class_key_sid(ctx, cls0, key);
+                int ok = sid != -1 ? qz_class_set_static_impl(ctx, cls0, sid, a2, 0) : 0;
+                JS_FreeValue(ctx, key);
+                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(ok ? 1u : 0u));
+            }
+            if (!strcmp(nm, "Reflect.deleteProperty")) {
+                JSValue key = qz_tojs(ctx, a1);
+                int32_t sid = qz_class_key_sid(ctx, cls0, key);
+                int ok = sid != -1 ? qz_class_delete_static_impl(ctx, cls0, sid, 0) : 1;
+                JS_FreeValue(ctx, key);
+                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(ok ? 1u : 0u));
+            }
+        }
+    }
 
     /* in-module POJO 的 freeze/seal/preventExtensions：标志必须落回内存块，
      * 否则 emit 的 prot_check 看不到（qz_tojs 只造临时对象）。返回原句柄。*/
