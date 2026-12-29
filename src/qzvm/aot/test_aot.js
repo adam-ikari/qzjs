@@ -1575,8 +1575,37 @@ function orNum(a: any): number { const r = a || 7; return typeof r === "number" 
     // 宿主对象方法 typeof → "function" 是既有已知限制（tagged.js TypeOfExpression 注释），非本优化范围
 }
 
+async function runTailTco() {
+    const src = path.join(os.tmpdir(), "qz_aot_tco.ts");
+    fs.writeFileSync(src, `
+function tcdir(n: number, acc: number): number { if (n <= 0) return acc; return tcdir(n - 1, acc + n); }
+function tcswap(a: number, b: number, n: number): number { if (n <= 0) return a * 100 + b; return tcswap(b, a + 1, n - 1); }
+function tctern(n: number, acc: number): number { return n <= 0 ? acc : tctern(n - 1, acc + 1); }
+function tclocal(n: number, acc: number): number { if (n <= 0) return acc; let x = 7; return tclocal(n - 1, acc + x); }
+function tcstr(n: number, s: string): string { return n <= 0 ? s : tcstr(n - 1, s); }
+function tcArena(n: number, acc: number): number { const o: any = { x: 1 }; if (n <= 0) return acc + o.x; return tcArena(n - 1, acc + o.x); }
+function tcfallback(n: number, acc: number): number { const g = () => n; if (n <= 0) return acc + g(); return tcfallback(n - 1, acc + g()); }
+`);
+    const wasm = path.join(os.tmpdir(), "qz_aot_tco.wasm");
+    const r = compileTS(src, wasm, {});
+    const qz = makeQzvm(r.strings, { fields: r.fields });
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasm), { qz });
+    qz.bindMem(instance.exports.memory);
+    if (instance.exports.__bump) qz.bindBump(instance.exports.__bump);
+    qz.bindClosures(instance.exports, r.lamMeta);
+    const e = instance.exports;
+    check("tco num direct (200k)", e.tcdir(200000, 0), 200000 * 200001 / 2);
+    check("tco num swap args", e.tcswap(1, 2, 10), 607);
+    check("tco num ternary (200k)", e.tctern(200000, 0), 200000);
+    check("tco num local init", e.tclocal(1000, 0), 7000);
+    check("tco tagged (200k)", qz._toJS(e.tcstr(qz._fromJS(200000), qz._fromJS("ok"))), "ok");
+    check("tco tagged arena (100k)", qz._toJS(e.tcArena(qz._fromJS(100000), qz._fromJS(0))), 100001);
+    check("tco closure fallback", qz._toJS(e.tcfallback(qz._fromJS(20), qz._fromJS(0))), 210);
+}
+
 (async () => {
     await runNum();
+    await runTailTco();
     await runLicm();
     await runTypeofLit();
     await runTagged();
