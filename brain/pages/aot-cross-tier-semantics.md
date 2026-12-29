@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-29T09:59:04"
+updated: "2026-12-29T10:32:39"
 ---
 
 <!-- compiled_truth -->
@@ -42,6 +42,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **显式 undefined / 非枚举自有属性 / Error 子类（2026-12-29 批）**：自有属性元数据由 host 旁表（`orderMap`、`nonEnum`、`propFlags`、`extras`）与 guest 块旁元数据表（`qz_pmeta_t`：attrs + `has_extra` + extra 值）承载；新增原语 `field_non_enum(obj, nameId)`（consts/qzvm/guest 三处同步）。Error 子类 `super(msg, options)` 仅在 msg !== undefined 时写非枚举 `message`，仅在 options 为对象且 `in "cause"` 时写非枚举 `cause`，**不写自有 `name`**；`name`/`message` 默认值由 host `errBuiltinName`（沿 classMeta.parent 找最近 builtinParent）与 guest `qz_clsmeta_err_builtin` 回落到内建原型名/空串（`prop_get` 与 `in_op` 同步），`e.name = ...` 后才有自有键。`name`/`message` 读必须绕过字段直读快路径走 `prop_get`；含 Error 子类或 `Object.defineProperty` 时对象展开一律走 `obj_merge`（槽级复制会带上非枚举字段），`spread_order`/guest 均跳过非枚举键。`Object.defineProperty`/`defineProperties`/`Reflect.defineProperty` 值描述符缺省按规范（新属性 W/E/C 全 false，既有属性保留原 attrs），host `applyValueDesc` 与 guest `qz_mem_define_data_js` 同语义，guest extra 值/attrs 随 `qz_pojo_clear_props`（删除全部自有字符串属性，不止可枚举）与缓存刷新一致。已知边界：guest 的访问器描述符仍回落 JS 镜像路径（未接管）；V8 `Object.getOwnPropertyNames(e)`/own-check 里的 `stack` 自有性未合成（两档一致地只在 `.stack` 读取时由 `err_stack` 合成）。
+
+
+
+- **访问器描述符 / 反射 / 删除清理（2026-12-29 批）**：`Object.defineProperty`/`Object.defineProperties`/`Reflect.defineProperty` 的 `{get,set}` 描述符在两档都落对象自有元数据：host 用 `dynAcc`（闭包/宿主函数引用 + enumerable/configurable），guest 用 `qz_pmeta_t.is_acc/get_clo/set_clo`（闭包 offset 0x7FFF 或宿主函数句柄），`getOwnPropertyDescriptor(s)` 返回真实 JS 函数句柄并在 `prop_get`/`prop_set`/`get_index`/`set_index` 统一分派；缺省 attrs 对既有属性保留、新属性默认 false；通用描述符（只含 attrs）按现有种类保留访问器或数据；数据↔访问器互转清旧槽；`delete` 同时清元数据/槽/extra/order。`Reflect.defineProperty` 纳入 `usesDynAcc`（compile-ts）。已知边界：符号键访问器描述符仍 loud（两档抛 TypeError）；非 configurable 重定义约束与 getter/setter 非函数的精确 TypeError 文案未强制。
 
 
 ## Timeline
@@ -186,4 +190,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Error 子类 message/cause 非枚举自有、name/message 继承回落；guest Object.defineProperty/defineProperties/Reflect.defineProperty 值描述符落块内元数据 extras（attrs/extras + clear_props 全字符串删除 + obj_merge 写内存）；spread 跳过非枚举；audit_corpus48 增两用例，host 全量 corpus/audit + test_aot + m6b e2e + in-module e2e_esemantics(18/18) 全绿"
   source: "src/qzvm/guest_entry.c + src/qzvm/aot/qzvm.js + audit_corpus48 + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T10:32:39
+  kind: decision
+  summary: "访问器描述符/反射/删除清理双档对齐（dynAcc + qz_pmeta is_acc + Reflect.defineProperty usesDynAcc）"
+  source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/compile-ts.js + test/aot-corpus/audit_corpus49.js + test/m6b-poc/e2e_esemantics.mjs"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T10:32:39
+  kind: decision
+  summary: "访问器描述符双档对齐：host dynAcc 与 guest qz_pmeta_t.is_acc（闭包/宿主函数引用）承载 get/set/enumerable/configurable；defineProperty/defineProperties/Reflect.defineProperty 走元数据并在 prop_get/prop_set/index 分派，getOwnPropertyDescriptor(s) 返回真实函数句柄；通用描述符保留既有种类，数据↔访问器互转清槽，delete 清元数据；Reflect.defineProperty 纳入 usesDynAcc。audit_corpus49 新增 6 例（含实例、动态键、setter-only、Reflect），host 全量 corpus 48/48 与 in-module e2e_esemantics 24/24 全绿；test_aot、test_m6b_e2e、test_inmodule_guest_e2e 全 PASS。已知边界：符号键访问器仍 loud，non-configurable 重定义/非函数 getter 的精确 TypeError 未强制。"
+  source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/compile-ts.js + test/aot-corpus/audit_corpus49.js + test/m6b-poc/e2e_esemantics.mjs"
   affects: [aot-cross-tier-semantics]
