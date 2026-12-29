@@ -48,6 +48,7 @@ Emitter.prototype.emitTaggedStmt = function (s) {
         return;
     }
     if (ts.isReturnStatement(s)) {   // 无值 return; → undefined（tagged 函数返回 i64，不能裸 return）
+        if (this._emitTailReturn(s, true)) return;
         if (this._finallyStack && this._finallyStack.length) {
             const t = this._expEnter();
             if (s.expression) this.emitTaggedExpr(s.expression); else this._emitUndefined();

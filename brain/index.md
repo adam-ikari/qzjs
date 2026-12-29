@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-29T03:48:42.238Z._
+_Auto-generated. Last updated 2026-12-29T04:38:23.379Z._
 
 - [a2-worker-robustness](pages/a2-worker-robustness.md) — category: decision | tags: [worker, suspend, transferable, robustness, gtest] | - **范围**：ROADMAP A2「多上下文 / Worker 健壮性」= 软挂起恢复边界、transferable 泄漏、worker 错误事件流全覆盖，交付 gtest + 压力。
 - [agent-notify-protocol](pages/agent-notify-protocol.md) — category: concept | tags: [agent-ops, protocol] | 汇报协议（用户裁决 2026-11-13，绑定 agent-ops）：
@@ -24,6 +24,7 @@ _Auto-generated. Last updated 2026-12-29T03:48:42.238Z._
 - [aot-shared-state-clash-design](pages/aot-shared-state-clash-design.md) — category: decision | tags: [aot, interp, clash, design] | ## 问题
 - [aot-sort-deterministic-merge](pages/aot-sort-deterministic-merge.md) — category: decision | tags: [aot, sort, audit] | ## 结论
 - [aot-sub1x-root-cause](pages/aot-sub1x-root-cause.md) — category: reference | tags: [aot, performance, analysis, cross-boundary] | ## 结论（2026-11-24 路线更正）
+- [aot-tail-recursion](pages/aot-tail-recursion.md) — category: decision | tags: [aot, tco, emitter] | ## 决策
 - [aot-wasm-tagged-backend](pages/aot-wasm-tagged-backend.md) — category: decision | tags: [aot, wasm, emitter, qzvm, perf] | # AOT tagged 后端（emitter.js → wasm）
 - [aot-zod-hotspot-measurement](pages/aot-zod-hotspot-measurement.md) — category: reference | tags: [aot, hotspot, benchmark, zod] | # zod 热点度量（按模块耗时/调用数/占比 top-N + 翻转可行性 + async/generator 标注）
 - [asan-repro](pages/asan-repro.md) — category: reference | tags: [asan, testing, memory] | # ASan 套件本地复跑清单

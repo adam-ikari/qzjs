@@ -96,6 +96,105 @@ class Emitter {
         else this.m.f64ReinterpretI64();                      // tagged(i64) → num(f64)
     }
     _local(name) { return this.varMap.get(name); }
+    // 尾递归自调用识别：直接 return f(...)（可带括号/类型断言）。仅顶层函数、参数为纯标识符、
+    // 未被闭包捕获、不用 arguments/默认值/rest 时优化；其它形态保持普通递归（语义不变）。
+    _tailUnwrap(n) {
+        while (n && (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n)
+            || ts.isTypeAssertionExpression(n) || ts.isSatisfiesExpression(n))) n = n.expression;
+        return n;
+    }
+    _tailReturnCall(expr) {
+        const e = this._tailUnwrap(expr);
+        return e && ts.isCallExpression(e) ? e : null;
+    }
+    _hasTailSelfReturn(node, fnName) {
+        let found = false;
+        const tailExpr = (expr) => {
+            const e = this._tailUnwrap(expr);
+            if (!e) return false;
+            if (ts.isConditionalExpression(e)) return tailExpr(e.whenTrue) || tailExpr(e.whenFalse);
+            const c = ts.isCallExpression(e) ? e : null;
+            return !!(c && ts.isIdentifier(c.expression) && c.expression.text === fnName
+                && !c.questionDotToken && !c.arguments.some(a => ts.isSpreadElement(a)));
+        };
+        const walk = (n) => {
+            if (found || !n) return;
+            if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n)
+                || ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)
+                || ts.isConstructorDeclaration(n) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) return;
+            if (ts.isReturnStatement(n) && tailExpr(n.expression)) found = true;
+            ts.forEachChild(n, walk);
+        };
+        walk(node);
+        return found;
+    }
+    _tailCtxForFunc(f, isVoid, locals, needsArgs, capNames) {
+        if (!f || !f.body || f.name.text === "__module_init") return null;
+        if (isVoid) return null;
+        if (capNames && capNames.length) return null;               // 参数/局部被闭包捕获：循环重用槽位会破坏闭包语义
+        if (needsArgs || (this._fnArgs && this._fnArgs.has(f.name.text))) return null;
+        const params = f.parameters;
+        if (params.length > 4) return null;
+        for (const p of params) {
+            if (!ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken) return null;
+            if (p.name.text === "this") return null;
+        }
+        if (!this._hasTailSelfReturn(f.body, f.name.text)) return null;
+        return { fnName: f.name.text, emitName: this._fnName(f.name.text), nParams: params.length,
+                 localCount: locals.length, mode: this.mode, loopDepth: 0 };
+    }
+    _tailSelfCall(expr, ctx) {
+        if ((this._tryStack && this._tryStack.length) || (this._finallyStack && this._finallyStack.length)) return null;
+        const call = this._tailReturnCall(expr);
+        if (!call || call.questionDotToken || !ts.isIdentifier(call.expression)) return null;
+        const cname = call.expression.text;
+        if (this._fnName(cname) !== ctx.emitName) return null;
+        if (this._local(cname) !== undefined || (this.capMap && this.capMap.has(cname))) return null;
+        if (this.moduleGlobals && this.moduleGlobals.get(cname) !== undefined) return null;
+        if (call.arguments.some(a => ts.isSpreadElement(a))) return null;
+        if (call.arguments.length !== ctx.nParams) return null;
+        return call;
+    }
+    _tailExprHasCall(expr, ctx) {
+        const e = this._tailUnwrap(expr);
+        if (!e) return false;
+        if (ts.isConditionalExpression(e)) return this._tailExprHasCall(e.whenTrue, ctx) || this._tailExprHasCall(e.whenFalse, ctx);
+        return !!this._tailSelfCall(e, ctx);
+    }
+    _emitTailBindBr(call, ctx, tagged) {
+        const M = this.m;
+        for (const a of call.arguments) { if (tagged) this.emitTaggedExpr(a); else this.emitExpr(a); }
+        for (let i = ctx.nParams - 1; i >= 0; i--) M.localSet(i);   // 实参已全部求值：逆序写回形参槽
+        M.br(this.depth - ctx.loopDepth);
+    }
+    // 发射一个处于尾位置的值表达式；自调用分支 br 回循环顶，其它分支压入值。
+    _emitTailValueOrBr(expr, ctx, tagged) {
+        const e = this._tailUnwrap(expr);
+        if (e && ts.isConditionalExpression(e) && this._tailExprHasCall(e, ctx)) {
+            if (tagged) this.emitCondI32(e.condition); else this.emitCondition(e.condition);
+            this.m.ifBlock(tagged ? "i64" : "f64"); this.depth++;
+            this._emitTailValueOrBr(e.whenTrue, ctx, tagged);
+            this.m.else_();
+            this._emitTailValueOrBr(e.whenFalse, ctx, tagged);
+            this.depth--; this.m.end();
+            return;
+        }
+        const call = this._tailSelfCall(e, ctx);
+        if (call) { this._emitTailBindBr(call, ctx, tagged); return; }
+        if (tagged) this.emitTaggedExpr(expr); else this.emitExpr(expr);
+    }
+    _emitTailReturn(s, tagged) {
+        const ctx = this._tailCtx;
+        if (!ctx || ctx.mode !== this.mode) return false;
+        if ((this._tryStack && this._tryStack.length) || (this._finallyStack && this._finallyStack.length)) return false;
+        const direct = this._tailSelfCall(s.expression, ctx);
+        if (direct) { this._emitTailBindBr(direct, ctx, tagged); return true; }
+        const e = this._tailUnwrap(s.expression);
+        if (!e || !ts.isConditionalExpression(e) || !this._tailExprHasCall(e, ctx)) return false;
+        this._emitTailValueOrBr(e, ctx, tagged);
+        this.m.return_();
+        return true;
+    }
     // 取出并消费栈顶 label：一个 label 只修饰其直接子循环。嵌套循环 push 时各取各的。
     _curLabel() { return this._labelStack.length ? this._labelStack.pop() : null; }
 
@@ -1696,6 +1795,8 @@ class Emitter {
         const ownCapNames = f.parameters.map(p => p.name.text).concat(needsArgs0 ? ["arguments"] : []);
         const capNames = this.mode === "tagged"
             ? this._probeCaptured(f.body, ownCapNames, locals) : [];
+        const savedTailCtx = this._tailCtx;
+        const tailCtx = this._tailCtxForFunc(f, isVoid, locals, needsArgs0, capNames);
         const envDecls = capNames.length ? ["i32"] : [];
         const bitTmpDecls = this.mode === "num" ? ["i32"] : [];
         const decls = locals.map(() => vt).concat([vt, vt, vt]).concat(extra).concat(sT).concat(objPool).concat(restKeyPool)
@@ -1747,14 +1848,30 @@ class Emitter {
         this.depth = 0; this.labels = [];
         this._staticVars = this.mode === "tagged" ? this._computeStaticVars(f.body, f.parameters.map(p => p.name.text)) : new Map();
         if (this._fnArenaFreeThis) { this.m.globalGet(0); this.m.localSet(this._fnArenaSlot); }
-        if (this.mode === "tagged") { this._emitFnDeclClosures(f.body); this.emitTaggedBlock(f.body); }
-        else this.emitBlock(f.body);
         // 末尾非 return 且函数有返回值 → fallthrough 路径缺值（穷尽 switch/if-else 全 return）。
         // 合法代码不会到达；补 unreachable 满足 wasm 验证。
         // tagged：落空函数体 → return undefined（JS 语义；此前补 unreachable，合法代码 function f(){} 直接 trap）。
         const fLast = f.body.statements[f.body.statements.length - 1];
+        if (tailCtx) {
+            this.m.loop("void"); this.depth++;
+            tailCtx.loopDepth = this.depth;
+            this._tailCtx = tailCtx;
+            for (let i2 = f.parameters.length; i2 < f.parameters.length + locals.length; i2++) {   // 新激活：用户局部归零
+                if (this.mode === "num") this.m.f64Const(0); else this.m.i64Const(0);
+                this.m.localSet(i2);
+            }
+        }
+        if (this.mode === "tagged") { this._emitFnDeclClosures(f.body); this.emitTaggedBlock(f.body); }
+        else this.emitBlock(f.body);
+        if (tailCtx) {
+            this._tailCtx = savedTailCtx;
+            this.depth--; this.m.end();                                    // 尾递归循环尾
+            if (this.mode === "num" && !isVoid) this.m.unreachable();
+        } else {
+            this._tailCtx = savedTailCtx;
+        }
         if (this.mode === "tagged") { this._emitUndefined(); this.m.return_(); }
-        else if (!isVoid && !(fLast && ts.isReturnStatement(fLast))) this.m.unreachable();
+        else if (!isVoid && !(fLast && ts.isReturnStatement(fLast)) && !tailCtx) this.m.unreachable();
         this.m.endBody();
         this.m.exportFn(f.name.text, f.name.text);
         this.varMap.clear();
@@ -1923,6 +2040,7 @@ class Emitter {
     }
     _emitLambdaBody({ lam, fname, params, caps, astParams }) {
         const M = this.m;
+        const savedTailCtx = this._tailCtx; this._tailCtx = null;
         const savedMap = this.varMap, savedCap = this.capMap, savedBlk = this.blkLocal;
         const savedMode = this.mode, savedDepth = this.depth, savedStatic = this._staticVars;
         const savedEnvRef = this.envRef;
@@ -2031,6 +2149,7 @@ class Emitter {
         const tramp = this._emitLambdaTrampoline(fname, params.length);
         const m0 = this._lamById.get(lam);
         if (m0) { m0.tableSlot = tramp.slot; m0.trampFunc = tramp.func; }
+        this._tailCtx = savedTailCtx;
         /* meta.tableSlot 已就绪 → 后续 _emitLambdaNew 写闭包值时可用。 */
     }
     /* 闭包体蹦床：统一签名 (env:i32, a0..a4:i64) → i64，供 C 侧 call_indirect 按
@@ -2503,8 +2622,9 @@ class Emitter {
         // 动态派发/提取值等无 provider 的调用由 _assertNoArgsProviderTarget 另守 loud。
         this._mSaved = {
             mode: this.mode, varMap: this.varMap, capMap: this.capMap, capList: this.capList, capListActive: this.capListActive,
-            blkLocal: this.blkLocal, depth: this.depth, labels: this.labels, labelStack: this._labelStack, curClass: this._curClass, curClassObj: this._curClassObj, staticVars: this._staticVars, envLocal: this.envLocal, envRef: this.envRef, fnVars: this._fnVars,
+            blkLocal: this.blkLocal, depth: this.depth, labels: this.labels, labelStack: this._labelStack, curClass: this._curClass, curClassObj: this._curClassObj, staticVars: this._staticVars, envLocal: this.envLocal, envRef: this.envRef, fnVars: this._fnVars, tailCtx: this._tailCtx,
         };
+        this._tailCtx = null;
         this.mode = "tagged";
         this._fnVoid = !!isVoid;
         const nParams = 1 + params.length;
@@ -2629,6 +2749,7 @@ class Emitter {
         this._labelStack = s.labelStack; this._curClass = s.curClass; this._curClassObj = s.curClassObj;
         this._staticVars = s.staticVars; this.envLocal = s.envLocal; this.envRef = s.envRef;
         this._fnVars = new Set();   // 方法体自身作用域（内层 lambda 各自再包一层）
+        this._tailCtx = s.tailCtx;
     }
     emitBlock(node) { for (const s of node.statements) this.emitStmt(s); }
 
@@ -2661,6 +2782,7 @@ class Emitter {
             return;
         }
         if (ts.isReturnStatement(s)) {
+            if (this._emitTailReturn(s, false)) return;
             if (s.expression) this.emitExpr(s.expression);
             this.m.return_();
             return;
