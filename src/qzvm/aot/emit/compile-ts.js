@@ -470,7 +470,8 @@ function compileTS(input, outWasm, opts = {}) {
             if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)
                 && n.expression.name.text === "hasOwnProperty") usesKeyOrder = true;
             if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression)
-                && n.expression.expression.text === "Object" && /^(defineProperty|defineProperties)$/.test(n.expression.name.text)) usesDynAcc = true;
+                && ((n.expression.expression.text === "Object" && /^(defineProperty|defineProperties)$/.test(n.expression.name.text))
+                    || (n.expression.expression.text === "Reflect" && n.expression.name.text === "defineProperty"))) usesDynAcc = true;
             if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression)
                 && n.expression.expression.text === "Object" && /^(freeze|seal|preventExtensions)$/.test(n.expression.name.text)) usesFreeze = true;
             if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression)
