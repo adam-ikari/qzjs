@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-29T13:19:56"
+updated: "2026-12-29T14:09:31"
 ---
 
 <!-- compiled_truth -->
@@ -54,6 +54,9 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **符号键属性语义跨档对齐（batch 52，2026-12-29）**：host 用 `symProps` 记录（`kind:"data"/"acc"` + w/e/c + 闭包/宿主函数引用）并叠加 frozen/sealed/nonext 有效态；guest 用 `qz_symprop_t` 旁表（off + JSValue symbol 键 + 描述符/访问器），随 `__set_fields`/destroy 清理并在 `qz_pojo_fill_props` 物化、`qz_pojo_clear_props` 清除（`JS_GPN_SYMBOL_MASK`）。两档统一支持 symbol 的 `defineProperty/defineProperties/Reflect.defineProperty/getOwnPropertyDescriptor(s)`、accessor get/set、delete/configurable/frozen 规则、`in`/`hasOwn`、spread/rest、`Object.assign`/`obj_merge`；POJO spread 快路径由槽 memcpy 后追加 `qz.merge_symbols(dst,src)`（consts/qzvm/guest 三处 ABI 同步）复制 own enumerable symbol（getter 求值，目标为 data 属性）。动态元素写入错误检查（`_emitStoreElem`）补 block depth 记账，确保冻结对象写入 TypeError 可被 try/catch 捕获。新增 `audit_corpus52.js` 纳入 `e2e_esemantics`。
+
+
+- **Reflect 属性操作跨档对齐（batch 54，2026-12-29）**：host 与 guest 的 `Reflect.set/deleteProperty/get/has/ownKeys/getOwnPropertyDescriptor/preventExtensions/isExtensible` 均支持 POJO/类实例内存与类原型链，覆盖字符串/symbol 键、访问器自定义 receiver、writable/configurable/frozen/sealed/non-extensible、Error name/message/stack、`Object.prototype` 回落。host 内存写入走旁表/槽，宿主对象字面量访问器用 `__qzClo` 直调 wasm 闭包保留 receiver；guest 字面量访问器对象句柄额外定义真实 JS accessor（`JS_DefinePropertyGetSet`）并保留 `g_accs` 供自定义 receiver 直调。`typeof` 对 symbol 句柄返回 `"symbol"`；`usesKeyOrder` 覆盖 Reflect 反射 API；数组 `Reflect.set/deleteProperty` 写回 wasm 块。`audit_corpus54.js` 25 例两档对齐。
 
 
 ## Timeline
@@ -240,4 +243,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 52 完成 symbol-key 属性语义跨档对齐：symProps/qz_symprop_t 描述符表、defineProperty(s)/gOPD(s)、accessor、delete/freeze、in/hasOwn、spread/rest/assign/obj_merge 复制 symbol，新增 qz.merge_symbols；_emitStoreElem 修正 try/catch 块深度；corpus52 9 例 + e2e 46/46 通过"
   source: src/qzvm/aot/qzvm.js src/qzvm/guest_entry.c src/qzvm/aot/emit/tagged.js src/qzvm/aot/emit/consts.js test/aot-corpus/audit_corpus52.js
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T14:09:31
+  kind: decision
+  summary: "batch 54：Reflect 属性语义跨档对齐（set/delete/get/has/ownKeys/gOPD/extensible + 字面量访问器 + 数组写回）"
+  source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/{tagged,compile-ts}.js + test/aot-corpus/audit_corpus54.js + test/m6b-poc/e2e_esemantics.mjs"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T14:09:31
+  kind: decision
+  summary: "batch 54 完成 Reflect 属性语义跨档对齐：host/guest Reflect.set/deleteProperty/get/has/ownKeys/gOPD/preventExtensions/isExtensible 覆盖 POJO/类实例/类原型/Error/宿主对象字面量访问器、symbol 与字符串键、receiver、frozen/sealed/nonext；guest 字面量访问器补真实 JS accessor + g_accs 字节查找；数组 Reflect.set/deleteProperty 写回；typeof symbol 与 usesKeyOrder/Reflect 覆盖；audit_corpus54 25 例 + e2e_esemantics 71/71 + 全量 corpus 0 diff + test_aot + test_m6b_e2e + test_inmodule_guest_e2e 全 PASS"
+  source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/{tagged,compile-ts}.js + test/aot-corpus/audit_corpus54.js + test/m6b-poc/e2e_esemantics.mjs"
   affects: [aot-cross-tier-semantics]

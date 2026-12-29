@@ -1480,10 +1480,10 @@ function makeQzvm(strings, opts) {
     propFlags.set(tagKey, { w: true, c: cf });
     dynAcc.set(tagKey, { g, s: st });
   };
-  const deleteMemProp = (off0, name, inst) => {
+  const deleteMemProp = (off0, name, inst, soft) => {
     const cur = hostPropState(off0, name, inst);
     if (cur && cur.exists && !cur.c) {
-      throwValue(new TypeError("Cannot delete property '" + name + "' of object"));
+      if (!soft) throwValue(new TypeError("Cannot delete property '" + name + "' of object"));
       return false;
     }
     if (!cur || !cur.exists) return true;
@@ -1506,6 +1506,182 @@ function makeQzvm(strings, opts) {
     syncDynAcc();
     if (dynAcc.has(off0 + "|" + key)) applyAccessorDesc(off0, key, desc, inst);
     else applyValueDesc(off0, key, desc, inst);
+  };
+  // ── Reflect 属性语义（POJO/实例/宿主/类原型） ──────────────────────────
+  const SYM_META_NAMES = ["iterator", "asyncIterator", "toPrimitive", "toStringTag", "hasInstance",
+    "isConcatSpreadable", "species", "match", "replace", "search", "split", "matchAll", "unscopables"];
+  const symMetaName = (key) => {
+    if (typeof key !== "symbol" || !globalThis.Symbol) return null;
+    for (const nm of SYM_META_NAMES) if (globalThis.Symbol[nm] === key) return "@@" + nm;
+    return null;
+  };
+  const callAccGetter = (g, recv) => {
+    if (g === undefined) return TAG;
+    const ug = BigInt.asUintN(64, g);
+    if (ug >> 48n === CLO_HI) return closureCall(g, TAG, TAG, TAG, TAG, undefined, recv);
+    return ret(handles[idxOf(g)].call(toJS(recv)));
+  };
+  const callAccSetter = (s, recv, val) => {
+    if (s === undefined) return false;
+    const us = BigInt.asUintN(64, s);
+    if (us >> 48n === CLO_HI) closureCall(s, val, TAG, TAG, TAG, undefined, recv);
+    else handles[idxOf(s)].call(toJS(recv), toJS(val));
+    return true;
+  };
+  const defineDataOnReceiver = (recvH, key, val) => {
+    const ur = BigInt.asUintN(64, recvH), hi = ur >> 48n, offR = Number(ur & MASK32);
+    if ((hi === TAG_HI && offR >= 8) || hi === INST_HI) {
+      const instR = hi === INST_HI;
+      if (typeof key === "symbol") {
+        const st = symPropState(offR, key, instR);
+        if (st.exists) {
+          if (st.isAcc || !st.w) return false;
+          st.rec.v = val;
+          return true;
+        }
+        syncProt();
+        if (frozen.has(offR) || sealed.has(offR) || nonExt.has(offR)) return false;
+        symBucket(offR).set(key, { kind: "data", v: val, w: true, e: true, c: true });
+        return true;
+      }
+      const cur = hostPropState(offR, key, instR);
+      if (cur && cur.exists) {
+        if (cur.isAcc || !cur.w) return false;
+        if (cur.stack) { errStackSetTagged(offR, val, instR); return true; }
+        applyValueDesc(offR, key, { value: toJS(val) }, instR);
+        return true;
+      }
+      syncProt();
+      if (frozen.has(offR) || sealed.has(offR) || nonExt.has(offR)) return false;
+      applyValueDesc(offR, key, { value: toJS(val), writable: true, enumerable: true, configurable: true }, instR);
+      return true;
+    }
+    if (hi === HOST_HI) {
+      const o = handles[offR];
+      if (o === null || (typeof o !== "object" && typeof o !== "function")) return false;
+      const d = Object.getOwnPropertyDescriptor(o, key);
+      if (d) {
+        if (("get" in d || "set" in d) || !d.writable) return false;
+        return Reflect.defineProperty(o, key, { value: toJS(val) });
+      }
+      return Reflect.defineProperty(o, key, { value: toJS(val), writable: true, enumerable: true, configurable: true });
+    }
+    return false;
+  };
+  const reflectSetMem = (target, keyRaw, val, hasRecv, recvH) => {
+    const ut = BigInt.asUintN(64, target), hi = ut >> 48n, off = Number(ut & MASK32);
+    if (!((hi === TAG_HI && off >= 8) || hi === INST_HI)) return false;
+    const inst = hi === INST_HI;
+    const key = toJS(keyRaw);
+    const rh = hasRecv ? recvH : target;
+    if (typeof key === "symbol") {
+      const st = symPropState(off, key, inst);
+      if (st.exists) {
+        if (st.isAcc) { if (st.s === undefined) return false; return callAccSetter(st.s, rh, val); }
+        if (!st.w) return false;
+        return defineDataOnReceiver(rh, key, val);
+      }
+      if (inst && classMeta && mem) {
+        const sn = symMetaName(key);
+        if (sn) {
+          const clsId = new DataView(mem.buffer).getInt32(off, true);
+          let c = classMeta[clsId];
+          while (c) {
+            const s = own(c.setters, sn), g = own(c.getters, sn), m = own(c.methods, sn);
+            if (s || g) {
+              if (s) {
+                const fn = exportsRef && exportsRef[s.name];
+                if (typeof fn !== "function") throw new Error("Reflect.set: 类 setter 导出缺失 " + s.name);
+                if (s.usesArgs && exportsRef.qzs_setargs) exportsRef.qzs_setargs(arrWriteback([toJS(val)]));
+                fn(rh, val, val, val, val);
+                return true;
+              }
+              return false;
+            }
+            if (m) return defineDataOnReceiver(rh, key, val);
+            c = chainNext(c);
+          }
+        }
+      }
+      return defineDataOnReceiver(rh, key, val);
+    }
+    const name = String(key);
+    if (name === "__proto__") {
+      const pd = Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");
+      if (pd && pd.set && !hostPropState(off, name, inst).exists) {
+        pd.set.call(toJS(rh), toJS(val));
+        return true;
+      }
+    }
+    syncDynAcc();
+    const acc = dynAcc.get(off + "|" + name);
+    if (acc) {
+      if (acc.s === undefined) return false;
+      return callAccSetter(acc.s, rh, val);
+    }
+    const cur = hostPropState(off, name, inst);
+    if (cur && cur.exists) {
+      if (cur.isAcc) {
+        if (cur.stack) {
+          if (hasRecv && BigInt.asUintN(64, recvH) !== BigInt.asUintN(64, target)) return false;
+          errStackSetTagged(off, val, inst);
+          return true;
+        }
+        if (cur.g === undefined && cur.s === undefined) return false;
+        if (cur.s === undefined) return false;
+        return callAccSetter(cur.s, rh, val);
+      }
+      if (!cur.w) return false;
+      return defineDataOnReceiver(rh, name, val);
+    }
+    if (inst && classMeta && mem) {
+      const clsId = new DataView(mem.buffer).getInt32(off, true);
+      let c = classMeta[clsId];
+      while (c) {
+        const s = own(c.setters, name), g = own(c.getters, name), m = own(c.methods, name);
+        if (s || g) {
+          if (s) {
+            const fn = exportsRef && exportsRef[s.name];
+            if (typeof fn !== "function") throw new Error("Reflect.set: 类 setter 导出缺失 " + s.name);
+            if (s.usesArgs && exportsRef.qzs_setargs) exportsRef.qzs_setargs(arrWriteback([toJS(val)]));
+            fn(rh, val, val, val, val);
+            return true;
+          }
+          return false;
+        }
+        if (m) return defineDataOnReceiver(rh, name, val);
+        c = chainNext(c);
+      }
+    }
+    const pd = Object.getOwnPropertyDescriptor(Object.prototype, name);
+    if (pd && ("get" in pd || "set" in pd)) {
+      if (!pd.set) return false;
+      pd.set.call(toJS(rh), toJS(val));
+      return true;
+    }
+    if (pd && pd.writable === false) return false;
+    return defineDataOnReceiver(rh, name, val);
+  };
+  const reflectDeleteMem = (target, keyRaw) => {
+    const ut = BigInt.asUintN(64, target), hi = ut >> 48n, off = Number(ut & MASK32);
+    if (!((hi === TAG_HI && off >= 8) || hi === INST_HI)) return true;
+    const inst = hi === INST_HI;
+    const key = toJS(keyRaw);
+    if (typeof key === "symbol") {
+      const st = symPropState(off, key, inst);
+      if (!st.exists) return true;
+      if (!st.c) return false;
+      symBucket(off).delete(key);
+      return true;
+    }
+    const name = String(key);
+    const cur = hostPropState(off, name, inst);
+    if (!cur || !cur.exists) return true;
+    if (!cur.c) return false;
+    if (!deleteMemProp(off, name, inst, true)) return false;
+    if (name === "stack" && errStackIsInst(off, inst)) { syncErrStack(); errStackState.set(off, null); }
+    syncOrder(); { const l = orderMap.get(off); if (l) { const ix = l.indexOf(name); if (ix >= 0) l.splice(ix, 1); } }
+    return true;
   };
   const api = {
     // POJO 分配：返回 wasm 内存偏移（裸 i32），字段由 wasm i64.store 写入（零跨界）
@@ -2231,8 +2407,14 @@ function makeQzvm(strings, opts) {
     obj_accessor: (o, k, g, s2) => {
       const name = strings[k], obj = handles[idxOf(o)], opt = {};
       const selfOf = function () { return (this && typeof this === "object" && this !== globalThis) ? tagHandle(this) : TAG; };
-      if (BigInt.asUintN(64, g) >> 48n === CLO_HI) opt.get = function () { return toJS(closureCall(g, TAG, TAG, TAG, TAG, undefined, selfOf.call(this))); };
-      if (BigInt.asUintN(64, s2) >> 48n === CLO_HI) opt.set = function (v) { closureCall(s2, ret(v), TAG, TAG, TAG, undefined, selfOf.call(this)); };
+      if (BigInt.asUintN(64, g) >> 48n === CLO_HI) {
+        opt.get = function () { return toJS(closureCall(g, TAG, TAG, TAG, TAG, undefined, selfOf.call(this))); };
+        opt.get.__qzClo = g;
+      }
+      if (BigInt.asUintN(64, s2) >> 48n === CLO_HI) {
+        opt.set = function (v) { closureCall(s2, ret(v), TAG, TAG, TAG, undefined, selfOf.call(this)); };
+        opt.set.__qzClo = s2;
+      }
       if (opt.get || opt.set) Object.defineProperty(obj, name, { get: opt.get, set: opt.set, configurable: true, enumerable: true });
     },
     // {..src}：把 src 的自有可枚举键按**键序**补登记到 dst（已存在保持原位、新键追加 = JS 语义）
@@ -2476,15 +2658,19 @@ function makeQzvm(strings, opts) {
         if (typeof fn2 !== "function") throw new Error("builtin_spread: 非函数 " + strings[a0]);
         return ret(fn2.apply(null, toJS(a1)));
       }
-      // Object.freeze/seal/preventExtensions/isFrozen/isSealed/isExtensible：就地作用于 POJO/实例（旁表写保护）
-      if (/^Object\.(freeze|seal|preventExtensions|isFrozen|isSealed|isExtensible)$/.test(name) && a0 !== undefined) {
+      // Object/Reflect.freeze/seal/preventExtensions/isFrozen/isSealed/isExtensible：就地作用于 POJO/实例（旁表写保护）
+      if (/^(Object|Reflect)\.(freeze|seal|preventExtensions|isFrozen|isSealed|isExtensible)$/.test(name) && a0 !== undefined) {
         const h = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
-        if ((h === TAG_HI && off0 >= 8) || h === INST_HI) {
+        const isReflectOp = name.startsWith("Reflect.");
+        if (isReflectOp && name !== "Reflect.isExtensible" && name !== "Reflect.preventExtensions") {
+          // Reflect 只有 isExtensible/preventExtensions；其余落到通用反射路径
+        } else if ((h === TAG_HI && off0 >= 8) || h === INST_HI) {
           syncProt();
-          const op2 = name.slice(7);
+          const op2 = name.slice(name.indexOf(".") + 1);
           if (op2 === "isFrozen") return boxBool(frozen.has(off0));
           if (op2 === "isSealed") return boxBool(frozen.has(off0) || sealed.has(off0));
           if (op2 === "isExtensible") return boxBool(!(frozen.has(off0) || sealed.has(off0) || nonExt.has(off0)));
+          if (op2 === "preventExtensions" && isReflectOp) { nonExt.add(off0); return boxBool(true); }
           if (op2 === "freeze") { frozen.add(off0); sealed.add(off0); nonExt.add(off0); markAllProps(off0, false, false, h === INST_HI); return a0; }   // 既有属性：writable/configurable = false
           if (op2 === "seal") { sealed.add(off0); nonExt.add(off0); markAllProps(off0, undefined, false, h === INST_HI); return a0; }                     // 既有属性：configurable = false
           nonExt.add(off0); return a0;
@@ -2537,8 +2723,8 @@ function makeQzvm(strings, opts) {
           return boxBool(true);
         }
       }
-      // Object.getOwnPropertyDescriptor(o, k)：POJO/实例 → 组装描述符（含 writable/configurable/enumerable）
-      if (name === "Object.getOwnPropertyDescriptor" && a0 !== undefined) {
+      // Object/Reflect.getOwnPropertyDescriptor(o, k)：POJO/实例 → 组装描述符（含 writable/configurable/enumerable）
+      if ((name === "Object.getOwnPropertyDescriptor" || name === "Reflect.getOwnPropertyDescriptor") && a0 !== undefined) {
         const h0 = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
         if ((h0 === TAG_HI && off0 >= 8) || h0 === INST_HI) {
           const raw0 = toJS(a1);
@@ -2652,25 +2838,131 @@ function makeQzvm(strings, opts) {
             return ret(nums2.concat(out2.filter(k2 => !isIx(k2)))); }
         }
       }
+      // Reflect.has：POJO/实例 → 自有内存表 + 类原型链（含显式 undefined / 非枚举）
+      if (name === "Reflect.has" && a0 !== undefined) {
+        const h = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
+        if ((h === TAG_HI && off0 >= 8) || h === INST_HI) {
+          const inst = h === INST_HI;
+          const key = toJS(a1);
+          if (typeof key === "symbol") {
+            if (symPropState(off0, key, inst).exists) return boxBool(true);
+            if (inst && classMeta && mem) {
+              const sn = symMetaName(key);
+              if (sn) {
+                let c = classMeta[new DataView(mem.buffer).getInt32(off0, true)];
+                while (c) {
+                  if (own(c.getters, sn) || own(c.setters, sn) || own(c.methods, sn)) return boxBool(true);
+                  c = chainNext(c);
+                }
+              }
+            }
+            return boxBool(false);
+          }
+          const name2 = String(key);
+          const st = hostPropState(off0, name2, inst);
+          if (st && st.exists) return boxBool(true);
+          if (inst && classMeta && mem) {
+            const clsId = new DataView(mem.buffer).getInt32(off0, true);
+            if (name2 === "constructor") return boxBool(true);
+            let c = classMeta[clsId];
+            while (c) {
+              if (own(c.getters, name2) || own(c.setters, name2) || own(c.methods, name2)) return boxBool(true);
+              c = chainNext(c);
+            }
+            const ebp = classMeta[clsId] && classMeta[clsId].builtinParent;
+            if (ebp === "Error" && (name2 === "name" || name2 === "message")) return boxBool(true);
+          }
+          return boxBool(name2 in Object.prototype);
+        }
+      }
+      // Reflect.ownKeys：POJO/实例 → 真实自有字符串键 + 符号键（避免物化注入合成 hook）
+      if (name === "Reflect.ownKeys" && a0 !== undefined) {
+        const h = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
+        if ((h === TAG_HI && off0 >= 8) || h === INST_HI) {
+          syncExtras(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); syncOrder();
+          const ord0 = orderMap.get(off0) || [];
+          const dv2 = mem ? new DataView(mem.buffer) : null;
+          const size2 = dv2 ? dv2.getInt32(off0 + 4, true) : 0;
+          const out2 = [];
+          if (errStackActive(off0, h === INST_HI)) out2.push("stack");
+          for (const [n, idx] of fieldEntries) {
+            if (idx >= size2) continue;
+            if (typeof n === "string" && n.charCodeAt(0) === 35) continue;
+            if (BigInt.asUintN(64, dv2.getBigInt64(off0 + idx, true)) !== TAG || ord0.indexOf(n) >= 0 || nonEnum.has(off0 + "|" + n)) out2.push(n);
+          }
+          for (const [k] of extras) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0) out2.push(k.slice(bar + 1)); }
+          { syncDynAcc(); for (const k of dynAcc.keys()) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0 && out2.indexOf(k.slice(bar + 1)) < 0) out2.push(k.slice(bar + 1)); } }
+          if (errStackIsInst(off0, h === INST_HI) && !errStackActive(off0, h === INST_HI)) { syncOrder(); const oo = orderMap.get(off0); const si = out2.indexOf("stack"); if (si >= 0 && oo && oo.indexOf("stack") > 0) { out2.splice(si, 1); out2.push("stack"); } }
+          const isIx = (k2) => /^(0|[1-9]\d*)$/.test(k2) && Number(k2) < 4294967295;
+          const nums2 = out2.filter(isIx).sort((x2, y2) => Number(x2) - Number(y2));
+          const strKeys = nums2.concat(out2.filter(k2 => !isIx(k2)));
+          syncSym();
+          const mSym = symProps.get(off0);
+          const symKeys = [];
+          if (mSym) for (const sy of mSym.keys()) { if (symPropState(off0, sy, h === INST_HI).exists) symKeys.push(sy); }
+          return ret(strKeys.concat(symKeys));
+        }
+      }
+      // Reflect.get：宿主对象自有访问器 + 自定义 receiver → 直接按原始 receiver 调闭包
+      if (name === "Reflect.get" && a0 !== undefined && (BigInt.asUintN(64, a0) >> 48n) === HOST_HI && n >= 3) {
+        const obj = handles[idxOf(a0)], key = toJS(a1);
+        if (obj && typeof obj === "object") {
+          const d = Object.getOwnPropertyDescriptor(obj, key);
+          if (d && d.get) {
+            if (d.get.__qzClo !== undefined) return closureCall(d.get.__qzClo, TAG, TAG, TAG, TAG, undefined, a2);
+            return ret(d.get.call(toJS(a2)));
+          }
+        }
+      }
       // Reflect.set / Reflect.deleteProperty：目标为 POJO/实例 → 就地改（物化副本无效）
       if ((name === "Reflect.set" || name === "Reflect.deleteProperty") && a0 !== undefined) {
         const h0 = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
         if ((h0 === TAG_HI && off0 >= 8) || h0 === INST_HI) {
-          const key = String(toJS(a1));
-          const slotOf = (nm) => { const e2 = fieldEntries.find(([n]) => n === nm); return (e2 && mem && new DataView(mem.buffer).getInt32(off0 + 4, true) >= e2[1] + 8) ? e2[1] : -1; };
-          const so = slotOf(key);
-          if (name === "Reflect.set") {
-            const val = bitsOf(toJS(a2));
-            if (key === "stack" && errStackActive(off0, h0 === INST_HI)) { errStackSetTagged(off0, val, h0 === INST_HI); return boxBool(true); }
-            if (so >= 0) new DataView(mem.buffer).setBigInt64(off0 + so, val, true);
-            else { syncExtras(); extras.set(off0 + "|" + key, val); }
+          if (name === "Reflect.set") return boxBool(reflectSetMem(a0, a1, bitsOf(toJS(a2)), n >= 4, a3));
+          return boxBool(reflectDeleteMem(a0, a1));
+        }
+        if (name === "Reflect.set" && h0 === HOST_HI) {
+          const obj = handles[off0], key = toJS(a1);
+          if (obj && typeof obj === "object") {
+            const d = Object.getOwnPropertyDescriptor(obj, key);
+            if (d && d.set) {
+              if (d.set.__qzClo !== undefined) closureCall(d.set.__qzClo, a2, TAG, TAG, TAG, undefined, n >= 4 ? a3 : a0);
+              else d.set.call(toJS(n >= 4 ? a3 : a0), toJS(a2));
+              return boxBool(true);
+            }
+            if (d && (("get" in d) || !d.writable)) return boxBool(false);
+            if (n >= 4) {
+              if (!d && !Object.isExtensible(obj)) return boxBool(false);
+              return boxBool(defineDataOnReceiver(a3, key, bitsOf(toJS(a2))));
+            }
+          }
+        }
+        if (h0 === 0x7ffbn) {
+          if (name === "Reflect.set" && n < 4) {
+            const kk = toJS(a1);
+            if (typeof kk === "string") setIndexImpl(a0, a1, a2);
+            else if (typeof kk === "number") {
+              const arr = arrRead(a0);
+              const i2 = Number(kk);
+              while (arr.length <= i2) arr.push(undefined);
+              arr[i2] = toJS(a2);
+              arrSetInPlace(a0, arr);
+            } else {
+              const arr = arrRead(a0);
+              arr[kk] = toJS(a2);
+              arrSetInPlace(a0, arr);
+            }
             return boxBool(true);
           }
-          if (key === "stack" && errStackIsInst(off0, h0 === INST_HI)) { syncErrStack(); errStackState.set(off0, null); }
-          if (so >= 0) new DataView(mem.buffer).setBigInt64(off0 + so, TAG, true);
-          else { syncExtras(); extras.delete(off0 + "|" + key); }
-          syncOrder(); { const l = orderMap.get(off0); if (l) { const ix = l.indexOf(key); if (ix >= 0) l.splice(ix, 1); } }
-          return boxBool(true);
+          if (name === "Reflect.deleteProperty") {
+            const kk = toJS(a1);
+            if (typeof kk === "string" || typeof kk === "number" || typeof kk === "symbol") {
+              const arr = arrRead(a0);
+              const ok = delete arr[kk];
+              arrSetInPlace(a0, arr);
+              return boxBool(!!ok);
+            }
+          }
         }
       }
       if (name === "Reflect.construct" && a0 !== undefined) {   // Reflect.construct(用户类, argsArray) → wasm 实例

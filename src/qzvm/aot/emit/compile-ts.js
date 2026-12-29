@@ -464,7 +464,8 @@ function compileTS(input, outWasm, opts = {}) {
                 && /^(Object|JSON)$/.test(n.expression.expression.text)
                 && /^(keys|values|entries|assign|fromEntries|getOwnPropertyNames|getOwnPropertyDescriptor|getOwnPropertyDescriptors|stringify|hasOwn)$/.test(n.expression.name.text)) usesKeyOrder = true;
             if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression)
-                && n.expression.expression.text === "Reflect" && n.expression.name.text === "ownKeys") usesKeyOrder = true;
+                && n.expression.expression.text === "Reflect"
+                && /^(ownKeys|has|getOwnPropertyDescriptor|getOwnPropertyDescriptors|getOwnPropertyNames)$/.test(n.expression.name.text)) usesKeyOrder = true;
             if (ts.isForInStatement(n) || ts.isSpreadAssignment(n)) usesKeyOrder = true;
             if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InKeyword) usesKeyOrder = true;   // `k in o` 需要显式 undefined 自有键存在性
             if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)
