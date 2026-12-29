@@ -774,8 +774,7 @@ class Emitter {
 
     _emitPropReadFromLocal(base, name) {
         const M = this.m;
-        if (name === "stack") { M.localGet(base); M.call("qz.err_stack"); return; }   // Error 族 .stack → 宿主合成
-        if (name === "name" || name === "message") {    // Error 子类 name/message 默认继承自 Error.prototype（非自有），必须走 prop_get
+        if (name === "name" || name === "message" || name === "stack") {    // Error 子类 name/message/stack：自有访问器/原型继承，必须走 prop_get
             M.localGet(base); M.i32Const(this._strId(name)); M.call("qz.prop_get"); return;
         }
         if (name === "constructor") {                    // 实例 .constructor → 类对象（JS 语义）；非实例退回宿主 prop_get
@@ -924,6 +923,13 @@ class Emitter {
         const pname = ts.isPrivateIdentifier(left.name) && this._curClass
             ? "#" + this._curClass + "#" + left.name.text : left.name.text;
         M.localGet(recvLocal); M.localSet(t.v);             // 接收者
+        if (pname === "stack") {
+            M.localGet(t.v); M.i32Const(this._strId(pname)); M.localGet(t.w); M.call("qz.prop_set");
+            this._emitErrCheck(false);
+            M.localGet(t.w);
+            this._expLeave();
+            return;
+        }
         // POJO(0x7FF9|off) / 类实例(0x7FFE|off) 且字段在实例尺寸内 → 直接内存 store。
         // 走宿主 qz.set_index 是每次 ~1µs 的跨界，`new C(); b.v = 1` 的热路径慢 300 倍的主因。
         // 越界或别的 tag（宿主对象/数组/字符串）仍回落宿主，语义不变。
