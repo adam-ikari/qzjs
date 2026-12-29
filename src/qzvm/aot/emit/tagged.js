@@ -728,7 +728,12 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         M.ifBlock("i64");
         this._emitStrLitHandle("function");
         M.else_();
+        M.localGet(this.scratch); M.call("qz.is_symbol_host");
+        M.ifBlock("i64");
+        this._emitStrLitHandle("symbol");
+        M.else_();
         this._emitStrLitHandle("object");
+        M.end();
         M.end();
         M.else_();
         this._emitStrLitHandle("object");
