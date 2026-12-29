@@ -66,6 +66,7 @@ const QZ = {
   delete_index: { params: ["i64", "i64"], results: ["i64"] },           // delete o[k] / a[i]
   spread_order: { params: ["i64", "i64"], results: [] },   // {..src}: register src's key order into dst
   obj_merge: { params: ["i64", "i64"], results: [] },           // {...hostObj} materialized merge
+  merge_symbols: { params: ["i64", "i64"], results: [] },       // {...src} copy own enumerable symbol properties
   obj_new: { params: [], results: ["i64"] },                    // new host object (literal with methods/accessors)
   obj_accessor: { params: ["i64", "i32", "i64", "i64"], results: [] },   // defineProperty(get/set closure callbacks)
   object_set_method: { params: ["i64", "i32", "i64"], results: [] },     // object method (closure + self forwarding)
