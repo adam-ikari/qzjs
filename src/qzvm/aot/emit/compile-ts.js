@@ -1645,6 +1645,11 @@ function compileTS(input, outWasm, opts = {}) {
         }
         // 阶段1.5：收集类（登记方法/构造器签名）——须在发射体前
         if (emitClassesToWasm) em.collectClasses(clsStmts);
+        em.usesNonEnumProps = usesDynAcc;   // 展开须走 obj_merge（过滤非枚举）：defineProperty 或 Error 子类自有 message/cause
+        for (const cname0 of em._classList) {
+            const c0 = em.classes.get(cname0);
+            if (c0 && c0.parent && !em.classes.has(c0.parent) && /^(Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError)$/.test(c0.parent)) { em.usesNonEnumProps = true; break; }
+        }
         // 阶段1.5b：扫描 lambda（顶层函数体 + 类方法/构造器体 + 字段初值），登记 __lam_N 签名
         let lamSeq = 0;
         for (const st of fns) {

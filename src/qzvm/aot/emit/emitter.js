@@ -775,6 +775,9 @@ class Emitter {
     _emitPropReadFromLocal(base, name) {
         const M = this.m;
         if (name === "stack") { M.localGet(base); M.call("qz.err_stack"); return; }   // Error 族 .stack → 宿主合成
+        if (name === "name" || name === "message") {    // Error 子类 name/message 默认继承自 Error.prototype（非自有），必须走 prop_get
+            M.localGet(base); M.i32Const(this._strId(name)); M.call("qz.prop_get"); return;
+        }
         if (name === "constructor") {                    // 实例 .constructor → 类对象（JS 语义）；非实例退回宿主 prop_get
             M.localGet(base); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffen); M.i64Eq();
             if (this._emitNotMemBase(base)) { M.i32Eqz(); M.i32And(); }   // 类值（同 tag）不可 load [0] 当 clsId

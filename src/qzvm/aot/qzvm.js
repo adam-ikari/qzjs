@@ -1155,6 +1155,44 @@ function makeQzvm(strings, opts) {
       if (hi === HOST_HI) { handles[off][toJS(k)] = toJS(v); return; }   // 键原样（符号键可用）
       toJS(o)[toJS(k)] = toJS(v);
   };
+  // 内建错误族父类名（沿 classMeta.parent 找最近的 builtinParent）；用于 e.name/e.message 原型继承回落
+  const errBuiltinName = (clsId) => {
+    let c = classMeta && classMeta[clsId];
+    while (c) {
+      if (c.builtinParent && /^(Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError)$/.test(c.builtinParent)) return c.builtinParent;
+      c = c.parent != null ? classMeta[c.parent] : null;
+    }
+    return null;
+  };
+  // Object.defineProperty 值描述符：缺省属性按规范（新属性默认 false，既有属性保留原值），并互斥处理访问器表
+  const applyValueDesc = (off0, key, desc) => {
+    syncOrder(); syncExtras(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); syncPropFlags(); syncDynAcc();
+    const k = typeof key === "symbol" ? key : String(key);
+    const tagKey = off0 + "|" + k;
+    const e2 = typeof k === "string" ? fieldEntries.find(([n]) => n === k) : null;
+    const inSlot = !!(e2 && mem && new DataView(mem.buffer).getInt32(off0 + 4, true) >= e2[1] + 8);
+    const rawSlot = inSlot ? BigInt.asUintN(64, new DataView(mem.buffer).getBigInt64(off0 + e2[1], true)) : TAG;
+    const ord = orderMap.get(off0);
+    const explicit = !!(ord && ord.indexOf(k) >= 0) || nonEnum.has(tagKey);
+    const exists = (inSlot && rawSlot !== TAG) || explicit || extras.has(tagKey) || dynAcc.has(tagKey);
+    const prev = propFlags.get(tagKey);
+    const hasW = "writable" in desc, hasE = "enumerable" in desc, hasC = "configurable" in desc;
+    const w = hasW ? !!desc.writable : (exists ? (prev ? prev.w !== false : true) : false);
+    const c = hasC ? !!desc.configurable : (exists ? (prev ? prev.c !== false : true) : false);
+    const e = hasE ? !!desc.enumerable : (exists ? !nonEnum.has(tagKey) : false);
+    if (typeof k === "string") { let l = orderMap.get(off0); if (!l) { l = []; orderMap.set(off0, l); } if (l.indexOf(k) < 0) l.push(k); }
+    dynAcc.delete(tagKey);
+    if ("value" in desc) {
+      const val = bitsOf(desc.value);
+      if (inSlot) new DataView(mem.buffer).setBigInt64(off0 + e2[1], val, true);
+      else extras.set(tagKey, val);
+    } else if (!exists) {
+      if (inSlot) new DataView(mem.buffer).setBigInt64(off0 + e2[1], TAG, true);
+      else extras.set(tagKey, TAG);
+    }
+    if (e) nonEnum.delete(tagKey); else nonEnum.set(tagKey, true);
+    propFlags.set(tagKey, { w, c });
+  };
   const api = {
     // POJO 分配：返回 wasm 内存偏移（裸 i32），字段由 wasm i64.store 写入（零跨界）
     alloc: (nbytes) => { const off = bump; bump += nbytes; return off; },
@@ -1609,6 +1647,10 @@ function makeQzvm(strings, opts) {
         syncExtras();
         const x = extras.get(off + "|" + name);
         if (x !== undefined) return x;
+        if (name === "name" || name === "message") {                    // Error 子类：name/message 继承自 Error.prototype（非自有）
+          const erp = errBuiltinName(clsId);
+          if (erp) return name === "name" ? ret(erp) : ret("");
+        }
         {
           const clsId2 = mem ? new DataView(mem.buffer).getInt32(off, true) : -1;
           let c2 = classMeta && classMeta[clsId2];
@@ -1882,6 +1924,7 @@ function makeQzvm(strings, opts) {
       let dl = orderMap.get(dof); if (!dl) { dl = []; orderMap.set(dof, dl); }
       for (const k of srcList) {
         if (typeof k === "string" && k.charCodeAt(0) === 35) continue;
+        if (nonEnum.has(so + "|" + k)) continue;   // 非枚举自有属性不参与展开
         let present = extras.has(so + "|" + k);
         if (!present) { const fe2 = fieldEntries.find(([n]) => n === k);
           present = !!(fe2 && new DataView(mem.buffer).getInt32(so + 4, true) >= fe2[1] + 8
@@ -1950,6 +1993,13 @@ function makeQzvm(strings, opts) {
       syncOrder(); const nm = toJS(nameHandle); if (typeof nm !== "string") return;
       const l = orderMap.get(Number(u & MASK32)); if (!l) return;
       const ix = l.indexOf(nm); if (ix >= 0) l.splice(ix, 1);
+    },
+    field_non_enum: (v, sid) => {                 // 非枚举自有字段（Error message/cause）
+      const u = BigInt.asUintN(64, v), hi = u >> 48n;
+      if (!((hi === TAG_HI && Number(u & MASK32) >= 8) || hi === INST_HI)) return;
+      const nm = strings[sid]; if (typeof nm !== "string") return;
+      syncNonEnum(bumpRef ? Number(bumpRef.value) : -1);
+      nonEnum.set(Number(u & MASK32) + "|" + nm, true);
     },
     field_order_lit: (v, sid) => {                 // 编译期常量名单（\u0000 分隔，i32 字符串 id）
       const u = BigInt.asUintN(64, v), hi = u >> 48n;
@@ -2065,8 +2115,9 @@ function makeQzvm(strings, opts) {
         if ((hD === TAG_HI && offD >= 8) || hD === INST_HI) {
           const props = toJS(a1) || {};
           for (const key of Object.keys(props)) {
-            const desc = props[key] || {};
-            if (desc.get || desc.set) {   // 访问器描述符：注册 dynAcc（与 defineProperty 同路径）
+            const desc = props[key];
+            if (!desc || typeof desc !== "object") continue;
+            if ("get" in desc || "set" in desc) {   // 访问器描述符：注册 dynAcc（与 defineProperty 同路径）
               syncDynAcc();
               { if (typeof key === "string") { let l = orderMap.get(offD); if (!l) { l = []; orderMap.set(offD, l); } if (l.indexOf(key) < 0) l.push(key); } }
               const gv = desc.get, sv = desc.set;
@@ -2074,16 +2125,11 @@ function makeQzvm(strings, opts) {
               const sH = (sv && typeof sv === "function" && sv.__qzClo !== undefined) ? sv.__qzClo : (sv === undefined ? undefined : bitsOf(sv));
               dynAcc.set(offD + "|" + key, { g: gH, s: sH });
               syncPropFlags(); propFlags.set(offD + "|" + key, { w: true, c: desc.configurable !== false });
-              if (desc.enumerable === false) { syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); nonEnum.set(offD + "|" + key, true); }
+              syncNonEnum(bumpRef ? Number(bumpRef.value) : -1);
+              if (desc.enumerable === false) nonEnum.set(offD + "|" + key, true); else nonEnum.delete(offD + "|" + key);
               continue;
             }
-            if (typeof key === "string") { let l = orderMap.get(offD); if (!l) { l = []; orderMap.set(offD, l); } if (l.indexOf(key) < 0) l.push(key); }   // 插入序（物化/keys 顺序一致；此前值描述符不更新 orderMap → 物化键序错）
-            const val = bitsOf(desc.value);
-            const e2 = fieldEntries.find(([nn]) => nn === key);
-            if (e2 && mem && new DataView(mem.buffer).getInt32(offD + 4, true) >= e2[1] + 8) new DataView(mem.buffer).setBigInt64(offD + e2[1], val, true);
-            else { syncExtras(); extras.set(offD + "|" + key, val); }
-            if (desc.enumerable === false) { syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); nonEnum.set(offD + "|" + key, true); }
-            syncPropFlags(); propFlags.set(offD + "|" + key, { w: desc.writable !== false, c: desc.configurable !== false });
+            applyValueDesc(offD, key, desc);
           }
           return a0;
         }
@@ -2095,26 +2141,19 @@ function makeQzvm(strings, opts) {
         const key = toJS(a1), desc = toJS(a2) || {};
         if ((h === TAG_HI && off0 >= 8) || h === INST_HI || h === HOST_HI) {
           if (h === HOST_HI) { Object.defineProperty(handles[off0], key, desc); return a0; }
-          if (desc.get || desc.set) {                     // 访问器描述符：记入访问器表（POJO/实例读/写走宿主）
+          if ("get" in desc || "set" in desc) {           // 访问器描述符：记入访问器表（POJO/实例读/写走宿主）
             syncDynAcc();
             { if (typeof key === "string") { let l = orderMap.get(off0); if (!l) { l = []; orderMap.set(off0, l); } if (l.indexOf(key) < 0) l.push(key); } }   // 符号键不进插入序
             const gv = desc.get, sv = desc.set;
             const gH = (gv && typeof gv === "function" && gv.__qzClo !== undefined) ? gv.__qzClo : (gv === undefined ? undefined : bitsOf(gv));
             const sH = (sv && typeof sv === "function" && sv.__qzClo !== undefined) ? sv.__qzClo : (sv === undefined ? undefined : bitsOf(sv));
             dynAcc.set(off0 + "|" + key, { g: gH, s: sH });
-            syncPropFlags(); propFlags.set(off0 + "|" + key, { w: desc.writable !== false, c: desc.configurable !== false });
-          syncPropFlags(); propFlags.set(off0 + "|" + key, { w: desc.writable !== false, c: desc.configurable !== false });
-          if (desc.enumerable === false) { syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); nonEnum.set(off0 + "|" + key, true); }
+            syncPropFlags(); propFlags.set(off0 + "|" + key, { w: true, c: desc.configurable !== false });
+            syncNonEnum(bumpRef ? Number(bumpRef.value) : -1);
+            if (desc.enumerable === false) nonEnum.set(off0 + "|" + key, true); else nonEnum.delete(off0 + "|" + key);
             return a0;
           }
-          const val = bitsOf(desc.value);
-          const e2 = fieldEntries.find(([n]) => n === key);
-          if (e2 && mem && new DataView(mem.buffer).getInt32(off0 + 4, true) >= e2[1] + 8) new DataView(mem.buffer).setBigInt64(off0 + e2[1], val, true);
-          else { syncExtras(); extras.set(off0 + "|" + key, val); }
-          if (desc.enumerable === false) { syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); nonEnum.set(off0 + "|" + key, true); }   // 值描述符同样可能 non-enumerable
-          syncPropFlags(); propFlags.set(off0 + "|" + key, { w: desc.writable !== false, c: desc.configurable !== false });
-          syncPropFlags(); propFlags.set(off0 + "|" + key, { w: desc.writable !== false, c: desc.configurable !== false });
-          if (desc.enumerable === false) { syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); nonEnum.set(off0 + "|" + key, true); }
+          applyValueDesc(off0, key, desc);
           return a0;
         }
       }
@@ -2129,8 +2168,8 @@ function makeQzvm(strings, opts) {
             const raw = BigInt.asUintN(64, new DataView(mem.buffer).getBigInt64(off0 + e2[1], true));
             if (raw !== TAG) { has = true; val = toJS(raw); }
           }
-          if (!has) { syncOrder(); const ord0 = orderMap.get(off0); if (ord0 && ord0.indexOf(key) >= 0) { has = true; val = undefined; } }   // 显式 undefined 自有属性
           if (!has) { syncExtras(); if (extras.has(off0 + "|" + key)) { has = true; val = toJS(extras.get(off0 + "|" + key)); } }
+          if (!has) { syncOrder(); const ord0 = orderMap.get(off0); if (ord0 && ord0.indexOf(key) >= 0) { has = true; val = undefined; } }   // 显式 undefined 自有属性
           if (!has) return TAG;
           syncPropFlags(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1);
           const fl = propFlags.get(off0 + "|" + key) || {};
@@ -2170,8 +2209,8 @@ function makeQzvm(strings, opts) {
                 const raw = BigInt.asUintN(64, dv2.getBigInt64(off0 + e2[1], true));
                 if (raw !== TAG) { has = true; val = toJS(raw); }
               }
-              if (!has && (ord0.indexOf(key) >= 0 || nonEnum.has(off0 + "|" + key))) has = true;
               if (!has && extras.has(off0 + "|" + key)) { has = true; val = toJS(extras.get(off0 + "|" + key)); }
+              if (!has && (ord0.indexOf(key) >= 0 || nonEnum.has(off0 + "|" + key))) has = true;
               if (!has) continue;
               out[key] = { value: val, writable: fl.w !== false, enumerable: !nonEnum.has(off0 + "|" + key), configurable: fl.c !== false };
             }
