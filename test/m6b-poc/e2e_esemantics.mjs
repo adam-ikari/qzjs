@@ -42,6 +42,7 @@ const oracle = (src, fn) => {
 
 const corpus = [
   ...require('../../test/aot-corpus/audit_corpus48.js'),
+  ...require('../../test/aot-corpus/audit_corpus49.js'),
   { name: 'pojo-identity', fn: 'f', ts: `export function f(): any {
   const a: any = { x: 1 }, b: any = { x: 1 };
   const m: any = new Map();
