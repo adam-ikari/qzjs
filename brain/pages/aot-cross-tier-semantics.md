@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-29T15:09:18"
+updated: "2026-12-29T16:00:20"
 ---
 
 <!-- compiled_truth -->
@@ -61,6 +61,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **类值反射跨档对齐（batch 55，2026-12-29）**：host `qzvm.js` 与 guest `guest_entry.c` 为类值（host `0x7FFD` ctor handle / guest `0x7FFE|clsId`）补齐 V8 反射面：`Object.keys/values/entries/getOwnPropertyNames/getOwnPropertySymbols/getOwnPropertyDescriptor(s)/hasOwn/freeze/seal/preventExtensions/isFrozen/isSealed/isExtensible`、`Reflect.ownKeys/has/get/set/deleteProperty/getOwnPropertyDescriptor/preventExtensions/isExtensible`、`Object.assign`/spread 的类值源与目标。类元数据序列化新增 `nameStrId/ctorLen/staticOrder/staticFieldOrder`（header 52）；静态字段字节码/动态存储继续走旁表；host 用 `clsStateMap`/`clsDelSet`/`clsFnCache`，guest 用 `g_statics`/`g_static_del`/`g_clsflags`/`clsmeta` 查找，并在 `__set_clsmeta` 重新注入时重置全部按程序编号的类状态（同一 libqzvm 实例多程序测试不串味）。静态成员查找沿 `classMeta.parent`（含继承 getter/setter/method 的 receiver 语义）；删除写墓碑使父链成员透出；只读/冻结/密封按描述符拒绝写入或删除并抛 TypeError。emitter：`(this as any).x` 经运行期类值属性路径，不再折叠成定义类的静态读；类值目标属性写走 `prop_set`（host 新增 `object_set` 类值分流）；spread 对 `0x7FFE` 类值用 `is_clsvalue` 排除 slot 合并；`C.x=...`/`static_set` 后补 `_emitErrCheck`。新增 `is_clsvalue`（consts/qzvm/guest 三处）。新增 `audit_corpus55.js`（18 例，host `audit_diff` 与 guest probe 双档 0 diff），接入 `e2e_esemantics.mjs`（89/89）；`test_aot.js`、`test_m6b_e2e.sh`、`test_inmodule_guest_e2e.sh` 全绿。
+
+
+
+- **类值 defineProperty 跨档对齐（batch 56，2026-12-29）**：host `qzvm.js` 与 guest `guest_entry.c` 的类值自有属性统一为每类一张 canonical own-property 表（`clsStateMap.props` / `g_clsprops`），涵盖 `length`/`name`/`prototype`、静态字段/方法/访问器及 freeze/seal/extensible 状态；删除 `clsDefs`/`g_static_del`/`g_clsflags` 等补丁层。`Object.defineProperty`/`Object.defineProperties`/`Reflect.defineProperty` 按 V8 规则实现：新属性缺省 `w/e/c=false`，既有属性保留未给字段，non-configurable 校验（不可改 enumerable/configurable、不可 data↔accessor、writable=false 时 value 需 SameValue、accessor get/set 需同一函数值），data↔accessor 转换，`Reflect` Apply 失败返回 false、语法错误抛 TypeError，`Object.defineProperties` 先做全部描述符 ToPropertyDescriptor 校验再应用。guest 增加动态字符串键 intern 表，支持未出现在 emitter 字符串表中的运行期属性名；反射/枚举/展开/`Object.assign`/描述符读取均走同一张表。新增 `test/aot-corpus/audit_corpus56.js` 17 例并在 `e2e_esemantics` 注册。
 
 
 ## Timeline
@@ -271,4 +275,22 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 55：类值反射跨档对齐（静态字段/方法/访问器/符号/反射/冻结/删除父链透出/Object.assign/spread），__set_clsmeta 重置 guest 类状态；新增 audit_corpus55.js 18 例"
   source: batch 55
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T15:59:50
+  kind: decision
+  summary: "batch 56：类值 own-property canonical 表 + Object/Reflect.defineProperty 跨档对齐 + audit_corpus56 17 例"
+  source: "src/qzvm/aot/qzvm.js, src/qzvm/guest_entry.c, test/aot-corpus/audit_corpus56.js"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T15:59:50
+  kind: decision
+  summary: "batch 56 类值 property 表收拢为 canonical own-property 表；host/guest defineProperty/defineProperties/Reflect.defineProperty 对齐 V8，guest 支持动态属性名；audit_corpus56 17/17 + 全量 corpus/e2e/test_aot 通过"
+  source: "CHANGELOG.md batch56; test/aot-corpus/audit_corpus56.js"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T16:00:20
+  kind: decision
+  summary: "修复 compiled_truth 误含旧 Timeline；恢复正文并保留 batch 56 canonical own-property 表结论"
+  source: "brain read-page snapshot; batch 56 implementation"
   affects: [aot-cross-tier-semantics]
