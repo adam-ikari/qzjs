@@ -77,6 +77,7 @@ const QZ = {
   field_order: { params: ["i64", "i64"], results: [] },                  // register insertion order on property write (key is a string handle, needs memory)
   order_note: { params: ["i64", "i32"], results: [] },                  // same, key taken from strings[strId]: **does not touch memory** -> usable in the start section (module init)
   field_order_lit: { params: ["i64", "i32"], results: [] },
+  field_non_enum: { params: ["i64", "i32"], results: [] },              // mark a field on obj as non-enumerable own property (Error message/cause)
   field_order_del: { params: ["i64", "i64"], results: [] },              // sync insertion-order list on property delete              // bulk registration (\u0000-separated list, compile-time constant)
   prot_check: { params: ["i64", "i32"], results: [] },                       // write-protection check (freeze/seal)
   prop_delete: { params: ["i64", "i32"], results: [] },                       // delete o.k (real host delete / POJO slot set to undefined)

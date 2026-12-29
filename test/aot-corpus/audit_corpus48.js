@@ -191,6 +191,66 @@ module.exports = [
 }`,
   },
   {
+    name: "error-subclass-own-props", fn: "f", ts: `export function f(): any {
+  class BaseErr extends Error { constructor(m: any, o?: any) { super(m, o); } }
+  class MyErr extends BaseErr { constructor(m: any, o?: any) { super(m, o); this.name = "MyErr"; } }
+  const out: any = [];
+  const e: any = new MyErr("boom", { cause: 42 });
+  out.push(Object.keys(e).join(","));
+  out.push(Object.hasOwn(e, "message") ? 1 : 0, Object.hasOwn(e, "name") ? 1 : 0, Object.hasOwn(e, "cause") ? 1 : 0);
+  const d: any = Object.getOwnPropertyDescriptor(e, "message");
+  out.push(d.enumerable ? 1 : 0, d.writable ? 1 : 0, d.configurable ? 1 : 0, d.value);
+  const dc: any = Object.getOwnPropertyDescriptor(e, "cause");
+  out.push(dc.enumerable ? 1 : 0, dc.value);
+  out.push(JSON.stringify(e), Object.keys({ ...e }).join(","));
+  const e2: any = new BaseErr("m");
+  out.push(e2.name, e2.message, Object.keys(e2).join(","), Object.hasOwn(e2, "name") ? 1 : 0);
+  e2.name = "SetName";
+  out.push(e2.name, Object.keys(e2).join(","), Object.hasOwn(e2, "name") ? 1 : 0);
+  const e3: any = new BaseErr(undefined as any, { cause: undefined });
+  out.push(e3.message, Object.hasOwn(e3, "message") ? 1 : 0, Object.hasOwn(e3, "cause") ? 1 : 0, "cause" in e3 ? 1 : 0);
+  out.push("name" in e2 ? 1 : 0, "message" in e2 ? 1 : 0);
+  class TErr extends TypeError { constructor(m: any) { super(m); } }
+  const t: any = new TErr("t");
+  out.push(t.name, t instanceof Error ? 1 : 0);
+  return out.join("|");
+}`,
+  },
+  {
+    name: "define-property-value-descriptors", fn: "f", ts: `export function f(): any {
+  const out: any = [];
+  const o: any = {};
+  Object.defineProperty(o, "h", { value: 1 });
+  const d: any = Object.getOwnPropertyDescriptor(o, "h");
+  out.push(o.h, Object.keys(o).join(","), Object.getOwnPropertyNames(o).join(","));
+  out.push(d.value, d.enumerable ? 1 : 0, d.writable ? 1 : 0, d.configurable ? 1 : 0);
+  out.push(JSON.stringify(o), Object.keys({ ...o }).join(","));
+  const p: any = { a: 1 };
+  Object.defineProperty(p, "a", { value: 9 });
+  const d2: any = Object.getOwnPropertyDescriptor(p, "a");
+  out.push(p.a, Object.keys(p).join(","), JSON.stringify(p));
+  out.push(d2.enumerable ? 1 : 0, d2.writable ? 1 : 0, d2.configurable ? 1 : 0);
+  const dyn = (t: any, k: any, v: any): any => {
+    Object.defineProperty(t, k, { value: v, enumerable: true, writable: true, configurable: true });
+    return t[k];
+  };
+  const q: any = {};
+  out.push(dyn(q, "zz", 7), Object.keys(q).join(","), Object.hasOwn(q, "zz") ? 1 : 0, q["zz"]);
+  const dq: any = Object.getOwnPropertyDescriptor(q, "zz");
+  out.push(dq.value, dq.enumerable ? 1 : 0, dq.writable ? 1 : 0, dq.configurable ? 1 : 0);
+  Object.defineProperty(q, "zz", { enumerable: false });
+  out.push(Object.keys(q).join(","), Object.hasOwn(q, "zz") ? 1 : 0, q["zz"]);
+  delete q["zz"];
+  out.push(Object.keys(q).join(","), Object.hasOwn(q, "zz") ? 1 : 0, q["zz"] === undefined ? 1 : 0);
+  dyn(q, "zz", 8);
+  out.push(Object.keys(q).join(","), q["zz"]);
+  const r: any = {};
+  Object.defineProperties(r, { a: { value: 1, enumerable: true }, b: { value: 2 } });
+  out.push(r.a, r.b, Object.keys(r).join(","), JSON.stringify(r));
+  return out.join("|");
+}`,
+  },
+  {
     name: "es2023-explicit-undefined", fn: "f", ts: `export function f(): any {
   const out: any = [];
   const o: any = { a: 1, b: undefined };

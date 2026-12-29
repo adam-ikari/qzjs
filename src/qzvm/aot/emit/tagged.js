@@ -843,7 +843,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                     Ma.localGet(ta.w); Ma.i64Const(48n); Ma.i64ShrU(); Ma.i64Const(0x7ff9n); Ma.i64Eq();
                     Ma.localGet(ta.w); Ma.i64Const(48n); Ma.i64ShrU(); Ma.i64Const(0x7ffen); Ma.i64Eq();
                     Ma.i32Or();
-                    Ma.i32Const(this.usesDynAcc ? 0 : 1); Ma.i32And();   // 程序内存在运行时访问器（defineProperty）→ 一律走 obj_merge（槽级合并会丢访问器键）
+                    Ma.i32Const((this.usesDynAcc || this.usesNonEnumProps) ? 0 : 1); Ma.i32And();   // defineProperty / Error 子类非枚举属性 → 一律走 obj_merge
                     Ma.ifBlock("void");
                     // 槽级合并：仅当源槽≠undefined 才写入（JS：后展开段只覆盖其自有键；undefined 槽不覆盖）
                     // 槽 0（偏移 8 = __cls）是类/写保护标记，不是用户字段；复制从偏移 16 起，否则源冻结标志会抄进 dst
@@ -1205,30 +1205,51 @@ Emitter.prototype.emitTaggedExpr = function (e) {
     if (ts.isCallExpression(e) && ts.isSuperKeyword(e.expression)) {
         if (!this._curClassObj) throw new Error("[tagged] super() 仅在构造器内可用");
         const par = this._curClassObj.parent;
-        if (par && !this.classes.has(par)) {                  // 父类为内建（Error 族…）→ 写 message/name(/cause) 字段
+        if (par && !this.classes.has(par)) {                  // 父类为内建（Error 族…）→ 写 message/cause 字段；name/message 默认走 Error.prototype（非自有）
             const M2 = this.m;
+            const isErrFam = /^(Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError)$/.test(par);
+            const hasMsg = !!(e.arguments && e.arguments.length >= 1);
             const hasOpt = !!(e.arguments && e.arguments.length >= 2);
+            const msgT = hasMsg ? this._expEnter() : null;
+            if (hasMsg) { this.emitTaggedExpr(e.arguments[0]); M2.localSet(msgT.v); }
             const optT = hasOpt ? this._expEnter() : null;
             if (hasOpt) { this.emitTaggedExpr(e.arguments[1]); M2.localSet(optT.v); }
-            M2.localGet(0); M2.i32WrapI64();
-            if (e.arguments && e.arguments.length) this.emitTaggedExpr(e.arguments[0]); else this._emitUndefined();
-            M2.i64Store(3, this._fieldIndex("message"));
-            M2.localGet(0); M2.i32WrapI64(); this._emitStrLitHandle(par);
-            M2.i64Store(3, this._fieldIndex("name"));
-            if (hasOpt && /^(Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError)$/.test(par)) {
-                // Error(msg, options)：options 是对象且 HasProperty("cause") 时定义自有 cause（ES2023）。
-                M2.localGet(optT.v); M2.call("qz.is_object");
-                M2.ifBlock("void");
-                this._emitStrLitHandle("cause"); M2.localGet(optT.v); M2.call("qz.in_op"); M2.call("qz.truthy");
-                M2.ifBlock("void");
+            if (isErrFam) {
+                // Error(msg, options)：message 仅在实参非 undefined 时为自有非枚举属性；cause 仅在 options
+                // 有 "cause" 属性时定义（ES2023）；name 不写自有，读取沿 Error.prototype（见 prop_get 回落）。
+                if (hasMsg) {
+                    M2.localGet(msgT.v); M2.call("qz.is_undef");
+                    M2.ifBlock("void");
+                    M2.else_();
+                    M2.localGet(0); M2.i32WrapI64(); M2.localGet(msgT.v);
+                    M2.i64Store(3, this._fieldIndex("message"));
+                    M2.localGet(0); M2.i32Const(this._strId("message")); M2.call("qz.field_non_enum");
+                    if (this.usesKeyOrder) { M2.localGet(0); this._emitStrLitHandle("message"); M2.call("qz.field_order"); }
+                    M2.end();
+                }
+                if (hasOpt) {
+                    M2.localGet(optT.v); M2.call("qz.is_object");
+                    M2.ifBlock("void");
+                    this._emitStrLitHandle("cause"); M2.localGet(optT.v); M2.call("qz.in_op"); M2.call("qz.truthy");
+                    M2.ifBlock("void");
+                    M2.localGet(0); M2.i32WrapI64();
+                    M2.localGet(optT.v); M2.i32Const(this._strId("cause")); M2.call("qz.prop_get");
+                    M2.i64Store(3, this._fieldIndex("cause"));
+                    M2.localGet(0); M2.i32Const(this._strId("cause")); M2.call("qz.field_non_enum");
+                    if (this.usesKeyOrder) { M2.localGet(0); this._emitStrLitHandle("cause"); M2.call("qz.field_order"); }
+                    M2.end();
+                    M2.end();
+                }
+            } else {
+                // 其它内建父类（老路径）：保留 message/name 槽写法。
                 M2.localGet(0); M2.i32WrapI64();
-                M2.localGet(optT.v); M2.i32Const(this._strId("cause")); M2.call("qz.prop_get");
-                M2.i64Store(3, this._fieldIndex("cause"));
-                if (this.usesKeyOrder) { M2.localGet(0); this._emitStrLitHandle("cause"); M2.call("qz.field_order"); }   // cause: undefined 也是自有属性
-                M2.end();
-                M2.end();
+                if (hasMsg) M2.localGet(msgT.v); else this._emitUndefined();
+                M2.i64Store(3, this._fieldIndex("message"));
+                M2.localGet(0); M2.i32WrapI64(); this._emitStrLitHandle(par);
+                M2.i64Store(3, this._fieldIndex("name"));
             }
-            if (hasOpt) this._expLeave();
+            if (optT) this._expLeave();
+            if (msgT) this._expLeave();
             this._emitFieldDefaults(this._curClassObj);
             return;
         }
@@ -2727,10 +2748,11 @@ Emitter.prototype._emitSuperCallForward = function (c) {
         return;
     }
     if (c.parent && !this.classes.has(c.parent)) {           // 内建父（Error 族…）：无 wasm ctor 可调，同显式 super() 写法
+        const isErrFam = /^(Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError)$/.test(c.parent);
         M.localGet(0); M.i32WrapI64(); M.localGet(1);
         M.i64Store(3, this._fieldIndex("message"));
-        M.localGet(0); M.i32WrapI64(); this._emitStrLitHandle(c.parent);
-        M.i64Store(3, this._fieldIndex("name"));
+        if (isErrFam) { M.localGet(0); M.i32Const(this._strId("message")); M.call("qz.field_non_enum"); }
+        else { M.localGet(0); M.i32WrapI64(); this._emitStrLitHandle(c.parent); M.i64Store(3, this._fieldIndex("name")); }
         this._emitFieldDefaults(c);
         return;
     }
