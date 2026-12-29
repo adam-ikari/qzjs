@@ -862,6 +862,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                     Ma.localGet(ta.c); Ma.i32Const(8); Ma.i32Add(); Ma.localSet(ta.c);
                     Ma.br(0);
                     Ma.end(); Ma.end();
+                    Ma.localGet(ta.v); Ma.localGet(ta.w); Ma.call("qz.merge_symbols");   // 符号键属性不在槽布局，显式复制
                     if (this.usesKeyOrder) { Ma.localGet(ta.v); Ma.localGet(ta.w); Ma.call("qz.spread_order"); }   // 键序补登记（否则合并后键序退化为槽序）
                     Ma.else_();
                     Ma.localGet(ta.v); Ma.localGet(ta.w); Ma.call("qz.obj_merge");      // 宿主对象等 → 物化合并
@@ -894,7 +895,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         const NF = e.properties.length;
         // 字段偏移用全局 fieldMap（名→固定偏移，POJO 隐式形状）：与读取端 _fieldIndex 一致。
         // 分配 size = 最大字段字节偏移 + 8（偏移 0 保留给 __cls 头，POJO 留 0 亦无害）。
-        for (const p of e.properties) this._fieldIndex(p.name.text);   // 字段已在预登记表中
+        for (const p of e.properties) if (!ts.isComputedPropertyName(p.name)) this._fieldIndex(p.name.text);   // 字段已在预登记表中（计算键不进场表）
         const size = this._instSize();   // 统一容量：所有字段名皆可写（支持运行期新增字段），未赋值槽 = undefined
         emitBumpAlloc(this.m, () => this.m.i32Const(size));   // → offset(i32)（越界 trap）
         this.m.i64ExtendI32U(); this.m.i64ConstBits(0, 0x7ff90000); this.m.i64Or();   // 句柄 = 高16位0x7FF9 | offset(低32)
@@ -924,7 +925,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
             this.emitTaggedExpr(ts.isShorthandPropertyAssignment(p) ? p.name : p.initializer);   // 简写 {x} ≡ {x: x}
             this.m.i64Store(3, this._fieldIndex(p.name.text));   // memory[off + 字段字节偏移] = val
             if (this.usesKeyOrder && hasComputedKey) {   // 含计算键时逐属性按**源码序**登记（否则计算键会被批量登记挤到最前）
-                this.m.localGet(slot); this._emitStrLitHandle(p.name.text); this.m.call("qz.field_order");
+                if (!ts.isComputedPropertyName(p.name)) { this.m.localGet(slot); this._emitStrLitHandle(p.name.text); this.m.call("qz.field_order"); }
             }
         }
         if (this.usesKeyOrder && !hasComputedKey) {    // 插入序：字面量名序（编译期常量，一次登记；含计算键时已逐属性登记）
@@ -2226,7 +2227,7 @@ Emitter.prototype._emitStoreElem = function (left, preObj, preKey) {
     M.localSet(t.w);                              // 值（i64）
     if (preKey !== undefined) { M.localGet(preKey); M.localSet(t.v); } else { this.emitTaggedExpr(left.argumentExpression); M.localSet(t.v); }   // 键
     M.localGet(t.v); this._emitIsStr();
-    M.ifBlock("void");
+    M.ifBlock("void"); this.depth++;
     if (preObj !== undefined) { M.localGet(preObj); M.localSet(t.x); } else { this.emitTaggedExpr(left.expression); M.localSet(t.x); }
     if (this.usesKeyOrder) { M.localGet(t.x); M.localGet(t.v); M.call("qz.field_order"); }   // 插入序登记
     M.localGet(t.x); M.localGet(t.v); M.localGet(t.w); M.call("qz.set_index");   // 字符串键 → 宿主
@@ -2234,26 +2235,26 @@ Emitter.prototype._emitStoreElem = function (left, preObj, preKey) {
     M.else_();
     if (preObj !== undefined) { M.localGet(preObj); M.localSet(t.x); } else { this.emitTaggedExpr(left.expression); M.localSet(t.x); }
     M.localGet(t.x); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffbn); M.i64Eq();
-    M.ifBlock("void");                                             // wasm 数组 + 数值键
+    M.ifBlock("void"); this.depth++;                               // wasm 数组 + 数值键
     this._emitInt32Safe(t.v);
-    M.ifBlock("void");
+    M.ifBlock("void"); this.depth++;
     M.localGet(t.v); M.f64ReinterpretI64(); M.i32TruncF64S(); M.localSet(t.a);
     M.localGet(t.a); M.localGet(t.x); M.i32WrapI64(); M.i32Load(2, 0); M.i32LtU();
-    M.ifBlock("void");
+    M.ifBlock("void"); this.depth++;
     M.localGet(t.x); M.i32WrapI64(); M.i32Load(2, 8);
     M.localGet(t.a); M.i32Const(8); M.i32Mul(); M.i32Add();
     M.localGet(t.w); M.i64Store(3, 0);
     M.else_();
     M.localGet(t.x); M.localGet(t.v); M.localGet(t.w); M.call("qz.arr_set_index"); M.drop();   // 越界 → 扩容（JS 语义）
-    M.end();
+    M.end(); this.depth--;
     M.else_();
     M.localGet(t.x); M.localGet(t.v); M.localGet(t.w); M.call("qz.arr_set_index"); M.drop();
-    M.end();
+    M.end(); this.depth--;
     M.else_();
     M.localGet(t.x); M.localGet(t.v); M.localGet(t.w); M.call("qz.set_index");       // 其它接收者 → 宿主
     this._emitErrCheck(false);   // 冻结/不可扩展对象写入 → 抛 TypeError（转入 catch）
-    M.end();
-    M.end();
+    M.end(); this.depth--;
+    M.end(); this.depth--;
     M.localGet(t.w);                              // 返回所赋之值
     this._expLeave();
 };

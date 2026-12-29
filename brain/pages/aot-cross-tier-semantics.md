@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-29T11:48:42"
+updated: "2026-12-29T13:19:56"
 ---
 
 <!-- compiled_truth -->
@@ -50,6 +50,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **Error 族实例自有 `stack` 隐式访问器（2026-12-29 batch 50）**：`Error`/`TypeError`/… 子类实例在未 delete 前自有 `stack` 为不可枚举、可配置的访问器（`get/set` 均 function），首次读取按当前 `name`（缺省沿 classMeta 内建父名）与 `message` 合成并缓存，之后改 `name` 不刷新；赋值仅改访问器值并保留 accessor；`delete e.stack` 置墓碑，此后重赋值转为可枚举数据属性并排到自有键末尾。host 用 `errStackState`（`off -> state | null` 墓碑）+ `errStackActive/GetTagged/SetTagged/Remove`，guest 用 `qz_pmeta_t.is_acc`：2=隐式 stack accessor、3=tombstone，并新增 `stack_set/stack_val` 缓存；emitter 对静态 `stack` 读写与 `++/--` 强制走 `qz.prop_get/prop_set`，动态键走 index 原语。**必须用实例 tag 区分 Error 实例与 POJO**：POJO `[0]=clsId` 常为 0 与首个 Error 类 id 撞车，host 所有 stack 判定须传 `inst`（`hi===INST_HI`），guest 须校验 `(tag>>48)==0x7FFE` 且 `fill_props` 带 `is_inst`；否则普通 POJO 会凭空多出 `stack` 键。已知边界：无自定义 ctor 的 `class E extends Error {}`（函数内 class 经动态类值路径）构造仍 loud `Cannot convert Error: x to a BigInt`，属既有动态类/宿主承载缺口；符号键访问器及 non-configurable 精确 TypeError 仍按既有边界。验证：`audit_corpus50` 3/3、`corpus48` 17/17、`corpus49` 6/6 及全部含 `extends Error` 的历史 corpus 串行 0 diff；`e2e_esemantics` 27/27、`test_aot` ALL PASS、`test_m6b_e2e`/`test_inmodule_guest_e2e` PASS。
+
+
+
+- **符号键属性语义跨档对齐（batch 52，2026-12-29）**：host 用 `symProps` 记录（`kind:"data"/"acc"` + w/e/c + 闭包/宿主函数引用）并叠加 frozen/sealed/nonext 有效态；guest 用 `qz_symprop_t` 旁表（off + JSValue symbol 键 + 描述符/访问器），随 `__set_fields`/destroy 清理并在 `qz_pojo_fill_props` 物化、`qz_pojo_clear_props` 清除（`JS_GPN_SYMBOL_MASK`）。两档统一支持 symbol 的 `defineProperty/defineProperties/Reflect.defineProperty/getOwnPropertyDescriptor(s)`、accessor get/set、delete/configurable/frozen 规则、`in`/`hasOwn`、spread/rest、`Object.assign`/`obj_merge`；POJO spread 快路径由槽 memcpy 后追加 `qz.merge_symbols(dst,src)`（consts/qzvm/guest 三处 ABI 同步）复制 own enumerable symbol（getter 求值，目标为 data 属性）。动态元素写入错误检查（`_emitStoreElem`）补 block depth 记账，确保冻结对象写入 TypeError 可被 try/catch 捕获。新增 `audit_corpus52.js` 纳入 `e2e_esemantics`。
 
 
 ## Timeline
@@ -224,4 +228,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 51 属性描述符/不可配置/扩展性对齐（两档）：Object.defineProperty/defineProperties/Reflect.defineProperty 按 ES ValidateAndApply 校验——Object 在语法错误(混用 data/accessor、非函数 getter/setter)与 Apply 失败(不可扩展新增、non-configurable 冲突)均抛 TypeError，Reflect 语法错误抛 TypeError 而 Apply 失败返回 false；Object.defineProperties 先对全部描述符做 ToPropertyDescriptor 语法校验再落定义。host 新增 hostPropState/validatePropDesc，正确计算 exists/attrs/isAcc 默认值、互转保留 attrs、同值 SameValue 校验；protGuard/markAllProps 覆盖 dynAcc/extras/order/stack，sealed 允许既有可写属性写、nonext 仅拒绝新增、freeze 拒绝写；delete 不可配置/冻结/密封属性抛 TypeError，静态与动态 delete 均 _emitErrCheck，失败不删键序。guest 新增 qz_mem_state + qz_mem_check_write/delete，pmeta 属性与字段槽/显式键名单/标志合并判定；extensibility 标志改位掩码(FROZEN=1|SEALED=2|NONEXT=4, 原 preventExtensions 误映射 SEALED 修正)；materialize 处理 preventExtensions 状态并在清缓存失败时重建且迁移显式键名单；q_mem_define_* 返回 0/1(Apply)/2(语法)/-1，descriptor attrs 正确落 pmeta 并刷新物化缓存；prop_set/set_index/prop_delete/delete_index/prot_check 均执行写删约束，getter-only 写入抛 TypeError。验证：audit_corpus51 10/10、全量 corpus 0 diff、test_aot ALL PASS、test_m6b_e2e/in-module guest e2e 与 e2e_esemantics 37/37 PASS。"
   source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/tagged.js + test/aot-corpus/audit_corpus51.js + test/m6b-poc/e2e_esemantics.mjs"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T13:19:56
+  kind: decision
+  summary: "batch 52：symbol 键属性描述符/accessor/删除/冻结/spread/assign 两档对齐 + merge_symbols"
+  source: qzvm.js guest_entry.c tagged.js consts.js audit_corpus52.js
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T13:19:56
+  kind: decision
+  summary: "batch 52 完成 symbol-key 属性语义跨档对齐：symProps/qz_symprop_t 描述符表、defineProperty(s)/gOPD(s)、accessor、delete/freeze、in/hasOwn、spread/rest/assign/obj_merge 复制 symbol，新增 qz.merge_symbols；_emitStoreElem 修正 try/catch 块深度；corpus52 9 例 + e2e 46/46 通过"
+  source: src/qzvm/aot/qzvm.js src/qzvm/guest_entry.c src/qzvm/aot/emit/tagged.js src/qzvm/aot/emit/consts.js test/aot-corpus/audit_corpus52.js
   affects: [aot-cross-tier-semantics]

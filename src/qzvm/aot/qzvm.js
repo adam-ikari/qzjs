@@ -306,8 +306,26 @@ function makeQzvm(strings, opts) {
       else { o[nm] = jv; }
       setNow.add(nm);
     }
-    { const m = symProps.get(off);                       // 符号键属性（own enumerable symbol）
-      if (m) for (const [sy, tv] of m) Object.defineProperty(o, sy, { value: toJS(tv), enumerable: true, writable: true, configurable: true }); }
+    { syncSym(); syncProt(); const m = symProps.get(off);   // 符号键属性（描述符/访问器 + 冻结/密封有效态）
+      if (m) for (const [sy, rec] of m) {
+        const fr = frozen.has(off), se = sealed.has(off) || fr;
+        const en = rec.e !== false, cf = !!rec.c && !se;
+        if (rec.kind === "acc") {
+          const opt = { enumerable: en, configurable: cf };
+          const selfTag = (isInst ? (0x7ffen << 48n) : TAG) | BigInt(off);
+          if (rec.g !== undefined) { const gh = rec.g, u = BigInt.asUintN(64, gh);
+            opt.get = (u >> 48n) === CLO_HI ? function () { return toJS(closureCall(gh, TAG, TAG, TAG, TAG, undefined, (this === undefined || this === null) ? selfTag : bitsOf(this))); }
+                                             : function () { return handles[idxOf(gh)].call(toJS(this)); }; }
+          if (rec.s !== undefined) { const sh = rec.s, u = BigInt.asUintN(64, sh);
+            opt.set = (u >> 48n) === CLO_HI ? function (nv) { closureCall(sh, ret(nv), TAG, TAG, TAG, undefined, (this === undefined || this === null) ? selfTag : bitsOf(this)); }
+                                             : function (nv) { handles[idxOf(sh)].call(toJS(this), nv); }; }
+          const pdOld = Object.getOwnPropertyDescriptor(o, sy);
+          if (!(pdOld && pdOld.configurable === false && !pdOld.get && !pdOld.set)) Object.defineProperty(o, sy, opt);
+        } else {
+          try { Object.defineProperty(o, sy, { value: toJS(rec.v), writable: !!rec.w && !fr, enumerable: en, configurable: cf }); } catch (_) {}
+        }
+        setNow.add(sy);
+      } }
     pojoOf.set(o, { off, mem, isInst });
     if (isInst && mem) {   // 类实例物化对象 → 原型指向类原型（JS 语义：Object.getPrototypeOf(inst) === C.prototype）
       try { const cidP = new DataView(mem.buffer).getInt32(off, true); const cP = classObjImpl(cidP); if (cP && cP.prototype) Object.setPrototypeOf(o, cP.prototype); } catch (_) {}
@@ -413,6 +431,15 @@ function makeQzvm(strings, opts) {
   let symAt = -1;
   const syncSym = () => { const v = bumpRef ? Number(bumpRef.value) : -1; if (v < symAt) symProps.clear(); symAt = v; };
   const symBucket = (off) => { syncSym(); let m = symProps.get(off); if (!m) { m = new Map(); symProps.set(off, m); } return m; };
+  const symPropState = (off0, key, inst) => {
+    syncSym(); syncProt();
+    const m = symProps.get(off0), rec = m && m.get(key);
+    const fr = frozen.has(off0), se = sealed.has(off0) || fr;
+    if (!rec) return { exists: false, isAcc: false, w: true, e: true, c: true, value: undefined, rec: null };
+    const e = rec.e !== false;
+    if (rec.kind === "acc") return { exists: true, isAcc: true, g: rec.g, s: rec.s, w: false, e, c: !!rec.c && !se, value: undefined, rec };
+    return { exists: true, isAcc: false, w: !!rec.w && !fr, e, c: !!rec.c && !se, value: toJS(rec.v), rec };
+  };
   const nonEnum = new Map();                 // 键 = 偏移 + "|" + 字段名（defineProperty enumerable:false）
   let nonEnumAt = -1;
   const syncNonEnum = (v) => { if (v < nonEnumAt) nonEnum.clear(); nonEnumAt = v; };
@@ -1175,7 +1202,23 @@ function makeQzvm(strings, opts) {
       }
       if (hi === TAG_HI || hi === INST_HI) {
         if (off < 8) { handles[off] = toJS(v); return; }
-        { const kk = toJS(k); if (typeof kk === "symbol") { symBucket(off).set(kk, v); return; } }
+        { const kk = toJS(k); if (typeof kk === "symbol") {
+          const st = symPropState(off, kk, hi === INST_HI);
+          if (st.exists) {
+            if (st.isAcc) {
+              if (st.s === undefined) { throwValue(new TypeError("Cannot set property " + String(kk) + " of object which has only a getter")); return; }
+              const us = BigInt.asUintN(64, st.s);
+              if (us >> 48n === CLO_HI) closureCall(st.s, v, TAG, TAG, TAG, undefined, o); else handles[idxOf(st.s)].call(toJS(o), toJS(v));
+              return;
+            }
+            if (!st.w) { throwValue(new TypeError("Cannot assign to read only property " + String(kk) + " of object")); return; }
+            symBucket(off).set(kk, { kind: "data", v, w: st.rec.w, e: st.rec.e, c: st.rec.c });
+            return;
+          }
+          if (frozen.has(off) || sealed.has(off) || nonExt.has(off)) { throwValue(new TypeError("Cannot add property " + String(kk) + ", object is not extensible")); return; }
+          symBucket(off).set(kk, { kind: "data", v, w: true, e: true, c: true });
+          return;
+        } }
         const name = String(toJS(k));
         { syncDynAcc(); const acc = dynAcc.get(off + "|" + name);            // 运行时 setter（o[k] = v）
           if (acc) { if (acc.s === undefined) { throwValue(new TypeError("Cannot set property " + name + " of object which has only a getter")); return; }
@@ -1306,8 +1349,17 @@ function makeQzvm(strings, opts) {
   const descThrows = (msg) => { throwValue(new TypeError(msg)); };
   let validatePropDesc;
   const applyValueDesc = (off0, key, desc, inst) => {
-    const k = typeof key === "symbol" ? key : String(key);
     const hasV = "value" in desc, hasW = "writable" in desc, hasE = "enumerable" in desc, hasC = "configurable" in desc;
+    if (typeof key === "symbol") {
+      const cur = symPropState(off0, key, inst);
+      const w = hasW ? !!desc.writable : (cur.exists && !cur.isAcc ? cur.w : false);
+      const c = hasC ? !!desc.configurable : (cur.exists ? cur.c : false);
+      const e = hasE ? !!desc.enumerable : (cur.exists ? cur.e : false);
+      const v = hasV ? bitsOf(desc.value) : (cur.exists && !cur.isAcc ? cur.rec.v : TAG);
+      symBucket(off0).set(key, { kind: "data", v, w, e, c });
+      return;
+    }
+    const k = String(key);
     const cur0 = typeof k === "string" ? hostPropState(off0, k, inst) : null;
     if (cur0 && cur0.stack && !hasV && !hasW) { errStackSetAttrs(off0, desc); return; }
     if (cur0 && cur0.stack) { syncErrStack(); errStackState.set(off0, null); }
@@ -1349,10 +1401,6 @@ function makeQzvm(strings, opts) {
     if (typeof a === "number" && typeof b === "number") return Object.is(a, b);
     if (a === b) return true;
     if (a === null || b === null || a === undefined || b === undefined) return a === b;
-    if (typeof a === "object" && typeof b === "object") {
-      const ua = BigInt.asUintN(64, a), ub = BigInt.asUintN(64, b);
-      return ua === ub;
-    }
     return false;
   };
   validatePropDesc = (off0, key, desc, inst) => {
@@ -1361,8 +1409,8 @@ function makeQzvm(strings, opts) {
     if ((hasG || hasS) && (hasV || hasW)) { descThrows("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute"); return false; }
     if (hasG && desc.get !== undefined && typeof desc.get !== "function") { descThrows("Getter must be a function"); return false; }
     if (hasS && desc.set !== undefined && typeof desc.set !== "function") { descThrows("Setter must be a function"); return false; }
-    if (typeof key !== "string") return true;   // 符号键暂不在本批范围
-    const cur = hostPropState(off0, key, inst);
+    if (typeof key !== "string" && typeof key !== "symbol") return true;
+    const cur = typeof key === "symbol" ? symPropState(off0, key, inst) : hostPropState(off0, key, inst);
     if (!cur.exists) return !(frozen.has(off0) || sealed.has(off0) || nonExt.has(off0));
     if (cur.c) return true;
     if (hasC && !!desc.configurable) return false;
@@ -1393,6 +1441,15 @@ function makeQzvm(strings, opts) {
     return undefined;
   };
   const applyAccessorDesc = (off0, key, desc, inst) => {
+    if (typeof key === "symbol") {
+      const cur = symPropState(off0, key, inst);
+      const en = "enumerable" in desc ? !!desc.enumerable : (cur.exists ? cur.e : false);
+      const cf = "configurable" in desc ? !!desc.configurable : (cur.exists ? cur.c : false);
+      const g = "get" in desc ? normAccFn(desc.get) : (cur.exists && cur.isAcc ? cur.g : undefined);
+      const st = "set" in desc ? normAccFn(desc.set) : (cur.exists && cur.isAcc ? cur.s : undefined);
+      symBucket(off0).set(key, { kind: "acc", g, s: st, e: en, c: cf });
+      return;
+    }
     if (typeof key === "string" && key === "stack" && errStackIsInst(off0, inst)) {
       const stPrev = errStackGetState(off0);
       if (stPrev) {
@@ -1438,6 +1495,17 @@ function makeQzvm(strings, opts) {
     if (e2 && mem && new DataView(mem.buffer).getInt32(off0 + 4, true) >= e2[1] + 8) new DataView(mem.buffer).setBigInt64(off0 + e2[1], TAG, true);
     else extras.delete(tagKey);
     return true;
+  };
+  const applyGenericDesc = (off0, key, desc, inst) => {
+    if (typeof key === "symbol") {
+      const cur = symPropState(off0, key, inst);
+      if (cur.exists && cur.isAcc) applyAccessorDesc(off0, key, desc, inst);
+      else applyValueDesc(off0, key, desc, inst);
+      return;
+    }
+    syncDynAcc();
+    if (dynAcc.has(off0 + "|" + key)) applyAccessorDesc(off0, key, desc, inst);
+    else applyValueDesc(off0, key, desc, inst);
   };
   const api = {
     // POJO 分配：返回 wasm 内存偏移（裸 i32），字段由 wasm i64.store 写入（零跨界）
@@ -2128,6 +2196,7 @@ function makeQzvm(strings, opts) {
       const o = toJS(v);
       const out = {};
       for (const k of Object.keys(o || {})) if (!skip.includes(k)) out[k] = o[k];
+      if (o && typeof o === "object") for (const sy of Object.getOwnPropertySymbols(o)) if (Object.prototype.propertyIsEnumerable.call(o, sy)) out[sy] = o[sy];
       return tagHandle(out);
     },
     // 对象展开的宿主源（JSON.parse 结果等非 POJO）：物化后逐键写进目标（预登记字段 → 内存槽；其余 → extras）。
@@ -2190,7 +2259,7 @@ function makeQzvm(strings, opts) {
       const o = toJS(src);
       if (o == null) return;
       { const hd = BigInt.asUintN(64, target) >> 48n, od = Number(BigInt.asUintN(64, target) & MASK32);   // 宿主对象目标：就地合并
-        if (hd === HOST_HI) { const t0 = handles[od]; if (t0 && typeof t0 === "object") { for (const k of Object.keys(o)) t0[k] = o[k]; } return; } }
+        if (hd === HOST_HI) { const t0 = handles[od]; if (t0 && typeof t0 === "object") { for (const k of Object.keys(o)) t0[k] = o[k]; for (const sy of Object.getOwnPropertySymbols(o)) if (Object.prototype.propertyIsEnumerable.call(o, sy)) t0[sy] = o[sy]; } return; } }
       syncExtras();
       const u = BigInt.asUintN(64, target), off = Number(u & MASK32);
       const dv = mem ? new DataView(mem.buffer) : null;
@@ -2201,13 +2270,65 @@ function makeQzvm(strings, opts) {
         if (e && dv && e[1] + 8 <= size) dv.setBigInt64(off + e[1], v, true);
         else extras.set(off + "|" + k, v);
       }
+      for (const sy of Object.getOwnPropertySymbols(o)) {
+        if (!Object.prototype.propertyIsEnumerable.call(o, sy)) continue;
+        symBucket(off).set(sy, { kind: "data", v: ret(o[sy]), w: true, e: true, c: true });
+      }
+    },
+    merge_symbols: (dst, src) => {
+      const ud = BigInt.asUintN(64, dst), us = BigInt.asUintN(64, src);
+      const hd = ud >> 48n, hs = us >> 48n;
+      const dof = Number(ud & MASK32), sof = Number(us & MASK32);
+      const pairs = [];
+      if ((hs === TAG_HI && sof >= 8) || hs === INST_HI) {
+        syncSym();
+        const m = symProps.get(sof);
+        if (m) for (const sy of m.keys()) {
+          const st = symPropState(sof, sy, hs === INST_HI);
+          if (!st.exists || !st.e) continue;
+          let tv;
+          if (st.isAcc) {
+            if (st.g === undefined) tv = TAG;
+            else {
+              const ug = BigInt.asUintN(64, st.g);
+              tv = (ug >> 48n) === CLO_HI ? closureCall(st.g, TAG, TAG, TAG, TAG, undefined, src)
+                : ret(handles[idxOf(st.g)].call(toJS(src)));
+            }
+          } else tv = st.rec.v;
+          pairs.push([sy, tv]);
+        }
+      } else {
+        const o = toJS(src);
+        if (o && (typeof o === "object" || typeof o === "function")) {
+          for (const sy of Object.getOwnPropertySymbols(o))
+            if (Object.prototype.propertyIsEnumerable.call(o, sy)) pairs.push([sy, bitsOf(o[sy])]);
+        }
+      }
+      if ((hd === TAG_HI && dof >= 8) || hd === INST_HI) {
+        syncSym();
+        const m = symBucket(dof);
+        for (const [sy, tv] of pairs) m.set(sy, { kind: "data", v: tv, w: true, e: true, c: true });
+      } else if (hd === HOST_HI) {
+        const t = handles[dof];
+        if (t && (typeof t === "object" || typeof t === "function"))
+          for (const [sy, tv] of pairs) t[sy] = toJS(tv);
+      }
     },
     // 动态键取值/赋值 o[k]：POJO/实例按字段名表（fieldEntries）定位；宿主对象直接索引；数组/字符串走 toJS。
     get_index: (o, k) => {
       const u = BigInt.asUintN(64, o), hi = u >> 48n, off = Number(u & MASK32);
       if (hi === TAG_HI || hi === INST_HI) {
         if (off < 8) return handles[off];
-        { const kk = toJS(k); if (typeof kk === "symbol") { syncSym(); const m = symProps.get(off); const v = m && m.get(kk); return v === undefined ? TAG : v; } }
+        { const kk = toJS(k); if (typeof kk === "symbol") {
+          const st = symPropState(off, kk, hi === INST_HI);
+          if (!st.exists) return TAG;
+          if (st.isAcc) {
+            if (st.g === undefined) return TAG;
+            const ug = BigInt.asUintN(64, st.g);
+            return (ug >> 48n) === CLO_HI ? closureCall(st.g, TAG, TAG, TAG, TAG, undefined, o) : ret(handles[idxOf(st.g)].call(toJS(o)));
+          }
+          return st.rec.v;
+        } }
         const name = String(toJS(k));
         { syncDynAcc(); const acc = dynAcc.get(off + "|" + name);
           if (acc) { if (acc.g === undefined) return TAG;
@@ -2376,7 +2497,8 @@ function makeQzvm(strings, opts) {
           const props = toJS(a1);
           if (props === null || props === undefined) { throwValue(new TypeError("Cannot convert undefined or null to object")); return a0; }
           const items = [];
-          for (const key of Object.keys(props)) {
+          const pkeys = Object.keys(props).concat(Object.getOwnPropertySymbols(props).filter(sy => Object.prototype.propertyIsEnumerable.call(props, sy)));
+          for (const key of pkeys) {
             const desc = props[key];
             if (!validatePropDesc(offD, key, desc, hD === INST_HI)) { throwValue(new TypeError("Object.defineProperties failed")); return a0; }
             items.push([key, desc]);
@@ -2384,8 +2506,7 @@ function makeQzvm(strings, opts) {
           for (const [key, desc] of items) {
             if ("get" in desc || "set" in desc) { applyAccessorDesc(offD, key, desc, hD === INST_HI); continue; }
             if ("value" in desc || "writable" in desc) { applyValueDesc(offD, key, desc, hD === INST_HI); continue; }
-            syncDynAcc();
-            if (dynAcc.has(offD + "|" + key)) applyAccessorDesc(offD, key, desc, hD === INST_HI); else applyValueDesc(offD, key, desc, hD === INST_HI);
+            applyGenericDesc(offD, key, desc, hD === INST_HI);
           }
           return a0;
         }
@@ -2400,8 +2521,7 @@ function makeQzvm(strings, opts) {
           if (!validatePropDesc(off0, key, desc, h === INST_HI)) { throwValue(new TypeError("Object.defineProperty failed")); return a0; }
           if ("get" in desc || "set" in desc) { applyAccessorDesc(off0, key, desc, h === INST_HI); return a0; }
           if ("value" in desc || "writable" in desc) { applyValueDesc(off0, key, desc, h === INST_HI); return a0; }
-          syncDynAcc();
-          if (dynAcc.has(off0 + "|" + key)) applyAccessorDesc(off0, key, desc, h === INST_HI); else applyValueDesc(off0, key, desc, h === INST_HI);
+          applyGenericDesc(off0, key, desc, h === INST_HI);
           return a0;
         }
       }
@@ -2413,7 +2533,7 @@ function makeQzvm(strings, opts) {
           if (!validatePropDesc(offR, key, desc, hR === INST_HI)) return boxBool(false);
           if ("get" in desc || "set" in desc) applyAccessorDesc(offR, key, desc, hR === INST_HI);
           else if ("value" in desc || "writable" in desc) applyValueDesc(offR, key, desc, hR === INST_HI);
-          else { syncDynAcc(); if (dynAcc.has(offR + "|" + key)) applyAccessorDesc(offR, key, desc, hR === INST_HI); else applyValueDesc(offR, key, desc, hR === INST_HI); }
+          else applyGenericDesc(offR, key, desc, hR === INST_HI);
           return boxBool(true);
         }
       }
@@ -2421,7 +2541,14 @@ function makeQzvm(strings, opts) {
       if (name === "Object.getOwnPropertyDescriptor" && a0 !== undefined) {
         const h0 = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
         if ((h0 === TAG_HI && off0 >= 8) || h0 === INST_HI) {
-          const key = String(toJS(a1));
+          const raw0 = toJS(a1);
+          if (typeof raw0 === "symbol") {
+            const st = symPropState(off0, raw0, h0 === INST_HI);
+            if (!st.exists) return TAG;
+            if (st.isAcc) return tagHandle({ get: accHandleFn(st.g), set: accHandleFn(st.s), enumerable: st.e, configurable: st.c });
+            return tagHandle({ value: st.value, writable: st.w, enumerable: st.e, configurable: st.c });
+          }
+          const key = String(raw0);
           if (key === "stack" && errStackActive(off0, h0 === INST_HI)) {
             const st0 = errStackGetState(off0);
             return tagHandle({ get: () => toJS(errStackGetTagged(off0, true)), set: (v) => { errStackSetTagged(off0, ret(v), true); }, enumerable: !!st0.enumerable, configurable: !!st0.configurable });
@@ -2493,6 +2620,12 @@ function makeQzvm(strings, opts) {
               out[key] = { value: val, writable: fl.w !== false, enumerable: !nonEnum.has(off0 + "|" + key), configurable: fl.c !== false };
             }
           }
+          { syncSym(); const m = symProps.get(off0); if (m) for (const sy of m.keys()) {
+            const st = symPropState(off0, sy, h0 === INST_HI);
+            if (!st.exists) continue;
+            out[sy] = st.isAcc ? { get: accHandleFn(st.g), set: accHandleFn(st.s), enumerable: st.e, configurable: st.c }
+              : { value: st.value, writable: st.w, enumerable: st.e, configurable: st.c };
+          } }
           return tagHandle(out);
         }
       }
@@ -2590,6 +2723,11 @@ function makeQzvm(strings, opts) {
               const v = bitsOf(o[k]);
               if (e2 && mem && new DataView(mem.buffer).getInt32(off0 + 4, true) >= e2[1] + 8) new DataView(mem.buffer).setBigInt64(off0 + e2[1], v, true);
               else { syncExtras(); extras.set(off0 + "|" + k, v); }
+            }
+            for (const sy of Object.getOwnPropertySymbols(o)) {
+              if (!Object.prototype.propertyIsEnumerable.call(o, sy)) continue;
+              if (h === HOST_HI) { handles[off0][sy] = o[sy]; continue; }
+              setIndexImpl(a0, tagHandle(sy), bitsOf(o[sy]));
             }
           }
           return a0;
@@ -2925,7 +3063,16 @@ function makeQzvm(strings, opts) {
         return 1n;
       }
       if ((hi === TAG_HI && off >= 8) || hi === INST_HI) {    // POJO/实例：字段槽置 undefined
-        const nm = String(toJS(k));
+        const rawK = toJS(k);
+        if (typeof rawK === "symbol") {
+          const st = symPropState(off, rawK, hi === INST_HI);
+          if (st.exists) {
+            if (!st.c) { throwValue(new TypeError("Cannot delete property " + String(rawK) + " of object")); return 1n; }
+            symBucket(off).delete(rawK);
+          }
+          return 1n;
+        }
+        const nm = String(rawK);
         if (!deleteMemProp(off, nm, hi === INST_HI)) return 1n;
         syncOrder(); const l = orderMap.get(off);
         if (l) { const ix = l.indexOf(nm); if (ix >= 0) l.splice(ix, 1); }
