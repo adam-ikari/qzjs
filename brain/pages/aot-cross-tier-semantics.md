@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-29T11:16:44"
+updated: "2026-12-29T11:48:42"
 ---
 
 <!-- compiled_truth -->
@@ -218,4 +218,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Error 族实例自有 stack 访问器双档对齐：隐式 accessor 首次读取按当前 name/message 合成并缓存，赋值保留 accessor，delete 墓碑后重赋值变可枚举数据并排末尾；host errStackState + guest qz_pmeta is_acc 2/3；emitter 静态 stack 读写/++-- 强制 prop_get/prop_set；修复 POJO clsId=0 与首个 Error 类冲突（host 传 inst、guest 校验 INST tag + fill_props is_inst）。audit_corpus50 3/3，corpus48 17/17，corpus49 6/6，全部 extends Error 历史 corpus 串行 0 diff；e2e_esemantics 27/27，test_aot/test_m6b_e2e/test_inmodule_guest_e2e PASS。已知边界：函数内 bare class extends Error 仍 loud。"
   source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/{emitter,tagged}.js + test/aot-corpus/audit_corpus50.js + test/m6b-poc/e2e_esemantics.mjs"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T11:48:42
+  kind: decision
+  summary: "batch 51 属性描述符/不可配置/扩展性对齐（两档）：Object.defineProperty/defineProperties/Reflect.defineProperty 按 ES ValidateAndApply 校验——Object 在语法错误(混用 data/accessor、非函数 getter/setter)与 Apply 失败(不可扩展新增、non-configurable 冲突)均抛 TypeError，Reflect 语法错误抛 TypeError 而 Apply 失败返回 false；Object.defineProperties 先对全部描述符做 ToPropertyDescriptor 语法校验再落定义。host 新增 hostPropState/validatePropDesc，正确计算 exists/attrs/isAcc 默认值、互转保留 attrs、同值 SameValue 校验；protGuard/markAllProps 覆盖 dynAcc/extras/order/stack，sealed 允许既有可写属性写、nonext 仅拒绝新增、freeze 拒绝写；delete 不可配置/冻结/密封属性抛 TypeError，静态与动态 delete 均 _emitErrCheck，失败不删键序。guest 新增 qz_mem_state + qz_mem_check_write/delete，pmeta 属性与字段槽/显式键名单/标志合并判定；extensibility 标志改位掩码(FROZEN=1|SEALED=2|NONEXT=4, 原 preventExtensions 误映射 SEALED 修正)；materialize 处理 preventExtensions 状态并在清缓存失败时重建且迁移显式键名单；q_mem_define_* 返回 0/1(Apply)/2(语法)/-1，descriptor attrs 正确落 pmeta 并刷新物化缓存；prop_set/set_index/prop_delete/delete_index/prot_check 均执行写删约束，getter-only 写入抛 TypeError。验证：audit_corpus51 10/10、全量 corpus 0 diff、test_aot ALL PASS、test_m6b_e2e/in-module guest e2e 与 e2e_esemantics 37/37 PASS。"
+  source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/tagged.js + test/aot-corpus/audit_corpus51.js + test/m6b-poc/e2e_esemantics.mjs"
   affects: [aot-cross-tier-semantics]

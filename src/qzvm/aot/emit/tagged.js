@@ -1582,11 +1582,12 @@ Emitter.prototype.emitTaggedExpr = function (e) {
             this.emitTaggedExpr(op.argumentExpression); M.localSet(t.w);
             M.localGet(t.v); M.localGet(t.w); M.call("qz.delete_index");
             M.drop();
+            this._emitErrCheck(false);
         } else if (ts.isPropertyAccessExpression(op)) {
             // delete obj.k：宿主对象真删（原型可透出）；POJO/实例槽置 undefined（等价删除）——统一由 prop_delete 处理
             M.localGet(t.v); M.i32Const(this._strId(op.name.text)); M.call("qz.prop_delete");
-            if (this.usesKeyOrder) { M.localGet(t.v); this._emitStrLitHandle(op.name.text); M.call("qz.field_order_del"); }   // 插入序名单同步移除
             this._emitErrCheck(false);
+            if (this.usesKeyOrder) { M.localGet(t.v); this._emitStrLitHandle(op.name.text); M.call("qz.field_order_del"); }   // 插入序名单同步移除
         } else throw new Error("[tagged] delete 仅支持属性/下标（delete obj.k / delete a[i]）");
         this._expLeave();
         M.i64ConstBits(1, 0x7ffc0000);   // true（tagged bool）
