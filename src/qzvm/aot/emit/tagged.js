@@ -1631,14 +1631,19 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                 {   // 宿主对象(0x7FFD) → qz.prop_set（对象字面量方法里的 this.x++）；否则写内存字段
                     const M2 = this.m, t2 = this._expEnter();
                     M2.localGet(this.scratchObj); M2.localSet(t2.v);
-                    M2.localGet(t2.v); M2.i64Const(48n); M2.i64ShrU(); M2.i64Const(0x7ffdn); M2.i64Eq();
-                    if (this._emitNotMemBase(t2.v)) M2.i32Or();   // 动态类值与实例同 tag：写它的静态属性，不可当基址
-                    M2.ifBlock("void");
-                    M2.localGet(t2.v); M2.i32Const(this._strId(e.operand.name.text)); M2.localGet(this.scratch); M2.call("qz.prop_set");
-                    this._emitErrCheck(false);   // 冻结/不可扩展对象写入 → 抛 TypeError（转入 catch）
-                    M2.else_();
-                    M2.localGet(t2.v); M2.i32WrapI64(); M2.localGet(this.scratch); M2.i64Store(3, off);
-                    M2.end();
+                    if (e.operand.name.text === "stack" && !ts.isPrivateIdentifier(e.operand.name)) {
+                        M2.localGet(t2.v); M2.i32Const(this._strId("stack")); M2.localGet(this.scratch); M2.call("qz.prop_set");
+                        this._emitErrCheck(false);
+                    } else {
+                        M2.localGet(t2.v); M2.i64Const(48n); M2.i64ShrU(); M2.i64Const(0x7ffdn); M2.i64Eq();
+                        if (this._emitNotMemBase(t2.v)) M2.i32Or();   // 动态类值与实例同 tag：写它的静态属性，不可当基址
+                        M2.ifBlock("void");
+                        M2.localGet(t2.v); M2.i32Const(this._strId(e.operand.name.text)); M2.localGet(this.scratch); M2.call("qz.prop_set");
+                        this._emitErrCheck(false);   // 冻结/不可扩展对象写入 → 抛 TypeError（转入 catch）
+                        M2.else_();
+                        M2.localGet(t2.v); M2.i32WrapI64(); M2.localGet(this.scratch); M2.i64Store(3, off);
+                        M2.end();
+                    }
                     this._expLeave();
                 }
                 this.m.localGet(this.scratch);   // 表达式结果=新值
@@ -1729,14 +1734,19 @@ Emitter.prototype.emitTaggedExpr = function (e) {
             {   // 宿主对象 → qz.prop_set；否则写内存字段
                 const M2 = this.m, t2 = this._expEnter();
                 M2.localGet(this.scratchObj); M2.localSet(t2.v);
-                M2.localGet(t2.v); M2.i64Const(48n); M2.i64ShrU(); M2.i64Const(0x7ffdn); M2.i64Eq();
-                if (this._emitNotMemBase(t2.v)) M2.i32Or();   // 动态类值与实例同 tag：写它的静态属性，不可当基址
-                M2.ifBlock("void");
-                M2.localGet(t2.v); M2.i32Const(this._strId(e.operand.name.text)); M2.localGet(this.scratchB); M2.call("qz.prop_set");
-                this._emitErrCheck(false);   // 冻结/不可扩展对象写入 → 抛 TypeError（转入 catch）
-                M2.else_();
-                M2.localGet(t2.v); M2.i32WrapI64(); M2.localGet(this.scratchB); M2.i64Store(3, off);
-                M2.end();
+                if (e.operand.name.text === "stack" && !ts.isPrivateIdentifier(e.operand.name)) {
+                    M2.localGet(t2.v); M2.i32Const(this._strId("stack")); M2.localGet(this.scratchB); M2.call("qz.prop_set");
+                    this._emitErrCheck(false);
+                } else {
+                    M2.localGet(t2.v); M2.i64Const(48n); M2.i64ShrU(); M2.i64Const(0x7ffdn); M2.i64Eq();
+                    if (this._emitNotMemBase(t2.v)) M2.i32Or();   // 动态类值与实例同 tag：写它的静态属性，不可当基址
+                    M2.ifBlock("void");
+                    M2.localGet(t2.v); M2.i32Const(this._strId(e.operand.name.text)); M2.localGet(this.scratchB); M2.call("qz.prop_set");
+                    this._emitErrCheck(false);   // 冻结/不可扩展对象写入 → 抛 TypeError（转入 catch）
+                    M2.else_();
+                    M2.localGet(t2.v); M2.i32WrapI64(); M2.localGet(this.scratchB); M2.i64Store(3, off);
+                    M2.end();
+                }
                 this._expLeave();
             }
             this.m.localGet(this.scratch);          // 留旧值
@@ -2032,6 +2042,19 @@ Emitter.prototype._emitStoreProp = function (left) {
         // 顶层函数作值（宿主函数句柄）：属性写走宿主 qz.prop_set（内存快路径会写到句柄低 32 位 → 静默错/越界）
         M.localSet(t.w);                                  // 值入槽（本分支前未被保存）
         this.emitTaggedExpr(left.expression); M.i32Const(this._strId(left.name.text)); M.localGet(t.w); M.call("qz.prop_set");
+        M.localGet(t.w);
+        this._expLeave();
+        return;
+    }
+    if (ts.isPropertyAccessExpression(left) && left.name.text === "stack" && !ts.isPrivateIdentifier(left.name)
+        && !ts.isSuperKeyword(left.expression) && !this._isClassName(left.expression)
+        && !(this._inStaticMethod && ts.isThis(left.expression))) {
+        // Error 族实例自有 stack 访问器（写入仅改访问器值；delete 后写才建可枚举数据属性）
+        M.localSet(t.w);
+        this.emitTaggedExpr(left.expression); M.localSet(t.v);
+        M.localGet(t.v); M.i32Const(this._strId("stack")); M.localGet(t.w); M.call("qz.prop_set");
+        this._emitErrCheck(false);
+        if (this.usesKeyOrder) { M.localGet(t.v); this._emitStrLitHandle("stack"); M.call("qz.field_order"); }
         M.localGet(t.w);
         this._expLeave();
         return;

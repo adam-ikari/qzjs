@@ -730,6 +730,7 @@ static const char *qz_str_by_id(int32_t id, size_t *out_len);
 static int32_t qz_str_id_of(const char *s, size_t len);
 int64_t qz_guest_prop_get(int64_t recv, int32_t keyId);
 static const char *qz_clsmeta_err_builtin(int32_t clsId);
+static int32_t qz_field_index_named(const char *want, size_t wlen);
 
 __attribute__((export_name("add")))
 int64_t qz_guest_add(int64_t a, int64_t b)
@@ -1107,9 +1108,11 @@ typedef struct {
     int enumerable;
     int writable;
     int configurable;
-    int is_acc;
+    int is_acc;              /* 0=data 1=显式 accessor 2=隐式 Error stack accessor 3=stack 墓碑 */
     int64_t val;
     int64_t get_clo, set_clo;
+    int stack_set;
+    int64_t stack_val;
 } qz_pmeta_t;
 static qz_pmeta_t *g_pmeta = NULL;
 static uint32_t g_pmeta_n = 0, g_pmeta_cap = 0;
@@ -1146,6 +1149,8 @@ static qz_pmeta_t *qz_pmeta_upsert(uint32_t off, const char *name, size_t nlen)
     m->has_extra = 0; m->enumerable = 1; m->writable = 1; m->configurable = 1; m->is_acc = 0;
     m->val = (int64_t)0x7FF9000000000000ULL;
     m->get_clo = 0; m->set_clo = 0;
+    m->stack_set = 0;
+    m->stack_val = (int64_t)0x7FF9000000000000ULL;
     g_pmeta_n++;
     return m;
 }
@@ -1161,6 +1166,200 @@ static void qz_pmeta_forget_extra(uint32_t off, const char *name, size_t nlen)
             return;
         }
     }
+}
+
+/* ── Error 族实例自有 stack 访问器 ─────────────────────────────────────
+ * 初始隐式存在（无 pmeta 或 is_acc=2）；读取首次按当前 name/message 合成并缓存；
+ * 赋值只改访问器值；delete 置 is_acc=3 墓碑；墓碑后再赋值变可枚举数据属性。*/
+static int qz_err_inst_off(uint32_t off)
+{
+    if (!off) return 0;
+    int32_t cid = 0;
+    memcpy(&cid, (const void *)(uintptr_t)off, 4);
+    return qz_clsmeta_err_builtin(cid) != NULL;
+}
+
+static int64_t qz_err_field_raw(uint32_t off, const char *nm, size_t nlen)
+{
+    const int64_t UNDEF = (int64_t)0x7FF9000000000000ULL;
+    qz_pmeta_t *m = qz_pmeta_find(off, nm, nlen);
+    if (m && m->has_extra) return m->val;
+    int32_t fi = qz_field_index_named(nm, nlen);
+    if (fi >= 0) {
+        int32_t sz = 0;
+        memcpy(&sz, (const void *)(uintptr_t)(off + 4), 4);
+        uint32_t foff = (uint32_t)(fi + 1) * 8u;
+        if (foff + 8u <= (uint32_t)sz) {
+            int64_t v = UNDEF;
+            memcpy(&v, (const void *)(uintptr_t)(off + foff), 8);
+            if ((uint64_t)v != (uint64_t)UNDEF) return v;
+        }
+    }
+    return UNDEF;
+}
+
+static int qz_err_stack_active(uint32_t off)
+{
+    if (!qz_err_inst_off(off)) return 0;
+    qz_pmeta_t *m = qz_pmeta_find(off, "stack", 5);
+    return !m || m->is_acc == 2;
+}
+
+static int qz_err_stack_tomb(uint32_t off)
+{
+    if (!qz_err_inst_off(off)) return 0;
+    qz_pmeta_t *m = qz_pmeta_find(off, "stack", 5);
+    return m && m->is_acc == 3;
+}
+
+static JSValue qz_err_stack_compute(JSContext *ctx, uint32_t off)
+{
+    const int64_t UNDEF = (int64_t)0x7FF9000000000000ULL;
+    JSValue nm = JS_UNDEFINED;
+    int64_t nr = qz_err_field_raw(off, "name", 4);
+    if (nr != UNDEF) {
+        JSValue tv = qz_tojs(ctx, nr);
+        nm = JS_ToString(ctx, tv);
+        JS_FreeValue(ctx, tv);
+    } else {
+        int32_t cid = 0;
+        memcpy(&cid, (const void *)(uintptr_t)off, 4);
+        const char *bp = qz_clsmeta_err_builtin(cid);
+        nm = JS_NewString(ctx, bp ? bp : "Error");
+    }
+    if (JS_IsException(nm)) { JS_FreeValue(ctx, JS_GetException(ctx)); nm = JS_NewString(ctx, "Error"); }
+    JSValue msg = JS_UNDEFINED;
+    int64_t mr = qz_err_field_raw(off, "message", 7);
+    if (mr != UNDEF) {
+        JSValue tv = qz_tojs(ctx, mr);
+        msg = JS_ToString(ctx, tv);
+        JS_FreeValue(ctx, tv);
+    } else {
+        msg = JS_NewString(ctx, "");
+    }
+    if (JS_IsException(msg)) { JS_FreeValue(ctx, JS_GetException(ctx)); msg = JS_NewString(ctx, ""); }
+    size_t nlen = 0, mlen = 0;
+    const char *ns = JS_ToCStringLen(ctx, &nlen, nm);
+    const char *ms = JS_ToCStringLen(ctx, &mlen, msg);
+    JSValue res;
+    if (ns && ms && mlen > 0) {
+        char *buf = (char *)malloc(nlen + 2 + mlen);
+        if (buf) {
+            memcpy(buf, ns, nlen); buf[nlen] = ':'; buf[nlen + 1] = ' ';
+            memcpy(buf + nlen + 2, ms, mlen);
+            res = JS_NewStringLen(ctx, buf, nlen + 2 + mlen);
+            free(buf);
+        } else res = JS_NewString(ctx, "Error");
+    } else if (ns) res = JS_NewStringLen(ctx, ns, nlen);
+    else res = JS_NewString(ctx, "Error");
+    if (ns) JS_FreeCString(ctx, ns);
+    if (ms) JS_FreeCString(ctx, ms);
+    JS_FreeValue(ctx, nm); JS_FreeValue(ctx, msg);
+    return res;
+}
+
+static JSValue qz_err_stack_get_js(JSContext *ctx, uint32_t off)
+{
+    if (!qz_err_stack_active(off)) return JS_UNDEFINED;
+    qz_pmeta_t *m = qz_pmeta_find(off, "stack", 5);
+    if (m && m->is_acc == 2 && m->stack_set) return qz_tojs(ctx, m->stack_val);
+    JSValue res = qz_err_stack_compute(ctx, off);
+    if (!JS_IsException(res)) {
+        int64_t th = qz_ret(ctx, res);
+        m = qz_pmeta_upsert(off, "stack", 5);
+        if (m) {
+            if (m->is_acc != 2) { m->enumerable = 0; m->configurable = 1; }
+            m->is_acc = 2; m->has_extra = 0; m->get_clo = 0; m->set_clo = 0;
+            m->stack_set = 1; m->stack_val = th;
+        }
+    } else JS_FreeValue(ctx, JS_GetException(ctx));
+    return res;
+}
+
+static int qz_err_stack_set_tagged(uint32_t off, int64_t val)
+{
+    if (!qz_err_stack_active(off)) return 0;
+    qz_pmeta_t *m = qz_pmeta_upsert(off, "stack", 5);
+    if (!m) return 0;
+    if (m->is_acc != 2) { m->enumerable = 0; m->configurable = 1; }
+    m->is_acc = 2; m->has_extra = 0; m->get_clo = 0; m->set_clo = 0;
+    m->stack_set = 1; m->stack_val = val;
+    return 1;
+}
+
+static int qz_err_stack_set_js(JSContext *ctx, uint32_t off, JSValue v)
+{
+    if (!qz_err_stack_active(off)) return 0;
+    int64_t th = qz_ret(ctx, v);
+    return qz_err_stack_set_tagged(off, th);
+}
+
+static void qz_err_stack_delete_mark(uint32_t off)
+{
+    if (!qz_err_inst_off(off)) return;
+    qz_pmeta_t *m = qz_pmeta_upsert(off, "stack", 5);
+    if (!m) return;
+    m->is_acc = 3; m->get_clo = 0; m->set_clo = 0; m->has_extra = 0;
+    m->stack_set = 0; m->val = (int64_t)0x7FF9000000000000ULL;
+}
+
+static int qz_err_stack_set_data(uint32_t off, int64_t val)
+{
+    if (!qz_err_inst_off(off)) return 0;
+    int32_t fi = qz_field_index_named("stack", 5);
+    if (fi >= 0) {
+        int32_t sz = 0; memcpy(&sz, (const void *)(uintptr_t)(off + 4), 4);
+        uint32_t foff = (uint32_t)(fi + 1) * 8u;
+        if (foff + 8u <= (uint32_t)sz) {
+            int64_t u = (int64_t)0x7FF9000000000000ULL;
+            memcpy((void *)(uintptr_t)(off + foff), &u, 8);
+        }
+    }
+    qz_pmeta_t *m = qz_pmeta_upsert(off, "stack", 5);
+    if (!m) return 0;
+    m->is_acc = 0; m->has_extra = 1; m->val = val;
+    m->enumerable = 1; m->writable = 1; m->configurable = 1;
+    m->get_clo = 0; m->set_clo = 0; m->stack_set = 0;
+    return 1;
+}
+
+static JSValue qz_stack_cfunc_get(JSContext *ctx, JSValueConst this_val, int argc,
+                                  JSValueConst *argv, int magic, JSValueConst *func_data)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    int32_t off = 0;
+    JS_ToInt32(ctx, &off, func_data[0]);
+    return off > 0 ? qz_err_stack_get_js(ctx, (uint32_t)off) : JS_UNDEFINED;
+}
+
+static JSValue qz_stack_cfunc_set(JSContext *ctx, JSValueConst this_val, int argc,
+                                  JSValueConst *argv, int magic, JSValueConst *func_data)
+{
+    (void)this_val; (void)magic;
+    int32_t off = 0;
+    JS_ToInt32(ctx, &off, func_data[0]);
+    if (off > 0 && argc > 0 && qz_err_stack_active((uint32_t)off))
+        qz_err_stack_set_js(ctx, (uint32_t)off, argv[0]);
+    return JS_UNDEFINED;
+}
+
+static int qz_pojo_put_stack_accessor(JSContext *ctx, JSValue o, uint32_t off,
+                                      int enumerable, int configurable)
+{
+    JSValue data[1] = { JS_NewInt32(ctx, (int32_t)off) };
+    JSValue g = JS_NewCFunctionData(ctx, qz_stack_cfunc_get, 0, 0, 1, data);
+    JSValue s = JS_NewCFunctionData(ctx, qz_stack_cfunc_set, 1, 0, 1, data);
+    if (JS_IsException(g) || JS_IsException(s)) {
+        if (JS_IsException(g)) JS_FreeValue(ctx, JS_GetException(ctx)); else JS_FreeValue(ctx, g);
+        if (JS_IsException(s)) JS_FreeValue(ctx, JS_GetException(ctx)); else JS_FreeValue(ctx, s);
+        return -1;
+    }
+    JSAtom a = JS_NewAtomLen(ctx, "stack", 5);
+    int flags = (enumerable ? JS_PROP_ENUMERABLE : 0) | (configurable ? JS_PROP_CONFIGURABLE : 0);
+    int rc = JS_DefinePropertyGetSet(ctx, o, a, g, s, flags);
+    JS_FreeAtom(ctx, a);
+    if (rc < 0) { JS_FreeValue(ctx, JS_GetException(ctx)); return -1; }
+    return 0;
 }
 
 /* 已有缓存对象时只更新值（保留 Seal/Freeze 后的 attrs）；否则按元数据 attrs 定义。 */
@@ -1209,6 +1408,7 @@ static int64_t qz_acc_ref_from_js(JSContext *ctx, JSValue fn)
 static int qz_pojo_put_accessor(JSContext *ctx, JSValue o, const char *name, size_t nlen,
                                 const qz_pmeta_t *m)
 {
+    if (m->is_acc == 2) return qz_pojo_put_stack_accessor(ctx, o, m->off, m->enumerable, m->configurable);
     JSValue g = JS_UNDEFINED, s = JS_UNDEFINED;
     if (m->get_clo) {
         if (((uint64_t)m->get_clo >> 48) == 0x7FFF) g = qz_closure_materialize(ctx, (uint32_t)m->get_clo);
@@ -1249,7 +1449,7 @@ static int qz_pojo_fill_field(JSContext *ctx, JSValue o, uint32_t off, int32_t s
 {
     (void)sz;
     const qz_pmeta_t *m = qz_pmeta_find(off, name, nlen);
-    if (m && m->is_acc) return 0;
+    if (m && (m->is_acc || m->has_extra)) return 0;
     int64_t raw = 0;
     memcpy(&raw, (const void *)(uintptr_t)(off + foff), 8);
     int is_undef = raw == (int64_t)0x7FF9000000000000ULL;
@@ -1259,12 +1459,18 @@ static int qz_pojo_fill_field(JSContext *ctx, JSValue o, uint32_t off, int32_t s
 
 /* 把块内字段槽灌进已有 JS 对象。返回 0 成功，-1 失败（异常已清理）。
  * 先按显式键名单（插入序）建属性，再补未登记但有值的槽：Object.keys 顺序才符合 JS。 */
-static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t sz)
+static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t sz, int is_inst)
 {
     if (!(g_fields_base && sz > 8)) return 0;
     const unsigned char *b = (const unsigned char *)(uintptr_t)g_fields_base;
     int32_t count = 0;
     memcpy(&count, b, 4);
+    if (is_inst && qz_err_stack_active(off)) {
+        const qz_pmeta_t *sm = qz_pmeta_find(off, "stack", 5);
+        int en = sm ? sm->enumerable : 0;
+        int cf = sm ? sm->configurable : 1;
+        if (qz_pojo_put_stack_accessor(ctx, o, off, en, cf) < 0) return -1;
+    }
     JSValue keys = qz_pojo_keys_get(ctx, o);
     if (JS_IsException(keys)) { JS_FreeValue(ctx, JS_GetException(ctx)); keys = JS_UNDEFINED; }
     if (JS_IsArray(keys)) {
@@ -1278,12 +1484,16 @@ static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t s
             const char *es = JS_ToCStringLen(ctx, &elen, e);
             if (es) {
                 const qz_pmeta_t *am = qz_pmeta_find(off, es, elen);
-                if (am && am->is_acc) {
-                    int arc = qz_pojo_put_accessor(ctx, o, es, elen, am);
+                if (am && am->is_acc == 3) { JS_FreeCString(ctx, es); JS_FreeValue(ctx, e); continue; }
+                if (am && (am->is_acc == 1 || am->is_acc == 2)) {
+                    int arc = 0;
+                    if (am->is_acc == 1 || !(elen == 5 && memcmp(es, "stack", 5) == 0))
+                        arc = qz_pojo_put_accessor(ctx, o, es, elen, am);
                     JS_FreeCString(ctx, es); JS_FreeValue(ctx, e);
                     if (arc < 0) { JS_FreeValue(ctx, keys); return -1; }
                     continue;
                 }
+                if (am && am->has_extra) { JS_FreeCString(ctx, es); JS_FreeValue(ctx, e); continue; }
             }
             int matched = 0;
             for (int32_t i = 0; i < count && es; i++) {
@@ -1323,6 +1533,9 @@ static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t s
         if (foff + 8 > (uint32_t)sz) continue;
         int64_t raw = 0;
         memcpy(&raw, (const void *)(uintptr_t)(off + foff), 8);
+        if (is_inst && nlen == 5 && memcmp((const void *)(uintptr_t)noff, "stack", 5) == 0 && qz_err_stack_active(off)) continue;
+        { const qz_pmeta_t *fm = qz_pmeta_find(off, (const char *)(uintptr_t)noff, nlen);
+          if (fm && (fm->is_acc || fm->has_extra)) continue; }
         if (raw == (int64_t)0x7FF9000000000000ULL && !qz_pmeta_find(off, (const char *)(uintptr_t)noff, nlen)) continue;   /* 显式 undefined 已在名单 pass 建过 */
         if (qz_pojo_fill_field(ctx, o, off, sz, (const char *)(uintptr_t)noff, nlen, foff) < 0) return -1;
     }
@@ -1358,7 +1571,7 @@ static int qz_pojo_clear_props(JSContext *ctx, JSValue o)
 
 /* 物化：块内每个字段槽 → JS 对象属性。属性顺序 = g_fields_base 的全局顺序
  * （emitter fieldMap 冻结序），足以支撑 Object.keys/JSON.stringify。*/
-static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off)
+static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
 {
     int32_t sz = 0;
     memcpy(&sz, (const void *)(uintptr_t)(off + 4), 4);
@@ -1374,7 +1587,7 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off)
         if (flags == 0) {
             /* 可变块：缓存对象必须仍可变（state=0），否则是复用前的冻结/密封旧对象 → 重建。 */
             if (st == 0 && qz_pojo_clear_props(ctx, cached) == 0 &&
-                qz_pojo_fill_props(ctx, cached, off, sz) == 0) {
+                qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
                 g_pojo_cache[hit].sz = sz;
                 return JS_DupValue(ctx, cached);
             }
@@ -1385,7 +1598,7 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off)
             } else if (st == 0) {
                 /* 首次遇到冻结：刷新一次再冻结（保住私有键名单与显式 undefined 属性）。 */
                 if (qz_pojo_clear_props(ctx, cached) == 0 &&
-                    qz_pojo_fill_props(ctx, cached, off, sz) == 0) {
+                    qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
                     JS_FreezeObject(ctx, cached);
                     g_pojo_cache[hit].state = 1;
                     g_pojo_cache[hit].sig = sig;
@@ -1395,13 +1608,13 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off)
             }
         } else { /* QZ_POJO_SEALED */
             if (st == 2) {
-                if (qz_pojo_fill_props(ctx, cached, off, sz) == 0) {
+                if (qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
                     g_pojo_cache[hit].sz = sz;
                     return JS_DupValue(ctx, cached);
                 }
             } else if (st == 0) {
                 if (qz_pojo_clear_props(ctx, cached) == 0 &&
-                    qz_pojo_fill_props(ctx, cached, off, sz) == 0) {
+                    qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
                     JS_SealObject(ctx, cached);
                     g_pojo_cache[hit].state = 2;
                     g_pojo_cache[hit].sz = sz;
@@ -1413,7 +1626,7 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off)
     }
     JSValue o = JS_NewObject(ctx);
     if (JS_IsException(o)) return o;
-    if (qz_pojo_fill_props(ctx, o, off, sz) < 0) {
+    if (qz_pojo_fill_props(ctx, o, off, sz, is_inst) < 0) {
         JS_FreeValue(ctx, o);
         return JS_NewObject(ctx);
     }
@@ -1545,7 +1758,7 @@ static JSValue qz_tojs(JSContext *ctx, int64_t b)
         uint32_t idx = (uint32_t)(b & 0xFFFFFFFF);
         if (idx == 0) return JS_UNDEFINED;
         if (idx == 1) return JS_NULL;
-        if (idx >= QZ_POJO_MIN_OFF) return qz_pojo_materialize(ctx, idx);   /* in-module POJO/实例内存块（句柄表索引不可能这么大）*/
+        if (idx >= QZ_POJO_MIN_OFF) return qz_pojo_materialize(ctx, idx, 0);   /* in-module POJO（句柄表索引不可能这么大）*/
         if (idx < (uint32_t)g_handle_count) return JS_DupValue(ctx, g_handles[idx]);
     }
     if (tag == 0x7FF8) {  /* BigInt 句柄（BIG_HI|idx；idx≠0，0=canonical NaN） */
@@ -1592,7 +1805,7 @@ static JSValue qz_tojs(JSContext *ctx, int64_t b)
     if (tag == 0x7FFF) return qz_closure_materialize(ctx, (uint32_t)(b & 0xFFFFFFFF));
     if (tag == 0x7FFE) { /* 类实例：同 POJO 布局（[0]=clsId [4]=size [f…]），同样物化 */
         uint32_t inst = (uint32_t)(b & 0xFFFFFFFF);
-        return inst ? qz_pojo_materialize(ctx, inst) : JS_NewObject(ctx);
+        return inst ? qz_pojo_materialize(ctx, inst, 1) : JS_NewObject(ctx);
     }
     return JS_UNDEFINED;  /* 其他 tag 后续 */
 }
@@ -2663,7 +2876,23 @@ void qz_guest_prop_set(int64_t obj, int32_t keyId, int64_t val)
         const char *ks0 = qz_str_by_id(keyId, &klen0);
         if (ks0 && qz_mem_block_of(obj, &aoff)) {
             const qz_pmeta_t *am = qz_pmeta_find(aoff, ks0, klen0);
-            if (am && am->is_acc) {
+            if (((uint16_t)((uint64_t)obj >> 48) == 0x7FFE) && klen0 == 5 && memcmp(ks0, "stack", 5) == 0 && qz_err_stack_active(aoff)) {
+                qz_err_stack_set_tagged(aoff, val);
+                JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
+                return;
+            }
+            if (((uint16_t)((uint64_t)obj >> 48) == 0x7FFE) && klen0 == 5 && memcmp(ks0, "stack", 5) == 0 && qz_err_stack_tomb(aoff)) {
+                qz_err_stack_set_data(aoff, val);
+                JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
+                return;
+            }
+            if (klen0 == 5 && memcmp(ks0, "stack", 5) == 0 && am && am->is_acc == 0 && am->has_extra) {
+                qz_pmeta_t *mw = qz_pmeta_find(aoff, ks0, klen0);
+                if (mw) mw->val = val;
+                JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
+                return;
+            }
+            if (am && am->is_acc == 1) {
                 qz_pmeta_invoke_acc(ctx, obj, am, 1, val);
                 JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
                 return;
@@ -2736,6 +2965,7 @@ void qz_guest_prop_delete(int64_t obj, int32_t keyId)
     uint32_t moff;
     if (knm && qz_mem_block_of(obj, &moff)) {
         qz_slot_delete(moff, knm, klen);
+        if (((uint16_t)((uint64_t)obj >> 48) == 0x7FFE) && klen == 5 && memcmp(knm, "stack", 5) == 0 && qz_err_inst_off(moff)) qz_err_stack_delete_mark(moff);
         JSValue mo = qz_tojs(ctx, obj);   /* 同步物化副本：移除显式键名单并删属性 */
         if (JS_IsObject(mo)) {
             qz_keys_del_name(ctx, mo, knm, klen);
@@ -2793,11 +3023,22 @@ int64_t qz_guest_get_index(int64_t obj, int64_t key)
           uint32_t moff = 0;
           if (ks && ((uint16_t)((uint64_t)obj >> 48) == 0x7FF9 || (uint16_t)((uint64_t)obj >> 48) == 0x7FFE)
               && qz_mem_block_of(obj, &moff)) {
+                  if (((uint16_t)((uint64_t)obj >> 48) == 0x7FFE) && klen == 5 && memcmp(ks, "stack", 5) == 0 && qz_err_stack_active(moff)) {
+                  JSValue sv = qz_err_stack_get_js(ctx, moff);
+                  int64_t rv = qz_ret(ctx, sv);
+                  JS_FreeValue(ctx, sv);
+                  JS_FreeCString(ctx, ks); JS_FreeValue(ctx, kk);
+                  return rv;
+              }
               const qz_pmeta_t *am = qz_pmeta_find(moff, ks, klen);
-              if (am && am->is_acc) {
+              if (am && am->is_acc == 1) {
                   int64_t rv = qz_pmeta_invoke_acc(ctx, obj, am, 0, 0);
                   JS_FreeCString(ctx, ks); JS_FreeValue(ctx, kk);
                   return rv;
+              }
+              if (am && am->is_acc == 0 && am->has_extra) {
+                  JS_FreeCString(ctx, ks); JS_FreeValue(ctx, kk);
+                  return am->val;
               }
               int32_t fi = qz_field_index_named(ks, klen);
               if (fi >= 0) {
@@ -2848,8 +3089,26 @@ void qz_guest_set_index(int64_t obj, int64_t key, int64_t val)
         if (knm) {
             size_t cp = knlen < sizeof(nmbuf) - 1 ? knlen : sizeof(nmbuf) - 1;
             memcpy(nmbuf, knm, cp); nmbuf[cp] = '\0';
+            if (((uint16_t)((uint64_t)obj >> 48) == 0x7FFE) && cp == 5 && memcmp(nmbuf, "stack", 5) == 0) {
+                if (qz_err_stack_active(moff)) {
+                    JS_FreeCString(ctx, knm); JS_FreeValue(ctx, k0);
+                    qz_err_stack_set_tagged(moff, val);
+                    return;
+                }
+                if (qz_err_stack_tomb(moff)) {
+                    JS_FreeCString(ctx, knm); JS_FreeValue(ctx, k0);
+                    qz_err_stack_set_data(moff, val);
+                    return;
+                }
+            }
             const qz_pmeta_t *am = qz_pmeta_find(moff, nmbuf, cp);
-            if (am && am->is_acc) {
+            if (am && cp == 5 && memcmp(nmbuf, "stack", 5) == 0 && am->is_acc == 0 && am->has_extra) {
+                qz_pmeta_t *mw = qz_pmeta_find(moff, nmbuf, cp);
+                if (mw) mw->val = val;
+                JS_FreeCString(ctx, knm); JS_FreeValue(ctx, k0);
+                return;
+            }
+            if (am && am->is_acc == 1) {
                 JS_FreeCString(ctx, knm); JS_FreeValue(ctx, k0);
                 qz_pmeta_invoke_acc(ctx, obj, am, 1, val);
                 return;
@@ -2920,6 +3179,7 @@ int64_t qz_guest_delete_index(int64_t obj, int64_t key)
                 if (qz_mem_block_of(obj, &moff)) {
                     qz_acc_delete_named(obj, knm, knlen);
                     qz_slot_delete(moff, knm, knlen);
+                    if (((uint16_t)((uint64_t)obj >> 48) == 0x7FFE) && knlen == 5 && memcmp(knm, "stack", 5) == 0 && qz_err_inst_off(moff)) qz_err_stack_delete_mark(moff);
                     JSValue mo = qz_tojs(ctx, obj);   /* 同步物化副本：移除显式键名单并删属性 */
                     if (JS_IsObject(mo)) {
                         qz_keys_del_name(ctx, mo, knm, knlen);
@@ -3065,6 +3325,16 @@ int64_t qz_guest_arr_set_index(int64_t arr, int64_t key, int64_t val)
     return r;
 }
 
+/* Error 实例的隐式 stack 访问器由 fill_props 固定前置；delete 后重赋值的数据属性应落在既有字段之后，
+ * 因此 emitter 的键序登记不对 Error.stack 记键（数据态由 extras 循环在末尾补）。*/
+static int qz_err_skip_stack_key(int64_t obj, const char *s, size_t len)
+{
+    if (!s || len != 5 || memcmp(s, "stack", 5) != 0) return 0;
+    uint32_t off = 0;
+    if (!qz_mem_block_of(obj, &off)) return 0;
+    return qz_err_inst_off(off);
+}
+
 /* ── 键序登记：隐藏数组挂私有 Symbol 键（JS 反射不可见）── */
 static void qz_note_key(JSContext *ctx, JSValue obj, const char *name, size_t len)
 {
@@ -3102,7 +3372,7 @@ void qz_guest_field_order(int64_t obj, int64_t keyStr)
     JSValue o = qz_tojs(ctx, obj), k = qz_tojs(ctx, keyStr);
     size_t len = 0;
     const char *s = JS_ToCStringLen(ctx, &len, k);
-    qz_note_key(ctx, o, s, len);
+    if (!qz_err_skip_stack_key(obj, s, len)) qz_note_key(ctx, o, s, len);
     JS_FreeCString(ctx, s);
     JS_FreeValue(ctx, o); JS_FreeValue(ctx, k);
 }
@@ -3116,7 +3386,7 @@ void qz_guest_order_note(int64_t obj, int32_t strId)
     JSValue o = qz_tojs(ctx, obj);
     size_t len = 0;
     const char *s = qz_str_by_id(strId, &len);
-    if (s) qz_note_key(ctx, o, s, len);
+    if (s && !qz_err_skip_stack_key(obj, s, len)) qz_note_key(ctx, o, s, len);
     JS_FreeValue(ctx, o);
 }
 
@@ -3146,7 +3416,7 @@ void qz_guest_field_order_lit(int64_t obj, int32_t strId)
         size_t start = 0;
         for (size_t i = 0; i <= len; i++) {
             if (i == len || s[i] == '\0') {
-                if (i > start) qz_note_key(ctx, o, s + start, i - start);
+                if (i > start && !qz_err_skip_stack_key(obj, s + start, i - start)) qz_note_key(ctx, o, s + start, i - start);
                 start = i + 1;
             }
         }
@@ -3354,7 +3624,17 @@ int64_t qz_guest_prop_get(int64_t recv, int32_t keyId)
         const char *ks0 = qz_str_by_id(keyId, &klen0);
         if (ks0 && qz_mem_block_of(recv, &aoff)) {
             const qz_pmeta_t *am = qz_pmeta_find(aoff, ks0, klen0);
-            if (am && am->is_acc) {
+            if (((uint16_t)((uint64_t)recv >> 48) == 0x7FFE) && klen0 == 5 && memcmp(ks0, "stack", 5) == 0 && qz_err_stack_active(aoff)) {
+                JSValue sv = qz_err_stack_get_js(ctx, aoff);
+                int64_t rv = qz_ret(ctx, sv);
+                JS_FreeValue(ctx, sv); JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
+                return rv;
+            }
+            if (klen0 == 5 && memcmp(ks0, "stack", 5) == 0 && am && am->is_acc == 0 && am->has_extra) {
+                JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
+                return am->val;
+            }
+            if (am && am->is_acc == 1) {
                 JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
                 return qz_pmeta_invoke_acc(ctx, recv, am, 0, 0);
             }

@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-29T10:32:39"
+updated: "2026-12-29T11:16:44"
 ---
 
 <!-- compiled_truth -->
@@ -46,6 +46,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **访问器描述符 / 反射 / 删除清理（2026-12-29 批）**：`Object.defineProperty`/`Object.defineProperties`/`Reflect.defineProperty` 的 `{get,set}` 描述符在两档都落对象自有元数据：host 用 `dynAcc`（闭包/宿主函数引用 + enumerable/configurable），guest 用 `qz_pmeta_t.is_acc/get_clo/set_clo`（闭包 offset 0x7FFF 或宿主函数句柄），`getOwnPropertyDescriptor(s)` 返回真实 JS 函数句柄并在 `prop_get`/`prop_set`/`get_index`/`set_index` 统一分派；缺省 attrs 对既有属性保留、新属性默认 false；通用描述符（只含 attrs）按现有种类保留访问器或数据；数据↔访问器互转清旧槽；`delete` 同时清元数据/槽/extra/order。`Reflect.defineProperty` 纳入 `usesDynAcc`（compile-ts）。已知边界：符号键访问器描述符仍 loud（两档抛 TypeError）；非 configurable 重定义约束与 getter/setter 非函数的精确 TypeError 文案未强制。
+
+
+
+- **Error 族实例自有 `stack` 隐式访问器（2026-12-29 batch 50）**：`Error`/`TypeError`/… 子类实例在未 delete 前自有 `stack` 为不可枚举、可配置的访问器（`get/set` 均 function），首次读取按当前 `name`（缺省沿 classMeta 内建父名）与 `message` 合成并缓存，之后改 `name` 不刷新；赋值仅改访问器值并保留 accessor；`delete e.stack` 置墓碑，此后重赋值转为可枚举数据属性并排到自有键末尾。host 用 `errStackState`（`off -> state | null` 墓碑）+ `errStackActive/GetTagged/SetTagged/Remove`，guest 用 `qz_pmeta_t.is_acc`：2=隐式 stack accessor、3=tombstone，并新增 `stack_set/stack_val` 缓存；emitter 对静态 `stack` 读写与 `++/--` 强制走 `qz.prop_get/prop_set`，动态键走 index 原语。**必须用实例 tag 区分 Error 实例与 POJO**：POJO `[0]=clsId` 常为 0 与首个 Error 类 id 撞车，host 所有 stack 判定须传 `inst`（`hi===INST_HI`），guest 须校验 `(tag>>48)==0x7FFE` 且 `fill_props` 带 `is_inst`；否则普通 POJO 会凭空多出 `stack` 键。已知边界：无自定义 ctor 的 `class E extends Error {}`（函数内 class 经动态类值路径）构造仍 loud `Cannot convert Error: x to a BigInt`，属既有动态类/宿主承载缺口；符号键访问器及 non-configurable 精确 TypeError 仍按既有边界。验证：`audit_corpus50` 3/3、`corpus48` 17/17、`corpus49` 6/6 及全部含 `extends Error` 的历史 corpus 串行 0 diff；`e2e_esemantics` 27/27、`test_aot` ALL PASS、`test_m6b_e2e`/`test_inmodule_guest_e2e` PASS。
 
 
 ## Timeline
@@ -202,4 +206,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "访问器描述符双档对齐：host dynAcc 与 guest qz_pmeta_t.is_acc（闭包/宿主函数引用）承载 get/set/enumerable/configurable；defineProperty/defineProperties/Reflect.defineProperty 走元数据并在 prop_get/prop_set/index 分派，getOwnPropertyDescriptor(s) 返回真实函数句柄；通用描述符保留既有种类，数据↔访问器互转清槽，delete 清元数据；Reflect.defineProperty 纳入 usesDynAcc。audit_corpus49 新增 6 例（含实例、动态键、setter-only、Reflect），host 全量 corpus 48/48 与 in-module e2e_esemantics 24/24 全绿；test_aot、test_m6b_e2e、test_inmodule_guest_e2e 全 PASS。已知边界：符号键访问器仍 loud，non-configurable 重定义/非函数 getter 的精确 TypeError 未强制。"
   source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/compile-ts.js + test/aot-corpus/audit_corpus49.js + test/m6b-poc/e2e_esemantics.mjs"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T11:16:44
+  kind: decision
+  summary: "Error 族实例自有 stack 隐式访问器双档对齐（状态机/墓碑/键序/INST-vs-POJO 门）"
+  source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/{emitter,tagged}.js + test/aot-corpus/audit_corpus50.js + test/m6b-poc/e2e_esemantics.mjs"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T11:16:44
+  kind: decision
+  summary: "Error 族实例自有 stack 访问器双档对齐：隐式 accessor 首次读取按当前 name/message 合成并缓存，赋值保留 accessor，delete 墓碑后重赋值变可枚举数据并排末尾；host errStackState + guest qz_pmeta is_acc 2/3；emitter 静态 stack 读写/++-- 强制 prop_get/prop_set；修复 POJO clsId=0 与首个 Error 类冲突（host 传 inst、guest 校验 INST tag + fill_props is_inst）。audit_corpus50 3/3，corpus48 17/17，corpus49 6/6，全部 extends Error 历史 corpus 串行 0 diff；e2e_esemantics 27/27，test_aot/test_m6b_e2e/test_inmodule_guest_e2e PASS。已知边界：函数内 bare class extends Error 仍 loud。"
+  source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/{emitter,tagged}.js + test/aot-corpus/audit_corpus50.js + test/m6b-poc/e2e_esemantics.mjs"
   affects: [aot-cross-tier-semantics]
