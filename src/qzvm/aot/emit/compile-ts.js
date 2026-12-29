@@ -1852,17 +1852,27 @@ function compileTS(input, outWasm, opts = {}) {
                                        rest: !!(mth.node.parameters.length && mth.node.parameters[mth.node.parameters.length - 1].dotDotDotToken),
                                        usesArgs: em._methUsesArgs(mth.node) };
         }
+        const staticOrder = [], staticOrderSeen = new Set();
         for (const smth of (c.staticMethods || [])) {
             const en = staticMethName(cname, smth.name + (smth.accessor === "set" ? "$set" : ""));
             const slot = mthToSlot(en);
             const nameStrId = em._strId(smth.name);
+            if (!staticOrderSeen.has(smth.name)) { staticOrderSeen.add(smth.name); staticOrder.push(nameStrId); }
             if (smth.accessor === "set") staticSetters[smth.name] = { slot, nameStrId, name: en, n: smth.node.parameters.length };
             else if (smth.accessor === "get") staticGetters[smth.name] = { slot, nameStrId, name: en, n: 0 };
             else staticMethods[smth.name] = { slot, nameStrId, name: en, n: smth.node.parameters.length };
         }
         const p = c.parent ? em.classes.get(c.parent) : null;
         const ctorSlot = em._inModuleLink ? mthToSlot(ctorName(cname)) : undefined;
-        return { id: c.id, name: cname, jsName: c.jsName, parent: p ? p.id : null, builtinParent: (c.parent && !p) ? c.parent : null, builtinParentStrId: (c.parent && !p) ? em._strId(c.parent) : -1, hostBacked: !!c.hostBacked, methods, getters, setters, staticMethods, staticGetters, staticSetters, staticFields: Object.fromEntries((c.staticFields || []).map(f => [f.name, { nameStrId: em._strId(f.name) }])), ctorSlot,
+        const staticFieldNames = (c.staticFields || []).map(f => f.name);
+        const staticFieldOrder = staticFieldNames.map(n => em._strId(n));
+        let ctorLen = 0;
+        for (const pp of (c.ctor ? (c.ctor.parameters || []) : [])) {
+            if (pp.dotDotDotToken || pp.initializer) break;
+            ctorLen++;
+        }
+        const displayName = c.jsName === undefined ? (cname || "C") : c.jsName;
+        return { id: c.id, name: cname, jsName: c.jsName, nameStrId: em._strId(displayName), ctorLen, parent: p ? p.id : null, builtinParent: (c.parent && !p) ? c.parent : null, builtinParentStrId: (c.parent && !p) ? em._strId(c.parent) : -1, hostBacked: !!c.hostBacked, methods, getters, setters, staticMethods, staticGetters, staticSetters, staticFields: Object.fromEntries(staticFieldNames.map(n => [n, { nameStrId: em._strId(n) }])), staticFieldOrder, staticOrder, ctorSlot,
                  ctor: ctorName(cname), size: ((em.fieldMap ? em.fieldMap.size : 0) + 1) * 8 };
     });
     em._clsMetaBuild = clsMetaBuild;

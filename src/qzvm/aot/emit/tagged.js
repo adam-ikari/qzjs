@@ -850,6 +850,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                     Ma.localGet(ta.w); Ma.i64Const(48n); Ma.i64ShrU(); Ma.i64Const(0x7ffen); Ma.i64Eq();
                     Ma.i32Or();
                     Ma.i32Const((this.usesDynAcc || this.usesNonEnumProps) ? 0 : 1); Ma.i32And();   // defineProperty / Error 子类非枚举属性 → 一律走 obj_merge
+                    Ma.localGet(ta.w); Ma.call("qz.is_clsvalue"); Ma.i32Eqz(); Ma.i32And();          // 类值（同 tag 0x7FFE）不可按实例内存槽合并
                     Ma.ifBlock("void");
                     // 槽级合并：仅当源槽≠undefined 才写入（JS：后展开段只覆盖其自有键；undefined 槽不覆盖）
                     // 槽 0（偏移 8 = __cls）是类/写保护标记，不是用户字段；复制从偏移 16 起，否则源冻结标志会抄进 dst
@@ -1614,6 +1615,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                     this.emitGuardedOp(inc ? "qz.add" : "qz.sub", inc ? Mc.f64Add : Mc.f64Sub);
                     Mc.localSet(this.scratch);
                     Mc.localGet(this.scratchObj); Mc.i32Const(this._strId(nm)); Mc.localGet(this.scratch); Mc.call("qz.static_set_dyn");
+                    this._emitErrCheck(false);
                     Mc.localGet(this.scratch);
                     return;
                 }
@@ -1625,6 +1627,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                     this.emitGuardedOp(inc ? "qz.add" : "qz.sub", inc ? Mc.f64Add : Mc.f64Sub);
                     Mc.localSet(this.scratch);
                     Mc.i32Const(this._staticClassKey(cn)); Mc.i32Const(this._strId(this._staticKey(cn, e.operand.name))); Mc.localGet(this.scratch); Mc.call("qz.static_set");
+                    this._emitErrCheck(false);
                     Mc.localGet(this.scratch);
                     return;
                 }
@@ -1655,6 +1658,20 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                     this._expLeave();
                 }
                 this.m.localGet(this.scratch);   // 表达式结果=新值
+                return;
+            }
+            if (ts.isElementAccessExpression(e.operand)) {
+                const M4 = this.m, t4 = this._expEnter();
+                this.emitTaggedExpr(e.operand.expression); M4.localSet(t4.v);
+                this.emitTaggedExpr(e.operand.argumentExpression); M4.localSet(t4.w);
+                M4.localGet(t4.v); M4.localGet(t4.w); M4.call("qz.get_index"); M4.localSet(this.scratch);
+                M4.localGet(this.scratch); M4.i64ConstBits(...f64Bits(1));
+                this.emitGuardedOp(inc ? "qz.add" : "qz.sub", inc ? M4.f64Add : M4.f64Sub);
+                M4.localSet(this.scratchB);
+                M4.localGet(t4.v); M4.localGet(t4.w); M4.localGet(this.scratchB); M4.call("qz.set_index");
+                this._emitErrCheck(false);
+                M4.localGet(this.scratchB);
+                this._expLeave();
                 return;
             }
             // ++x / --x：x = x ± 1，返回新值（含闭包捕获变量）
@@ -1714,6 +1731,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                 this.emitGuardedOp(inc ? "qz.add" : "qz.sub", inc ? Mc.f64Add : Mc.f64Sub);
                 Mc.localSet(this.scratchB);
                 Mc.localGet(this.scratchObj); Mc.i32Const(this._strId(nm)); Mc.localGet(this.scratchB); Mc.call("qz.static_set_dyn");
+                this._emitErrCheck(false);
                 Mc.localGet(this.scratch);
                 return;
             }
@@ -1726,6 +1744,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                 this.emitGuardedOp(inc ? "qz.add" : "qz.sub", inc ? Mc.f64Add : Mc.f64Sub);
                 Mc.localSet(this.scratchB);
                 Mc.i32Const(this._staticClassKey(cn)); Mc.i32Const(this._strId(this._staticKey(cn, e.operand.name))); Mc.localGet(this.scratchB); Mc.call("qz.static_set");
+                this._emitErrCheck(false);
                 Mc.localGet(this.scratch);
                 return;
             }
@@ -1758,6 +1777,20 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                 this._expLeave();
             }
             this.m.localGet(this.scratch);          // 留旧值
+            return;
+        }
+        if (ts.isElementAccessExpression(e.operand)) {
+            const M5 = this.m, t5 = this._expEnter();
+            this.emitTaggedExpr(e.operand.expression); M5.localSet(t5.v);
+            this.emitTaggedExpr(e.operand.argumentExpression); M5.localSet(t5.w);
+            M5.localGet(t5.v); M5.localGet(t5.w); M5.call("qz.get_index"); M5.localSet(this.scratch);
+            M5.localGet(this.scratch); M5.i64ConstBits(...f64Bits(1));
+            this.emitGuardedOp(inc ? "qz.add" : "qz.sub", inc ? M5.f64Add : M5.f64Sub);
+            M5.localSet(this.scratchB);
+            M5.localGet(t5.v); M5.localGet(t5.w); M5.localGet(this.scratchB); M5.call("qz.set_index");
+            this._emitErrCheck(false);
+            M5.localGet(this.scratch);
+            this._expLeave();
             return;
         }
         this._emitVarGet(e.operand.text); this.m.localSet(this.scratch);   // scratch=旧值（表达式结果）
@@ -2117,6 +2150,7 @@ Emitter.prototype._emitStoreProp = function (left) {
         M.localSet(t.w);
         this._emitThisReceiver(); M.localSet(t.v);
         M.localGet(t.v); M.i32Const(this._strId(nm)); M.localGet(t.w); M.call("qz.static_set_dyn");
+        this._emitErrCheck(false);
         M.localGet(t.w);
         this._expLeave();
         return;
@@ -2138,6 +2172,7 @@ Emitter.prototype._emitStoreProp = function (left) {
             return;
         }
         M.i32Const(this._staticClassKey(cn)); M.i32Const(this._strId(this._staticKey(cn, left.name))); M.localGet(t.w); M.call("qz.static_set");
+        this._emitErrCheck(false);
         M.localGet(t.w);                           // 赋值表达式返回所赋之值
         this._expLeave();
         return;

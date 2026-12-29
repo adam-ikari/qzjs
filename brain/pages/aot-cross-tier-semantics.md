@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-29T14:09:31"
+updated: "2026-12-29T15:09:18"
 ---
 
 <!-- compiled_truth -->
@@ -57,6 +57,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **Reflect 属性操作跨档对齐（batch 54，2026-12-29）**：host 与 guest 的 `Reflect.set/deleteProperty/get/has/ownKeys/getOwnPropertyDescriptor/preventExtensions/isExtensible` 均支持 POJO/类实例内存与类原型链，覆盖字符串/symbol 键、访问器自定义 receiver、writable/configurable/frozen/sealed/non-extensible、Error name/message/stack、`Object.prototype` 回落。host 内存写入走旁表/槽，宿主对象字面量访问器用 `__qzClo` 直调 wasm 闭包保留 receiver；guest 字面量访问器对象句柄额外定义真实 JS accessor（`JS_DefinePropertyGetSet`）并保留 `g_accs` 供自定义 receiver 直调。`typeof` 对 symbol 句柄返回 `"symbol"`；`usesKeyOrder` 覆盖 Reflect 反射 API；数组 `Reflect.set/deleteProperty` 写回 wasm 块。`audit_corpus54.js` 25 例两档对齐。
+
+
+
+- **类值反射跨档对齐（batch 55，2026-12-29）**：host `qzvm.js` 与 guest `guest_entry.c` 为类值（host `0x7FFD` ctor handle / guest `0x7FFE|clsId`）补齐 V8 反射面：`Object.keys/values/entries/getOwnPropertyNames/getOwnPropertySymbols/getOwnPropertyDescriptor(s)/hasOwn/freeze/seal/preventExtensions/isFrozen/isSealed/isExtensible`、`Reflect.ownKeys/has/get/set/deleteProperty/getOwnPropertyDescriptor/preventExtensions/isExtensible`、`Object.assign`/spread 的类值源与目标。类元数据序列化新增 `nameStrId/ctorLen/staticOrder/staticFieldOrder`（header 52）；静态字段字节码/动态存储继续走旁表；host 用 `clsStateMap`/`clsDelSet`/`clsFnCache`，guest 用 `g_statics`/`g_static_del`/`g_clsflags`/`clsmeta` 查找，并在 `__set_clsmeta` 重新注入时重置全部按程序编号的类状态（同一 libqzvm 实例多程序测试不串味）。静态成员查找沿 `classMeta.parent`（含继承 getter/setter/method 的 receiver 语义）；删除写墓碑使父链成员透出；只读/冻结/密封按描述符拒绝写入或删除并抛 TypeError。emitter：`(this as any).x` 经运行期类值属性路径，不再折叠成定义类的静态读；类值目标属性写走 `prop_set`（host 新增 `object_set` 类值分流）；spread 对 `0x7FFE` 类值用 `is_clsvalue` 排除 slot 合并；`C.x=...`/`static_set` 后补 `_emitErrCheck`。新增 `is_clsvalue`（consts/qzvm/guest 三处）。新增 `audit_corpus55.js`（18 例，host `audit_diff` 与 guest probe 双档 0 diff），接入 `e2e_esemantics.mjs`（89/89）；`test_aot.js`、`test_m6b_e2e.sh`、`test_inmodule_guest_e2e.sh` 全绿。
 
 
 ## Timeline
@@ -255,4 +259,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 54 完成 Reflect 属性语义跨档对齐：host/guest Reflect.set/deleteProperty/get/has/ownKeys/gOPD/preventExtensions/isExtensible 覆盖 POJO/类实例/类原型/Error/宿主对象字面量访问器、symbol 与字符串键、receiver、frozen/sealed/nonext；guest 字面量访问器补真实 JS accessor + g_accs 字节查找；数组 Reflect.set/deleteProperty 写回；typeof symbol 与 usesKeyOrder/Reflect 覆盖；audit_corpus54 25 例 + e2e_esemantics 71/71 + 全量 corpus 0 diff + test_aot + test_m6b_e2e + test_inmodule_guest_e2e 全 PASS"
   source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/{tagged,compile-ts}.js + test/aot-corpus/audit_corpus54.js + test/m6b-poc/e2e_esemantics.mjs"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T15:09:18
+  kind: decision
+  summary: "batch 55：类值反射跨档对齐"
+  source: batch 55 class value reflection
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-29T15:09:18
+  kind: decision
+  summary: "batch 55：类值反射跨档对齐（静态字段/方法/访问器/符号/反射/冻结/删除父链透出/Object.assign/spread），__set_clsmeta 重置 guest 类状态；新增 audit_corpus55.js 18 例"
+  source: batch 55
   affects: [aot-cross-tier-semantics]

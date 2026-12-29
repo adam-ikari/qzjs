@@ -883,6 +883,263 @@ function makeQzvm(strings, opts) {
     classHandles.set(clsId, h);
     return h;
   };
+  // ── 类值反射助手（静态字段/方法/访问器 + 固有属性）──
+  const clsOf = (v) => {
+    const u = BigInt.asUintN(64, v);
+    if ((u >> 48n) !== HOST_HI) return -1;
+    const o = handles[Number(u & MASK32)];
+    return (typeof o === "function" && typeof o.__qzClsId === "number") ? o.__qzClsId : -1;
+  };
+  const clsStateMap = new Map();
+  const clsFlagsOf = (cid) => { let s = clsStateMap.get(cid); if (!s) { s = { frozen: false, sealed: false, nonext: false }; clsStateMap.set(cid, s); } return s; };
+  const clsDelSet = new Set();
+  const clsDelKey = (cid, name) => cid + "\0" + name;
+  const clsIsDel = (cid, name) => clsDelSet.has(clsDelKey(cid, name));
+  const clsMarkDel = (cid, name, on) => { const k = clsDelKey(cid, name); if (on) clsDelSet.add(k); else clsDelSet.delete(k); };
+  const clsMetaOf = (cid) => (classMeta && classMeta[cid]) || null;
+  const clsParentOf = (cid) => { if (classRuntimeParent.has(cid)) return classRuntimeParent.get(cid); const m = clsMetaOf(cid); return m && m.parent != null ? m.parent : null; };
+  const clsCtor = (cid) => classObjImpl(cid);
+  const clsKeyOfName = (name) => (typeof name === "string" && name.indexOf("@@") === 0) ? (Symbol[name.slice(2)] || name) : name;
+  const clsNameOfKey = (key) => {
+    if (typeof key === "symbol") {
+      for (const kn of ["hasInstance", "toStringTag", "toPrimitive", "iterator", "asyncIterator", "species", "match", "replace", "search", "split", "isConcatSpreadable", "unscopables"])
+        if (Symbol[kn] === key) return "@@" + kn;
+      return null;
+    }
+    return String(key);
+  };
+  const clsInternalName = (name) => typeof name !== "string" || (name.length > 0 && name.charCodeAt(0) === 35)
+    || name === "__qzClsId" || name === "__qzStaticsName" || name === "__qz_sei" || name.startsWith("@@qz");
+  const clsStatics = (cid, create) => {
+    const c = clsCtor(cid);
+    const k = c && typeof c.__qzStaticsName === "string" ? c.__qzStaticsName : null;
+    if (!k) return null;
+    let o = statics.get(k);
+    if (!o && create) { o = {}; statics.set(k, o); }
+    return o || null;
+  };
+  const clsFieldNames = (meta) => {
+    const out = [], seen = new Set();
+    for (const id of (meta.staticFieldOrder || [])) { const n = strings[id]; if (typeof n === "string" && !seen.has(n)) { seen.add(n); out.push(n); } }
+    if (!out.length) for (const n of Object.keys(meta.staticFields || {})) out.push(n);
+    return out;
+  };
+  const clsOrderNames = (meta) => {
+    const out = [], seen = new Set();
+    for (const id of (meta.staticOrder || [])) { const n = strings[id]; if (typeof n === "string" && !seen.has(n)) { seen.add(n); out.push(n); } }
+    if (!out.length) {
+      for (const k of Object.keys(meta.staticMethods || {})) if (!seen.has(k)) { seen.add(k); out.push(k); }
+      for (const k of [...Object.keys(meta.staticGetters || {}), ...Object.keys(meta.staticSetters || {})]) if (!seen.has(k)) { seen.add(k); out.push(k); }
+    }
+    return out;
+  };
+  const clsOwnKind = (cid, name) => {
+    const meta = clsMetaOf(cid);
+    if (!meta || typeof name !== "string" || clsInternalName(name)) return 0;
+    if (clsIsDel(cid, name)) return 0;
+    if (own(meta.staticFields, name) !== undefined) return 1;
+    if (own(meta.staticGetters, name) !== undefined || own(meta.staticSetters, name) !== undefined) return 2;
+    if (own(meta.staticMethods, name) !== undefined) return 3;
+    const so = clsStatics(cid, false);
+    if (so && own(so, name) !== undefined) return 4;
+    return 0;
+  };
+  const clsChain = (cid) => { const out = [], seen = new Set(); let c = cid; while (c != null && !seen.has(c) && clsMetaOf(c)) { seen.add(c); out.push(c); c = clsParentOf(c); } return out; };
+  const clsLookup = (cid, name) => { for (const c of clsChain(cid)) { const k = clsOwnKind(c, name); if (k) return { owner: c, kind: k }; } return null; };
+  const clsFieldRaw = (cid, name) => { const so = clsStatics(cid, false); return so && own(so, name) !== undefined ? so[name] : undefined; };
+  const clsStoreRaw = (cid, name, val) => { const so = clsStatics(cid, true); if (!so) return false; so[name] = val; clsMarkDel(cid, name, false); return true; };
+  const clsFnCache = new Map();
+  const clsFn = (owner, name, kind) => {
+    const key = owner + "\0" + name + "\0" + kind;
+    if (clsFnCache.has(key)) return clsFnCache.get(key);
+    const m = clsMetaOf(owner);
+    let fn;
+    if (kind === 0 && m && own(m.staticMethods, name) !== undefined) {
+      const sm = m.staticMethods[name], ex = exportsRef && sm ? exportsRef[sm.name] : null;
+      if (typeof ex === "function") fn = function (...as) { const aa = [0, 1, 2, 3].map(i => (i < as.length && as[i] !== undefined) ? bitsOf(as[i]) : TAG); return toJS(ex(classValueImpl(owner), aa[0], aa[1], aa[2], aa[3], TAG)); };
+    } else if (kind === 1 && m && own(m.staticGetters, name) !== undefined) {
+      const gg = m.staticGetters[name], ex = exportsRef && gg ? exportsRef[gg.name] : null;
+      if (typeof ex === "function") fn = function () { return toJS(ex(classValueImpl(owner), TAG, TAG, TAG, TAG)); };
+    } else if (kind === 2 && m && own(m.staticSetters, name) !== undefined) {
+      const ss = m.staticSetters[name], ex = exportsRef && ss ? exportsRef[ss.name] : null;
+      if (typeof ex === "function") fn = function (v) { return toJS(ex(classValueImpl(owner), bitsOf(v), TAG, TAG, TAG)); };
+    }
+    if (fn) clsFnCache.set(key, fn);
+    return fn;
+  };
+  const clsIsInherent = (name) => name === "length" || name === "name" || name === "prototype";
+  const clsInherentValue = (cid, name) => {
+    const m = clsMetaOf(cid);
+    if (name === "length") return m && typeof m.ctorLen === "number" ? m.ctorLen : 0;
+    if (name === "name") {
+      if (m && m.nameStrId != null && strings[m.nameStrId] !== undefined) return strings[m.nameStrId];
+      return m && m.jsName !== undefined ? m.jsName : ((m && m.name) || "C");
+    }
+    const c = clsCtor(cid); return c ? c.prototype : undefined;
+  };
+  const clsInherentDesc = (cid, name) => {
+    const m = clsMetaOf(cid), f = clsFlagsOf(cid), se = f.frozen || f.sealed;
+    if (name === "length") return { value: m && typeof m.ctorLen === "number" ? m.ctorLen : 0, writable: false, enumerable: false, configurable: !se };
+    if (name === "name") return { value: clsInherentValue(cid, "name"), writable: false, enumerable: false, configurable: !se };
+    return { value: clsInherentValue(cid, "prototype"), writable: false, enumerable: false, configurable: false };
+  };
+  const clsGet = (cid, name, recvCid) => {
+    const lk = clsLookup(cid, name);
+    if (!lk) {
+      if (clsIsInherent(name) && !clsIsDel(cid, name)) return ret(clsInherentValue(cid, name));
+      const k = clsKeyOfName(name), kk = typeof k === "symbol" ? k : String(k);
+      const fp = Object.prototype.hasOwnProperty.call(Function.prototype, kk) ? Function.prototype[kk] : undefined;
+      return fp === undefined ? null : ret(fp);
+    }
+    if (lk.kind === 2) {
+      const m = clsMetaOf(lk.owner), gg = m.staticGetters && own(m.staticGetters, name), ex = gg && exportsRef ? exportsRef[gg.name] : null;
+      if (typeof ex === "function") { const rr = ex(classValueImpl(recvCid != null ? recvCid : cid), TAG, TAG, TAG, TAG); return rr === undefined ? TAG : rr; }
+      return TAG;
+    }
+    if (lk.kind === 3) {
+      const so = clsStatics(lk.owner, false);
+      if (so && own(so, name) !== undefined) { const r = so[name]; return r === undefined ? TAG : r; }
+      const fn = clsFn(lk.owner, name, 0); return fn ? ret(fn) : TAG;
+    }
+    const raw = clsFieldRaw(lk.owner, name); return raw === undefined ? TAG : raw;
+  };
+  const clsDesc = (cid, name) => {
+    const m = clsMetaOf(cid); if (!m) return undefined;
+    const f = clsFlagsOf(cid), fr = f.frozen, se = f.frozen || f.sealed;
+    const kind = clsOwnKind(cid, name);
+    if (kind) {
+      if (kind === 1 || kind === 4) {
+        const raw = clsFieldRaw(cid, name);
+        return { value: raw === undefined ? undefined : toJS(raw), writable: !fr, enumerable: true, configurable: !se };
+      }
+      if (kind === 2) {
+        const get = clsFn(cid, name, 1), set = clsFn(cid, name, 2);
+        return { get, set, enumerable: false, configurable: !se };
+      }
+      const so = clsStatics(cid, false);
+      if (so && own(so, name) !== undefined) {
+        const raw = so[name];
+        return { value: raw === undefined ? undefined : toJS(raw), writable: !fr, enumerable: false, configurable: !se };
+      }
+      const lk = clsLookup(cid, name), fn = clsFn(lk ? lk.owner : cid, name, 0);
+      return { value: fn, writable: !fr, enumerable: false, configurable: !se };
+    }
+    if (clsIsInherent(name) && !clsIsDel(cid, name)) return clsInherentDesc(cid, name);
+    return undefined;
+  };
+  const clsIsIndexStr = (s) => /^(0|[1-9]\d*)$/.test(s) && Number(s) < 4294967295;
+  const clsKeysRaw = (cid) => {
+    const meta = clsMetaOf(cid); if (!meta) return [];
+    const list = [], seen = new Set();
+    const add = (n) => { if (typeof n !== "string" || clsInternalName(n) || seen.has(n)) return; seen.add(n); list.push(n); };
+    for (const n of ["length", "name", "prototype"]) { if (clsIsDel(cid, n) && clsOwnKind(cid, n) === 0) continue; add(n); }
+    for (const n of clsOrderNames(meta)) if (clsOwnKind(cid, n)) add(n);
+    for (const n of clsFieldNames(meta)) if (clsOwnKind(cid, n)) add(n);
+    const so = clsStatics(cid, false);
+    if (so) for (const n of Object.keys(so)) if (clsOwnKind(cid, n)) add(n);
+    const strs = [], syms = [];
+    for (const n of list) { if (n.startsWith("@@") && Symbol[n.slice(2)]) syms.push(n); else strs.push(n); }
+    const nums = strs.filter(clsIsIndexStr).sort((a, b) => Number(a) - Number(b));
+    const rest = strs.filter(s => !clsIsIndexStr(s));
+    return nums.concat(rest, syms);
+  };
+  const clsKeys = (cid, opts) => {
+    const o = opts || {}, out = [];
+    for (const n of clsKeysRaw(cid)) {
+      const isSym = n.startsWith("@@") && !!Symbol[n.slice(2)];
+      if (o.stringsOnly && isSym) continue;
+      if (o.symbolsOnly && !isSym) continue;
+      if (o.enumOnly) { const k = clsOwnKind(cid, n); if (!(k === 1 || k === 4)) continue; }
+      out.push(isSym ? Symbol[n.slice(2)] : n);
+    }
+    return out;
+  };
+  const clsSet = (cid, name, val, throwOnFail) => {
+    const fail = (msg) => { if (throwOnFail) throwValue(new TypeError(msg || "Cannot assign to read only property")); return false; };
+    if (typeof name !== "string") return fail("Cannot set symbol property on class value");
+    const lk = clsLookup(cid, name);
+    if (lk) {
+      if (lk.kind === 2) {
+        const m = clsMetaOf(lk.owner), ss = m.staticSetters && own(m.staticSetters, name), ex = ss && exportsRef ? exportsRef[ss.name] : null;
+        if (typeof ex !== "function") return fail("Cannot set property which has only a getter");
+        ex(classValueImpl(cid), val, TAG, TAG, TAG); return true;
+      }
+      const f = clsFlagsOf(cid), fo = clsFlagsOf(lk.owner);
+      if (lk.owner === cid && f.frozen) return fail("Cannot assign to read only property");
+      if (lk.owner !== cid) {
+        if (fo.frozen) return fail("Cannot assign to read only property");
+        if (f.frozen || f.sealed || f.nonext) return fail("Cannot add property, object is not extensible");
+      }
+      clsStoreRaw(cid, name, val); return true;
+    }
+    if (clsIsInherent(name) && !clsIsDel(cid, name)) return fail("Cannot assign to read only property");
+    const f = clsFlagsOf(cid);
+    if (f.frozen || f.sealed || f.nonext) return fail("Cannot add property, object is not extensible");
+    clsStoreRaw(cid, name, val); return true;
+  };
+  const clsDelete = (cid, name, throwOnFail) => {
+    const fail = () => { if (throwOnFail) throwValue(new TypeError("Cannot delete property '" + String(name) + "' of object")); return false; };
+    const f = clsFlagsOf(cid), kind = clsOwnKind(cid, name);
+    if (kind === 0) {
+      if (clsIsInherent(name) && !clsIsDel(cid, name)) { if (name === "prototype") return fail(); if (f.frozen || f.sealed) return fail(); clsMarkDel(cid, name, true); return true; }
+      return true;
+    }
+    if (f.frozen || f.sealed) return fail();
+    const so = clsStatics(cid, true); if (so) delete so[name];
+    clsMarkDel(cid, name, true); return true;
+  };
+  const clsHas = (cid, name) => {
+    if (clsLookup(cid, name)) return true;
+    if (clsIsInherent(name) && !clsIsDel(cid, name)) return true;
+    const k = clsKeyOfName(name);
+    return (typeof k === "symbol" ? k : String(k)) in Function.prototype;
+  };
+  const clsGetKey = (cid, key, recvCid) => {
+    const name = clsNameOfKey(key);
+    if (name === null) return null;
+    return clsGet(cid, name, recvCid);
+  };
+  const clsValuesArr = (cid, entries) => clsKeys(cid, { enumOnly: true, stringsOnly: true }).map(k => {
+    const raw = clsGet(cid, k);
+    const v = raw === null || raw === TAG ? undefined : toJS(raw);
+    return entries ? [k, v] : v;
+  });
+  const clsNoteOrder = (dst, name) => {
+    syncOrder();
+    const dof = Number(BigInt.asUintN(64, dst) & MASK32);
+    let l = orderMap.get(dof); if (!l) { l = []; orderMap.set(dof, l); }
+    if (l.indexOf(name) < 0) l.push(name);
+  };
+  const clsAssignKey = (dst, key, raw) => {
+    const name = clsNameOfKey(key);
+    const dc = clsOf(dst);
+    if (dc >= 0) { if (name !== null) clsSet(dc, name, raw === undefined ? TAG : raw, true); return; }
+    const u = BigInt.asUintN(64, dst), h = u >> 48n, off = Number(u & MASK32);
+    const val = raw === undefined ? TAG : raw;
+    if (h === HOST_HI) {
+      const o = handles[off];
+      if (o && (typeof o === "object" || typeof o === "function")) o[typeof key === "symbol" ? key : name] = toJS(val);
+      return;
+    }
+    if (h === TAG_HI && off < 8) { handles[off] = toJS(val); return; }
+    setIndexImpl(dst, ret(key), val);
+    if (typeof key !== "symbol" && name !== null && ((h === TAG_HI && off >= 8) || h === INST_HI)) clsNoteOrder(dst, name);
+  };
+  const clsAssignInto = (dst, srcCid) => {
+    for (const key of clsKeys(srcCid, { enumOnly: true })) {
+      const name = clsNameOfKey(key); if (name === null) continue;
+      const raw = clsGet(srcCid, name);
+      clsAssignKey(dst, key, raw === null ? TAG : raw);
+    }
+  };
+  const clsAssignFromJS = (dstCid, o) => {
+    if (o == null) return;
+    for (const k of Object.keys(o)) clsSet(dstCid, k, ret(o[k]), true);
+    for (const sy of Object.getOwnPropertySymbols(o)) {
+      if (!Object.prototype.propertyIsEnumerable.call(o, sy)) continue;
+      const nm = clsNameOfKey(sy); if (nm !== null) clsSet(dstCid, nm, ret(o[sy]), true);
+    }
+  };
   const liveIter = (recv, kind) => {
     let i = 0;
     const it = {
@@ -1232,7 +1489,15 @@ function makeQzvm(strings, opts) {
         new DataView(mem.buffer).setBigInt64(off + e[1], v, true);
         return;
       }
-      if (hi === HOST_HI) { handles[off][toJS(k)] = toJS(v); return; }   // 键原样（符号键可用）
+      if (hi === HOST_HI) {
+        const cid0 = clsOf(o);
+        if (cid0 >= 0) {
+          const kv = toJS(k), nm = clsNameOfKey(kv);
+          if (nm === null) { throwValue(new TypeError("Cannot set symbol property on class value")); return; }
+          clsSet(cid0, nm, v, true); return;
+        }
+        handles[off][toJS(k)] = toJS(v); return;
+      }
       toJS(o)[toJS(k)] = toJS(v);
   };
   // 内建错误族父类名（沿 classMeta.parent 找最近的 builtinParent）；用于 e.name/e.message 原型继承回落
@@ -1688,7 +1953,11 @@ function makeQzvm(strings, opts) {
     alloc: (nbytes) => { const off = bump; bump += nbytes; return off; },
     bindMem,
     object_new: () => tagHandle({}),
-    object_set: (o, k, v) => { handles[idxOf(o)][strings[k]] = toJS(v); },
+    object_set: (o, k, v) => {
+      const cid0 = clsOf(o);
+      if (cid0 >= 0) { clsSet(cid0, strings[k], v, true); return; }
+      handles[idxOf(o)][strings[k]] = toJS(v);
+    },
     // 值经 ret（string→0x7FFA、array→0x7FFB、其它→0x7FFD）；**数组保持宿主句柄** → 元素读/写就地作用于真实
     // JS 数组（否则 wasm box 与宿主数组分离：h.c[0]=v 写入 box，JSON.stringify(h) 仍见旧值）。
     object_get: (o, k) => { const v = handles[idxOf(o)][strings[k]]; return Array.isArray(v) ? tagHandle(v) : ret(v); },
@@ -2023,7 +2292,19 @@ function makeQzvm(strings, opts) {
       return boxBool(false);
     },
     // 对象展开（{...o, a:1}）：Object.assign({}, ...pieces) → 宿主对象句柄。n = pieces 数。
-    obj_assign: (n, a0, a1, a2, a3) => ret(Object.assign({}, ...[a0, a1, a2, a3].slice(0, n).map(toJS))),
+    obj_assign: (n, a0, a1, a2, a3) => {
+      const args = [a0, a1, a2, a3].slice(0, n);
+      if (args.some(x => clsOf(x) >= 0)) {
+        const tgt = ret({}), o = handles[idxOf(tgt)];
+        for (const a of args) {
+          const c = clsOf(a);
+          if (c >= 0) clsAssignInto(tgt, c);
+          else { const js = toJS(a); if (js != null) Object.assign(o, js); }
+        }
+        return tgt;
+      }
+      return ret(Object.assign({}, ...args.map(toJS)));
+    },
     // 闭包共享环境（链式）：env = 宿主对象 {__parent, <var>: tagged}；idx = handles 索引。
     // 外层本体与其闭包共享同一 env → 写回互相可见（不再是值快照）。
     env_new: (parentIdx) => ret({ __parent: parentIdx >= 0 ? handles[parentIdx] : null }),
@@ -2087,7 +2368,15 @@ function makeQzvm(strings, opts) {
       }
       return 0n;
     },
-    static_set: (id, fid, v) => { let o = statics.get(strings[id]); if (!o) { o = {}; statics.set(strings[id], o); } o[strings[fid]] = v; },
+    static_set: (id, fid, v) => {
+      const nm = strings[fid];
+      if (typeof nm === "string" && nm.charCodeAt(0) !== 35 && !nm.startsWith("@@qz") && classMeta) {
+        let cid = -1;
+        for (const k of Object.keys(classMeta)) { const m = classMeta[k]; if (m && m.name === strings[id] && !m.isClone) { cid = Number(k); break; } }
+        if (cid >= 0) { clsSet(cid, nm, v, true); return; }
+      }
+      let o = statics.get(strings[id]); if (!o) { o = {}; statics.set(strings[id], o); } o[nm] = v;
+    },
     // 类 getter/setter 分派（仅当程序内有该类属性访问器时由产物调用）：实例沿继承链找访问器；
     // 命中 → 调 wasm 导出方法；未命中 → 退化为字段读/写（与 qz.get_index/set_index 同语义）。
     prop_get: (recv, id) => {
@@ -2171,6 +2460,8 @@ function makeQzvm(strings, opts) {
         return (cid >= 0 && classMeta && classMeta[cid]) ? classValueImpl(cid) : TAG;
       }
       if (hi === HOST_HI) {
+        const cid0 = clsOf(recv);
+        if (cid0 >= 0) { const gr = clsGet(cid0, name, cid0); return gr === null ? TAG : gr; }
         const o = handles[off];
         let hv = o == null ? undefined : o[name];
         // 类对象上的静态字段不在 JS 属性上（存 statics 表，键 __qzStaticsName），动态 `(C as any).x`
@@ -2285,7 +2576,11 @@ function makeQzvm(strings, opts) {
         new DataView(mem.buffer).setBigInt64(off + e[1], v, true);
         return;
       }
-      if (hi === HOST_HI) { const o = handles[off]; if (o != null) o[name] = toJS(v); return; }
+      if (hi === HOST_HI) {
+        const cid0 = clsOf(recv);
+        if (cid0 >= 0) { clsSet(cid0, name, v, true); return; }
+        const o = handles[off]; if (o != null) o[name] = toJS(v); return;
+      }
     },
     // x instanceof 内建类：按 tag / 物化后判定（Array/Object/String/Number/Boolean/Function/Error…）
     // x instanceof 内建类：按**物化后的 JS 语义**判定（原始值 instanceof String/Number/Boolean 为 false）
@@ -2379,6 +2674,7 @@ function makeQzvm(strings, opts) {
     // 含方法/访问器的对象字面量 → 宿主对象：get/set 回调 wasm 闭包（宿主 JS 侧亦按 JS 语义工作）
     obj_new: () => tagHandle({}),
     typeof_host: (v) => (typeof handles[idxOf(v)] === "function" ? 1 : 0),
+    is_clsvalue: (v) => (clsOf(v) >= 0 ? 1 : 0),
     is_symbol_host: (v) => (typeof handles[idxOf(v)] === "symbol" ? 1 : 0),   // typeof 宿主 symbol → "symbol"
     is_symbol_host: (v) => (typeof handles[idxOf(v)] === "symbol" ? 1 : 0),   // typeof 宿主 symbol → "symbol"
     // 对象字面量的方法（闭包，第一个形参为 self）：宿主调用时转发接收者
@@ -2420,6 +2716,8 @@ function makeQzvm(strings, opts) {
     // {..src}：把 src 的自有可枚举键按**键序**补登记到 dst（已存在保持原位、新键追加 = JS 语义）
     spread_order: (dst, src) => {
       if (!mem) return;                                  // start 段 mem 未绑定 → 跳过（模块级对象的键序由 order_note 负责）
+      const sc0 = clsOf(src);
+      if (sc0 >= 0) { for (const k of clsKeys(sc0, { enumOnly: true, stringsOnly: true })) clsNoteOrder(dst, k); return; }
       syncOrder(); syncExtras();
       const so = Number(BigInt.asUintN(64, src) & MASK32), dof = Number(BigInt.asUintN(64, dst) & MASK32);
       let srcList = orderMap.get(so);
@@ -2438,6 +2736,10 @@ function makeQzvm(strings, opts) {
       }
     },
     obj_merge: (target, src) => {
+      const sc0 = clsOf(src);
+      if (sc0 >= 0) { clsAssignInto(target, sc0); return; }
+      const tc0 = clsOf(target);
+      if (tc0 >= 0) { const oo = toJS(src); if (oo != null) clsAssignFromJS(tc0, oo); return; }
       const o = toJS(src);
       if (o == null) return;
       { const hd = BigInt.asUintN(64, target) >> 48n, od = Number(BigInt.asUintN(64, target) & MASK32);   // 宿主对象目标：就地合并
@@ -2458,6 +2760,17 @@ function makeQzvm(strings, opts) {
       }
     },
     merge_symbols: (dst, src) => {
+      const sc0 = clsOf(src);
+      if (sc0 >= 0) return;
+      const tc0 = clsOf(dst);
+      if (tc0 >= 0) {
+        const oo = toJS(src);
+        if (oo != null) for (const sy of Object.getOwnPropertySymbols(oo)) {
+          if (!Object.prototype.propertyIsEnumerable.call(oo, sy)) continue;
+          clsAssignKey(dst, sy, ret(oo[sy]));
+        }
+        return;
+      }
       const ud = BigInt.asUintN(64, dst), us = BigInt.asUintN(64, src);
       const hd = ud >> 48n, hs = us >> 48n;
       const dof = Number(ud & MASK32), sof = Number(us & MASK32);
@@ -2521,7 +2834,15 @@ function makeQzvm(strings, opts) {
         if (!e || !mem) { syncExtras(); const x = extras.get(off + "|" + name); return x === undefined ? TAG : x; }
         return new DataView(mem.buffer).getBigInt64(off + e[1], true);
       }
-      if (hi === HOST_HI) return ret(handles[off][toJS(k)]);
+      if (hi === HOST_HI) {
+        const cid0 = clsOf(o);
+        if (cid0 >= 0) {
+          const kv = toJS(k), nm = clsNameOfKey(kv);
+          if (nm === null) return TAG;
+          const gr = clsGet(cid0, nm, cid0); return gr === null ? TAG : gr;
+        }
+        return ret(handles[off][toJS(k)]);
+      }
       if (hi === 0x7ffbn && typeof toJS(k) === "string") { const am = arrMeta.get(off); const kk = toJS(k); if (am && Object.prototype.hasOwnProperty.call(am, kk)) return ret(am[kk]); }
       return ret(toJS(o)[toJS(k)]);
     },
@@ -2574,6 +2895,8 @@ function makeQzvm(strings, opts) {
       const u = BigInt.asUintN(64, recv), hi = u >> 48n;
       let ok = true;
       if (hi === HOST_HI) {
+        const cid0 = clsOf(recv);
+        if (cid0 >= 0) { clsDelete(cid0, name, true); return; }
         const o = handles[idxOf(recv)];
         if (o !== null && typeof o === "object") {
           const d = Object.getOwnPropertyDescriptor(o, name);
@@ -2592,6 +2915,11 @@ function makeQzvm(strings, opts) {
     set_index: (o, k, v) => setIndexImpl(o, k, v),
     // k in o：宿主语义（POJO/实例先物化；数组/宿主对象直接 in）。
     in_op: (k, o) => {
+      const cidIn = clsOf(o);
+      if (cidIn >= 0) {
+        const kv = toJS(k), nm = clsNameOfKey(kv);
+        return boxBool(nm !== null && clsHas(cidIn, nm));
+      }
       const u0 = BigInt.asUintN(64, o);
       if ((u0 >> 48n) === INST_HI && mem && classMeta) {          // 原型上的 getter/setter/方法 → JS: "v" in obj 为 true
         const key = String(toJS(k));
@@ -2632,6 +2960,82 @@ function makeQzvm(strings, opts) {
     // 不传 undefined 占位（否则 Math.max(2,5) 会变 Math.max(2,5,undefined,…)=NaN）。
     builtin: (id, n, a0, a1, a2, a3, ovf) => {
       const name = strings[id];
+      // ── 类值反射（Object/Reflect.*）──
+      {
+        const cid0 = clsOf(a0), cid1 = clsOf(a1), cid2 = clsOf(a2);
+        if (name === "Reflect.get" && cid0 >= 0) {
+          const kv = toJS(a1), nm = clsNameOfKey(kv);
+          if (nm === null) return TAG;
+          const rc = (n >= 3 && a2 !== undefined) ? clsOf(a2) : cid0;
+          const gr = clsGet(cid0, nm, rc >= 0 ? rc : cid0);
+          return gr === null ? TAG : gr;
+        }
+        if (name === "Reflect.set" && cid0 >= 0) {
+          const kv = toJS(a1), nm = clsNameOfKey(kv);
+          if (nm === null) return boxBool(false);
+          const rc = (n >= 4 && a3 !== undefined) ? clsOf(a3) : cid0;
+          try { return boxBool(clsSet(rc >= 0 ? rc : cid0, nm, a2, false)); } catch (_) { return boxBool(false); }
+        }
+        if (name === "Reflect.deleteProperty" && cid0 >= 0) {
+          const kv = toJS(a1), nm = clsNameOfKey(kv);
+          return boxBool(nm !== null && clsDelete(cid0, nm, false));
+        }
+        if (name === "Reflect.has" && cid0 >= 0) {
+          const kv = toJS(a1), nm = clsNameOfKey(kv);
+          return boxBool(nm !== null && clsHas(cid0, nm));
+        }
+        if (name === "Reflect.ownKeys" && cid0 >= 0) return ret(clsKeys(cid0, {}));
+        if ((name === "Object.getOwnPropertyDescriptor" || name === "Reflect.getOwnPropertyDescriptor") && cid0 >= 0) {
+          const kv = toJS(a1), nm = clsNameOfKey(kv);
+          if (nm === null) return TAG;
+          const d = clsDesc(cid0, nm);
+          return d ? tagHandle(d) : TAG;
+        }
+        if (name === "Object.getOwnPropertyDescriptors" && cid0 >= 0) {
+          const out = {};
+          for (const key of clsKeys(cid0, {})) { const nm = clsNameOfKey(key); if (nm === null) continue; const d = clsDesc(cid0, nm); if (d) out[key] = d; }
+          return tagHandle(out);
+        }
+        if (name === "Object.keys" && cid0 >= 0) return ret(clsKeys(cid0, { enumOnly: true, stringsOnly: true }));
+        if (name === "Object.values" && cid0 >= 0) return ret(clsValuesArr(cid0, false));
+        if (name === "Object.entries" && cid0 >= 0) return ret(clsValuesArr(cid0, true));
+        if (name === "Object.getOwnPropertyNames" && cid0 >= 0) return ret(clsKeys(cid0, { stringsOnly: true }));
+        if (name === "Object.getOwnPropertySymbols" && cid0 >= 0) return ret(clsKeys(cid0, { symbolsOnly: true }));
+        if (name === "Object.hasOwn" && cid0 >= 0) {
+          const kv = toJS(a1), nm = clsNameOfKey(kv);
+          if (nm === null) return boxBool(false);
+          return boxBool(clsOwnKind(cid0, nm) !== 0 || (clsIsInherent(nm) && !clsIsDel(cid0, nm)));
+        }
+        if (name === "Object.assign" && a0 !== undefined && (cid0 >= 0 || [a1, a2, a3].some(x => clsOf(x) >= 0))) {
+          const slots = [a0, a1, a2, a3].slice(0, Math.max(1, n || 1));
+          for (let i = 1; i < slots.length; i++) {
+            const src = slots[i]; if (src === undefined) continue;
+            const sc = clsOf(src);
+            if (cid0 >= 0) {
+              if (sc >= 0) clsAssignInto(a0, sc);
+              else { const js = toJS(src); if (js != null) clsAssignFromJS(cid0, js); }
+            } else if (sc >= 0) {
+              clsAssignInto(a0, sc);
+            } else {
+              const js = toJS(src); if (js == null) continue;
+              for (const k of Object.keys(js)) clsAssignKey(a0, k, ret(js[k]));
+              for (const sy of Object.getOwnPropertySymbols(js)) if (Object.prototype.propertyIsEnumerable.call(js, sy)) clsAssignKey(a0, sy, ret(js[sy]));
+            }
+          }
+          return a0;
+        }
+        if (/^(Object|Reflect)\.(freeze|seal|preventExtensions|isFrozen|isSealed|isExtensible)$/.test(name) && cid0 >= 0) {
+          const isReflectOp = name.startsWith("Reflect."), op = name.slice(name.indexOf(".") + 1), f = clsFlagsOf(cid0);
+          if (op === "isFrozen") return boxBool(f.frozen);
+          if (op === "isSealed") return boxBool(f.frozen || f.sealed);
+          if (op === "isExtensible") return boxBool(!(f.frozen || f.sealed || f.nonext));
+          if (op === "preventExtensions") { f.nonext = true; return isReflectOp ? boxBool(true) : a0; }
+          if (op === "freeze") { f.frozen = true; f.sealed = true; f.nonext = true; return a0; }
+          f.sealed = true; f.nonext = true; return a0;
+        }
+        if (name === "Reflect.preventExtensions" && cid0 >= 0) { clsFlagsOf(cid0).nonext = true; return boxBool(true); }
+        if (name === "Reflect.isExtensible" && cid0 >= 0) { const f = clsFlagsOf(cid0); return boxBool(!(f.frozen || f.sealed || f.nonext)); }
+      }
       if (Object.prototype.hasOwnProperty.call(BUILTIN_CONSTS, name)) return ret(BUILTIN_CONSTS[name]);
       if (name === "String" && a0 !== undefined) {                  // String(实例) → 调其 toString（JS ToPrimitive）
         const h = BigInt.asUintN(64, a0) >> 48n;
@@ -3346,6 +3750,12 @@ function makeQzvm(strings, opts) {
         return 1n;
       }
       if (hi === HOST_HI) {
+        const cidD = clsOf(o);
+        if (cidD >= 0) {
+          const kv = toJS(k), nm = clsNameOfKey(kv);
+          const ok = nm !== null && clsDelete(cidD, nm, true);
+          return ok ? 1n : 0n;
+        }
         const obj = handles[off], key = toJS(k);
         if (obj != null && (typeof obj === "object" || typeof obj === "function")) {
           const d = Object.getOwnPropertyDescriptor(obj, key);
@@ -3770,6 +4180,11 @@ function makeQzvm(strings, opts) {
   // this.x 于静态方法内（运行时代）：沿宿主 ctor 的 __proto__ 链（= JS 静态继承链）查静态字段
   api.static_get_dyn = (selfH, id) => {
     const key = strings[id];
+    const cidD = clsOf(selfH);
+    if (cidD >= 0 && typeof key === "string" && key.charCodeAt(0) !== 35 && !key.startsWith("@@qz")) {
+      const gr = clsGet(cidD, key, cidD);
+      return gr === null ? TAG : gr;
+    }
     let cur = handles[idxOf(selfH)];
     while (cur && typeof cur === "function") {
       const nm = String(cur.__qzStaticsName || "");   // 静态表键 = 编译期类名（ctor.name 是 JS 显示名，可能被合成改名顶替）
@@ -3784,6 +4199,11 @@ function makeQzvm(strings, opts) {
   };
   // 静态方法内 this.x = v：JS 写接收者类**自有**静态属性（不沿父链）
   api.static_set_dyn = (selfH, id, v) => {
+    const key = strings[id];
+    const cidD = clsOf(selfH);
+    if (cidD >= 0 && typeof key === "string" && key.charCodeAt(0) !== 35 && !key.startsWith("@@qz")) {
+      clsSet(cidD, key, v, true); return;
+    }
     const cur = handles[idxOf(selfH)];
     if (typeof cur !== "function") return;
     const nm = String(cur.__qzStaticsName || "");   // 与 static_get_dyn 同一把键：编译期类名

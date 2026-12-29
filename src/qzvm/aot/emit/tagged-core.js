@@ -144,9 +144,10 @@ Emitter.prototype._findStaticAccessor = function (cn, name, kind) {
 // 类名判定：跳过括号 / as / 非空断言 / satisfies（(C as any).st ≡ C.st）；类名**作值**仍 loud
 // 类名（含继承别名）解析：跳过括号/as/非空断言/satisfies；非类名 → null
 Emitter.prototype._classOfExpr = function (node) {
+    let wrapped = false;
     while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node)
-        || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node))) node = node.expression;
-    if (node && ts.isThis(node) && this._inStaticMethod && this._curClassObj) return this._curClassObj.name;   // 静态方法内 this ≡ 类
+        || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node))) { wrapped = true; node = node.expression; }
+    if (node && ts.isThis(node) && this._inStaticMethod && this._curClassObj) return wrapped ? null : this._curClassObj.name;   // (this as any) 仍是运行期接收者，不可折叠为定义类
     if (!node || !ts.isIdentifier(node)) return null;
     const cn = this._className(node.text);
     if (!this.classes.has(cn)) return null;
@@ -160,9 +161,10 @@ Emitter.prototype._isDynClsBinding = function (name) {
     return this._local(name) !== undefined || !!(this.capMap && this.capMap.has(name));
 };
 Emitter.prototype._isClassName = function (node) {
+    let wrapped = false;
     while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node)
-        || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node))) node = node.expression;
-    if (node && ts.isThis(node) && this._inStaticMethod && this._curClassObj) return true;   // 静态方法内 this ≡ 类
+        || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node))) { wrapped = true; node = node.expression; }
+    if (node && ts.isThis(node) && this._inStaticMethod && this._curClassObj) return !wrapped;   // (this as any) 仍是运行期接收者，不可折叠为定义类
     if (!node || !ts.isIdentifier(node)) return false;
     const cn = this._className(node.text);
     if (!this.classes.has(cn)) return false;
