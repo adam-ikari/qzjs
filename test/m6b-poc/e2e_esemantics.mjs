@@ -366,6 +366,17 @@ export function f(): any {
   m(a: any, b: any, c: any, d: any, e: any): any { return arguments.length + ":" + arguments[4]; }
 }
 export function f(): any { const c = new C(); return c.m(1, 2, 3, 4, 5); }` },
+  { name: 'p95-nested-class-captures-and-statics', fn: 'f', ts: `export function f(): any {
+  const n = 4;
+  class K {
+    x: any = n + 1;
+    static s: any = n + 2;
+    m(): any { return this.x + K.s; }
+  }
+  const mk = (v: number) => class { m(): any { return v + 1; } };
+  const E = mk(9);
+  return [new K().m(), K.s, new E().m()].join("|");
+}` },
 ];
 
 let fail = 0;
