@@ -17,8 +17,11 @@ export function serializeClassMeta(L, mem, classMeta) {
   const items = classMeta.map(c => {
     const methods = Object.values(c.methods);
     const statics = Object.values(c.staticMethods);
-    const accessors = Object.entries(c.getters).map(([name, g]) => ({
-      nameStrId: g.nameStrId, getSlot: g.slot, setSlot: (c.setters[name] || {}).slot ?? -1
+    const accNames = [...new Set([...Object.keys(c.getters || {}), ...Object.keys(c.setters || {})])];
+    const accessors = accNames.map(name => ({
+      nameStrId: (c.getters[name] || c.setters[name]).nameStrId,
+      getSlot: (c.getters[name] || {}).slot ?? -1,
+      setSlot: (c.setters[name] || {}).slot ?? -1
     }));
     // Static accessors (static get/set) were not in the table before: `C.gs` on a class value
     // (factory class expression) could not be resolved on the in-module tier. Take the union of get/set
