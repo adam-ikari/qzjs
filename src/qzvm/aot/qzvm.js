@@ -897,7 +897,6 @@ function makeQzvm(strings, opts) {
     if (!s) { s = { props: new Map(), frozen: false, sealed: false, nonext: false, seeded: false }; clsStateMap.set(cid, s); }
     return s;
   };
-  const clsFlagsOf = (cid) => clsStateOf(cid);
   const clsMetaOf = (cid) => (classMeta && classMeta[cid]) || null;
   const clsParentOf = (cid) => { if (classRuntimeParent.has(cid)) return classRuntimeParent.get(cid); const m = clsMetaOf(cid); return m && m.parent != null ? m.parent : null; };
   const clsCtor = (cid) => classObjImpl(cid);
@@ -1226,6 +1225,21 @@ function makeQzvm(strings, opts) {
   };
   const clsPreventExtensions = (cid) => { clsStateOf(cid).nonext = true; };
   const clsIsExtensible = (cid) => { const st = clsStateOf(cid); return !(st.frozen || st.sealed || st.nonext); };
+  const clsIsSealedDerived = (cid) => {
+    const st = clsSeed(cid);
+    if (!(st.frozen || st.sealed || st.nonext)) return false;
+    for (const p of st.props.values()) if (p.c) return false;
+    return true;
+  };
+  const clsIsFrozenDerived = (cid) => {
+    const st = clsSeed(cid);
+    if (!(st.frozen || st.sealed || st.nonext)) return false;
+    for (const p of st.props.values()) {
+      if (p.c) return false;
+      if (p.kind === 1 && p.w) return false;
+    }
+    return true;
+  };
   const clsHas = (cid, name) => {
     if (clsLookup(cid, name)) return true;
     const k = clsKeyOfName(name);
@@ -1748,6 +1762,43 @@ function makeQzvm(strings, opts) {
     const fl = propFlags.get(tagKey) || {};
     return { exists: true, isAcc: false, w: !frozen.has(off0) && fl.w !== false, e: !nonEnum.has(tagKey), c: !(frozen.has(off0) || sealed.has(off0)) && fl.c !== false, value, tagKey, key: k };
   };
+  const pojoOwnStringKeys = (off0, inst) => {
+    syncExtras(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); syncOrder();
+    const ord0 = orderMap.get(off0) || [];
+    const dv2 = mem ? new DataView(mem.buffer) : null;
+    const size2 = dv2 ? dv2.getInt32(off0 + 4, true) : 0;
+    const out2 = [];
+    if (errStackActive(off0, inst)) out2.push("stack");
+    for (const [n, idx] of fieldEntries) {
+      if (idx >= size2) continue;
+      if (typeof n === "string" && n.charCodeAt(0) === 35) continue;
+      if (BigInt.asUintN(64, dv2.getBigInt64(off0 + idx, true)) !== TAG || ord0.indexOf(n) >= 0 || nonEnum.has(off0 + "|" + n)) out2.push(n);
+    }
+    for (const [k] of extras) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0) out2.push(k.slice(bar + 1)); }
+    { syncDynAcc(); for (const k of dynAcc.keys()) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0 && out2.indexOf(k.slice(bar + 1)) < 0) out2.push(k.slice(bar + 1)); } }
+    if (errStackIsInst(off0, inst) && !errStackActive(off0, inst)) { syncOrder(); const oo = orderMap.get(off0); const si = out2.indexOf("stack"); if (si >= 0 && oo && oo.indexOf("stack") > 0) { out2.splice(si, 1); out2.push("stack"); } }
+    const isIx = (k2) => /^(0|[1-9]\d*)$/.test(k2) && Number(k2) < 4294967295;
+    const nums2 = out2.filter(isIx).sort((x2, y2) => Number(x2) - Number(y2));
+    return nums2.concat(out2.filter(k2 => !isIx(k2)));
+  };
+  const pojoIsSealedOrFrozen = (off0, inst, frozenCheck) => {
+    if (!(frozen.has(off0) || sealed.has(off0) || nonExt.has(off0))) return false;
+    for (const nm of pojoOwnStringKeys(off0, inst)) {
+      const st = hostPropState(off0, nm, inst);
+      if (!st || !st.exists) continue;
+      if (st.c) return false;
+      if (frozenCheck && !st.isAcc && st.w) return false;
+    }
+    syncSym();
+    const mSym = symProps.get(off0);
+    if (mSym) for (const sy of mSym.keys()) {
+      const st = symPropState(off0, sy, inst);
+      if (!st.exists) continue;
+      if (st.c) return false;
+      if (frozenCheck && !st.isAcc && st.w) return false;
+    }
+    return true;
+  };
   const descThrows = (msg) => { throwValue(new TypeError(msg)); };
   let validatePropDesc;
   const applyValueDesc = (off0, key, desc, inst) => {
@@ -1916,6 +1967,15 @@ function makeQzvm(strings, opts) {
     if (typeof key !== "symbol" || !globalThis.Symbol) return null;
     for (const nm of SYM_META_NAMES) if (globalThis.Symbol[nm] === key) return "@@" + nm;
     return null;
+  };
+  const mkInstMethod = (m2) => function (...args) {   // 提取的类方法：类体恒 strict——this 即调用点 thisArg，undefined/null **不**回填原实例（否则 c.m.call(null) 静默读旧接收者，V8 会抛 TypeError）
+    const selfH = this === undefined ? TAG : this === null ? (TAG | 1n) : bitsOf(this);
+    const a2 = args.filter(x => x !== undefined && x !== null).map(bitsOf);
+    while (a2.length < 4) a2.push(TAG);
+    const ovf1 = a2.length > 4 ? arrWriteback(a2.slice(3).map(toJS)) : TAG;   // >4 实参：溢出数组（ovf[0] = 实参 3，与 callee 的 ovf[i-3] 约定一致；此前恒传 TAG → 第 4+ 实参静默丢失）
+    if (m2.rest && m2.n - 1 < 4) a2[m2.n - 1] = arrWriteback(args.slice(m2.n - 1));   // rest 尾形参：槽须收到「从该位起的实参数组」（此前收单个标量 → xs.length=undefined）
+    if (m2.usesArgs && exportsRef.qzs_setargs) exportsRef.qzs_setargs(arrWriteback(args));   // 被调方法体用 arguments：写 __args 全量实参（含 undefined→TAG）
+    return toJS(exportsRef[m2.name](selfH, ...a2.slice(0, 4), ovf1));
   };
   const callAccGetter = (g, recv) => {
     if (g === undefined) return TAG;
@@ -2580,17 +2640,7 @@ function makeQzvm(strings, opts) {
           let c2 = classMeta && classMeta[clsId2];
           while (c2) {                                                    // 原型方法 → 绑定宿主函数
             const m2 = own(c2.methods, name);
-            if (m2) {
-              return tagHandle(function (...args) {   // 提取的类方法：类体恒 strict——this 即调用点 thisArg，undefined/null **不**回填原实例（否则 c.m.call(null) 静默读旧接收者，V8 会抛 TypeError）
-                const selfH = this === undefined ? TAG : this === null ? (TAG | 1n) : bitsOf(this);
-                const a2 = args.filter(x => x !== undefined && x !== null).map(bitsOf);
-                while (a2.length < 4) a2.push(TAG);
-                const ovf1 = a2.length > 4 ? arrWriteback(a2.slice(3).map(toJS)) : TAG;   // >4 实参：溢出数组（ovf[0] = 实参 3，与 callee 的 ovf[i-3] 约定一致；此前恒传 TAG → 第 4+ 实参静默丢失）
-                if (m2.rest && m2.n - 1 < 4) a2[m2.n - 1] = arrWriteback(args.slice(m2.n - 1));   // rest 尾形参：槽须收到「从该位起的实参数组」（此前收单个标量 → xs.length=undefined）
-                if (m2.usesArgs && exportsRef.qzs_setargs) exportsRef.qzs_setargs(arrWriteback(args));   // 被调方法体用 arguments：写 __args 全量实参（含 undefined→TAG）
-                return toJS(exportsRef[m2.name](selfH, ...a2.slice(0, 4), ovf1));
-              });
-            }
+            if (m2) return tagHandle(mkInstMethod(m2));
             c2 = chainNext(c2);
           }
         }
@@ -2960,13 +3010,33 @@ function makeQzvm(strings, opts) {
         if (off < 8) return handles[off];
         { const kk = toJS(k); if (typeof kk === "symbol") {
           const st = symPropState(off, kk, hi === INST_HI);
-          if (!st.exists) return TAG;
-          if (st.isAcc) {
-            if (st.g === undefined) return TAG;
-            const ug = BigInt.asUintN(64, st.g);
-            return (ug >> 48n) === CLO_HI ? closureCall(st.g, TAG, TAG, TAG, TAG, undefined, o) : ret(handles[idxOf(st.g)].call(toJS(o)));
+          if (st.exists) {
+            if (st.isAcc) {
+              if (st.g === undefined) return TAG;
+              const ug = BigInt.asUintN(64, st.g);
+              return (ug >> 48n) === CLO_HI ? closureCall(st.g, TAG, TAG, TAG, TAG, undefined, o) : ret(handles[idxOf(st.g)].call(toJS(o)));
+            }
+            return st.rec.v;
           }
-          return st.rec.v;
+          if (hi === INST_HI && mem && classMeta) {
+            const sn = symMetaName(kk);
+            if (sn) {
+              const clsId = new DataView(mem.buffer).getInt32(off, true);
+              let c = classMeta[clsId];
+              while (c) {
+                const g = own(c.getters, sn);
+                if (g) { if (g.usesArgs && exportsRef.qzs_setargs) exportsRef.qzs_setargs(arrWriteback([])); return exportsRef[g.name](o, TAG, TAG, TAG, TAG); }
+                c = chainNext(c);
+              }
+              c = classMeta[clsId];
+              while (c) {
+                const m2 = own(c.methods, sn);
+                if (m2) return tagHandle(mkInstMethod(m2));
+                c = chainNext(c);
+              }
+            }
+          }
+          return TAG;
         } }
         const name = String(toJS(k));
         { syncDynAcc(); const acc = dynAcc.get(off + "|" + name);
@@ -3196,9 +3266,9 @@ function makeQzvm(strings, opts) {
           return a0;
         }
         if (/^(Object|Reflect)\.(freeze|seal|preventExtensions|isFrozen|isSealed|isExtensible)$/.test(name) && cid0 >= 0) {
-          const isReflectOp = name.startsWith("Reflect."), op = name.slice(name.indexOf(".") + 1), f = clsFlagsOf(cid0);
-          if (op === "isFrozen") return boxBool(f.frozen);
-          if (op === "isSealed") return boxBool(f.frozen || f.sealed);
+          const isReflectOp = name.startsWith("Reflect."), op = name.slice(name.indexOf(".") + 1);
+          if (op === "isFrozen") return boxBool(clsIsFrozenDerived(cid0));
+          if (op === "isSealed") return boxBool(clsIsSealedDerived(cid0));
           if (op === "isExtensible") return boxBool(clsIsExtensible(cid0));
           if (op === "preventExtensions") { clsPreventExtensions(cid0); return isReflectOp ? boxBool(true) : a0; }
           if (op === "freeze") { clsFreezeSeal(cid0, true); return a0; }
@@ -3241,13 +3311,13 @@ function makeQzvm(strings, opts) {
           // Reflect 只有 isExtensible/preventExtensions；其余落到通用反射路径
         } else if ((h === TAG_HI && off0 >= 8) || h === INST_HI) {
           syncProt();
-          const op2 = name.slice(name.indexOf(".") + 1);
-          if (op2 === "isFrozen") return boxBool(frozen.has(off0));
-          if (op2 === "isSealed") return boxBool(frozen.has(off0) || sealed.has(off0));
+          const op2 = name.slice(name.indexOf(".") + 1), inst0 = h === INST_HI;
+          if (op2 === "isFrozen") return boxBool(pojoIsSealedOrFrozen(off0, inst0, true));
+          if (op2 === "isSealed") return boxBool(pojoIsSealedOrFrozen(off0, inst0, false));
           if (op2 === "isExtensible") return boxBool(!(frozen.has(off0) || sealed.has(off0) || nonExt.has(off0)));
           if (op2 === "preventExtensions" && isReflectOp) { nonExt.add(off0); return boxBool(true); }
-          if (op2 === "freeze") { frozen.add(off0); sealed.add(off0); nonExt.add(off0); markAllProps(off0, false, false, h === INST_HI); return a0; }   // 既有属性：writable/configurable = false
-          if (op2 === "seal") { sealed.add(off0); nonExt.add(off0); markAllProps(off0, undefined, false, h === INST_HI); return a0; }                     // 既有属性：configurable = false
+          if (op2 === "freeze") { frozen.add(off0); sealed.add(off0); nonExt.add(off0); markAllProps(off0, false, false, inst0); return a0; }   // 既有属性：writable/configurable = false
+          if (op2 === "seal") { sealed.add(off0); nonExt.add(off0); markAllProps(off0, undefined, false, inst0); return a0; }                     // 既有属性：configurable = false
           nonExt.add(off0); return a0;
         }
       }
@@ -3393,25 +3463,7 @@ function makeQzvm(strings, opts) {
       // Object.getOwnPropertyNames(o)：预登记字段（已赋值）+ extras（含非枚举）
       if (name === "Object.getOwnPropertyNames" && a0 !== undefined) {
         const h = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
-        if ((h === TAG_HI && off0 >= 8) || h === INST_HI) {
-          syncExtras(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); syncOrder();
-          const ord0 = orderMap.get(off0) || [];
-          const dv2 = mem ? new DataView(mem.buffer) : null;
-          const size2 = dv2 ? dv2.getInt32(off0 + 4, true) : 0;
-          const out2 = [];
-          if (errStackActive(off0, h === INST_HI)) out2.push("stack");
-          for (const [n, idx] of fieldEntries) {
-            if (idx >= size2) continue;
-            if (typeof n === "string" && n.charCodeAt(0) === 35) continue;   // 私有字段（#C#name）：不出现在 getOwnPropertyNames（JS 私有槽）
-            if (BigInt.asUintN(64, dv2.getBigInt64(off0 + idx, true)) !== TAG || ord0.indexOf(n) >= 0 || nonEnum.has(off0 + "|" + n)) out2.push(n);
-          }
-          for (const [k] of extras) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0) out2.push(k.slice(bar + 1)); }
-          { syncDynAcc(); for (const k of dynAcc.keys()) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0 && out2.indexOf(k.slice(bar + 1)) < 0) out2.push(k.slice(bar + 1)); } }   // defineProperty 访问器也是自有属性
-          if (errStackIsInst(off0, h === INST_HI) && !errStackActive(off0, h === INST_HI)) { syncOrder(); const oo = orderMap.get(off0); const si = out2.indexOf("stack"); if (si >= 0 && oo && oo.indexOf("stack") > 0) { out2.splice(si, 1); out2.push("stack"); } }
-          { const isIx = (k2) => /^(0|[1-9]\d*)$/.test(k2) && Number(k2) < 4294967295;   // JS 键序：整数键在前（升序），其余保持插入序
-            const nums2 = out2.filter(isIx).sort((x2, y2) => Number(x2) - Number(y2));
-            return ret(nums2.concat(out2.filter(k2 => !isIx(k2)))); }
-        }
+        if ((h === TAG_HI && off0 >= 8) || h === INST_HI) return ret(pojoOwnStringKeys(off0, h === INST_HI));
       }
       // Reflect.has：POJO/实例 → 自有内存表 + 类原型链（含显式 undefined / 非枚举）
       if (name === "Reflect.has" && a0 !== undefined) {
@@ -3454,23 +3506,7 @@ function makeQzvm(strings, opts) {
       if (name === "Reflect.ownKeys" && a0 !== undefined) {
         const h = BigInt.asUintN(64, a0) >> 48n, off0 = Number(BigInt.asUintN(64, a0) & MASK32);
         if ((h === TAG_HI && off0 >= 8) || h === INST_HI) {
-          syncExtras(); syncNonEnum(bumpRef ? Number(bumpRef.value) : -1); syncOrder();
-          const ord0 = orderMap.get(off0) || [];
-          const dv2 = mem ? new DataView(mem.buffer) : null;
-          const size2 = dv2 ? dv2.getInt32(off0 + 4, true) : 0;
-          const out2 = [];
-          if (errStackActive(off0, h === INST_HI)) out2.push("stack");
-          for (const [n, idx] of fieldEntries) {
-            if (idx >= size2) continue;
-            if (typeof n === "string" && n.charCodeAt(0) === 35) continue;
-            if (BigInt.asUintN(64, dv2.getBigInt64(off0 + idx, true)) !== TAG || ord0.indexOf(n) >= 0 || nonEnum.has(off0 + "|" + n)) out2.push(n);
-          }
-          for (const [k] of extras) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0) out2.push(k.slice(bar + 1)); }
-          { syncDynAcc(); for (const k of dynAcc.keys()) { const bar = k.indexOf("|"); if (Number(k.slice(0, bar)) === off0 && out2.indexOf(k.slice(bar + 1)) < 0) out2.push(k.slice(bar + 1)); } }
-          if (errStackIsInst(off0, h === INST_HI) && !errStackActive(off0, h === INST_HI)) { syncOrder(); const oo = orderMap.get(off0); const si = out2.indexOf("stack"); if (si >= 0 && oo && oo.indexOf("stack") > 0) { out2.splice(si, 1); out2.push("stack"); } }
-          const isIx = (k2) => /^(0|[1-9]\d*)$/.test(k2) && Number(k2) < 4294967295;
-          const nums2 = out2.filter(isIx).sort((x2, y2) => Number(x2) - Number(y2));
-          const strKeys = nums2.concat(out2.filter(k2 => !isIx(k2)));
+          const strKeys = pojoOwnStringKeys(off0, h === INST_HI);
           syncSym();
           const mSym = symProps.get(off0);
           const symKeys = [];
