@@ -760,6 +760,24 @@ function makeQzvm(strings, opts) {
   };
   const classRuntimeParent = new Map();    // clsId → 运行时父 clsId（动态 extends / mixin）
   const classRuntimeParentFn = new Map();  // clsId → 运行时父宿主函数（$constructor 类值）
+  const originalProtoMethods = new WeakSet();  // 编译期挂到 C.prototype 的方法 wrapper（未覆写时走 wasm 快路径）
+  const protoKeyOfName = (name) => name.indexOf("@@") === 0 ? (globalThis.Symbol && globalThis.Symbol[name.slice(2)] || name) : name;
+  const findProtoDesc = (proto, key) => {
+    let cur = proto;
+    while (cur && cur !== Object.prototype) {
+      const d = Object.getOwnPropertyDescriptor(cur, key);
+      if (d) return d;
+      cur = Object.getPrototypeOf(cur);
+    }
+    return null;
+  };
+  const tagProtoValue = (v) => Array.isArray(v) ? tagHandle(v) : typeof v === "bigint" ? v : ret(v);
+  const readProtoDesc = (d, recv) => {
+    if (!d) return TAG;
+    if (Object.prototype.hasOwnProperty.call(d, "value")) return tagProtoValue(d.value);
+    if (typeof d.get === "function") return ret(d.get.call(toJS(recv)));
+    return TAG;
+  };
   const chainNext = (cc) => {              // 类链下一跳：优先运行时父（mixin），否则静态 parent
     if (!cc) return null;
     const rp = classRuntimeParent.get(cc.id);
@@ -814,24 +832,20 @@ function makeQzvm(strings, opts) {
       }
     }
     if (classHandles.size >= 0) {   // 实例方法/访问器挂到 prototype（JS 语义：C.prototype.get / Object.getOwnPropertyNames(C.prototype)）
-      const mkMeth = (exName) => function (...as) {
-        const fn = exportsRef && exportsRef[exName];
-        if (typeof fn !== "function") return undefined;
-        const aa = [0, 1, 2, 3].map(i => (i < as.length && as[i] !== undefined) ? bitsOf(as[i]) : TAG);
-        return toJS(fn(bitsOf(this), aa[0], aa[1], aa[2], aa[3]));
-      };
       const symKey = (nm0) => nm0.indexOf("@@") === 0 ? (Symbol[nm0.slice(2)] || nm0) : nm0;   // @@toStringTag → Symbol.toStringTag
       for (const nm of Object.keys(meta.methods || {})) {
         const mm = meta.methods[nm];
         if (!mm || !exportsRef || typeof exportsRef[mm.name] !== "function") continue;
-        try { Object.defineProperty(proto, symKey(nm), { value: mkMeth(mm.name), writable: true, configurable: true, enumerable: false }); } catch (_) {}
+        const mf = mkInstMethod(mm);
+        originalProtoMethods.add(mf);
+        try { Object.defineProperty(proto, symKey(nm), { value: mf, writable: true, configurable: true, enumerable: false }); } catch (_) {}
       }
       for (const nm of Object.keys(meta.getters || {})) {
         const gg = meta.getters[nm], ss = (meta.setters || {})[nm];
         try {
           Object.defineProperty(proto, symKey(nm), {
-            get: gg && exportsRef && exportsRef[gg.name] ? function () { return toJS(exportsRef[gg.name](bitsOf(this), TAG, TAG, TAG, TAG)); } : undefined,
-            set: ss && exportsRef && exportsRef[ss.name] ? function (v) { return toJS(exportsRef[ss.name](bitsOf(this), bitsOf(v), TAG, TAG, TAG)); } : undefined,
+            get: gg && exportsRef && exportsRef[gg.name] ? mkInstMethod(gg) : undefined,
+            set: ss && exportsRef && exportsRef[ss.name] ? mkInstMethod(ss) : undefined,
             configurable: true, enumerable: false });
         } catch (_) {}
       }
@@ -1968,7 +1982,7 @@ function makeQzvm(strings, opts) {
     for (const nm of SYM_META_NAMES) if (globalThis.Symbol[nm] === key) return "@@" + nm;
     return null;
   };
-  const mkInstMethod = (m2) => function (...args) {   // 提取的类方法：类体恒 strict——this 即调用点 thisArg，undefined/null **不**回填原实例（否则 c.m.call(null) 静默读旧接收者，V8 会抛 TypeError）
+  function mkInstMethod(m2) { return function (...args) {   // 提取的类方法：类体恒 strict——this 即调用点 thisArg，undefined/null **不**回填原实例（否则 c.m.call(null) 静默读旧接收者，V8 会抛 TypeError）
     const selfH = this === undefined ? TAG : this === null ? (TAG | 1n) : bitsOf(this);
     const a2 = args.filter(x => x !== undefined && x !== null).map(bitsOf);
     while (a2.length < 4) a2.push(TAG);
@@ -1976,7 +1990,7 @@ function makeQzvm(strings, opts) {
     if (m2.rest && m2.n - 1 < 4) a2[m2.n - 1] = arrWriteback(args.slice(m2.n - 1));   // rest 尾形参：槽须收到「从该位起的实参数组」（此前收单个标量 → xs.length=undefined）
     if (m2.usesArgs && exportsRef.qzs_setargs) exportsRef.qzs_setargs(arrWriteback(args));   // 被调方法体用 arguments：写 __args 全量实参（含 undefined→TAG）
     return toJS(exportsRef[m2.name](selfH, ...a2.slice(0, 4), ovf1));
-  };
+  }; }
   const callAccGetter = (g, recv) => {
     if (g === undefined) return TAG;
     const ug = BigInt.asUintN(64, g);
@@ -2637,11 +2651,10 @@ function makeQzvm(strings, opts) {
         }
         {
           const clsId2 = mem ? new DataView(mem.buffer).getInt32(off, true) : -1;
-          let c2 = classMeta && classMeta[clsId2];
-          while (c2) {                                                    // 原型方法 → 绑定宿主函数
-            const m2 = own(c2.methods, name);
-            if (m2) return tagHandle(mkInstMethod(m2));
-            c2 = chainNext(c2);
+          const c2 = classObjImpl(clsId2);
+          if (c2 && c2.prototype) {
+            const d = findProtoDesc(c2.prototype, protoKeyOfName(name));
+            if (d) return readProtoDesc(d, recv);
           }
         }
         return TAG;
@@ -3028,11 +3041,10 @@ function makeQzvm(strings, opts) {
                 if (g) { if (g.usesArgs && exportsRef.qzs_setargs) exportsRef.qzs_setargs(arrWriteback([])); return exportsRef[g.name](o, TAG, TAG, TAG, TAG); }
                 c = chainNext(c);
               }
-              c = classMeta[clsId];
-              while (c) {
-                const m2 = own(c.methods, sn);
-                if (m2) return tagHandle(mkInstMethod(m2));
-                c = chainNext(c);
+              const ctor0 = classObjImpl(clsId);
+              if (ctor0 && ctor0.prototype) {
+                const d = findProtoDesc(ctor0.prototype, kk);
+                if (d) return readProtoDesc(d, o);
               }
             }
           }
@@ -3915,6 +3927,29 @@ function makeQzvm(strings, opts) {
       // 仅类实例(0x7FFE)走类方法派发：POJO(0x7FF9) 的 clsId 恒为 0，会撞第一个类的 id
       if ((BigInt.asUintN(64, recv) >> 48n) !== INST_HI) throw new Error("method_call: 无方法 " + name);
       const clsId = new DataView(mem.buffer).getInt32(off, true);   // 免 4 对齐
+      {
+        const ctor0 = classObjImpl(clsId);
+        const proto0 = ctor0 && ctor0.prototype;
+        const pd = proto0 ? findProtoDesc(proto0, protoKeyOfName(name)) : null;
+        if (pd) {
+          let fnVal;
+          if (Object.prototype.hasOwnProperty.call(pd, "value")) fnVal = pd.value;
+          else if (typeof pd.get === "function") fnVal = pd.get.call(toJS(recv));
+          if (typeof fnVal === "function" && !originalProtoMethods.has(fnVal)) {
+            const jsArgs = [];
+            const slots0 = [a0, a1, a2, a3];
+            for (let i = 0; i < 4; i++)
+              if (argc >= 0 ? i < argc : givenSlot(slots0[i])) jsArgs.push(toJS(slots0[i]));
+            if (ovf !== undefined && ovf !== TAG) jsArgs.push(...(toJS(ovf) || []).slice(1).map(toJS));
+            try { return ret(fnVal.apply(toJS(recv), jsArgs)); }
+            catch (err) { throwValue(err); return TAG; }
+          } else if (fnVal !== undefined && typeof fnVal !== "function" &&
+                     !(typeof fnVal === "bigint" && (BigInt.asUintN(64, fnVal) >> 48n) === CLO_HI)) {
+            throwValue(new TypeError(name + " is not a function"));
+            return TAG;
+          }
+        }
+      }
       let c = classMeta && classMeta[clsId];
       while (c) {
         const m = own(c.methods, name);
