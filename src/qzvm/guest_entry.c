@@ -5753,11 +5753,42 @@ static int32_t qz_clsmeta_clone(int32_t srcClsId)
     return newId;
 }
 
+/* 动态类计算属性名方法：创建点把运行期字符串名注册为「clone 自有合成方法」
+ * 的别名（classMeta 静态表不可增长，别名单独存字节串，按调用点 strId 文本匹配）。*/
+#define QZ_DYNMETH_CAP 128
+typedef struct {
+    int32_t clsId, slot, n;
+    int8_t rest, isStatic;
+    char *name;
+    size_t nlen;
+} qz_dynmeth_t;
+static qz_dynmeth_t g_dynmeths[QZ_DYNMETH_CAP];
+static int32_t g_dynmeths_n = 0;
+static int qz_dynmeth_name_eq(const qz_dynmeth_t *d, int32_t nameStrId)
+{
+    size_t l = 0;
+    const char *s = qz_str_by_id(nameStrId, &l);
+    return s && l == d->nlen && memcmp(s, d->name, d->nlen) == 0;
+}
+static int32_t qz_dynmeth_find(int32_t clsId, int32_t nameStrId, int isStatic, int32_t *n_out, int8_t *rest_out)
+{
+    for (int32_t i = 0; i < g_dynmeths_n; i++) {
+        qz_dynmeth_t *d = &g_dynmeths[i];
+        if (d->clsId == clsId && d->isStatic == isStatic && qz_dynmeth_name_eq(d, nameStrId)) {
+            if (n_out) *n_out = d->n;
+            if (rest_out) *rest_out = d->rest;
+            return d->slot;
+        }
+    }
+    return 0;
+}
+
 /* 在 classMeta 项里按方法名找表槽。返回 0=未找到，>0=表槽。*/
 static int32_t qz_clsmeta_method_slot(int32_t clsId, int32_t nameStrId, int32_t *n_out)
 {
     uint32_t off = qz_clsmeta_item_off(clsId);
     if (!off) return 0;
+    { int32_t aslot = qz_dynmeth_find(clsId, nameStrId, 0, n_out, NULL); if (aslot) return aslot; }
     const unsigned char *p = (const unsigned char *)(uintptr_t)off;
     int32_t cid, parent, nameId, ctorSlot, nMethods, nStatics, nAccessors;
     memcpy(&cid, p, 4); memcpy(&parent, p+4, 4); memcpy(&nameId, p+8, 4);
@@ -5838,6 +5869,7 @@ static int32_t qz_clsmeta_method_info(int32_t clsId, int32_t nameStrId, int32_t 
     while (cur >= 0 && guard++ < 64) {
         uint32_t off = qz_clsmeta_item_off(cur);
         if (!off) break;
+        { int32_t aslot = qz_dynmeth_find(cur, nameStrId, 0, n_out, rest_out); if (aslot) return aslot; }
         const unsigned char *p = (const unsigned char *)(uintptr_t)off;
         int32_t nMethods; memcpy(&nMethods, p + 16, 4);
         const unsigned char *q = p + QZ_CLSMETA_HDR;
@@ -5857,6 +5889,7 @@ static int32_t qz_clsmeta_static_slot(int32_t clsId, int32_t nameStrId, int32_t 
 {
     uint32_t off = qz_clsmeta_item_off(clsId);
     if (!off) return 0;
+    { int32_t aslot = qz_dynmeth_find(clsId, nameStrId, 1, n_out, NULL); if (aslot) return aslot; }
     const unsigned char *p = (const unsigned char *)(uintptr_t)off;
     int32_t nMethods, nStatics;
     memcpy(&nMethods, p + 16, 4); memcpy(&nStatics, p + 20, 4);
@@ -6034,6 +6067,9 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
             int32_t owner = clsId, ownN = 0;
             int32_t ownSlot = qz_clsmeta_method_chain(clsId, mid, &ownN, &owner);
             if (ownSlot) slot = ownSlot;
+            /* 计算属性名方法：别名槽由 class_add_method_dyn 注册，原型对象只含合成名
+             *（$cN）不物化运行期名，不能按原型属性比对覆盖；直接走元数据槽。*/
+            if (!qz_dynmeth_find(clsId, mid, 0, NULL, NULL)) {
             { JSValue proto = qz_class_proto_obj(ctx, owner);
               JSValue key = qz_meta_key_js(ctx, mid);
               JSAtom a = JS_ValueToAtom(ctx, key);
@@ -6076,6 +6112,7 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
               } else {
                   JS_FreeValue(ctx, proto);
               }
+            }
             }
             qz_cls_fn f = (qz_cls_fn)(uintptr_t)(uint32_t)slot;
             int32_t nFix = restf ? (n - 1) : -1;
@@ -7408,6 +7445,54 @@ int64_t qz_guest_method_value(int32_t ownerClsId, int32_t mid)
     }
     JSValue fn = qz_cls_inst_method_fn(ctx, ownerClsId, slot, n, rest, 0);
     return qz_host_obj_handle(ctx, fn);
+}
+
+/* class_add_method_dyn(classVal, nameVal, synthId)：把运行期计算属性名绑定到
+ * clone 自有的合成方法槽（classExpr/method 创建点注册；容器类静态/实例均可）。*/
+__attribute__((export_name("class_add_method_dyn")))
+void qz_guest_class_add_method_dyn(int64_t classVal, int64_t nameVal, int32_t synthId)
+{
+    JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+    if (!ctx) return;
+    uint64_t u = (uint64_t)classVal;
+    if ((uint16_t)(u >> 48) != 0x7FFE) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "class_add_method_dyn: 接收者不是类值"));
+        return;
+    }
+    int32_t clsId = (int32_t)(u & 0xFFFFFFFFu);
+    if (!qz_clsmeta_item_off(clsId)) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "class_add_method_dyn: 类不存在"));
+        return;
+    }
+    if (g_dynmeths_n >= QZ_DYNMETH_CAP) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "class_add_method_dyn: 动态方法别名表已满"));
+        return;
+    }
+    int32_t n = 0, rest = 0, slot = 0;
+    int8_t isStatic = 0;
+    slot = qz_clsmeta_method_slot(clsId, synthId, &n);
+    if (slot) {
+        qz_clsmeta_method_info(clsId, synthId, &n, &rest);
+    } else {
+        slot = qz_clsmeta_static_slot(clsId, synthId, &n);
+        if (slot) isStatic = 1;
+    }
+    if (!slot) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "class_add_method_dyn: 合成方法不存在"));
+        return;
+    }
+    JSValue nv = qz_tojs(ctx, nameVal);
+    size_t nlen = 0;
+    const char *ns = JS_ToCStringLen(ctx, &nlen, nv);
+    if (!ns) { JS_FreeValue(ctx, nv); return; }
+    char *copy = (char *)malloc(nlen ? nlen : 1);
+    if (!copy) { JS_FreeCString(ctx, ns); JS_FreeValue(ctx, nv); return; }
+    if (nlen) memcpy(copy, ns, nlen);
+    JS_FreeCString(ctx, ns);
+    JS_FreeValue(ctx, nv);
+    qz_dynmeth_t *d = &g_dynmeths[g_dynmeths_n++];
+    d->clsId = clsId; d->slot = slot; d->n = n; d->rest = (int8_t)rest;
+    d->isStatic = isStatic; d->name = copy; d->nlen = nlen;
 }
 
 /* super_ctor(clsId, self, a0..a3) → void：子类 ctor 调父类 ctor。*/
