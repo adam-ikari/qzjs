@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T15:15:07"
+updated: "2026-12-30T15:29:03"
 ---
 
 <!-- compiled_truth -->
@@ -75,6 +75,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **静态初始化重入 / guest 函数元数据 / 数组空槽 / 私有字段（batch 59，2026-12-30）**：`_emitStaticsGuardBody` 在进入静态初始化守卫后**先** `statics_mark` 再按源码序求值字段/static 块，修复 `static c = initC()` 而 `initC` 读取 `S.b` 时重入同一初始化序列导致 wasm 自递归栈溢出（c10 `static-block-order`，V8 `"5|6|12"`）；host/guest 两档同改。guest lambda 元数据表扩为每闭包 28 字节行（slot/synth/n/rest/fnLen/nameOff/nameLen，所有闭包而不只是 synthThis），`compile-ts.js` 产出 `fnLen`（首默认值/rest 前形参数）与 `displayName`，生产 loader 与 `test/m6b-poc/clsmeta_ser.mjs` 同步；`guest_entry.c` 物化闭包时设置 `.length`/`.name`。guest 数组回调（map/filter/forEach/some/every/reduce/reduceRight）用 `JS_HasProperty` 区分数值与空槽：空槽跳过、`map` 保留空槽、`reduce` 无初值找首个既有索引（全空槽抛 TypeError）；`new Array(3).filter/reduce` 对齐 V8。guest `qz_pojo_fill_props` 跳过 `#` 前缀私有字段键（实例 self 槽不进 Object.keys/反射面）。`e2e_esemantics.mjs` 纳入 `audit_corpus10.js`（159/159）；host corpus 全量 0 diff，`test_aot.js`、`test_m6b_e2e.sh`、`test_inmodule_guest_e2e.sh` 全 PASS。
+
+
+
+- **guest 位运算 ToInt32 / 无符号右移（batch 60，2026-12-30）**：guest 原语的 `bnot`/`band`/`bor`/`bxor`/`shl`/`shr`/`ushr` 与 `to_i32` 统一用 `qz_bit_i32`（ECMAScript ToInt32：截断后 mod 2^32 再环绕，NaN/±Inf→0）替代 C `(int32_t)double` 强转；`ushr` 返回 unsigned 32-bit 数值（`-1 >>> 0 === 4294967295`），`shl/shr` 返回 signed int32。修复 guest 在越界操作数/负数上的静默错值（旧 corpus 中 `num-bitwise` 等）；`e2e_esemantics.mjs` 新增 `p60-bitwise-toint32`（160/160）。host 档 `qzvm.js` 的 `to_i32` 用 JS `x|0`、位运算用原生 JS 语义作为对照。
 
 
 ## Timeline
@@ -333,4 +337,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 59：静态初始化守卫提前 statics_mark 修复递归；guest 函数 length/name 元数据、数组回调空槽、私有字段键过滤对齐 V8；e2e corpus10 159/159"
   source: "audit_corpus10 + guest_entry.c + tagged-core.js"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T15:29:03
+  kind: decision
+  summary: "guest 位运算/位移统一 JS ToInt32，ushr 返回无符号 32 位"
+  source: "guest_entry.c qz_bit_i32 + e2e_esemantics p60-bitwise-toint32"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T15:29:03
+  kind: decision
+  summary: "batch 60：guest bnot/band/bor/bxor/shl/shr/ushr/to_i32 用 ToInt32 替换 C 强转，修正越界/负数位运算；e2e 160/160"
+  source: "guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]
