@@ -6200,6 +6200,12 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
     if (!g_current_rt) return QZ_NO_CALLBACK_OP;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return QZ_NO_CALLBACK_OP;
+    if (((uint64_t)recv >> 48) != 0x7FFB) {
+        JSValue rv = qz_tojs(ctx, recv);
+        int isArr = JS_IsArray(rv);
+        JS_FreeValue(ctx, rv);
+        if (!isArr) return QZ_NO_CALLBACK_OP;   /* Map/Set 等带 forEach 的非数组接收者走宿主方法 */
+    }
     int32_t n = qz_arr_len(recv);
     if (n < 0) return QZ_NO_CALLBACK_OP;
     int64_t undef = ((int64_t)0x7FF9) << 48;
