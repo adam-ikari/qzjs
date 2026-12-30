@@ -4551,7 +4551,7 @@ static uint32_t g_envCount = 0, g_envCap = 0;
 
 static void qz_env_release(void)
 {
-    for (uint32_t i = 0; i < g_envCount; i++) {
+    for (uint32_t i = 1; i < g_envCount; i++) {
         QzEnv *e = &g_envs[i];
         if (e->slots) {
             JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
@@ -4587,8 +4587,20 @@ __attribute__((export_name("env_new")))
 int64_t qz_guest_env_new(int32_t parent)
 {
     if (!g_current_rt) return 0;
+    if (g_envCap == 0) {
+        g_envs = (QzEnv *)calloc(64, sizeof(QzEnv));
+        if (!g_envs) return 0;
+        g_envCap = 64;
+    }
+    if (g_envCount == 0) {
+        /* 保留 0 号为「无环境」哨兵：emitter 用 blk=0 表示无父层。
+         * 若首个真实 env 也是 0，后续 env 会把它当父层并沿链误写共享。*/
+        g_envs[0].parent = -1;
+        g_envs[0].count = 0;
+        g_envCount = 1;
+    }
     if (g_envCount == g_envCap) {
-        uint32_t ncap = g_envCap ? g_envCap * 2 : 64;
+        uint32_t ncap = g_envCap * 2;
         QzEnv *n = (QzEnv *)realloc(g_envs, (size_t)ncap * sizeof(QzEnv));
         if (!n) return 0;
         memset(n + g_envCap, 0, (size_t)(ncap - g_envCap) * sizeof(QzEnv));
@@ -4604,6 +4616,7 @@ __attribute__((export_name("env_def")))
 void qz_guest_env_def(int32_t envIdx, int32_t nameId, int64_t val)
 {
     if (!g_current_rt) return;
+    if (envIdx <= 0) return;   /* 0 = 无环境哨兵，不能被真实写入污染 */
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return;
     QzEnv *e = qz_env_at((uint32_t)envIdx, 0);
@@ -4641,6 +4654,7 @@ __attribute__((export_name("env_get")))
 int64_t qz_guest_env_get(int32_t envIdx, int32_t nameId)
 {
     if (!g_current_rt) return 0;
+    if (envIdx <= 0) return (int64_t)0x7FF9000000000000LL;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return 0;
     int64_t v = 0;
@@ -4652,6 +4666,7 @@ __attribute__((export_name("env_set")))
 void qz_guest_env_set(int32_t envIdx, int32_t nameId, int64_t val)
 {
     if (!g_current_rt) return;
+    if (envIdx <= 0) return;   /* 0 = 无环境哨兵 */
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return;
     int32_t i = envIdx, guard = 0;
