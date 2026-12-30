@@ -99,6 +99,20 @@ export function f(): any {
   out.push("2" < 10 ? 1 : 0, "10" < "2" ? 1 : 0);
   return out.join("|");
 }` },
+  { name: 'p64-add-toprimitive', fn: 'f', ts: `class N {
+  v: any;
+  constructor(v: any) { this.v = v; }
+  valueOf(): any { return this.v * 2; }
+  toString(): any { return "N" + this.v; }
+}
+export function f(): any {
+  const n = new N(5);
+  const out: any = [];
+  out.push(1 + true, "1" + true, 1 + "2", 1 + 2);
+  out.push([] + 1, [1, 2] + "", {} + "");
+  out.push(n + 1, "" + n, String(n));
+  return out.join("|");
+}` },
 ];
 
 let fail = 0;
