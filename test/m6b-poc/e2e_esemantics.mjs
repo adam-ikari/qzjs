@@ -252,6 +252,41 @@ export function f(): any {
   try { u.a; } catch (e: any) { out.push(e instanceof TypeError ? 1 : 0); }
   return out.join("");
 }` },
+  { name: 'p78-object-assign-multi', fn: 'f', ts: `export function f(): any {
+  const r: any = Object.assign({}, { a: 1 }, { b: 2 }, null, undefined, { a: 3 });
+  const parts: any = Object.assign({}, { a: 1 }, { b: 2 }, { c: 3 }, { d: 4 });
+  return [r.a, r.b, parts.a + parts.b + parts.c + parts.d].join("|");
+}` },
+  { name: 'p79-object-string-spread', fn: 'f', ts: `export function f(): any {
+  const s: any = { ..."xy" };
+  const a: any = Object.assign({}, "xy");
+  return [JSON.stringify(s), a[0], a[1], s[0]].join("|");
+}` },
+  { name: 'p80-dynamic-rest-small-args', fn: 'f', ts: `export function f(): any {
+  const once = (fn: any): any => { let called = false, res: any; return (...xs: any[]) => { if (!called) { called = true; res = fn(...xs); } return res; }; };
+  const o = once((x: any) => x * 2);
+  const apply1 = (cb: any): any => cb(5);
+  const apply0 = (cb: any): any => cb();
+  return [o(5), o(9), apply1((...xs: any[]) => xs.length), apply0((...xs: any[]) => xs.length)].join("|");
+}` },
+  { name: 'p81-array-live-iterator-holes', fn: 'f', ts: `export function f(): any {
+  const a: any = [1, 2, 3];
+  const it = a.values();
+  const out: any = [];
+  out.push(it.next().value);
+  a.push(4);
+  out.push(it.next().value);
+  out.push([...it].join(","));
+  const sp: any = [...[1, , 3]];
+  out.push(sp.length, sp.map((x: any) => x === undefined ? "u" : x).join(","));
+  return out.join("|");
+}` },
+  { name: 'p82-missing-host-method-throws', fn: 'f', ts: `export function f(): any {
+  const o: any = Object.create(null);
+  o.a = 1;
+  try { o.hasOwnProperty("a"); return "no"; }
+  catch (e: any) { return e instanceof TypeError ? "throw" : "other"; }
+}` },
 ];
 
 let fail = 0;

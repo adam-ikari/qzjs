@@ -61,6 +61,8 @@ const QZ = {
   // Class instances are allocated inline in wasm (bump, see _emitNewCall) -- not through the host, hence no matching import.
   method_call: { params: ["i64", "i32", "i64", "i64", "i64", "i64", "i64"], results: ["i64"] },   // recv, mid, a0..a3, ovf (args 4..)
   arr_set_len: { params: ["i64", "i64"], results: ["i64"] },
+  arr_cache_push: { params: ["i32", "i64", "i32"], results: [] },
+  arr_cache_pop: { params: ["i32", "i32"], results: [] },
   arr_set_index: { params: ["i64", "i64", "i64"], results: ["i64"] },   // a[i]=v (grow on out-of-range)
   arr_delete_index: { params: ["i64", "i64"], results: ["i64"] },       // delete a[i]
   delete_index: { params: ["i64", "i64"], results: ["i64"] },           // delete o[k] / a[i]
