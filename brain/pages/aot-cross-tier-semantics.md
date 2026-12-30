@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T17:39:32"
+updated: "2026-12-30T17:56:57"
 ---
 
 <!-- compiled_truth -->
@@ -127,6 +127,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **缓存对象/数组身份回映（batch 70，2026-12-30）**：`qz_ret` 对来自 `g_pojo_cache` / `g_arr_cache` 的 JS 对象/数组返回其原内存句柄（0x7FF9 POJO、0x7FFE 实例、0x7FFB 数组），恢复 Object.assign 嵌套引用共享、Map 存取同一数组、展开元素 `===`；`spread_into` 在返回内存数组句柄前先 `qz_arr_writeback` 写回迭代结果。修复 corpus13 `object-assign-shallow`、corpus5 `nested-container`、corpus18 `spread-getters`/`map-set-identity-deep`/`array-from-holes-length`；新增 `p75-object-array-identity`（e2e 175/175）。
+
+
+
+- **动态调用 rest 形参闭包打包（batch 71，2026-12-30）**：闭包元数据 `[off+16]` 标志改为位域（bit0=arrow，bit1=rest），guest 箭头判定改 `&1`；`qz_guest_closure_call` 在收到溢出数组且闭包带 rest 标志时，将 `a0..a2` + 溢出数组重建为 rest 数组放入 rest 槽（支持 `(...xs)` 与前缀固定参），修复 corpus12 `higher-order-callbacks-arities`；新增 `p76-dynamic-rest-closure`（e2e 176/176）。
 
 
 ## Timeline
@@ -541,4 +545,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 70：qz_ret 缓存对象/数组句柄回映，spread_into 写回；Object.assign/Map 数组别名/展开身份修复"
   source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:56:57
+  kind: decision
+  summary: "闭包标志位含 rest；动态闭包调用重建 rest 数组"
+  source: "guest_entry.c closure_call + tagged.js _emitLambdaNew + e2e p76"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:56:57
+  kind: decision
+  summary: "batch 71：闭包 flags 位域 arrow|rest，closure_call 打包动态 rest 实参；higher-order arities 修复"
+  source: "guest_entry.c + tagged.js + e2e_esemantics"
   affects: [aot-cross-tier-semantics]

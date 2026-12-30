@@ -2402,7 +2402,8 @@ Emitter.prototype._emitLambdaNew = function (lam, selfName) {
     M.localGet(this.cloOff); (this.envRef !== undefined ? M.localGet(this.envRef) : M.i32Const(0)); M.i32Store(2, 4);
     M.localGet(this.cloOff); M.i32Const(lam.parameters ? lam.parameters.length : 0); M.i32Store(2, 8);
     M.localGet(this.cloOff); M.i32Const(lam.name && ts.isIdentifier(lam.name) ? this._strId(lam.name.text) : -1); M.i32Store(2, 12);
-    M.localGet(this.cloOff); M.i32Const(ts.isArrowFunction(lam) ? 1 : 0); M.i32Store(2, 16);
+    { const isRest = !!(lam._qzRest || (lam.parameters && lam.parameters.length && lam.parameters[lam.parameters.length - 1].dotDotDotToken));
+      M.localGet(this.cloOff); M.i32Const((ts.isArrowFunction(lam) ? 1 : 0) | (isRest ? 2 : 0)); M.i32Store(2, 16); }
     M.localGet(this.cloOff); M.i64ExtendI32U();
     M.i64ConstBits(0, 0x7fff0000); M.i64Or();
 };

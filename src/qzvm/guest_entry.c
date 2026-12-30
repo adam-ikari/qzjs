@@ -3033,7 +3033,7 @@ int64_t qz_guest_in_op(int64_t key, int64_t obj)
     if ((uint16_t)((uint64_t)obj >> 48) == 0x7FFF) {
         int32_t arrow = 0;
         memcpy(&arrow, (const unsigned char *)(uintptr_t)((uint32_t)(uint64_t)obj + 16), 4);
-        if (arrow == 1) {
+        if (arrow & 1) {
             JSValue k2 = qz_tojs(ctx, key);
             const char *ks2 = JS_ToCString(ctx, k2);
             if (ks2 && strcmp(ks2, "prototype") == 0) { JS_FreeCString(ctx, ks2); JS_FreeValue(ctx, k2); return 0; }
@@ -6153,6 +6153,39 @@ int64_t qz_guest_closure_call(int64_t handle, int64_t a0, int64_t a1, int64_t a2
     memcpy(&env, (const void *)(uintptr_t)(off + 4), 4);
     if (qz_lam_synth_this(slot))
         return qz_lam_dispatch(slot, env, recv, a0, a1, a2, ovf);
+    if (tag == 0x7FFF && ovf != QZ_UNDEF_HANDLE && ovf != 0) {
+        int32_t arity = 0, flags = 0;
+        memcpy(&arity, (const void *)(uintptr_t)(off + 8), 4);
+        memcpy(&flags, (const void *)(uintptr_t)(off + 16), 4);
+        if (flags & 2) {
+            JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+            if (ctx) {
+                JSValue ov = qz_tojs(ctx, ovf);
+                if (JS_IsArray(ov)) {
+                    int restIdx = arity > 0 ? arity - 1 : 0;
+                    if (restIdx <= 3) {
+                        JSValue lv = JS_GetPropertyStr(ctx, ov, "length");
+                        double f = 0; JS_ToFloat64(ctx, &f, lv); JS_FreeValue(ctx, lv);
+                        uint32_t olen = (uint32_t)f;
+                        JSValue arr = JS_NewArray(ctx);
+                        uint32_t k = 0;
+                        int64_t sl[3] = { a0, a1, a2 };
+                        for (int i = restIdx; i < 3; i++)
+                            JS_SetPropertyUint32(ctx, arr, k++, qz_tojs(ctx, sl[i]));
+                        for (uint32_t i = 0; i < olen; i++)
+                            JS_SetPropertyUint32(ctx, arr, k++, JS_GetPropertyUint32(ctx, ov, i));
+                        int64_t rh = qz_ret(ctx, arr);
+                        JS_FreeValue(ctx, arr);
+                        if (restIdx == 0) a0 = rh;
+                        else if (restIdx == 1) a1 = rh;
+                        else if (restIdx == 2) a2 = rh;
+                        else a3 = rh;
+                    }
+                }
+                JS_FreeValue(ctx, ov);
+            }
+        }
+    }
     return qz_lam_dispatch(slot, env, a0, a1, a2, a3, ovf);
 }
 /* oom() → void：bump arena 越界（emitter qzs_ckmem 调用）。抛 RangeError 让 JS 层 catch，
@@ -7234,7 +7267,7 @@ int64_t qz_guest_instanceof_dyn(int64_t x, int64_t rhs)
         if (rtag == 0x7FFF) {
             int32_t arrow = 0;
             memcpy(&arrow, (const unsigned char *)(uintptr_t)((uint32_t)r + 16), 4);
-            if (arrow == 1) {
+            if (arrow & 1) {
                 JS_ThrowTypeError(ctx, "Function has non-object prototype 'undefined' in instanceof check");
                 JSValue ex = JS_GetException(ctx);
                 if (!JS_IsException(ex)) qz_set_throw(ctx, ex); else JS_FreeValue(ctx, ex);
