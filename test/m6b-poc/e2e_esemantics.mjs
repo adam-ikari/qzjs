@@ -407,6 +407,23 @@ export function f(): any { const c = new C(); return c.m(1, 2, 3, 4, 5); }` },
   const r = [3];
   return g(3) + "|" + c.m(...r) + "|" + c.p;
 }` },
+  { name: 'p99-topfn-values-call-this-new-instanceof', fn: 'f', ts: `function Animal(this: any, name: string): void {
+  this.name = name;
+}
+(Animal as any).prototype.speak = function () { return this.name; };
+function Dog(this: any, name: string): void {
+  (Animal as any).call(this, name);
+}
+(Dog as any).prototype = Object.create((Animal as any).prototype);
+function badProto(): number { return 1; }
+(badProto as any).prototype = 3;
+export function f(): any {
+  const d: any = new (Dog as any)("Rex");
+  const inst: any = (d instanceof (Animal as any)) ? 1 : 0;
+  let msg = "";
+  try { ({}) instanceof (badProto as any); } catch (e: any) { msg = e.message; }
+  return d.speak() + "|" + inst + "|" + msg;
+}` },
 ];
 
 let fail = 0;
