@@ -1123,7 +1123,6 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         const parent = this._curClassObj && this._curClassObj.parent;
         if (!parent) throw new Error("[tagged] super.<prop> 仅在派生类方法内可用");
         if (!this.classes.has(parent)) {
-            if (this._inModuleLink) throw new Error("[tagged] in-module 档暂不支持动态父类下 super." + e.name.text + " 读取（父类运行期才解析）");
             this._emitThisReceiver(); this.m.i32Const(this._curClassObj.id); this.m.i32Const(this._strId(e.name.text)); this.m.call("qz.super_prop_get_dyn"); this._emitErrCheck();
             return;
         }
@@ -1140,7 +1139,6 @@ Emitter.prototype.emitTaggedExpr = function (e) {
             const cl = this.classes.get(mc);
             if (!cl) break;
             if ((cl.methods || []).some(m => m.name === e.name.text && !m.accessor)) {
-                if (this._inModuleLink) throw new Error("[tagged] in-module 档 super." + e.name.text + " 作值引用父类方法暂不支持；请改为 super." + e.name.text + "(...) 调用");
                 this.m.i32Const(cl.id); this.m.i32Const(this._strId(e.name.text)); this.m.call("qz.method_value");   // 父方法物化为可调用值（未绑定 this）
                 return;
             }
@@ -2127,7 +2125,6 @@ Emitter.prototype._emitStoreProp = function (left) {
         const parent = this._curClassObj && this._curClassObj.parent;
         if (!parent) throw new Error("[tagged] super.<prop> 仅在派生类方法内可用");
         if (!this.classes.has(parent)) {
-            if (this._inModuleLink) throw new Error("[tagged] in-module 档暂不支持动态父类下 super." + left.name.text + " 赋值（父类运行期才解析）");
             M.localSet(t.w);
             this._emitThisReceiver(); M.i32Const(this._curClassObj.id); M.i32Const(this._strId(left.name.text)); M.localGet(t.w); M.call("qz.super_prop_set_dyn"); this._emitErrCheck(false);
             M.localGet(t.w); this._expLeave();

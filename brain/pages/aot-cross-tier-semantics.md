@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T21:47:16"
+updated: "2026-12-30T22:12:11"
 ---
 
 <!-- compiled_truth -->
@@ -693,4 +693,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Batch 83: enabled nested class declaration/expression clones in in-module tier (clsExprSupported without inModuleLink guard; nested class names treated as locals). Fixes 20 corpus30/43/44/45/47 cases incl captures and local/factory static fields/blocks, no sweep regressions."
   source: src/qzvm/aot/emit/emitter.js
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T22:12:11
+  kind: decision
+  summary: "Batch 84: guest super_prop_get_dyn/set_dyn + method_value; enabled dynamic-parent super read/assign and super.m value in module tier. Fixes 3 corpus44 cases, sweep 56->53, no regressions."
+  source: src/qzvm/guest_entry.c
   affects: [aot-cross-tier-semantics]

@@ -7311,6 +7311,105 @@ int64_t qz_guest_super_method_dyn(int64_t recv, int32_t homeClsId, int32_t mid,
     return f(recv, a0, a1, a2, a3);
 }
 
+/* super_prop_get_dyn(recv, homeClsId, mid) → i64：动态父类 super.v 读取。
+ * 沿 home 的运行时父链：getter 直调；普通方法作值 loud；数据字段不在原型上 → undefined。*/
+__attribute__((export_name("super_prop_get_dyn")))
+int64_t qz_guest_super_prop_get_dyn(int64_t recv, int32_t homeClsId, int32_t keyId)
+{
+    JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+    if (!ctx) return QZ_UNDEF_HANDLE;
+    uint64_t u = (uint64_t)recv;
+    if ((uint16_t)(u >> 48) != 0x7FFE) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "super_prop_get_dyn: 接收者不是类实例"));
+        return QZ_UNDEF_HANDLE;
+    }
+    uint32_t hoff = qz_clsmeta_item_off(homeClsId);
+    if (!hoff) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "super_prop_get_dyn: home 类不存在"));
+        return QZ_UNDEF_HANDLE;
+    }
+    int32_t cur; memcpy(&cur, (const unsigned char *)(uintptr_t)hoff + 4, 4);
+    int32_t guard = 0;
+    while (cur >= 0 && guard++ < 64) {
+        int32_t gslot = qz_clsmeta_accessor_slot(cur, keyId, 0);
+        if (gslot > 0) {
+            qz_cls_fn f = (qz_cls_fn)(uintptr_t)(uint32_t)gslot;
+            return f(recv, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE);
+        }
+        if (qz_clsmeta_method_slot(cur, keyId, NULL)) {
+            qz_set_throw(ctx, JS_NewTypeError(ctx, "super 属性读取命中普通方法值，本实现不支持物化"));
+            return QZ_UNDEF_HANDLE;
+        }
+        uint32_t off = qz_clsmeta_item_off(cur);
+        if (!off) break;
+        memcpy(&cur, (const unsigned char *)(uintptr_t)off + 4, 4);
+    }
+    return QZ_UNDEF_HANDLE;
+}
+
+/* super_prop_set_dyn(recv, homeClsId, mid, value)：动态父类 super.v = value。
+ * 父链 setter 直调；无 setter → 在接收者实例上写自有字段（JS [[Set]] 数据语义）。*/
+__attribute__((export_name("super_prop_set_dyn")))
+void qz_guest_super_prop_set_dyn(int64_t recv, int32_t homeClsId, int32_t keyId, int64_t val)
+{
+    JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+    uint64_t u = (uint64_t)recv;
+    if (!ctx) return;
+    if ((uint16_t)(u >> 48) != 0x7FFE) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "super_prop_set_dyn: 接收者不是类实例"));
+        return;
+    }
+    uint32_t hoff = qz_clsmeta_item_off(homeClsId);
+    if (!hoff) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "super_prop_set_dyn: home 类不存在"));
+        return;
+    }
+    int32_t cur; memcpy(&cur, (const unsigned char *)(uintptr_t)hoff + 4, 4);
+    int32_t guard = 0;
+    while (cur >= 0 && guard++ < 64) {
+        int32_t sslot = qz_clsmeta_accessor_slot(cur, keyId, 1);
+        if (sslot > 0) {
+            qz_cls_fn f = (qz_cls_fn)(uintptr_t)(uint32_t)sslot;
+            f(recv, val, 0, 0, 0);
+            return;
+        }
+        uint32_t off = qz_clsmeta_item_off(cur);
+        if (!off) break;
+        memcpy(&cur, (const unsigned char *)(uintptr_t)off + 4, 4);
+    }
+    int32_t fi = qz_field_index(keyId);
+    if (fi >= 0) {
+        uint32_t inst = (uint32_t)(u & 0xFFFFFFFFu);
+        int32_t sz = 0;
+        if (inst >= 8) memcpy(&sz, (const void *)(uintptr_t)(inst + 4), 4);
+        uint32_t foff = (uint32_t)(fi + 1) * 8;
+        if (inst >= 8 && foff + 8 <= (uint32_t)sz) {
+            memcpy((void *)(uintptr_t)(inst + foff), &val, 8);
+            return;
+        }
+    }
+}
+
+/* method_value(ownerClsId, mid) → i64：父类实例方法作值（未绑定 this）。*/
+__attribute__((export_name("method_value")))
+int64_t qz_guest_method_value(int32_t ownerClsId, int32_t mid)
+{
+    JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+    if (!ctx) return QZ_UNDEF_HANDLE;
+    int32_t slot = qz_clsmeta_method_slot(ownerClsId, mid, NULL);
+    if (!slot) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "super 父类方法不存在"));
+        return QZ_UNDEF_HANDLE;
+    }
+    int32_t n = 0, rest = 0;
+    if (!qz_clsmeta_method_info(ownerClsId, mid, &n, &rest)) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "super 父类方法不存在"));
+        return QZ_UNDEF_HANDLE;
+    }
+    JSValue fn = qz_cls_inst_method_fn(ctx, ownerClsId, slot, n, rest, 0);
+    return qz_host_obj_handle(ctx, fn);
+}
+
 /* super_ctor(clsId, self, a0..a3) → void：子类 ctor 调父类 ctor。*/
 __attribute__((export_name("super_ctor")))
 void qz_guest_super_ctor(int32_t clsId, int64_t self, int64_t a0, int64_t a1,
