@@ -2203,6 +2203,15 @@ static int64_t qz_new_arr_from_js(JSContext *ctx, JSValue arr)
     qz_arr_writeback(aoff, arr);
     return ((int64_t)0x7FFB << 48) | aoff;
 }
+static int64_t qz_args_array_from_js(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    JSValue ra = JS_NewArray(ctx);
+    for (int32_t i = 0; i < argc; i++)
+        JS_SetPropertyUint32(ctx, ra, (uint32_t)i, JS_DupValue(ctx, argv[i]));
+    int64_t h = qz_new_arr_from_js(ctx, ra);
+    JS_FreeValue(ctx, ra);
+    return h;
+}
 
 /* 块 → 既有 JS 数组：按块当前内容覆盖元素并把 length 改成 alen。
  * 与 qz_arr_writeback 反向配对。必须在数组**已存在**时也能重放（缓存命中走这条），
@@ -5998,6 +6007,16 @@ int64_t qz_guest_method_ovf_get(void)
     g_method_ovf = 0;
     return v;
 }
+/* C 侧回调/展开调用暂存的全量实参数组：产物方法入口在 __args 未写时经
+ * qz.args_take 取走（消费即清；与 __args 同款单向通道）。*/
+static int64_t g_method_args = 0;
+__attribute__((export_name("args_take")))
+int64_t qz_guest_args_take(void)
+{
+    int64_t v = g_method_args;
+    g_method_args = 0;
+    return v;
+}
 __attribute__((export_name("method_call")))
 int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
                              int64_t a2, int64_t a3, int64_t ovf)
@@ -6910,10 +6929,12 @@ int64_t qz_guest_method_spread(int64_t recv, int32_t mid, int64_t arr)
     if (!ctx) return 0;
     const int64_t undef = (int64_t)((uint64_t)0x7FF9 << 48);
     int64_t a0 = undef, a1 = undef, a2 = undef, a3 = undef, ovf = undef;
+    int64_t argsH = 0;
     int32_t len = 0;
     /* 直接按 wasm 数组布局读原始 tagged 元素：经 JS 物化会把闭包回调变成
      * undefined（C 侧无法把 wasm 闭包包成 JSFunction），map/reduce 等就静默丢回调。 */
     if (((uint64_t)arr >> 48) == 0x7FFB) {
+        argsH = arr;
         uint32_t ao = (uint32_t)((uint64_t)arr & 0xFFFFFFFFu);
         int32_t dataOff = 0;
         memcpy(&len, (const void *)(uintptr_t)ao, 4);
@@ -6941,6 +6962,7 @@ int64_t qz_guest_method_spread(int64_t recv, int32_t mid, int64_t arr)
          * 闭包在这一步之前就已丢失（spread_into 的 C 实现物化了数组），无从补救。 */
         JSValue a = qz_tojs(ctx, arr);
         if (JS_IsArray(a)) {
+            argsH = qz_new_arr_from_js(ctx, a);
             JSValue lv = JS_GetPropertyStr(ctx, a, "length");
             double f = 0; JS_ToFloat64(ctx, &f, lv); JS_FreeValue(ctx, lv);
             len = (int32_t)f;
@@ -6964,7 +6986,11 @@ int64_t qz_guest_method_spread(int64_t recv, int32_t mid, int64_t arr)
         JS_FreeValue(ctx, a);
     }
     int32_t enc = (len > 4 ? 4 : len) + 1;
-    return qz_guest_method_call(recv, mid | (enc << 24), a0, a1, a2, a3, ovf);
+    int64_t prevArgs = g_method_args;
+    g_method_args = argsH;
+    int64_t r = qz_guest_method_call(recv, mid | (enc << 24), a0, a1, a2, a3, ovf);
+    g_method_args = prevArgs;
+    return r;
 }
 
 /* builtin_spread(nameId, argsArr) → i64：内建函数 + 实参数组摊平。*/
@@ -8060,9 +8086,12 @@ static JSValue qz_js_inst_fn_cb(JSContext *ctx, JSValueConst this_val, int argc,
         g_method_ovf = qz_new_arr_from_js(ctx, ra);
         JS_FreeValue(ctx, ra);
     }
+    int64_t prevArgs = g_method_args;
+    g_method_args = qz_args_array_from_js(ctx, argc, argv);
     int64_t r = slot > 0
         ? ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a[0], a[1], a[2], a[3])
         : QZ_UNDEF_HANDLE;
+    g_method_args = prevArgs;
     if (n > 4 && magic == 0 && !rest) g_method_ovf = 0;
     return qz_tojs(ctx, r);
 }
@@ -8215,7 +8244,10 @@ static JSValue qz_js_cls_fn_cb(JSContext *ctx, JSValueConst this_val, int argc,
     int64_t a0 = QZ_UNDEF_HANDLE, a1 = QZ_UNDEF_HANDLE, a2 = QZ_UNDEF_HANDLE, a3 = QZ_UNDEF_HANDLE;
     if (magic == 2) {
         if (argc > 0) a0 = qz_ret(ctx, argv[0]);
+        int64_t prevArgs = g_method_args;
+        g_method_args = qz_args_array_from_js(ctx, argc, argv);
         if (slot > 0) ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a0, a1, a2, a3);
+        g_method_args = prevArgs;
         return JS_UNDEFINED;
     }
     if (magic == 0) {
@@ -8224,7 +8256,10 @@ static JSValue qz_js_cls_fn_cb(JSContext *ctx, JSValueConst this_val, int argc,
         if (argc > 2) a2 = qz_ret(ctx, argv[2]);
         if (argc > 3) a3 = qz_ret(ctx, argv[3]);
     }
+    int64_t prevArgs = g_method_args;
+    g_method_args = qz_args_array_from_js(ctx, argc, argv);
     int64_t r = slot > 0 ? ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a0, a1, a2, a3) : QZ_UNDEF_HANDLE;
+    g_method_args = prevArgs;
     return qz_tojs(ctx, r);
 }
 static JSValue qz_cls_method_fn(JSContext *ctx, int32_t clsId, int32_t slot, int kind)

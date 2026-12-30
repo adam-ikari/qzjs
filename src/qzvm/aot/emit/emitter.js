@@ -1154,9 +1154,7 @@ class Emitter {
             if (ts.isAsExpression(cx) || ts.isTypeAssertionExpression(cx) || ts.isNonNullExpression(cx)) { cx = cx.expression; continue; }
             break;
         }
-        // 展开实参 → 全量数组在宿主侧（method_spread/builtin_spread），C 档宿主写不了产物的 __args
-        // → 被调类方法拿不到 arguments：编译期 loud（比运行期 trap 早，且两档一致）。
-        if (ts.isPropertyAccessExpression(cx) && this._inModuleLink) this._assertNoArgsProviderTarget(cx.name.text, "展开实参调用");   // C 档 method_spread 宿主写不了 __args；JS 档由 method_spread 写
+        // 展开实参：宿主侧 method_spread 经 C 档 args_take 通道可向被调类方法提供全量 arguments。
         if (ts.isPropertyAccessExpression(cx) && ts.isIdentifier(cx.expression) && this._isClassName(cx.expression)) {
             // C.m(...args)：静态方法直调（导出名静态可知）
             let owner = this._className(cx.expression.text);
@@ -2613,7 +2611,7 @@ class Emitter {
             .concat(realParams.length > 4 ? ["$ovf"] : []);            // 前 4 槽 + 可选 $ovf（实参 4.. 数组）
         this._inStaticMethod = false;                      // 须在 _mEnter 前复位：实例 env 取法依赖此标志
         this._mEnter(methName(cname, mth.accessor === "set" ? mth.name + "$set" : mth.name), cname, params, mth.node.body, isVoid, mth.node.parameters,
-            undefined, this._methUsesArgs(mth.node) && !(mth.accessor && this._inModuleLink));   // 访问器 arguments 仅 JS 档（C 档 getter/setter 宿主派发写不了 __args → 保持 loud）
+            undefined, this._methUsesArgs(mth.node) && (!mth.accessor || this._inModuleLink), mth.accessor || null);
         this._emitOvfParamUnpack(mth.node.parameters, params);   // >4 形参：从 $ovf 数组解包到各自 local
         this._emitFnDeclClosures(mth.node.body);
         this.emitTaggedBlock(mth.node.body);
@@ -2624,7 +2622,7 @@ class Emitter {
     }
     // 方法/构造器发射作用域：this=local0，参数 1..，完整 scratch/sT/obj/forOf/clo 槽布局。
     // 与 emitFunc(tagged) 同构；额外 _curClass 供静态方法分派解析继承链。
-    _mEnter(fname, cname, params, body, isVoid, astParams, extraNodes, needsArgs) {
+    _mEnter(fname, cname, params, body, isVoid, astParams, extraNodes, needsArgs, accessor) {
         // arguments 读自 __args 全量实参数组（调用点写入），与形式参槽/$ovf 独立——
         // class 体 strict 无 arguments↔形参别名，故 rest 收尾形参 / >4 形参均不影响 arguments 正确性。
         // 动态派发/提取值等无 provider 的调用由 _assertNoArgsProviderTarget 另守 loud。
@@ -2696,6 +2694,16 @@ class Emitter {
             const MA = this.m;
             MA.globalGet(this._argGlobal); MA.localSet(this._mArgsLocal);   // 调用点写入的全量实参数组
             MA.i64Const(0n); MA.globalSet(this._argGlobal);                 // 消费即清：不把残留留给下个 callee
+            if (this._inModuleLink) {                                       // C 档宿主回调/展开调用经 qz.args_take 回退
+                MA.localGet(this._mArgsLocal); MA.i64Eqz(); MA.ifBlock("void");
+                MA.call("qz.args_take"); MA.localSet(this._mArgsLocal);
+                MA.end();
+                if (accessor === "get") {                                   // getter 无参 → arguments = []
+                    MA.localGet(this._mArgsLocal); MA.i64Eqz(); MA.ifBlock("void");
+                    MA.call("qz.empty_array"); MA.localSet(this._mArgsLocal);
+                    MA.end();
+                }
+            }
             MA.localGet(this._mArgsLocal); MA.i64Const(0n); MA.i64Eq();
             MA.ifBlock("void"); MA.unreachable(); MA.end();                 // 0 = 无静态直调点写过 → loud（绝不静默错值）
             this.varMap.set("arguments", this._mArgsLocal);
