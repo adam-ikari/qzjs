@@ -221,6 +221,23 @@ export function f(): any {
   m.forEach((v: any, k: any) => arr.push(k + ":" + v));
   return arr.join(",");
 }` },
+  { name: 'p75-object-array-identity', fn: 'f', ts: `export function f(): any {
+  const src: any = { n: { k: 1 }, s: "x" };
+  const tgt: any = Object.assign({}, src);
+  tgt.n.k = 42;
+  const m: any = new Map();
+  const arr: any = [1, 2];
+  m.set("k", arr);
+  const got: any = m.get("k");
+  got.push(3);
+  const holder: any = { get a(): any { return 1; }, b: 2 };
+  const wrap: any = [...[holder]];
+  return [
+    src.n.k, tgt.n.k, src.n === tgt.n ? 1 : 0,
+    JSON.stringify(m.get("k")), arr.length,
+    wrap.length, wrap[0] === holder ? 1 : 0
+  ].join("|");
+}` },
 ];
 
 let fail = 0;

@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T17:33:15"
+updated: "2026-12-30T17:39:32"
 ---
 
 <!-- compiled_truth -->
@@ -123,6 +123,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **数组回调拦截限定数组接收者（batch 69，2026-12-30）**：`qz_array_callback_op` 对非 0x7FFB 接收者先检查 `JS_IsArray`，非数组返回 `QZ_NO_CALLBACK_OP`，使 `Map.prototype.forEach` 落到宿主 JS 方法并以闭包回调执行；修复 corpus21 `map-set-operations`，新增 `p74-map-foreach-callback`（e2e 174/174）。
+
+
+
+- **缓存对象/数组身份回映（batch 70，2026-12-30）**：`qz_ret` 对来自 `g_pojo_cache` / `g_arr_cache` 的 JS 对象/数组返回其原内存句柄（0x7FF9 POJO、0x7FFE 实例、0x7FFB 数组），恢复 Object.assign 嵌套引用共享、Map 存取同一数组、展开元素 `===`；`spread_into` 在返回内存数组句柄前先 `qz_arr_writeback` 写回迭代结果。修复 corpus13 `object-assign-shallow`、corpus5 `nested-container`、corpus18 `spread-getters`/`map-set-identity-deep`/`array-from-holes-length`；新增 `p75-object-array-identity`（e2e 175/175）。
 
 
 ## Timeline
@@ -524,5 +528,17 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - time: 2026-12-30T17:33:15
   kind: decision
   summary: "batch 69：qz_array_callback_op 检查 JS_IsArray，Map.forEach 回调生效；e2e 174/174"
+  source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:39:32
+  kind: decision
+  summary: "qz_ret 回映缓存 POJO/数组句柄保持别名；spread_into 写回"
+  source: "guest_entry.c qz_ret/spread_into + e2e p75"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:39:32
+  kind: decision
+  summary: "batch 70：qz_ret 缓存对象/数组句柄回映，spread_into 写回；Object.assign/Map 数组别名/展开身份修复"
   source: "guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]
