@@ -2356,6 +2356,7 @@ Emitter.prototype._emitArrayPush = function (rx, arg, hv) {
     M.localGet(t.w); M.i64Store(3,0);                         // data[len] = val
     M.localGet(t.a);
     M.localGet(t.a); M.i32Load(2,0); M.i32Const(1); M.i32Add(); M.i32Store(2,0);   // len++
+    M.localGet(t.a); M.localGet(t.w); M.localGet(t.a); M.i32Load(2,0); M.call("qz.arr_cache_push");
     M.localGet(t.a); M.i32Load(2,0);
     M.f64ConvertI32U(); M.i64ReinterpretF64();                // 返回新长度（number）
     this._expLeave();
@@ -2373,6 +2374,7 @@ Emitter.prototype._emitArrayPop = function (rx, hv) {
     M.else_();
       M.localGet(t.a); M.i32Load(2,0); M.i32Const(1); M.i32Sub(); M.localSet(t.b);   // i = len-1
       M.localGet(t.a); M.localGet(t.b); M.i32Store(2,0);
+      M.localGet(t.a); M.localGet(t.b); M.call("qz.arr_cache_pop");
       M.localGet(t.a); M.i32Load(2,8);                        // dataOff
       M.localGet(t.b); M.i32Const(8); M.i32Mul(); M.i32Add();
       M.i64Load(3,0);

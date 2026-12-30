@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T18:21:19"
+updated: "2026-12-30T19:02:17"
 ---
 
 <!-- compiled_truth -->
@@ -135,6 +135,9 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **空值属性访问抛 TypeError（batch 72，2026-12-30）**：`qz_guest_prop_get` / `qz_guest_prop_set` 在接收者为 null/undefined 时抛 TypeError（写 `qz_set_throw`），read/write 发射点的 `_emitErrCheck` 捕获并转入 catch；修复 corpus14 `undefined-access-matrix`/`this-bind-matrix`、corpus17 `error-shapes`；新增 `p77-nullish-property-throws`（e2e 177/177）。
+
+
+- Batch 73 (2026-12-30): object spread/assign now boxes primitive string sources (`obj_merge`) and routes >4-arg `Object.assign` with a memory target through memory merges (`builtin_spread`); dynamic rest closures with <4 args pack provided slots; array spread converts holes to undefined; fast push/pop sync cached JS arrays (`arr_cache_push`/`arr_cache_pop`) so `values()` iterators stay live; guest missing method lookups throw TypeError. Fixes corpus13/25/30/33/37 cases; e2e_esemantics 182/182.
 
 
 ## Timeline
@@ -573,4 +576,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 72：prop_get/prop_set 空值抛 TypeError，错误形状/空值访问矩阵修复"
   source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T19:02:17
+  kind: decision
+  summary: "Batch 73: object spread/assign strings & multi-arg assign, dynamic rest <4 args, sparse array spread, live array iterators, missing method TypeError"
+  source: PR batch73
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T19:02:17
+  kind: decision
+  summary: "Align guest object spread/assign primitive sources and >4-arg target writeback; pack rest arrays for small-arity dynamic closures; preserve live array iteration cache; throw TypeError for missing host methods."
+  source: "src/qzvm/guest_entry.c, src/qzvm/aot/emit/tagged.js, test/m6b-poc/e2e_esemantics.mjs"
   affects: [aot-cross-tier-semantics]

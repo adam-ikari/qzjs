@@ -3965,6 +3965,8 @@ function makeQzvm(strings, opts) {
       }
     },
     // 数组 .length= 赋值：截断或扩容（扩容量不足换 data 块，新槽补 undefined 句柄 0x7FF9|0）。
+    arr_cache_push: () => {},
+    arr_cache_pop: () => {},
     // a[i] = v（越界：JS 扩容并补 undefined 槽）；返回所赋之值
     arr_set_index: (recv, i, v) => {
       if ((BigInt.asUintN(64, recv) >> 48n) !== 0x7ffbn) return setIndexImpl(recv, i, v);   // 宿主对象/POJO/实例 → 交 set_index（此前按 wasm 数组写 → 静默丢失）
