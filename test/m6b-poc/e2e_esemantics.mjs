@@ -238,6 +238,12 @@ export function f(): any {
     wrap.length, wrap[0] === holder ? 1 : 0
   ].join("|");
 }` },
+  { name: 'p76-dynamic-rest-closure', fn: 'f', ts: `export function f(): any {
+  const apply6 = (cb: any): any => cb(1, 2, 3, 4, 5, 6);
+  const a = apply6((...xs: any[]) => xs.length + ":" + xs.join(""));
+  const b = apply6((head: any, ...xs: any[]) => head + "|" + xs.length + ":" + xs.join(""));
+  return a + "#" + b;
+}` },
 ];
 
 let fail = 0;
