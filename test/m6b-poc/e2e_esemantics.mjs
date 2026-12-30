@@ -316,6 +316,26 @@ export function f(): any {
   const obj: any = Reflect.construct(P, [3, 4]);
   return [obj.a, obj.b, obj.sum(), obj instanceof P].join("|");
 }` },
+  { name: 'p87-spread-accessor-object-identity', fn: 'f', ts: `export function f(): any {
+  let reads = 0;
+  const src: any = { get a(): any { reads++; return 1; }, b: 2 };
+  const out: any = [];
+  const arr: any = [...[src]];
+  const copy: any = { ...src };
+  return [arr.length, arr[0] === src, arr[0] === undefined, copy.a, copy.b, reads].join("|");
+}` },
+  { name: 'p88-instanceof-invalid-rhs-throws', fn: 'f', ts: `export function f(): any {
+  class C {}
+  const mark = (fn: () => any) => { try { fn(); return "no"; } catch (e: any) { return e instanceof TypeError ? "T" : "E"; } };
+  return [mark(() => ({} as any) instanceof (undefined as any)), mark(() => ({} as any) instanceof (null as any)),
+    mark(() => ({} as any) instanceof ({} as any)), mark(() => ({} as any) instanceof (new C() as any)),
+    (new C() as any) instanceof C].join("|");
+}` },
+  { name: 'p89-in-arrow-prototype-false', fn: 'f', ts: `export function f(): any {
+  const F = () => 1;
+  const G = function () { return 1; };
+  return [("prototype" in (F as any)), ("prototype" in (G as any))].join("|");
+}` },
 ];
 
 let fail = 0;

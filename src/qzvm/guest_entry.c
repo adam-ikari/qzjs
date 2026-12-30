@@ -871,7 +871,7 @@ int64_t qz_guest_add(int64_t a, int64_t b)
  * PoC 简化: static array + 不释放（泄漏接受）；refcount + 生命周期管理完整落地工程。 */
 #define QZ_MAX_HANDLES 65536
 static JSValue g_handles[QZ_MAX_HANDLES];
-static int g_handle_count = 2;   /* 槽 0=undefined / 1=null（emitter 固定约定），真实句柄从 2 起 */
+static int g_handle_count = 3;   /* 槽 0=undefined / 1=null / 2=HOLE（emitter 固定约定），真实句柄从 3 起 */
 
 /* ── M6b: toJS/ret C 最小版（112 原语基础——统一 NaN-box 编解码）────────── */
 /* toJS(b): i64 NaN-box → JSValue。数值(f64 位型) → JS_NewFloat64;
@@ -2241,9 +2241,9 @@ static JSValue qz_tojs(JSContext *ctx, int64_t b)
         return JS_NewStringLen(ctx, mem + 4, len);
     }
     if (tag == 0x7FFC) return JS_NewBool(ctx, (int)(b & 1));  /* 布尔句柄 */
-    if (tag == 0x7FF9) {  /* handle table；idx 0=undefined / 1=null 固定槽（emitter 约定）*/
+    if (tag == 0x7FF9) {  /* handle table；idx 0=undefined / 1=null / 2=HOLE 固定槽（emitter 约定）*/
         uint32_t idx = (uint32_t)(b & 0xFFFFFFFF);
-        if (idx == 0) return JS_UNDEFINED;
+        if (idx == 0 || idx == 2) return JS_UNDEFINED;
         if (idx == 1) return JS_NULL;
         if (idx >= QZ_POJO_MIN_OFF) return qz_pojo_materialize(ctx, idx, 0);   /* in-module POJO（句柄表索引不可能这么大）*/
         if (idx < (uint32_t)g_handle_count) return JS_DupValue(ctx, g_handles[idx]);
@@ -2747,8 +2747,8 @@ static int qz_strict_eq(JSContext *ctx, int64_t a, int64_t b)
      * WeakRef(o).deref() 的 0x7FF9 句柄）也要物化后按 JS 引用比较，缓存保证同一
      * 内存对象得到同一 JS 对象（同 tag 两个内存对象仍可按偏移直比）。
      * 闭包 0x7FFF 不可物化，不在此列。 */
-    int aTab = (ta == 0x7FFD) || (ta == 0x7FF9 && (uint32_t)ua >= 2 && (uint32_t)ua < QZ_POJO_MIN_OFF);
-    int bTab = (tb == 0x7FFD) || (tb == 0x7FF9 && (uint32_t)ub >= 2 && (uint32_t)ub < QZ_POJO_MIN_OFF);
+    int aTab = (ta == 0x7FFD) || (ta == 0x7FF9 && (uint32_t)ua >= 3 && (uint32_t)ua < QZ_POJO_MIN_OFF);
+    int bTab = (tb == 0x7FFD) || (tb == 0x7FF9 && (uint32_t)ub >= 3 && (uint32_t)ub < QZ_POJO_MIN_OFF);
     int aMem = qz_is_mem_obj(a), bMem = qz_is_mem_obj(b);
     if ((aTab && bTab) || (aTab && bMem) || (bTab && aMem) || (aMem && bMem && ta != tb)) {
         JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
@@ -3017,9 +3017,9 @@ int32_t qz_guest_is_object(int64_t a)
 __attribute__((export_name("in_op")))
 int64_t qz_guest_in_op(int64_t key, int64_t obj)
 {
-    if (!g_current_rt) return 0;
+    if (!g_current_rt) return (int64_t)((uint64_t)0x7FFC << 48);
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
-    if (!ctx) return 0;
+    if (!ctx) return (int64_t)((uint64_t)0x7FFC << 48);
     {
         int32_t clsVal = qz_clsvalue_of(obj);
         if (clsVal >= 0) {
@@ -3036,7 +3036,7 @@ int64_t qz_guest_in_op(int64_t key, int64_t obj)
         if (arrow & 1) {
             JSValue k2 = qz_tojs(ctx, key);
             const char *ks2 = JS_ToCString(ctx, k2);
-            if (ks2 && strcmp(ks2, "prototype") == 0) { JS_FreeCString(ctx, ks2); JS_FreeValue(ctx, k2); return 0; }
+            if (ks2 && strcmp(ks2, "prototype") == 0) { JS_FreeCString(ctx, ks2); JS_FreeValue(ctx, k2); return (int64_t)((uint64_t)0x7FFC << 48); }
             if (ks2) JS_FreeCString(ctx, ks2);
             JS_FreeValue(ctx, k2);
         }
@@ -7424,12 +7424,21 @@ int64_t qz_guest_instanceof_dyn(int64_t x, int64_t rhs)
     /* 右值是普通函数（闭包值 / 宿主函数）时按 JS 原生 instanceof：查原型链。
      * `inst instanceof ctor`（ctor = function 表达式）走这条——类值路径只认
      * 0x7FFE，会误判 false。*/
-    if (rtag == 0x7FFF || rtag == 0x7FF9 || rtag == 0x7FFD) {
+    uint32_t rlow = (uint32_t)(r & 0xFFFFFFFFu);
+    if (rtag == 0x7FFF || rtag == 0x7FFD || (rtag == 0x7FF9 && rlow >= 3 && rlow < QZ_POJO_MIN_OFF)) {
         if (!g_current_rt) return (int64_t)((uint64_t)0x7FFC << 48);
         JSContext *ctx = qz_get_active_jsctx(g_current_rt);
         if (!ctx) return (int64_t)((uint64_t)0x7FFC << 48);
         JSValue f = qz_tojs(ctx, rhs);
-        if (!JS_IsFunction(ctx, f)) { JS_FreeValue(ctx, f); return (int64_t)((uint64_t)0x7FFC << 48); }
+        if (!JS_IsFunction(ctx, f)) {
+            const char *msg = JS_IsObject(f) ? "Right-hand side of 'instanceof' is not callable"
+                                             : "Right-hand side of 'instanceof' is not an object";
+            JS_FreeValue(ctx, f);
+            JS_ThrowTypeError(ctx, "%s", msg);
+            JSValue ex = JS_GetException(ctx);
+            if (!JS_IsException(ex)) qz_set_throw(ctx, ex); else JS_FreeValue(ctx, ex);
+            return (int64_t)((uint64_t)0x7FF9 << 48);
+        }
         /* Arrow closures carry a flag in the closure cell ([off+16]); like a real arrow they have no
          * `prototype`, so `x instanceof arrow` must throw (mirrors the non-object-prototype path). */
         if (rtag == 0x7FFF) {
@@ -7487,6 +7496,15 @@ int64_t qz_guest_instanceof_dyn(int64_t x, int64_t rhs)
             JS_ThrowTypeError(ctx2, "%s", msg);
             JSValue ex = JS_GetException(ctx2);
             if (!JS_IsException(ex)) qz_set_throw(ctx2, ex); else JS_FreeValue(ctx2, ex);
+        }
+        return (int64_t)((uint64_t)0x7FF9 << 48);
+    }
+    if (qz_clsvalue_of(rhs) < 0) {
+        JSContext *ctx3 = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+        if (ctx3) {
+            JS_ThrowTypeError(ctx3, "Right-hand side of 'instanceof' is not callable");
+            JSValue ex = JS_GetException(ctx3);
+            if (!JS_IsException(ex)) qz_set_throw(ctx3, ex); else JS_FreeValue(ctx3, ex);
         }
         return (int64_t)((uint64_t)0x7FF9 << 48);
     }
