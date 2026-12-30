@@ -2665,6 +2665,15 @@ int64_t qz_guest_sne(int64_t a, int64_t b)
 }
 
 /* ── M6b PoC: neg/bnot/band/bor/bxor/truthy 原语（一元+位+布尔）────────── */
+/* JS ToInt32（ECMA-262 7.1.9）：截断后对 2^32 取模并环绕到 int32；NaN/±Inf → 0。
+ * C 的 (int32_t)double 对越界值是 UB/饱和，不能直接当 ToInt32 用。*/
+static int32_t qz_bit_i32(double x)
+{
+    if (!isfinite(x)) return 0;
+    double m = fmod(trunc(x), 4294967296.0);
+    if (m < 0) m += 4294967296.0;
+    return (int32_t)(uint32_t)m;
+}
 __attribute__((export_name("neg")))
 int64_t qz_guest_neg(int64_t a)
 {
@@ -2689,7 +2698,7 @@ int64_t qz_guest_bnot(int64_t a)
     JSValue va = qz_tojs(ctx, a);
     double fa = 0;
     JS_ToFloat64(ctx, &fa, va);
-    JSValue vr = JS_NewFloat64(ctx, (double)(~(int32_t)fa));
+    JSValue vr = JS_NewFloat64(ctx, (double)(int32_t)(~(uint32_t)qz_bit_i32(fa)));
     int64_t r = qz_ret(ctx, vr);
     JS_FreeValue(ctx, va); JS_FreeValue(ctx, vr);
     return r;
@@ -2705,7 +2714,7 @@ int64_t qz_guest_band(int64_t a, int64_t b)
     double fa = 0, fb = 0;
     JS_ToFloat64(ctx, &fa, va);
     JS_ToFloat64(ctx, &fb, vb);
-    JSValue vr = JS_NewFloat64(ctx, (double)((int32_t)fa & (int32_t)fb));
+    JSValue vr = JS_NewFloat64(ctx, (double)(qz_bit_i32(fa) & qz_bit_i32(fb)));
     int64_t r = qz_ret(ctx, vr);
     JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb); JS_FreeValue(ctx, vr);
     return r;
@@ -2721,7 +2730,7 @@ int64_t qz_guest_bor(int64_t a, int64_t b)
     double fa = 0, fb = 0;
     JS_ToFloat64(ctx, &fa, va);
     JS_ToFloat64(ctx, &fb, vb);
-    JSValue vr = JS_NewFloat64(ctx, (double)((int32_t)fa | (int32_t)fb));
+    JSValue vr = JS_NewFloat64(ctx, (double)(qz_bit_i32(fa) | qz_bit_i32(fb)));
     int64_t r = qz_ret(ctx, vr);
     JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb); JS_FreeValue(ctx, vr);
     return r;
@@ -2737,7 +2746,7 @@ int64_t qz_guest_bxor(int64_t a, int64_t b)
     double fa = 0, fb = 0;
     JS_ToFloat64(ctx, &fa, va);
     JS_ToFloat64(ctx, &fb, vb);
-    JSValue vr = JS_NewFloat64(ctx, (double)((int32_t)fa ^ (int32_t)fb));
+    JSValue vr = JS_NewFloat64(ctx, (double)(qz_bit_i32(fa) ^ qz_bit_i32(fb)));
     int64_t r = qz_ret(ctx, vr);
     JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb); JS_FreeValue(ctx, vr);
     return r;
@@ -2756,17 +2765,18 @@ int64_t qz_guest_bxor(int64_t a, int64_t b)
         double fa = 0, fb = 0;                                                \
         JS_ToFloat64(ctx, &fa, va);                                           \
         JS_ToFloat64(ctx, &fb, vb);                                           \
-        JSValue vr = JS_NewFloat64(ctx, (double)(cexpr_));                    \
+        int32_t ia = qz_bit_i32(fa), ib = qz_bit_i32(fb);                     \
+        JSValue vr = JS_NewFloat64(ctx, (cexpr_));                            \
         int64_t r = qz_ret(ctx, vr);                                          \
         JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb); JS_FreeValue(ctx, vr);  \
         return r;                                                             \
     }
 
-/* JS 位移按 32 位：先 ToInt32 再移，结果转 int32（<< 结果按 uint32 位型保序）。
- * 注意 (uint32_t)fa 对负 f64 是未定义行为，必须先 (int32_t)。*/
-QZ_BINOP(shl,  ((int32_t)((uint32_t)(int32_t)fa << ((uint32_t)(int32_t)fb & 31))))
-QZ_BINOP(shr,  ((int32_t)fa >> ((uint32_t)(int32_t)fb & 31)))
-QZ_BINOP(ushr, ((int32_t)((uint32_t)(int32_t)fa >> ((uint32_t)(int32_t)fb & 31))))
+/* JS 位移按 32 位：操作数先 ToInt32；shl/shr 结果为 signed int32，
+ * ushr 结果为 unsigned 32-bit 数值（-1 >>> 0 === 4294967295）。*/
+QZ_BINOP(shl,  ((double)(int32_t)((uint32_t)ia << ((uint32_t)ib & 31))))
+QZ_BINOP(shr,  ((double)(ia >> ((uint32_t)ib & 31))))
+QZ_BINOP(ushr, ((double)((uint32_t)ia >> ((uint32_t)ib & 31))))
 
 __attribute__((export_name("pow")))
 int64_t qz_guest_pow(int64_t a, int64_t b)
@@ -2796,10 +2806,7 @@ double qz_guest_math_rem(double a, double b) { return fmod(a, b); }   /* JS % �
 __attribute__((export_name("to_i32")))
 int32_t qz_guest_to_i32(double x)
 {
-    if (!isfinite(x)) return 0;
-    double m = fmod(trunc(x), 4294967296.0);
-    if (m < 0) m += 4294967296.0;
-    return (int32_t)(uint32_t)m;
+    return qz_bit_i32(x);
 }
 
 /* to_num(v)→i64：ToNumber。字符串→数值，其余按 JS 语义。NaN 结果即 NaN 位型。*/

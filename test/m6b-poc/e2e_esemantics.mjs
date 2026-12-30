@@ -58,6 +58,13 @@ const corpus = [
   m.set(a, "A"); m.set(b, "B");
   return m.get(a) + "," + m.get(b) + "," + m.size + "," + (a === b ? 1 : 0);
 }` },
+  { name: 'p60-bitwise-toint32', fn: 'f', ts: `export function f(): any {
+  const out: any = [];
+  out.push(-1 >>> 0, 2147483648 | 0, 4294967296 | 0, 1 << 31);
+  out.push(2147483649 >> 0, 5.9 & 3.9, ~5.9, NaN | 0, Infinity | 0);
+  out.push(-2147483649 >> 0, -1 << 1, 4294967297 >>> 1);
+  return out.join("|");
+}` },
 ];
 
 let fail = 0;
