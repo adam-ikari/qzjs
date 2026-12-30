@@ -5013,9 +5013,9 @@ void qz_guest_iter_close(int64_t handle)
     it->cur = JS_UNDEFINED;
 }
 
-/* iter_array(v)→i64：可迭代物 → 宿主数组（展开用）。*/
-__attribute__((export_name("iter_array")))
-int64_t qz_guest_iter_array(int64_t v)
+/* iter_array(v, limit)→i64：可迭代物 → 宿主数组（展开/解构用）。
+ * limit < 0 消费全部；limit >= 0 最多取 limit 个元素后按迭代协议调用 return() 关闭。*/
+static int64_t qz_guest_iter_array_limited(int64_t v, int32_t limit)
 {
     if (!g_current_rt) return 0;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
@@ -5026,16 +5026,27 @@ int64_t qz_guest_iter_array(int64_t v)
     if (!JS_IsException(iter)) {
         JSValue next = JS_GetPropertyStr(ctx, iter, "next");
         uint32_t n = 0;
+        int done = 0;
         for (;;) {
+            if (limit >= 0 && n >= (uint32_t)limit) break;
             JSValue res = JS_Call(ctx, next, iter, 0, NULL);
-            if (JS_IsException(res)) { JS_FreeValue(ctx, res); break; }
-            JSValue done = JS_GetPropertyStr(ctx, res, "done");
-            int isDone = JS_ToBool(ctx, done);
-            JS_FreeValue(ctx, done);
-            if (isDone) { JS_FreeValue(ctx, res); break; }
+            if (JS_IsException(res)) { JS_FreeValue(ctx, res); done = 1; break; }
+            JSValue donev = JS_GetPropertyStr(ctx, res, "done");
+            int isDone = JS_ToBool(ctx, donev);
+            JS_FreeValue(ctx, donev);
+            if (isDone) { JS_FreeValue(ctx, res); done = 1; break; }
             JSValue val = JS_GetPropertyStr(ctx, res, "value");
             JS_SetPropertyUint32(ctx, out, n++, val);   /* 接管 val */
             JS_FreeValue(ctx, res);
+        }
+        if (!done && limit >= 0) {
+            JSValue ret = JS_GetPropertyStr(ctx, iter, "return");
+            if (JS_IsFunction(ctx, ret)) {
+                JSValue rr = JS_Call(ctx, ret, iter, 0, NULL);
+                if (JS_IsException(rr)) JS_FreeValue(ctx, JS_GetException(ctx));
+                JS_FreeValue(ctx, rr);
+            }
+            JS_FreeValue(ctx, ret);
         }
         JS_FreeValue(ctx, next);
     }
@@ -5044,6 +5055,16 @@ int64_t qz_guest_iter_array(int64_t v)
     int64_t r = qz_ret(ctx, out);
     JS_FreeValue(ctx, out);
     return r;
+}
+__attribute__((export_name("iter_array")))
+int64_t qz_guest_iter_array(int64_t v)
+{
+    return qz_guest_iter_array_limited(v, -1);
+}
+__attribute__((export_name("iter_array_n")))
+int64_t qz_guest_iter_array_n(int64_t v, int32_t limit)
+{
+    return qz_guest_iter_array_limited(v, limit);
 }
 
 /* 按 wasm 数组布局把 n 个原始 tagged 元素追加到 dst 尾部（必要时 malloc 扩容）。

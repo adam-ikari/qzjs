@@ -2159,6 +2159,26 @@ function makeQzvm(strings, opts) {
     syncOrder(); { const l = orderMap.get(off); if (l) { const ix = l.indexOf(name); if (ix >= 0) l.splice(ix, 1); } }
     return true;
   };
+  const iterArray = (v, limit) => {             // 非数组可迭代 → wasm 数组；limit >= 0 时取够即关闭
+    const x = toJS(v);
+    if (x == null) throw new Error("for-of: 该值不可迭代");
+    const itf = x[Symbol.iterator];
+    if (typeof itf !== "function") throw new Error("for-of: 该值不可迭代");
+    // 手写迭代协议：自定义迭代器（类 [Symbol.iterator] 返回 { next }）只保证 next 存在，Array.from 会因缺 Symbol.iterator 退化
+    const out = [];
+    const it = itf.call(x);
+    let done = false;
+    for (let guard = 0; guard < 1e7; guard++) {
+      if (limit >= 0 && out.length >= limit) break;
+      const r = it.next();
+      if (!r || r.done) { done = true; break; }
+      out.push(r.value);
+    }
+    if (!done && limit >= 0 && typeof it.return === "function") {
+      try { it.return(); } catch (_) {}
+    }
+    return arrWriteback(out);
+  };
   const api = {
     // POJO 分配：返回 wasm 内存偏移（裸 i32），字段由 wasm i64.store 写入（零跨界）
     alloc: (nbytes) => { const off = bump; bump += nbytes; return off; },
@@ -2208,21 +2228,8 @@ function makeQzvm(strings, opts) {
       }
       throw new Error("bigint_binop: 未知 op " + op);
     },
-    iter_array: (v) => {                          // 非数组可迭代（Map/Set/迭代器等）→ wasm 数组（元素经 toJS/bitsOf）
-      const x = toJS(v);
-      if (x == null) throw new Error("for-of: 该值不可迭代");
-      const itf = x[Symbol.iterator];
-      if (typeof itf !== "function") throw new Error("for-of: 该值不可迭代");
-      // 手写迭代协议：自定义迭代器（类 [Symbol.iterator] 返回 { next }）只保证 next 存在，Array.from 会因缺 Symbol.iterator 退化
-      const out = [];
-      const it = itf.call(x);
-      for (let guard = 0; guard < 1e7; guard++) {
-        const r = it.next();
-        if (!r || r.done) break;
-        out.push(r.value);
-      }
-      return arrWriteback(out);
-    },
+    iter_array: (v) => iterArray(v, -1),          // 非数组可迭代（Map/Set/迭代器等）→ wasm 数组（元素经 toJS/bitsOf）
+    iter_array_n: (v, limit) => iterArray(v, limit), // 最多取 limit 个元素并按协议关闭未结束的迭代器
     // 值调用：闭包句柄 → closure_call；宿主函数句柄 → 直接调用
     call_value: (v, a0, a1, a2, a3, ovf, recv) => {
       const h = BigInt.asUintN(64, v) >> 48n;

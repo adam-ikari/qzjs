@@ -292,6 +292,21 @@ export function f(): any {
   class A {} class B extends A {}
   return [4 instanceof Even, 5 instanceof Even, B.prototype instanceof A, new B() instanceof A].join("|");
 }` },
+  { name: 'p84-destructure-closes-iterator', fn: 'f', ts: `export function f(): any {
+  let closed = 0;
+  const mk = (vals: any) => ({
+    [Symbol.iterator]() {
+      let i = 0;
+      return {
+        next: () => (i < vals.length ? { value: vals[i++], done: false } : { value: undefined, done: true }),
+        return: () => { closed++; return { value: undefined, done: true }; }
+      };
+    }
+  });
+  for (const v of mk([1, 2, 3])) { if (v === 2) break; }
+  const [first] = mk([9, 8]) as any;
+  return [closed, first].join("|");
+}` },
 ];
 
 let fail = 0;

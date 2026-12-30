@@ -157,7 +157,8 @@ const QZ = {
   builtin_member: { params: ["i32"], results: ["i64"] },              // builtin member read as a value
   regex: { params: ["i32"], results: ["i64"] },                        // regex literal -> host RegExp
   str_dup: { params: ["i64"], results: ["i64"] },                     // private copy of a string (immutable semantics)
-  iter_array: { params: ["i64"], results: ["i64"] },                 // non-array iterable -> wasm array (for-of now goes through iter_new/iter_pull; kept for the old path)
+  iter_array: { params: ["i64"], results: ["i64"] },                 // non-array iterable -> wasm array
+  iter_array_n: { params: ["i64", "i32"], results: ["i64"] },        // iterable -> array; limit >= 0 closes iterator after limit elements
   iter_new: { params: ["i64"], results: ["i64"] },               // for-of: target -> iterator state handle
   iter_pull: { params: ["i64"], results: ["i64"] },               // for-of: advance once; returns 1=done / 0=continue (BigInt)
   iter_val: { params: ["i64"], results: ["i64"] },                // for-of: take the current iteration value (already pulled)
