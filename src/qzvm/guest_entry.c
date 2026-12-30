@@ -2428,6 +2428,25 @@ int64_t qz_guest_string_concat(int64_t a, int64_t b)
     return r;
 }
 
+/* 字符串关系比较：按 UTF-16 code unit 字典序（ECMA-262 IsLessThan）。 */
+static int qz_js_str_cmp(JSContext *ctx, JSValue a, JSValue b)
+{
+    size_t la = 0, lb = 0;
+    const uint16_t *sa = JS_ToCStringLenUTF16(ctx, &la, a);
+    const uint16_t *sb = JS_ToCStringLenUTF16(ctx, &lb, b);
+    int cmp = 0;
+    if (sa && sb) {
+        size_t n = la < lb ? la : lb;
+        for (size_t i = 0; i < n; i++) {
+            if (sa[i] != sb[i]) { cmp = sa[i] < sb[i] ? -1 : 1; break; }
+        }
+        if (cmp == 0) cmp = la < lb ? -1 : (la > lb ? 1 : 0);
+    }
+    if (sa) JS_FreeCStringUTF16(ctx, sa);
+    if (sb) JS_FreeCStringUTF16(ctx, sb);
+    return cmp;
+}
+
 /* ── M6b PoC: lt/gt/str_len 批量原语（比较+长度，验布尔 tag）────────── */
 __attribute__((export_name("lt")))
 int64_t qz_guest_lt(int64_t a, int64_t b)
@@ -2436,10 +2455,15 @@ int64_t qz_guest_lt(int64_t a, int64_t b)
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return a;
     JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
-    double fa = 0, fb = 0;
-    JS_ToFloat64(ctx, &fa, va);
-    JS_ToFloat64(ctx, &fb, vb);
-    JSValue vr = JS_NewBool(ctx, fa < fb);
+    JSValue vr;
+    if (JS_IsString(va) && JS_IsString(vb)) {
+        vr = JS_NewBool(ctx, qz_js_str_cmp(ctx, va, vb) < 0);
+    } else {
+        double fa = 0, fb = 0;
+        JS_ToFloat64(ctx, &fa, va);
+        JS_ToFloat64(ctx, &fb, vb);
+        vr = JS_NewBool(ctx, fa < fb);
+    }
     int64_t r = qz_ret(ctx, vr);
     JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb); JS_FreeValue(ctx, vr);
     return r;
@@ -2452,10 +2476,15 @@ int64_t qz_guest_gt(int64_t a, int64_t b)
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return a;
     JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
-    double fa = 0, fb = 0;
-    JS_ToFloat64(ctx, &fa, va);
-    JS_ToFloat64(ctx, &fb, vb);
-    JSValue vr = JS_NewBool(ctx, fa > fb);
+    JSValue vr;
+    if (JS_IsString(va) && JS_IsString(vb)) {
+        vr = JS_NewBool(ctx, qz_js_str_cmp(ctx, va, vb) > 0);
+    } else {
+        double fa = 0, fb = 0;
+        JS_ToFloat64(ctx, &fa, va);
+        JS_ToFloat64(ctx, &fb, vb);
+        vr = JS_NewBool(ctx, fa > fb);
+    }
     int64_t r = qz_ret(ctx, vr);
     JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb); JS_FreeValue(ctx, vr);
     return r;
@@ -2551,10 +2580,15 @@ int64_t qz_guest_le(int64_t a, int64_t b)
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return a;
     JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
-    double fa = 0, fb = 0;
-    JS_ToFloat64(ctx, &fa, va);
-    JS_ToFloat64(ctx, &fb, vb);
-    JSValue vr = JS_NewBool(ctx, fa <= fb);
+    JSValue vr;
+    if (JS_IsString(va) && JS_IsString(vb)) {
+        vr = JS_NewBool(ctx, qz_js_str_cmp(ctx, va, vb) <= 0);
+    } else {
+        double fa = 0, fb = 0;
+        JS_ToFloat64(ctx, &fa, va);
+        JS_ToFloat64(ctx, &fb, vb);
+        vr = JS_NewBool(ctx, fa <= fb);
+    }
     int64_t r = qz_ret(ctx, vr);
     JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb); JS_FreeValue(ctx, vr);
     return r;
@@ -2567,10 +2601,15 @@ int64_t qz_guest_ge(int64_t a, int64_t b)
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return a;
     JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
-    double fa = 0, fb = 0;
-    JS_ToFloat64(ctx, &fa, va);
-    JS_ToFloat64(ctx, &fb, vb);
-    JSValue vr = JS_NewBool(ctx, fa >= fb);
+    JSValue vr;
+    if (JS_IsString(va) && JS_IsString(vb)) {
+        vr = JS_NewBool(ctx, qz_js_str_cmp(ctx, va, vb) >= 0);
+    } else {
+        double fa = 0, fb = 0;
+        JS_ToFloat64(ctx, &fa, va);
+        JS_ToFloat64(ctx, &fb, vb);
+        vr = JS_NewBool(ctx, fa >= fb);
+    }
     int64_t r = qz_ret(ctx, vr);
     JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb); JS_FreeValue(ctx, vr);
     return r;
