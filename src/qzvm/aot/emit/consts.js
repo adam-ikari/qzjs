@@ -148,6 +148,7 @@ const QZ = {
   static_set_dyn: { params: ["i64", "i32", "i64"], results: [] },   // this.x = v inside a static method: (self class value, fieldId, v) -> write the receiver class's own static
   get_index: { params: ["i64", "i64"], results: ["i64"] },   // o[k] (dynamic key): host reads by name/index
   method_ovf_get: { params: [], results: ["i64"] },         // C 档动态类方法 >4 形参：取调用点暂存的溢出数组
+  args_take: { params: [], results: ["i64"] },              // C 档宿主回调/展开调用暂存的全量实参数组（arguments provider 回退）
   set_index: { params: ["i64", "i64", "i64"], results: [] }, // o[k] = v
   env_new: { params: ["i32"], results: ["i64"] },        // closure environment: parentIdx(-1=root) -> environment handle
   env_def: { params: ["i32", "i32", "i64"], results: [] },   // write directly into that environment level (per-iteration binding seed)

@@ -397,6 +397,16 @@ export function f(): any { const c = new C(); return c.m(1, 2, 3, 4, 5); }` },
   const c: any = new C();
   return c.go() + ":" + C.goS();
 }` },
+  { name: 'p98-arguments-provider-fallbacks', fn: 'f', ts: `export function f(): any {
+  class C {
+    m(a: any): any { return arguments.length + ":" + arguments[0]; }
+    get p(): any { return arguments.length; }
+  }
+  const c: any = new C();
+  const g = c.m;
+  const r = [3];
+  return g(3) + "|" + c.m(...r) + "|" + c.p;
+}` },
 ];
 
 let fail = 0;
