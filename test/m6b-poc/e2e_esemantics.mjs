@@ -307,6 +307,15 @@ export function f(): any {
   const [first] = mk([9, 8]) as any;
   return [closed, first].join("|");
 }` },
+  { name: 'p85-bigint-huge-arithmetic', fn: 'f', ts: `export function f(): any {
+  const big = 123456789012345678901234567890n;
+  return [big.toString(), (big * big).toString()[0], ((big / 1000000000000n) % 1000000000n).toString()].join("|");
+}` },
+  { name: 'p86-reflect-construct-class', fn: 'f', ts: `export function f(): any {
+  class P { a: any; b: any; constructor(a: any, b: any) { this.a = a; this.b = b; } sum() { return this.a + this.b; } }
+  const obj: any = Reflect.construct(P, [3, 4]);
+  return [obj.a, obj.b, obj.sum(), obj instanceof P].join("|");
+}` },
 ];
 
 let fail = 0;

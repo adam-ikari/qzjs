@@ -4695,6 +4695,16 @@ int32_t qz_guest_math_floor(int32_t x)
 
 /* ── M6b PoC: bigint_binop（0x7FF8 BigInt 句柄，op+i64×2）────────── */
 /* op: 0+ 1- 2* 3/ 4% 5=== 6!== 7< 8<= 9> 10>= 11~ 12& 13| 14^ 15<< 16>> 17** */
+static const char qz_bigop_src[] =
+    "(function(op,a,b){switch(op){"
+    "case 0:return a+b;case 1:return a-b;case 2:return a*b;"
+    "case 3:return a/b;case 4:return a%b;"
+    "case 5:return a===b;case 6:return a!==b;case 7:return a<b;"
+    "case 8:return a<=b;case 9:return a>b;case 10:return a>=b;"
+    "case 11:return ~a;case 12:return a&b;case 13:return a|b;"
+    "case 14:return a^b;case 15:return a<<b;case 16:return a>>b;"
+    "case 17:return a**b;default:return undefined;}})";
+
 __attribute__((export_name("bigint_binop")))
 int64_t qz_guest_bigint_binop(int32_t op, int64_t a, int64_t b)
 {
@@ -4703,37 +4713,24 @@ int64_t qz_guest_bigint_binop(int32_t op, int64_t a, int64_t b)
     if (!ctx) return 0;
     JSValue x = qz_tojs(ctx, a);
     JSValue y = qz_tojs(ctx, b);
-    int64_t xi = 0, yi = 0;
-    JS_ToBigInt64(ctx, &xi, x);
-    JS_ToBigInt64(ctx, &yi, y);
-    int64_t zi = 0;
-    int is_cmp = 0, cmp_r = 0;
-    switch (op) {
-    case 0: zi = xi + yi; break;
-    case 1: zi = xi - yi; break;
-    case 2: zi = xi * yi; break;
-    case 3: zi = yi ? xi / yi : 0; break;
-    case 4: zi = yi ? xi % yi : 0; break;
-    case 5: is_cmp = 1; cmp_r = (xi == yi); break;
-    case 6: is_cmp = 1; cmp_r = (xi != yi); break;
-    case 7: is_cmp = 1; cmp_r = (xi <  yi); break;
-    case 8: is_cmp = 1; cmp_r = (xi <= yi); break;
-    case 9: is_cmp = 1; cmp_r = (xi >  yi); break;
-    case 10: is_cmp = 1; cmp_r = (xi >= yi); break;
-    case 11: zi = ~xi; break;
-    case 12: zi = xi & yi; break;
-    case 13: zi = xi | yi; break;
-    case 14: zi = xi ^ yi; break;
-    case 15: zi = xi << yi; break;
-    case 16: zi = xi >> yi; break;
-    case 17: { int64_t acc = 1; for (int64_t i = 0; i < yi; i++) acc *= xi; zi = acc; break; }
-    default: JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); return 0;
+    JSValue fn = JS_Eval(ctx, qz_bigop_src, sizeof(qz_bigop_src) - 1, "<qz_bigop>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(fn)) {
+        JSValue ex = JS_GetException(ctx);
+        qz_set_throw(ctx, ex);
+        JS_FreeValue(ctx, x); JS_FreeValue(ctx, y);
+        return (int64_t)((uint64_t)0x7FF9 << 48);
     }
-    JSValue vr;
-    if (is_cmp) vr = JS_NewBool(ctx, cmp_r);
-    else vr = JS_NewBigInt64(ctx, zi);
+    JSValue args[3] = { JS_NewInt32(ctx, op), x, y };
+    JSValue vr = JS_Call(ctx, fn, JS_UNDEFINED, 3, args);
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, fn); JS_FreeValue(ctx, x); JS_FreeValue(ctx, y);
+    if (JS_IsException(vr)) {
+        JSValue ex = JS_GetException(ctx);
+        qz_set_throw(ctx, ex);
+        return (int64_t)((uint64_t)0x7FF9 << 48);
+    }
     int64_t r = qz_ret(ctx, vr);
-    JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, vr);
+    JS_FreeValue(ctx, vr);
     return r;
 }
 
@@ -9689,6 +9686,12 @@ int64_t qz_guest_builtin(int32_t id, int32_t n, int64_t a0, int64_t a1,
             }
         }
         if (cls0 >= 0) {
+            if (!strcmp(nm, "Reflect.construct")) {
+                int32_t na = qz_arr_len(a1);
+                int64_t av[4] = { QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE };
+                for (int32_t i = 0; i < na && i < 4; i++) av[i] = qz_arr_at(a1, i);
+                return qz_guest_new_dynamic(a0, av[0], av[1], av[2], av[3]);
+            }
             if (!strcmp(nm, "Object.getPrototypeOf") || !strcmp(nm, "Reflect.getPrototypeOf")) {
                 int32_t par = -1, bpid = -1;
                 uint32_t off = qz_clsmeta_item_off(cls0);
