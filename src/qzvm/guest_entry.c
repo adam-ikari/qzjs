@@ -5955,6 +5955,16 @@ static int32_t qz_clsmeta_static_field_chain(int32_t clsId, int32_t nameStrId)
     }
     return 0;
 }
+/* 动态类方法 >4 形参：C 侧只能通过 5 参蹦床调用，溢出段经此全局暂存，
+ * 由该方法的蹦床在入口读取并清空（与 __args 同款单向通道）。*/
+static int64_t g_method_ovf = 0;
+__attribute__((export_name("method_ovf_get")))
+int64_t qz_guest_method_ovf_get(void)
+{
+    int64_t v = g_method_ovf;
+    g_method_ovf = 0;
+    return v;
+}
 __attribute__((export_name("method_call")))
 int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
                              int64_t a2, int64_t a3, int64_t ovf)
@@ -6002,7 +6012,16 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
              * self 传类值句柄（静态方法体内 this.x 经 static_get_dyn 按 clsId 取）。*/
             int32_t n;
             int32_t slot = qz_clsmeta_static_chain(dynCls, mid, &n);
-            if (slot) return ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(recv, a0, a1, a2, a3);
+            if (slot) {
+                qz_cls_fn fs = (qz_cls_fn)(uintptr_t)(uint32_t)slot;
+                if (n > 4) {
+                    g_method_ovf = ovf;
+                    int64_t r = fs(recv, a0, a1, a2, a3);
+                    g_method_ovf = 0;
+                    return r;
+                }
+                return fs(recv, a0, a1, a2, a3);
+            }
             qz_dyncls_loud(ctx, "调用方法");
             return 0;
         }
@@ -6092,6 +6111,12 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
                 call[nFix + 1] = rh;
                 for (int32_t i = nFix + 2; i < 5; i++) call[i] = (int64_t)((uint64_t)0x7FF9 << 48);
                 return f(call[0], call[1], call[2], call[3], call[4]);
+            }
+            if (n > 4) {
+                g_method_ovf = ovf;
+                int64_t r = f(recv, a0, a1, a2, a3);
+                g_method_ovf = 0;
+                return r;
             }
             return f(recv, a0, a1, a2, a3);
         }
@@ -7844,9 +7869,17 @@ static JSValue qz_js_inst_fn_cb(JSContext *ctx, JSValueConst this_val, int argc,
     } else {
         for (int32_t i = 0; i < argc && i < 4; i++) a[i] = qz_ret(ctx, argv[i]);
     }
+    if (n > 4 && magic == 0 && !rest) {
+        JSValue ra = JS_NewArray(ctx);
+        for (int32_t i = 3; i < argc; i++)
+            JS_SetPropertyUint32(ctx, ra, (uint32_t)(i - 3), JS_DupValue(ctx, argv[i]));
+        g_method_ovf = qz_new_arr_from_js(ctx, ra);
+        JS_FreeValue(ctx, ra);
+    }
     int64_t r = slot > 0
         ? ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a[0], a[1], a[2], a[3])
         : QZ_UNDEF_HANDLE;
+    if (n > 4 && magic == 0 && !rest) g_method_ovf = 0;
     return qz_tojs(ctx, r);
 }
 static JSValue qz_cls_inst_method_fn(JSContext *ctx, int32_t clsId, int32_t slot,

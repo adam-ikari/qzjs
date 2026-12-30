@@ -353,6 +353,19 @@ export function f(): any {
   function decl(x: number) { return arguments[0] + ":" + arguments.length; }
   return fn(4, 5, 6) + "|" + decl(7, 8);
 }` },
+  { name: 'p93-class-method-overflow-params', fn: 'f', ts: `class C {
+  m(a: any, b: any, c: any, d: any, e: any): any { return [a, b, c, d, e].join(""); }
+  static s(a: any, b: any, c: any, d: any, e: any): any { return [a, b, c, d, e].join(""); }
+}
+export function f(): any {
+  const c = new C();
+  const m: any = c.m.bind(c);
+  return [c.m("1", "2", "3", "4", "5"), C.s("a", "b", "c", "d", "e"), m("x", "y", "z", "w", "v")].join("|");
+}` },
+  { name: 'p94-class-arguments-overflow-params', fn: 'f', ts: `class C {
+  m(a: any, b: any, c: any, d: any, e: any): any { return arguments.length + ":" + arguments[4]; }
+}
+export function f(): any { const c = new C(); return c.m(1, 2, 3, 4, 5); }` },
 ];
 
 let fail = 0;

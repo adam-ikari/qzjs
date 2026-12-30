@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T21:10:28"
+updated: "2026-12-30T21:29:14"
 ---
 
 <!-- compiled_truth -->
@@ -681,4 +681,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Batch 81: precompute lambda _qzNeedsArgs in emitLambda so collect pass sees provider qz imports; fixes corpus44 nested closure arguments-arrow-in-fn-expr, p92 added."
   source: src/qzvm/aot/emit/emitter.js
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T21:29:14
+  kind: decision
+  summary: "Batch 82: class methods >4 formal params now work via trampoline overflow slot + qz.method_ovf_get guest global channel (dynamic/JS-callback/bind paths); direct static/instance and arguments provider verified."
+  source: src/qzvm/aot/emit/compile-ts.js
   affects: [aot-cross-tier-semantics]
