@@ -1805,6 +1805,12 @@ function compileTS(input, outWasm, opts = {}) {
     const em1 = emitAll(mc, null);
     const tPass2 = Date.now();
     let contract = mc.collected;
+    // 类方法蹦床在 emitAll 之后生成（非 collect 趟），>4 形参方法的蹦床会调 qz.method_ovf_get；
+    // 首趟已得到类列表，这里补进契约，否则次趟导入未注册。
+    if (em1._classList.some(cn => {
+        const c1 = em1.classes.get(cn);
+        return c1 && [...(c1.methods || []), ...(c1.staticMethods || [])].some(m1 => m1.node && m1.node.parameters.length > 4);
+    })) contract.add("qz.method_ovf_get");
     // 字面量段 [STR_BASE, litEnd) 是编译期常量；arena 接在其后（对齐到 8）。
     const litEnd = Math.max((em1._litCursor || STR_BASE) | 0, STR_BASE);
     const arenaBase = opts.inModuleLink ? undefined : ((litEnd + 7) & ~7);
@@ -1820,18 +1826,20 @@ function compileTS(input, outWasm, opts = {}) {
      * 独立档（test_aot 的 JS 宿主）没有表，生成蹦床会 elem 越界。 */
     const clsMetaBuild = em._classList.map(cname => {
         const c = em.classes.get(cname);
-        const mthToSlot = (mthName) => {
+        const mthToSlot = (mthName, needsOvf) => {
             /* 蹦床 + 表槽仅 in-module 档：独立档由 JS 宿主按 classMeta.methods.name 直调导出。*/
             if (!em._inModuleLink) return undefined;
             if (!em._clsTrampSlots.has(mthName)) {
                 const tn = mthName + "$t";
                 /* 蹦床恒为 (self, a0..a3) → i64：C 侧 call_indirect 统一按此 ABI 分派。
                  * 但被调可能是 void（ctor/$set/`: void` 方法）→ 没有返回值可转发，
-                 * 必须按**实际签名**补 undefined 占位（此前按名字猜，漏了 `: void` 静态方法）。*/
+                 * 必须按**实际签名**补 undefined 占位（此前按名字猜，漏了 `: void` 静态方法）。
+                 * >4 形参的方法额外带第 6 槽 $ovf；动态派发无该槽 → 补 undefined（直接调用仍走完整 ovf）。*/
                 const rets = m.funcResults(mthName) || [];
                 m.declareFunc(tn, ["i64", "i64", "i64", "i64", "i64"], ["i64"]);
                 m.startBody(tn, []);
                 for (let k = 0; k < 5; k++) m.localGet(k);
+                if (needsOvf) m.call("qz.method_ovf_get");
                 m.call(mthName);
                 if (!rets.length) em._emitUndefined();
                 m.return_();
@@ -1846,7 +1854,7 @@ function compileTS(input, outWasm, opts = {}) {
         const methods = {}, getters = {}, setters = {}, staticMethods = {}, staticGetters = {}, staticSetters = {};
         for (const mth of c.methods) {
             const en = methName(cname, mth.accessor === "set" ? mth.name + "$set" : mth.name);
-            const slot = mthToSlot(en);
+            const slot = mthToSlot(en, mth.node.parameters.length > 4);
             const nameStrId = em._strId(mth.name);
             if (mth.accessor === "set") setters[mth.name] = { slot, nameStrId, name: en, n: mth.node.parameters.length, usesArgs: em._methUsesArgs(mth.node) };
             else if (mth.accessor === "get") getters[mth.name] = { slot, nameStrId, name: en, n: 0, usesArgs: em._methUsesArgs(mth.node) };
@@ -1857,7 +1865,7 @@ function compileTS(input, outWasm, opts = {}) {
         const staticOrder = [], staticOrderSeen = new Set();
         for (const smth of (c.staticMethods || [])) {
             const en = staticMethName(cname, smth.name + (smth.accessor === "set" ? "$set" : ""));
-            const slot = mthToSlot(en);
+            const slot = mthToSlot(en, smth.node.parameters.length > 4);
             const nameStrId = em._strId(smth.name);
             if (!staticOrderSeen.has(smth.name)) { staticOrderSeen.add(smth.name); staticOrder.push(nameStrId); }
             if (smth.accessor === "set") staticSetters[smth.name] = { slot, nameStrId, name: en, n: smth.node.parameters.length };
