@@ -197,6 +197,23 @@ export function f(): any {
   out.push(sum);
   return out.join("|");
 }` },
+  { name: 'p73-spread-getters-order', fn: 'f', ts: `export function f(): any {
+  let reads = 0;
+  const src: any = { get a(): any { reads++; return 1; }, b: 2 };
+  const copy: any = { ...src };
+  const o: any = {};
+  const keys: any = ["z", "y", "x"];
+  for (const k of keys) o[k] = k.toUpperCase();
+  delete o.y;
+  o.y2 = "!";
+  const { a, ...rest } = { a: 1, b: 2, c: 3 };
+  const merged: any = { ...rest, d: 4 };
+  return [
+    reads, copy.a, copy.b, Object.keys(copy).join(","),
+    Object.keys(o).join(","), JSON.stringify(o),
+    a, Object.keys(rest).join(","), JSON.stringify(merged), Object.keys(merged).join(",")
+  ].join("|");
+}` },
 ];
 
 let fail = 0;

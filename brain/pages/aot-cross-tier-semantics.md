@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T17:04:23"
+updated: "2026-12-30T17:21:22"
 ---
 
 <!-- compiled_truth -->
@@ -115,6 +115,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **对象字面量计算键方法（batch 67，2026-12-30）**：`qz_guest_object_set_method_key` 不再抛错，改为把 `qz_closure_materialize` 包装的闭包经 `JS_ValueToAtom` 写到宿主对象，支持 `[Symbol.iterator]()` 自定义迭代器；corpus7 `iter-custom-symbol`、corpus15 `iterator-custom-object` 通过。新增 `p72-custom-symbol-iterator`（e2e 172/172）。
+
+
+
+- **对象展开与 POJO 键序（batch 68，2026-12-30）**：`{...src}` 展开对句柄表对象（0x7FF9 低 32 位 < arena 基址）改走 `qz.obj_merge`，不再按内存槽复制（修复 spread getter 不触发/复制全字段）；`qz_pojo_clear_props` 保留隐藏键序 Symbol，`qz_pojo_fill_props` 的键名单循环不再跳过 extra 键（按名单顺序落属性），`spread_order` 无隐藏名单时回退自有可枚举键枚举。修复 corpus11 `prop-order-runtime-keys`/`rest-spread-objects`、corpus `num-to-string-radix-obj`、corpus18 `spread-getters`（除数组元素身份相等）；新增 `p73-spread-getters-order`（e2e 173/173）。
 
 
 ## Timeline
@@ -493,4 +497,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 67：实现 object_set_method_key，自定义 Symbol.iterator 迭代器通过；e2e 172/172"
   source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:21:22
+  kind: decision
+  summary: "对象展开走 obj_merge/键序名单保留/extra 键按名单物化"
+  source: "guest_entry.c + tagged.js + e2e p73"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:21:22
+  kind: decision
+  summary: "batch 68：修复对象展开 getter 与动态键序（spread_order fallback、clear_props 保留键序符号、fill_props 按名单含 extras）；e2e 173/173"
+  source: "guest_entry.c + tagged.js + e2e_esemantics"
   affects: [aot-cross-tier-semantics]

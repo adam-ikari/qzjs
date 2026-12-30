@@ -861,6 +861,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                     Ma.i32Or();
                     Ma.i32Const((this.usesDynAcc || this.usesNonEnumProps) ? 0 : 1); Ma.i32And();   // defineProperty / Error 子类非枚举属性 → 一律走 obj_merge
                     Ma.localGet(ta.w); Ma.call("qz.is_clsvalue"); Ma.i32Eqz(); Ma.i32And();          // 类值（同 tag 0x7FFE）不可按实例内存槽合并
+                    if (this._emitNotMemBase(ta.w)) { Ma.i32Eqz(); Ma.i32And(); }                     // 句柄表对象/数组不可按内存槽合并
                     Ma.ifBlock("void");
                     // 槽级合并：仅当源槽≠undefined 才写入（JS：后展开段只覆盖其自有键；undefined 槽不覆盖）
                     // 槽 0（偏移 8 = __cls）是类/写保护标记，不是用户字段；复制从偏移 16 起，否则源冻结标志会抄进 dst

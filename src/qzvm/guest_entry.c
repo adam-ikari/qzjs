@@ -1928,7 +1928,6 @@ static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t s
                     if (arc < 0) { JS_FreeValue(ctx, keys); return -1; }
                     continue;
                 }
-                if (am && am->has_extra) { JS_FreeCString(ctx, es); JS_FreeValue(ctx, e); continue; }
             }
             int matched = 0;
             for (int32_t i = 0; i < count && es; i++) {
@@ -1995,7 +1994,12 @@ static int qz_pojo_clear_props(JSContext *ctx, JSValue o)
         return -1;
     }
     int ok = 0;
+    JSAtom keysAtom = qz_pojo_keys_atom(ctx);
     for (uint32_t i = 0; i < n; i++) {
+        if (keysAtom != JS_ATOM_NULL && tab[i].atom == keysAtom) {
+            JS_FreeAtom(ctx, tab[i].atom);
+            continue;   /* 保留隐藏键序名单，跨缓存刷新延续插入序 */
+        }
         if (ok == 0) {
             int del = JS_DeleteProperty(ctx, o, tab[i].atom, 0);
             if (del < 0) { JS_FreeValue(ctx, JS_GetException(ctx)); ok = -1; }
@@ -4285,6 +4289,20 @@ void qz_guest_spread_order(int64_t dst, int64_t src)
                 if (es && !skip) qz_note_key(ctx, d, es, elen);
                 JS_FreeCString(ctx, es);
                 JS_FreeValue(ctx, e);
+            }
+        } else {
+            JSPropertyEnum *tab = NULL;
+            uint32_t n = 0;
+            if (JS_GetOwnPropertyNames(ctx, &tab, &n, s, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+                for (uint32_t i = 0; i < n; i++) {
+                    JSValue kv = JS_AtomToValue(ctx, tab[i].atom);
+                    size_t elen = 0;
+                    const char *es = JS_ToCStringLen(ctx, &elen, kv);
+                    if (es) { qz_note_key(ctx, d, es, elen); JS_FreeCString(ctx, es); }
+                    JS_FreeValue(ctx, kv);
+                    JS_FreeAtom(ctx, tab[i].atom);
+                }
+                js_free(ctx, tab);
             }
         }
         JS_FreeValue(ctx, arr);
