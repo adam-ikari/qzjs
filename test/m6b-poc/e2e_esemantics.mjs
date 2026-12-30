@@ -324,6 +324,13 @@ export function f(): any {
   const copy: any = { ...src };
   return [arr.length, arr[0] === src, arr[0] === undefined, copy.a, copy.b, reads].join("|");
 }` },
+  { name: 'p88-instanceof-invalid-rhs-throws', fn: 'f', ts: `export function f(): any {
+  class C {}
+  const mark = (fn: () => any) => { try { fn(); return "no"; } catch (e: any) { return e instanceof TypeError ? "T" : "E"; } };
+  return [mark(() => ({} as any) instanceof (undefined as any)), mark(() => ({} as any) instanceof (null as any)),
+    mark(() => ({} as any) instanceof ({} as any)), mark(() => ({} as any) instanceof (new C() as any)),
+    (new C() as any) instanceof C].join("|");
+}` },
 ];
 
 let fail = 0;

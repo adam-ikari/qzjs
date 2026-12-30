@@ -7424,12 +7424,21 @@ int64_t qz_guest_instanceof_dyn(int64_t x, int64_t rhs)
     /* 右值是普通函数（闭包值 / 宿主函数）时按 JS 原生 instanceof：查原型链。
      * `inst instanceof ctor`（ctor = function 表达式）走这条——类值路径只认
      * 0x7FFE，会误判 false。*/
-    if (rtag == 0x7FFF || rtag == 0x7FF9 || rtag == 0x7FFD) {
+    uint32_t rlow = (uint32_t)(r & 0xFFFFFFFFu);
+    if (rtag == 0x7FFF || rtag == 0x7FFD || (rtag == 0x7FF9 && rlow >= 3 && rlow < QZ_POJO_MIN_OFF)) {
         if (!g_current_rt) return (int64_t)((uint64_t)0x7FFC << 48);
         JSContext *ctx = qz_get_active_jsctx(g_current_rt);
         if (!ctx) return (int64_t)((uint64_t)0x7FFC << 48);
         JSValue f = qz_tojs(ctx, rhs);
-        if (!JS_IsFunction(ctx, f)) { JS_FreeValue(ctx, f); return (int64_t)((uint64_t)0x7FFC << 48); }
+        if (!JS_IsFunction(ctx, f)) {
+            const char *msg = JS_IsObject(f) ? "Right-hand side of 'instanceof' is not callable"
+                                             : "Right-hand side of 'instanceof' is not an object";
+            JS_FreeValue(ctx, f);
+            JS_ThrowTypeError(ctx, "%s", msg);
+            JSValue ex = JS_GetException(ctx);
+            if (!JS_IsException(ex)) qz_set_throw(ctx, ex); else JS_FreeValue(ctx, ex);
+            return (int64_t)((uint64_t)0x7FF9 << 48);
+        }
         /* Arrow closures carry a flag in the closure cell ([off+16]); like a real arrow they have no
          * `prototype`, so `x instanceof arrow` must throw (mirrors the non-object-prototype path). */
         if (rtag == 0x7FFF) {
@@ -7487,6 +7496,15 @@ int64_t qz_guest_instanceof_dyn(int64_t x, int64_t rhs)
             JS_ThrowTypeError(ctx2, "%s", msg);
             JSValue ex = JS_GetException(ctx2);
             if (!JS_IsException(ex)) qz_set_throw(ctx2, ex); else JS_FreeValue(ctx2, ex);
+        }
+        return (int64_t)((uint64_t)0x7FF9 << 48);
+    }
+    if (qz_clsvalue_of(rhs) < 0) {
+        JSContext *ctx3 = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+        if (ctx3) {
+            JS_ThrowTypeError(ctx3, "Right-hand side of 'instanceof' is not callable");
+            JSValue ex = JS_GetException(ctx3);
+            if (!JS_IsException(ex)) qz_set_throw(ctx3, ex); else JS_FreeValue(ctx3, ex);
         }
         return (int64_t)((uint64_t)0x7FF9 << 48);
     }
