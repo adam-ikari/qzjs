@@ -2242,7 +2242,6 @@ class Emitter {
                     const sx = symbolNameOf(mem.name.expression) || (ts.isIdentifier(mem.name.expression) && this._modSymLit && this._modSymLit.get(mem.name.expression.text)) || null;
                     if (sx) { (isStatic(mem) ? staticMethods : methods).push({ name: "@@" + sx, node: mem }); }
                     else {
-                        if (this._inModuleLink) throw new Error("[tagged] in-module 档类计算属性名方法（非 Symbol）暂不支持");
                         const synth = "$c" + computedMeths.length;
                         (isStatic(mem) ? staticMethods : methods).push({ name: synth, node: mem });
                         computedMeths.push({ synth, expr: mem.name.expression, isStatic: isStatic(mem) });

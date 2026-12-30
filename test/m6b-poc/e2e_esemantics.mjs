@@ -388,6 +388,15 @@ export function f(): any { const c = new C(); return c.m(1, 2, 3, 4, 5); }` },
   const d: any = new D();
   return c.m() + ":" + c.v + ":" + d.f();
 }` },
+  { name: 'p97-computed-class-method-captures', fn: 'f', ts: `export function f(): any {
+  const mk = (k: string, n: number) => class {
+    [k](): any { return n; }
+    static [k + "S"](): any { return n + 1; }
+  };
+  const C = mk("go", 4);
+  const c: any = new C();
+  return c.go() + ":" + C.goS();
+}` },
 ];
 
 let fail = 0;

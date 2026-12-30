@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T22:12:11"
+updated: "2026-12-30T22:30:11"
 ---
 
 <!-- compiled_truth -->
@@ -698,5 +698,11 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - time: 2026-12-30T22:12:11
   kind: decision
   summary: "Batch 84: guest super_prop_get_dyn/set_dyn + method_value; enabled dynamic-parent super read/assign and super.m value in module tier. Fixes 3 corpus44 cases, sweep 56->53, no regressions."
+  source: src/qzvm/guest_entry.c
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T22:30:11
+  kind: decision
+  summary: "Batch 85: guest class_add_method_dyn alias table for runtime computed class method names (instance/static), dispatch skips proto override for aliases. Fixes corpus44 class-expr-computed-method-capture; sweep 53->52, no regressions."
   source: src/qzvm/guest_entry.c
   affects: [aot-cross-tier-semantics]
