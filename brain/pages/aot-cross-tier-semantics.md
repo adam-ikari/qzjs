@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T20:20:26"
+updated: "2026-12-30T20:22:26"
 ---
 
 <!-- compiled_truth -->
@@ -656,5 +656,11 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - time: 2026-12-30T20:20:26
   kind: decision
   summary: "Guest instanceof_dyn treats only table/closure/host-function values and class values as valid RHS; non-callable objects throw not callable, primitives throw not an object, and 0x7FFE instances throw not callable."
+  source: src/qzvm/guest_entry.c
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T20:22:26
+  kind: decision
+  summary: "Guest in_op returns a boxed false for 'prototype' in arrow closures instead of raw 0 (corpus47 shadow-in-arrow-prototype)."
   source: src/qzvm/guest_entry.c
   affects: [aot-cross-tier-semantics]

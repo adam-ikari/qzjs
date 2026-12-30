@@ -3017,9 +3017,9 @@ int32_t qz_guest_is_object(int64_t a)
 __attribute__((export_name("in_op")))
 int64_t qz_guest_in_op(int64_t key, int64_t obj)
 {
-    if (!g_current_rt) return 0;
+    if (!g_current_rt) return (int64_t)((uint64_t)0x7FFC << 48);
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
-    if (!ctx) return 0;
+    if (!ctx) return (int64_t)((uint64_t)0x7FFC << 48);
     {
         int32_t clsVal = qz_clsvalue_of(obj);
         if (clsVal >= 0) {
@@ -3036,7 +3036,7 @@ int64_t qz_guest_in_op(int64_t key, int64_t obj)
         if (arrow & 1) {
             JSValue k2 = qz_tojs(ctx, key);
             const char *ks2 = JS_ToCString(ctx, k2);
-            if (ks2 && strcmp(ks2, "prototype") == 0) { JS_FreeCString(ctx, ks2); JS_FreeValue(ctx, k2); return 0; }
+            if (ks2 && strcmp(ks2, "prototype") == 0) { JS_FreeCString(ctx, ks2); JS_FreeValue(ctx, k2); return (int64_t)((uint64_t)0x7FFC << 48); }
             if (ks2) JS_FreeCString(ctx, ks2);
             JS_FreeValue(ctx, k2);
         }

@@ -331,6 +331,11 @@ export function f(): any {
     mark(() => ({} as any) instanceof ({} as any)), mark(() => ({} as any) instanceof (new C() as any)),
     (new C() as any) instanceof C].join("|");
 }` },
+  { name: 'p89-in-arrow-prototype-false', fn: 'f', ts: `export function f(): any {
+  const F = () => 1;
+  const G = function () { return 1; };
+  return [("prototype" in (F as any)), ("prototype" in (G as any))].join("|");
+}` },
 ];
 
 let fail = 0;
