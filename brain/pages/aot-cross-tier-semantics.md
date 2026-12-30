@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T19:23:34"
+updated: "2026-12-30T19:39:27"
 ---
 
 <!-- compiled_truth -->
@@ -144,6 +144,9 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - Batch 75 (2026-12-30): array destructuring now uses `iter_array_n(iterable, limit)` so the guest and standalone hosts stop after the pattern length and call `iterator.return()` while open (rest patterns pass -1). Fixes corpus37 `iterator-early-exit`; e2e_esemantics 184/184.
+
+
+- Batch 76 (2026-12-30): guest `bigint_binop` now runs QuickJS BigInt operators on full values instead of `JS_ToBigInt64` truncation (fixes corpus39 `bigint-huge`); guest `Reflect.construct` on class values uses `new_dynamic` (fixes corpus28 `reflect-construct-ownkeys`). e2e_esemantics 186/186.
 
 
 ## Timeline
@@ -617,5 +620,17 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - time: 2026-12-30T19:23:34
   kind: decision
   summary: "Array destructuring emits iter_array_n with pattern element count (rest = -1) to close partially consumed iterators."
+  source: src/qzvm/guest_entry.c
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T19:39:27
+  kind: decision
+  summary: "Batch 76: arbitrary-precision BigInt ops and Reflect.construct class support"
+  source: PR batch76
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T19:39:27
+  kind: decision
+  summary: "Guest BigInt binop evaluates JS operators via QuickJS helper; Reflect.construct class values delegate to new_dynamic."
   source: src/qzvm/guest_entry.c
   affects: [aot-cross-tier-semantics]
