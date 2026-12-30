@@ -214,6 +214,13 @@ export function f(): any {
     a, Object.keys(rest).join(","), JSON.stringify(merged), Object.keys(merged).join(",")
   ].join("|");
 }` },
+  { name: 'p74-map-foreach-callback', fn: 'f', ts: `export function f(): any {
+  const m: any = new Map();
+  m.set("a", 1); m.set("b", 2);
+  const arr: any = [];
+  m.forEach((v: any, k: any) => arr.push(k + ":" + v));
+  return arr.join(",");
+}` },
 ];
 
 let fail = 0;
