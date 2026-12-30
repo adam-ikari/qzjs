@@ -735,6 +735,35 @@ int64_t qz_guest_prop_get(int64_t recv, int32_t keyId);
 static const char *qz_clsmeta_err_builtin(int32_t clsId);
 static int32_t qz_field_index_named(const char *want, size_t wlen);
 
+/* OrdinaryToPrimitive(default): attempt valueOf then toString for objects. */
+static JSValue qz_to_primitive_default(JSContext *ctx, JSValue v)
+{
+    if (!JS_IsObject(v)) return JS_DupValue(ctx, v);
+    static const char *order[2] = { "valueOf", "toString" };
+    for (int i = 0; i < 2; i++) {
+        JSValue fn = JS_GetPropertyStr(ctx, v, order[i]);
+        if (JS_IsException(fn)) return fn;
+        if (JS_IsFunction(ctx, fn)) {
+            JSValue r = JS_Call(ctx, fn, v, 0, NULL);
+            JS_FreeValue(ctx, fn);
+            if (JS_IsException(r)) return r;
+            if (!JS_IsObject(r)) return r;
+            JS_FreeValue(ctx, r);
+        } else {
+            JS_FreeValue(ctx, fn);
+        }
+    }
+    return JS_ThrowTypeError(ctx, "Cannot convert object to primitive value");
+}
+
+static int64_t qz_propagate_throw(JSContext *ctx)
+{
+    JSValue ex = JS_GetException(ctx);
+    if (JS_IsException(ex)) JS_FreeValue(ctx, ex);
+    else qz_set_throw(ctx, ex);
+    return (int64_t)((uint64_t)0x7FF9 << 48);
+}
+
 __attribute__((export_name("add")))
 int64_t qz_guest_add(int64_t a, int64_t b)
 {
@@ -755,27 +784,54 @@ int64_t qz_guest_add(int64_t a, int64_t b)
         memcpy(&r, &fr, sizeof(double));
         return r;
     }
-    /* 含句柄（字符串/对象/BigInt…）：走 JS 加法语义。JS_Add 非公开 API，
-     * 用等价公开路径：JS_ToString 双方 → 拼接（ToPrimitive 的字符串分支）。 */
+    /* 含句柄（字符串/对象/BigInt…）：ToPrimitive(default) 后，任一为字符串则
+     * ToString 拼接，否则按数值加法（1 + true === 2，对象走 valueOf/toString）。 */
     JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
-    JSValue sb = JS_ToString(ctx, vb);
-    JSValue sa = JS_ToString(ctx, va);
-    int64_t out;
-    size_t la = 0, lb = 0;
-    const char *pa = JS_IsException(sa) ? NULL : JS_ToCStringLen(ctx, &la, sa);
-    const char *pb = JS_IsException(sb) ? NULL : JS_ToCStringLen(ctx, &lb, sb);
-    if (pa && pb) {
-        char *buf = (char *)malloc(la + lb + 1);
-        if (buf) {
-            memcpy(buf, pa, la); memcpy(buf + la, pb, lb); buf[la + lb] = 0;
-            JSValue vr = JS_NewStringLen(ctx, buf, la + lb);
+    JSValue pa = qz_to_primitive_default(ctx, va);
+    JSValue pb = JS_IsException(pa) ? JS_UNDEFINED : qz_to_primitive_default(ctx, vb);
+    int64_t out = 0;
+    if (JS_IsException(pa) || JS_IsException(pb)) {
+        if (!JS_IsException(pa)) JS_FreeValue(ctx, pa);
+        if (!JS_IsException(pb)) JS_FreeValue(ctx, pb);
+        out = qz_propagate_throw(ctx);
+    } else if (JS_IsString(pa) || JS_IsString(pb)) {
+        JSValue sa = JS_ToString(ctx, pa);
+        JSValue sb = JS_IsException(sa) ? JS_UNDEFINED : JS_ToString(ctx, pb);
+        if (JS_IsException(sa) || JS_IsException(sb)) {
+            out = qz_propagate_throw(ctx);
+        } else {
+            size_t la = 0, lb = 0;
+            const char *sa_s = JS_ToCStringLen(ctx, &la, sa);
+            const char *sb_s = JS_ToCStringLen(ctx, &lb, sb);
+            if (sa_s && sb_s) {
+                char *buf = (char *)malloc(la + lb + 1);
+                if (buf) {
+                    memcpy(buf, sa_s, la); memcpy(buf + la, sb_s, lb); buf[la + lb] = 0;
+                    JSValue vr = JS_NewStringLen(ctx, buf, la + lb);
+                    out = qz_ret(ctx, vr);
+                    JS_FreeValue(ctx, vr);
+                    free(buf);
+                }
+            } else out = qz_propagate_throw(ctx);
+            if (sa_s) JS_FreeCString(ctx, sa_s);
+            if (sb_s) JS_FreeCString(ctx, sb_s);
+        }
+        if (!JS_IsException(sa)) JS_FreeValue(ctx, sa);
+        if (!JS_IsException(sb)) JS_FreeValue(ctx, sb);
+    } else {
+        double fa = 0, fb = 0;
+        int rca = JS_ToFloat64(ctx, &fa, pa);
+        int rcb = rca >= 0 ? JS_ToFloat64(ctx, &fb, pb) : -1;
+        if (rca < 0 || rcb < 0) {
+            out = qz_propagate_throw(ctx);
+        } else {
+            JSValue vr = JS_NewFloat64(ctx, fa + fb);
             out = qz_ret(ctx, vr);
             JS_FreeValue(ctx, vr);
-            free(buf);
-        } else out = 0;
-        JS_FreeCString(ctx, pa); JS_FreeCString(ctx, pb);
-    } else out = 0;
-    JS_FreeValue(ctx, sa); JS_FreeValue(ctx, sb);
+        }
+    }
+    if (!JS_IsException(pa)) JS_FreeValue(ctx, pa);
+    if (!JS_IsException(pb)) JS_FreeValue(ctx, pb);
     JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb);
     return out;
 }
@@ -2403,29 +2459,8 @@ static int64_t qz_host_obj_handle(JSContext *ctx, JSValue r)
 __attribute__((export_name("string_concat")))
 int64_t qz_guest_string_concat(int64_t a, int64_t b)
 {
-    if (!g_current_rt) return a;  /* fallback */
-    JSContext *ctx = qz_get_active_jsctx(g_current_rt);
-    if (!ctx) return a;
-    JSValue va = qz_tojs(ctx, a);
-    JSValue vb = qz_tojs(ctx, b);
-    size_t la = 0, lb = 0;
-    const char *sa = JS_ToCStringLen(ctx, &la, va);
-    const char *sb = JS_ToCStringLen(ctx, &lb, vb);
-    JSValue vr = JS_UNDEFINED;
-    if (sa && sb) {
-        char *buf = (char *)malloc(la + lb);
-        if (buf) {
-            memcpy(buf, sa, la);
-            memcpy(buf + la, sb, lb);
-            vr = JS_NewStringLen(ctx, buf, la + lb);
-            free(buf);
-        }
-    }
-    JS_FreeCString(ctx, sa);
-    JS_FreeCString(ctx, sb);
-    int64_t r = qz_ret(ctx, vr);
-    JS_FreeValue(ctx, va); JS_FreeValue(ctx, vb); JS_FreeValue(ctx, vr);
-    return r;
+    /* 宿主 qz.string_concat = JS a + b（含 ToPrimitive default / 字符串拼接分支）。 */
+    return qz_guest_add(a, b);
 }
 
 /* 字符串关系比较：按 UTF-16 code unit 字典序（ECMA-262 IsLessThan）。 */

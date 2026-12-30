@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T16:04:29"
+updated: "2026-12-30T16:20:13"
 ---
 
 <!-- compiled_truth -->
@@ -91,6 +91,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **guest 字符串关系比较按 UTF-16（batch 63，2026-12-30）**：`lt`/`gt`/`le`/`ge` 在两个操作数均为字符串时用 `JS_ToCStringLenUTF16` 按 UTF-16 code unit 字典序比较（ECMA IsLessThan）；混合类型仍走 `JS_ToFloat64` 数值比较。修复旧 corpus `str-compare` 中 `"a"<"b"` 等全部为 0 的问题；`e2e_esemantics.mjs` 新增 `p63-string-relational`（163/163）。
+
+
+
+- **guest `+` 的 ToPrimitive(default)（batch 64，2026-12-30）**：guest `add` 不再把所有句柄当字符串直接 `JS_ToString` 拼接；对象先走 OrdinaryToPrimitive（`valueOf` 后 `toString`），任一 primitive 为字符串时做字符串拼接，否则数值相加；`string_concat` 复用同一 `qz_guest_add` 路径（对齐宿主 `toJS(a)+toJS(b)`）。修复 `1+true`、`!0+1`、数组/对象拼接以及类 `valueOf`/`toString` 分派（`n+1`、`""+n`、`String(n)`）；`e2e_esemantics.mjs` 新增 `p64-add-toprimitive`（164/164）。
 
 
 ## Timeline
@@ -396,5 +400,17 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - time: 2026-12-30T16:04:29
   kind: decision
   summary: "batch 63：guest 关系运算字符串按 UTF-16 字典序比较；e2e 163/163"
+  source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:20:13
+  kind: decision
+  summary: "guest add/string_concat 实现 JS + ToPrimitive(default) 与数值/字符串分支"
+  source: "guest_entry.c qz_to_primitive_default/qz_guest_add/string_concat + e2e_esemantics p64-add-toprimitive"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:20:13
+  kind: decision
+  summary: "batch 64：guest add/string_concat 实现 JS + ToPrimitive 语义，修复 boolean/对象 valueOf 拼接与加法；e2e 164/164"
   source: "guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]
