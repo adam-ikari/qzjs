@@ -113,6 +113,24 @@ export function f(): any {
   out.push(n + 1, "" + n, String(n));
   return out.join("|");
 }` },
+  { name: 'p65-array-length-forin', fn: 'f', ts: `class A { x: any = 1; }
+class B extends A { y: any = 2; }
+export function f(): any {
+  const out: any = [];
+  const a: any = [5, 1, 4, 2];
+  const b: any = a.slice();
+  b.length = 2;
+  out.push(b.join(","));
+  const c = new B();
+  const keys: any = [];
+  for (const k in c) keys.push(k);
+  out.push(keys.sort().join(","));
+  const o: any = { p: 1, q: 2 };
+  const pk: any = [];
+  for (const k in o) pk.push(k);
+  out.push(pk.sort().join(","));
+  return out.join("|");
+}` },
 ];
 
 let fail = 0;

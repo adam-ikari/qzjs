@@ -2234,6 +2234,7 @@ Emitter.prototype._emitStoreLength = function (left) {
     M.localGet(this.scratchA); M.localGet(this.scratch); M.call("qz.arr_set_len"); M.drop();   // 数组：宿主处理
     M.else_();
     M.localGet(this.scratchA); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffdn); M.i64Eq();
+    if (this._emitNotMemBase(this.scratchA)) M.i32Or();   // 句柄表对象/数组：低 32 位是下标，不能当内存基址写字段
     M.ifBlock("void");
     M.localGet(this.scratchA); this._emitStrLitHandle("length"); M.localGet(this.scratch); M.call("qz.set_index");   // 宿主对象（Object.create(Array.prototype)）：属性写 length（此前按 POJO 字段写 → 静默丢）
     M.else_();
