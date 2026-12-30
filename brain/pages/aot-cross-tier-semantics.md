@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T16:30:41"
+updated: "2026-12-30T16:45:21"
 ---
 
 <!-- compiled_truth -->
@@ -99,6 +99,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **guest 句柄表数组长度写入 + for-in 键枚举（batch 65，2026-12-30）**：`_emitStoreLength` 对 in-module 句柄表对象/数组（0x7FF9 且低 32 位低于 arena 基址）改走 `qz.set_index`，不再把句柄下标当内存基址写字段（`slice()` 结果 `b.length = 2` 正确截断）。guest `builtin` 新增 `Object.keysIn`：沿原型链收集自有及继承可枚举字符串键并去重，修复类实例与 POJO 的 `for-in` 键为空。`e2e_esemantics.mjs` 新增 `p65-array-length-forin`（165/165）。
+
+
+
+- **Symbol.toPrimitive / 闭包 arguments / 静态类链式方法（batch 66，2026-12-30）**：guest `qz_to_primitive_default` 优先调用 `[Symbol.toPrimitive](hint)`（默认 hint="default"，返回对象/非函数抛 TypeError）；`_emitClosureCall` 对被调 lambda 标记 `_qzNeedsArgs` 时用 `_emitMethodArgsForProvider` 把全量实参写入 `__args`；guest `method_call` 的静态类分支改用 `qz_clsvalue_of` 识别所有类值而不仅是动态类表达式，修复 `M.inc().inc().get()`。`e2e_esemantics.mjs` 新增 `p66-symbol-toprimitive`、`p67-closure-arguments`、`p68-static-method-chain`（168/168）。
 
 
 ## Timeline
@@ -429,4 +433,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 65：句柄表数组 length 写入走 set_index；guest 实现 Object.keysIn 支持 for-in 自有+继承键；e2e 165/165"
   source: "tagged.js + guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:45:21
+  kind: decision
+  summary: "guest Symbol.toPrimitive、闭包 arguments provider、静态类值链式方法派发修复"
+  source: "guest_entry.c qz_to_primitive_default/method_call + emitter.js _emitClosureCall + e2e p66-p68"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:45:21
+  kind: decision
+  summary: "batch 66：实现 guest Symbol.toPrimitive；闭包包内 arguments 注入；静态类值 method_call 走 clsvalue_of；e2e 168/168"
+  source: "guest_entry.c + emitter.js + e2e_esemantics"
   affects: [aot-cross-tier-semantics]

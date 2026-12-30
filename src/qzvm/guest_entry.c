@@ -739,6 +739,35 @@ static int32_t qz_field_index_named(const char *want, size_t wlen);
 static JSValue qz_to_primitive_default(JSContext *ctx, JSValue v)
 {
     if (!JS_IsObject(v)) return JS_DupValue(ctx, v);
+    /* Symbol.toPrimitive 优先；方法返回对象或非函数值 → TypeError。 */
+    JSValue glob = JS_GetGlobalObject(ctx);
+    JSValue symCtor = JS_GetPropertyStr(ctx, glob, "Symbol");
+    JS_FreeValue(ctx, glob);
+    JSValue toPrim = JS_GetPropertyStr(ctx, symCtor, "toPrimitive");
+    JS_FreeValue(ctx, symCtor);
+    if (JS_IsSymbol(toPrim)) {
+        JSAtom atom = JS_ValueToAtom(ctx, toPrim);
+        JS_FreeValue(ctx, toPrim);
+        JSValue fn = atom != JS_ATOM_NULL ? JS_GetProperty(ctx, v, atom) : JS_EXCEPTION;
+        if (atom != JS_ATOM_NULL) JS_FreeAtom(ctx, atom);
+        if (JS_IsException(fn)) return fn;
+        if (!JS_IsUndefined(fn) && !JS_IsNull(fn)) {
+            if (!JS_IsFunction(ctx, fn)) {
+                JS_FreeValue(ctx, fn);
+                return JS_ThrowTypeError(ctx, "Symbol.toPrimitive is not a function");
+            }
+            JSValue hint = JS_NewString(ctx, "default");
+            JSValue r = JS_Call(ctx, fn, v, 1, &hint);
+            JS_FreeValue(ctx, hint); JS_FreeValue(ctx, fn);
+            if (JS_IsException(r)) return r;
+            if (!JS_IsObject(r)) return r;
+            JS_FreeValue(ctx, r);
+            return JS_ThrowTypeError(ctx, "Cannot convert object to primitive value");
+        }
+        JS_FreeValue(ctx, fn);
+    } else {
+        JS_FreeValue(ctx, toPrim);
+    }
     static const char *order[2] = { "valueOf", "toString" };
     for (int i = 0; i < 2; i++) {
         JSValue fn = JS_GetPropertyStr(ctx, v, order[i]);
@@ -5831,7 +5860,7 @@ int64_t qz_guest_method_call(int64_t recv, int32_t mid, int64_t a0, int64_t a1,
         }
     }
     if ((uint16_t)(ru >> 48) == 0x7FFE) {
-        int32_t dynCls = qz_dyncls_cls((uint32_t)(ru & 0xFFFFFFFFu));
+        int32_t dynCls = qz_clsvalue_of(recv);
         if (dynCls >= 0) {
             /* 类值接收者 = 静态方法调用：沿 classMeta 父链查 statics 段。
              * self 传类值句柄（静态方法体内 this.x 经 static_get_dyn 按 clsId 取）。*/
