@@ -157,7 +157,6 @@ Emitter.prototype._classOfExpr = function (node) {
     return cn;
 };
 Emitter.prototype._isDynClsBinding = function (name) {
-    if (this._inModuleLink) return false;             // C 档：嵌套 class 声明仍走提升静态路径
     // A local/captured binding shadows the class whether the name is the class's own name or an alias
     // (imported/renamed class). Resolve the binding first: text comparison alone missed the alias case.
     return this._local(name) !== undefined || !!(this.capMap && this.capMap.has(name));
