@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T20:35:32"
+updated: "2026-12-30T20:51:04"
 ---
 
 <!-- compiled_truth -->
@@ -669,4 +669,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Batch 79: clear guest closure materialization cache on new lambda table injection; raises restore_handles floor to 3."
   source: src/qzvm/guest_entry.c
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T20:51:04
+  kind: decision
+  summary: "Batch 80: honor local/captured class-name shadows in in-module tier (_isDynClsBinding no longer returns false for inModuleLink); fixes 24 corpus47 shadow cases."
+  source: src/qzvm/aot/emit/tagged-core.js
   affects: [aot-cross-tier-semantics]

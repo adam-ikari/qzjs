@@ -341,6 +341,13 @@ export function f(): any {
   const h = (x: any) => x;
   return [g.length, h.length, g.name, h.name, g.name === "g" ? 1 : 0].join("|");
 }` },
+  { name: 'p91-local-class-shadows-top-level', fn: 'f', ts: `class C { m(): any { return 9; } }
+function mk(): any { return class { m(): any { return 5; } }; }
+export function f(): any {
+  const C = mk();
+  const c = new C();
+  return [c.m(), new C().m(), c instanceof C].join("|");
+}` },
 ];
 
 let fail = 0;
