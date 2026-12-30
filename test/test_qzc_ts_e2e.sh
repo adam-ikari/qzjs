@@ -280,15 +280,13 @@ test "$(cd "$work" && "$build/qzjs" --bytecode modes-types.bc)" = "3"
 printf 'type OnlyAType = number;\n' > "$work/modes-empty.ts"
 "$build/qzc" "$work/modes-empty.ts" --bytecode -o "$work/modes-empty.bc" >/dev/null
 test -f "$work/modes-empty.bc"
-# Storing a function value in a variable and calling it: currently unsupported (wasm functions are not JS globals), but it must fail loudly,
-# never silently return 0 or print nothing. This assertion can be deleted once it is supported.
+# Storing a function value in a variable and calling it now works through the shared-table trampoline.
 cat > "$work/fnvalue.ts" <<'TS'
 function add1(x: number): number { return x + 1; }
 export function main(): void { const g: any = add1; console.log(g(41)); }
 TS
 "$build/qzc" "$work/fnvalue.ts" -o "$work/fnvalue" >/dev/null
-(cd "$work" && "$build/qzjs" fnvalue.js) >"$work/fnvalue.out" 2>&1 || true
-grep -q 'entry execution failed' "$work/fnvalue.out"
+test "$(cd "$work" && "$build/qzjs" fnvalue.js)" = "42"
 
 # Same-named export from same-named files (two route.ts): after inline renaming it must still be unique, or the wasm exports collide.
 mkdir -p "$work/r1" "$work/r2"
