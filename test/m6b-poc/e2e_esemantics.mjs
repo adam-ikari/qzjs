@@ -287,6 +287,11 @@ export function f(): any {
   try { o.hasOwnProperty("a"); return "no"; }
   catch (e: any) { return e instanceof TypeError ? "throw" : "other"; }
 }` },
+  { name: 'p83-class-hasinstance-and-prototype', fn: 'f', ts: `export function f(): any {
+  class Even { static [Symbol.hasInstance](x: any) { return typeof x === "number" && x % 2 === 0; } }
+  class A {} class B extends A {}
+  return [4 instanceof Even, 5 instanceof Even, B.prototype instanceof A, new B() instanceof A].join("|");
+}` },
 ];
 
 let fail = 0;

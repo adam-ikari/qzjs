@@ -7367,6 +7367,36 @@ int64_t qz_guest_class_env_parent_get(int32_t clsId, int32_t keyId)
     return 0;
 }
 
+static int qz_tagged_truthy(int64_t v);
+static int qz_instanceof_cls_has_instance(int32_t clsId, int64_t x, int *out)
+{
+    int32_t hiId = qz_str_id_of("@@hasInstance", 13);
+    if (hiId < 0) return 0;
+    int32_t hn = 0;
+    int32_t slot = qz_clsmeta_static_chain(clsId, hiId, &hn);
+    if (!slot) return 0;
+    int64_t self = (int64_t)(((uint64_t)0x7FFE << 48) | (uint32_t)clsId);
+    int64_t r = ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, x, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE);
+    *out = qz_tagged_truthy(r) ? 1 : 0;
+    return 1;
+}
+static int qz_instanceof_proto_chain_has(JSContext *ctx, JSValue o, int32_t clsId)
+{
+    if (!JS_IsObject(o)) return 0;
+    JSValue tp = qz_class_proto_obj(ctx, clsId);
+    int hit = 0;
+    JSValue cur = JS_GetPrototype(ctx, o);
+    for (int guard = 0; guard < 256 && JS_IsObject(cur); guard++) {
+        if (JS_VALUE_GET_PTR(cur) == JS_VALUE_GET_PTR(tp)) { hit = 1; break; }
+        JSValue nxt = JS_GetPrototype(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = nxt;
+    }
+    if (JS_IsObject(cur)) JS_FreeValue(ctx, cur);
+    JS_FreeValue(ctx, tp);
+    return hit;
+}
+
 /* instanceof_dyn(x, rhs) → i64：动态右值 instanceof。rhs 是类值(0x7FFE|clsId)。*/
 __attribute__((export_name("instanceof_dyn")))
 int64_t qz_guest_instanceof_dyn(int64_t x, int64_t rhs)
@@ -7443,6 +7473,8 @@ int64_t qz_guest_instanceof_dyn(int64_t x, int64_t rhs)
         return (int64_t)((uint64_t)0x7FF9 << 48);
     }
     int32_t targetCls = (int32_t)(r & 0xFFFFFFFFu);
+    { int hb = 0; if (qz_instanceof_cls_has_instance(targetCls, x, &hb))
+        return (int64_t)(((uint64_t)0x7FFC << 48) | (hb ? 1u : 0u)); }
     uint64_t xu = (uint64_t)x;
     if ((uint16_t)(xu >> 48) == 0x7FFD) {   // 宿主承载实例（extends 内建）：__qzClsId → classMeta 父链比对
         JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
@@ -7451,17 +7483,27 @@ int64_t qz_guest_instanceof_dyn(int64_t x, int64_t rhs)
         JSValue cidv = JS_GetPropertyStr(ctx, o, "__qzClsId");
         int32_t cid = -1;
         if (JS_IsNumber(cidv)) { int32_t ci = -1; JS_ToInt32(ctx, &ci, cidv); cid = ci; }
-        JS_FreeValue(ctx, cidv); JS_FreeValue(ctx, o);
+        JS_FreeValue(ctx, cidv);
         int32_t cur = cid, guard = 0;
         while (cur >= 0 && guard++ < 64) {
-            if (cur == targetCls) return (int64_t)((uint64_t)0x7FFC << 48 | 1);
+            if (cur == targetCls) { JS_FreeValue(ctx, o); return (int64_t)((uint64_t)0x7FFC << 48 | 1); }
             uint32_t moff = qz_clsmeta_item_off(cur);
             if (!moff) break;
             int32_t p; memcpy(&p, (const unsigned char *)(uintptr_t)moff + 4, 4); cur = p;
         }
-        return (int64_t)((uint64_t)0x7FFC << 48);
+        int hit = qz_instanceof_proto_chain_has(ctx, o, targetCls);
+        JS_FreeValue(ctx, o);
+        return (int64_t)(((uint64_t)0x7FFC << 48) | (hit ? 1u : 0u));
     }
-    if ((uint16_t)(xu >> 48) != 0x7FFE) return (int64_t)((uint64_t)0x7FFC << 48);
+    if ((uint16_t)(xu >> 48) != 0x7FFE) {
+        if ((uint16_t)(xu >> 48) == 0x7FFB) return (int64_t)((uint64_t)0x7FFC << 48);
+        JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+        if (!ctx) return (int64_t)((uint64_t)0x7FFC << 48);
+        JSValue o = qz_tojs(ctx, x);
+        int hit = qz_instanceof_proto_chain_has(ctx, o, targetCls);
+        JS_FreeValue(ctx, o);
+        return (int64_t)(((uint64_t)0x7FFC << 48) | (hit ? 1u : 0u));
+    }
     uint32_t off = (uint32_t)(xu & 0xFFFFFFFFu);
     int32_t selfCls; memcpy(&selfCls, (const unsigned char *)(uintptr_t)off, 4);
     /* 沿父链比对 */
@@ -10179,25 +10221,38 @@ int32_t qz_guest_instanceof_builtin(int64_t x, int32_t id)
 __attribute__((export_name("instanceof_op")))
 int64_t qz_guest_instanceof_op(int64_t obj, int32_t clsId)
 {
+    { int hb = 0; if (qz_instanceof_cls_has_instance(clsId, obj, &hb))
+        return (int64_t)(((uint64_t)0x7FFC << 48) | (hb ? 1u : 0u)); }
     uint64_t u = (uint64_t)obj;
-    if ((uint16_t)(u >> 48) == 0x7FFD) {   // 宿主承载实例（extends 内建）：__qzClsId → classMeta 父链
+    uint16_t utag = (uint16_t)(u >> 48);
+    if (utag == 0x7FFD) {   // 宿主承载实例（extends 内建）：__qzClsId → classMeta 父链
         JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
         if (!ctx) return (int64_t)((uint64_t)0x7FFC << 48);
         JSValue o = qz_tojs(ctx, obj);
         JSValue cidv = JS_GetPropertyStr(ctx, o, "__qzClsId");
         int32_t cid = -1;
         if (JS_IsNumber(cidv)) { int32_t ci = -1; JS_ToInt32(ctx, &ci, cidv); cid = ci; }
-        JS_FreeValue(ctx, cidv); JS_FreeValue(ctx, o);
+        JS_FreeValue(ctx, cidv);
         int32_t cur = cid, guard = 0;
         while (cur >= 0 && guard++ < 64) {
-            if (cur == clsId) return (int64_t)((uint64_t)0x7FFC << 48) | 1;
+            if (cur == clsId) { JS_FreeValue(ctx, o); return (int64_t)((uint64_t)0x7FFC << 48) | 1; }
             uint32_t moff = qz_clsmeta_item_off(cur);
             if (!moff) break;
             int32_t p; memcpy(&p, (const unsigned char *)(uintptr_t)moff + 4, 4); cur = p;
         }
-        return (int64_t)((uint64_t)0x7FFC << 48);
+        int hit = qz_instanceof_proto_chain_has(ctx, o, clsId);
+        JS_FreeValue(ctx, o);
+        return (int64_t)(((uint64_t)0x7FFC << 48) | (hit ? 1u : 0u));
     }
-    if ((u >> 48) != 0x7FFE) return (int64_t)((uint64_t)0x7FFC << 48) | 0;
+    if (utag != 0x7FFE && utag != 0x7FFB) {
+        JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+        if (!ctx) return (int64_t)((uint64_t)0x7FFC << 48);
+        JSValue o = qz_tojs(ctx, obj);
+        int hit = qz_instanceof_proto_chain_has(ctx, o, clsId);
+        JS_FreeValue(ctx, o);
+        return (int64_t)(((uint64_t)0x7FFC << 48) | (hit ? 1u : 0u));
+    }
+    if (utag != 0x7FFE) return (int64_t)((uint64_t)0x7FFC << 48) | 0;
     int32_t cid = *(int32_t *)(uintptr_t)(uint32_t)(u & 0xFFFFFFFFu);
     int32_t cur = cid, guard = 0;
     while (cur >= 0 && guard++ < 64) {
