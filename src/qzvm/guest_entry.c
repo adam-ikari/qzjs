@@ -3422,6 +3422,7 @@ static int qz_slot_write(uint32_t off, int32_t keyId, int64_t val)
 /* 前向：类访问器链查找（定义于 classMeta 节）+ 类方法蹦床类型。*/
 static int32_t qz_clsmeta_accessor_chain(int32_t clsId, int32_t nameStrId, int wantSet, int32_t *found);
 typedef int64_t (*qz_cls_fn)(int64_t, int64_t, int64_t, int64_t, int64_t);
+static int64_t qz_cls_invoke_setter(JSContext *ctx, int32_t slot, int64_t self, int64_t val);
 /* ── 数组 + 闭包回调的 C 侧实现 ────────────────────────────────────────
  * 必要性：C 侧不能把 wasm 闭包物化成 JS 函数（在 QuickJS 里回调 wasm 蹦床会
  * "null function or function signature mismatch"），于是交给 JS 内建会让回调
@@ -3541,7 +3542,7 @@ void qz_guest_prop_set(int64_t obj, int32_t keyId, int64_t val)
             int32_t found = 0;
             int32_t slot = qz_clsmeta_static_accessor_chain(dynCls, keyId, 1, &found);
             if (found) {
-                if (slot > 0) ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(obj, val, 0, 0, 0);
+                if (slot > 0) qz_cls_invoke_setter(ctx, slot, obj, val);
             } else {
                 qz_guest_static_set(dynCls, keyId, val);
             }
@@ -3553,7 +3554,7 @@ void qz_guest_prop_set(int64_t obj, int32_t keyId, int64_t val)
         int32_t slot = qz_clsmeta_accessor_chain(clsId, keyId, 1, &found);
         if (found) {
             JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
-            if (slot > 0) ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(obj, val, 0, 0, 0);
+            if (slot > 0) qz_cls_invoke_setter(ctx, slot, obj, val);
             return;
         }
         /* 字段写：与 prop_get 对称。越界写静默丢弃（实例 size 是编译期定值）。*/
@@ -7530,8 +7531,7 @@ void qz_guest_super_prop_set_dyn(int64_t recv, int32_t homeClsId, int32_t keyId,
     while (cur >= 0 && guard++ < 64) {
         int32_t sslot = qz_clsmeta_accessor_slot(cur, keyId, 1);
         if (sslot > 0) {
-            qz_cls_fn f = (qz_cls_fn)(uintptr_t)(uint32_t)sslot;
-            f(recv, val, 0, 0, 0);
+            qz_cls_invoke_setter(ctx, sslot, recv, val);
             return;
         }
         uint32_t off = qz_clsmeta_item_off(cur);
@@ -8386,6 +8386,17 @@ static int64_t qz_cls_invoke_slot(JSContext *ctx, int32_t slot, int64_t self, in
     if (slot <= 0) return QZ_UNDEF_HANDLE;
     return ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a0, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE);
 }
+static int64_t qz_cls_invoke_setter(JSContext *ctx, int32_t slot, int64_t self, int64_t val)
+{
+    if (slot <= 0) return QZ_UNDEF_HANDLE;
+    JSValue v = qz_tojs(ctx, val);
+    int64_t prevArgs = g_method_args;
+    g_method_args = qz_args_array_from_js(ctx, 1, &v);
+    int64_t r = ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, val, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE);
+    g_method_args = prevArgs;
+    JS_FreeValue(ctx, v);
+    return r;
+}
 static JSValue qz_clsprop_fn_js(JSContext *ctx, int64_t ref)
 {
     if (!ref) return JS_UNDEFINED;
@@ -8518,7 +8529,7 @@ static int qz_class_set_static_impl(JSContext *ctx, int32_t clsId, int32_t nameI
             if (p->kind == 2) {
                 if (p->sm) {
                     int32_t ss = qz_clsmeta_static_accessor_slot(cur, p->sid, 1);
-                    if (ss > 0) { qz_cls_invoke_slot(ctx, ss, recv, val); return 1; }
+                    if (ss > 0) { qz_cls_invoke_setter(ctx, ss, recv, val); return 1; }
                 } else if (p->setRef) {
                     qz_clsprop_invoke_ref(ctx, p->setRef, recv, 1, val);
                     return 1;
@@ -9700,7 +9711,7 @@ static int qz_reflect_set_mem(JSContext *ctx, int64_t target, uint32_t off, JSVa
                 int found = 0;
                 int32_t slot = qz_clsmeta_accessor_chain(cid, sid, 1, &found);
                 if (found) {
-                    if (slot > 0) { ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(rh, val, 0, 0, 0); return 1; }
+                    if (slot > 0) { qz_cls_invoke_setter(ctx, slot, rh, val); return 1; }
                     return 0;
                 }
                 int32_t mn = 0;
@@ -9753,7 +9764,7 @@ static int qz_reflect_set_mem(JSContext *ctx, int64_t target, uint32_t off, JSVa
         int found = 0;
         int32_t slot = qz_clsmeta_accessor_chain(cid, sid, 1, &found);
         if (found) {
-            if (slot > 0) { ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(rh, val, 0, 0, 0); result = 1; }
+            if (slot > 0) { qz_cls_invoke_setter(ctx, slot, rh, val); result = 1; }
             else result = 0;
             goto done;
         }

@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T23:04:48"
+updated: "2026-12-30T23:36:41"
 ---
 
 <!-- compiled_truth -->
@@ -717,4 +717,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Batch 87: in-module top-level function values. Emitter allocates shared-table trampolines for tagged/num/void top-level functions and passes slot via fn_value; guest materializes constructable JS function with mutable prototype, this-forwarding, new and instanceof support. Fixes corpus22 prototype-chain-call and corpus47 nonobj-proto instanceof cases; sweep 49->46, no regressions; p99 added."
   source: src/qzvm/aot/emit/emitter.js
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T23:36:41
+  kind: decision
+  summary: "Batch 88: setter-only class accessors serialized (union of getters/setters) in clsmeta_ser and qzc loader; qzc loader updated to 52-byte classMeta header with staticOrder; guest setter dispatch fills args_take with assigned value for arguments[0]; p100 added, e2e 200/200, qzc TS e2e pass."
+  source: setter accessor fix
   affects: [aot-cross-tier-semantics]

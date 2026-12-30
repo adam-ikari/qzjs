@@ -424,6 +424,15 @@ export function f(): any {
   try { ({}) instanceof (badProto as any); } catch (e: any) { msg = e.message; }
   return d.speak() + "|" + inst + "|" + msg;
 }` },
+  { name: 'p100-instance-setter-only', fn: 'f', ts: `class C {
+  v: any = 0;
+  set p(x: any) { this.v = x; }
+}
+export function f(): any {
+  const c: any = new C();
+  c.p = 7;
+  return c.v;
+}` },
 ];
 
 let fail = 0;

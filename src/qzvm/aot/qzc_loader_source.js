@@ -294,8 +294,10 @@ module.exports = String.raw`(async function () {
         const items = classes.map(c => {
             const methods = Object.values(c.methods || {});
             const statics = Object.values(c.staticMethods || {});
-            const accessors = Object.entries(c.getters || {}).map(([name, getter]) => ({
-                nameStrId: getter.nameStrId, getSlot: getter.slot,
+            const accNames = [...new Set([...Object.keys(c.getters || {}), ...Object.keys(c.setters || {})])];
+            const accessors = accNames.map(name => ({
+                nameStrId: ((c.getters || {})[name] || (c.setters || {})[name]).nameStrId,
+                getSlot: (c.getters || {})[name] ? (c.getters[name]).slot : -1,
                 setSlot: (c.setters || {})[name] ? (c.setters[name]).slot : -1,
             }));
             const saNames = [...new Set([...Object.keys(c.staticGetters || {}), ...Object.keys(c.staticSetters || {})])];
@@ -304,10 +306,13 @@ module.exports = String.raw`(async function () {
                 getSlot: (c.staticGetters || {})[name] ? (c.staticGetters[name]).slot : -1,
                 setSlot: (c.staticSetters || {})[name] ? (c.staticSetters[name]).slot : -1,
             }));
-            const staticFields = Object.values(c.staticFields || {}).map(f => ({ nameStrId: f.nameStrId }));
+            const staticFields = (c.staticFieldOrder && c.staticFieldOrder.length
+                ? c.staticFieldOrder.map(id => ({ nameStrId: id }))
+                : Object.values(c.staticFields || {}).map(f => ({ nameStrId: f.nameStrId })));
+            const staticOrder = (c.staticOrder || []).map(id => ({ nameStrId: id }));
             return {
-                c, methods, statics, accessors, staticAccessors, staticFields,
-                bytes: 40 + methods.length * 16 + statics.length * 12 + accessors.length * 12 + staticAccessors.length * 12 + staticFields.length * 4,
+                c, methods, statics, accessors, staticAccessors, staticFields, staticOrder,
+                bytes: 52 + methods.length * 16 + statics.length * 12 + accessors.length * 12 + staticAccessors.length * 12 + staticFields.length * 4 + staticOrder.length * 4,
             };
         });
         const indexSize = 4 + items.length * 4;
@@ -328,7 +333,10 @@ module.exports = String.raw`(async function () {
             view.setUint32(cur + 28, item.staticAccessors.length, true);
             view.setUint32(cur + 32, item.staticFields.length, true);
             view.setInt32(cur + 36, c.builtinParentStrId ?? -1, true);
-            let out = cur + 40;
+            view.setInt32(cur + 40, c.nameStrId ?? -1, true);
+            view.setInt32(cur + 44, c.ctorLen ?? 0, true);
+            view.setUint32(cur + 48, item.staticOrder.length, true);
+            let out = cur + 52;
             for (const method of item.methods) {
                 view.setUint32(out, method.nameStrId, true);
                 view.setInt32(out + 4, method.slot, true);
@@ -356,6 +364,10 @@ module.exports = String.raw`(async function () {
             }
             for (const field of item.staticFields) {
                 view.setUint32(out, field.nameStrId, true);
+                out += 4;
+            }
+            for (const order of item.staticOrder) {
+                view.setUint32(out, order.nameStrId, true);
                 out += 4;
             }
             cur += item.bytes;
