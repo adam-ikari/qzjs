@@ -734,6 +734,8 @@ static int32_t qz_str_id_of(const char *s, size_t len);
 int64_t qz_guest_prop_get(int64_t recv, int32_t keyId);
 static const char *qz_clsmeta_err_builtin(int32_t clsId);
 static int32_t qz_field_index_named(const char *want, size_t wlen);
+static int64_t qz_inst_this_handle(JSContext *ctx, JSValueConst this_val);
+static void qz_fnval_clear(JSContext *ctx);
 
 /* OrdinaryToPrimitive(default): attempt valueOf then toString for objects. */
 static JSValue qz_to_primitive_default(JSContext *ctx, JSValue v)
@@ -905,7 +907,10 @@ void qz_guest_set_lamsynth(int32_t base, int32_t count)
     /* 新模块加载：bump arena 偏移与蹦床槽会复用，旧模块物化的闭包函数（name/length/体）必须失效。 */
     if (g_current_rt) {
         JSContext *ctx0 = qz_get_active_jsctx(g_current_rt);
-        if (ctx0) for (uint32_t i = 0; i < (uint32_t)g_clo_count; i++) JS_FreeValue(ctx0, g_clo_cache[i]);
+        if (ctx0) {
+            for (uint32_t i = 0; i < (uint32_t)g_clo_count; i++) JS_FreeValue(ctx0, g_clo_cache[i]);
+            qz_fnval_clear(ctx0);
+        }
     }
     g_clo_count = 0;
     g_lamsynth_base = (uint32_t)base;
@@ -6891,14 +6896,107 @@ int64_t qz_guest_call_named_rest(int32_t id, int64_t restArr, int32_t n)
     return qz_guest_call_named(id, restArr, 0);
 }
 
-/* fn_value(nameId, arity, hasThis, isNum) → i64：取命名函数作为值（用于赋值/作实参）。*/
-__attribute__((export_name("fn_value")))
-int64_t qz_guest_fn_value(int32_t id, int32_t arity, int32_t hasThis, int32_t isNum)
+/* fn_value(nameId, arity, hasThis, isNum, slot) → i64：取命名函数作为值（用于赋值/作实参）。
+ * slot > 0 是 in-module 产物共享 funcref 表的顶层函数蹦床槽：物化成可调用/可 new 的
+ * JS 函数，回调经该槽回到 wasm；slot == 0 保留原宿主全局查找路径。 */
+#define QZ_FNVAL_MAX 128
+static struct {
+    int32_t id;
+    int32_t slot;
+    int32_t hasThis;
+    int32_t arity;
+    void *fn_ptr;
+} g_fnval_meta[QZ_FNVAL_MAX];
+static int32_t g_fnval_n = 0;
+static JSValue g_fnval_fn[QZ_FNVAL_MAX];
+
+static void qz_fnval_clear(JSContext *ctx)
 {
-    (void)arity; (void)hasThis; (void)isNum;   /* 契约保留位：宿主包装时定形参数 */
+    for (int32_t i = 0; i < g_fnval_n; i++)
+        JS_FreeValue(ctx, g_fnval_fn[i]);
+    g_fnval_n = 0;
+}
+
+static JSValue qz_js_fnvalue_cb(JSContext *ctx, JSValueConst this_val, int argc,
+                                JSValueConst *argv, int magic)
+{
+    if (magic < 0 || magic >= g_fnval_n) return JS_UNDEFINED;
+    int32_t slot = g_fnval_meta[magic].slot;
+    int32_t hasThis = g_fnval_meta[magic].hasThis;
+    int32_t constructed = 0;
+    JSValue obj = JS_UNDEFINED;
+    if (JS_IsObject(this_val) && JS_VALUE_GET_PTR(this_val) == g_fnval_meta[magic].fn_ptr) {
+        constructed = 1;
+        JSValue fn = g_fnval_fn[magic];
+        JSValue proto = JS_GetPropertyStr(ctx, fn, "prototype");
+        obj = JS_NewObjectProto(ctx, JS_IsObject(proto) ? proto : JS_NULL);
+        JS_FreeValue(ctx, proto);
+    }
+    int64_t a[4] = { QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE, QZ_UNDEF_HANDLE };
+    int n = 0;
+    if (hasThis) {
+        if (constructed) a[n++] = qz_host_obj_handle(ctx, JS_DupValue(ctx, obj));
+        else a[n++] = qz_inst_this_handle(ctx, this_val);
+    }
+    for (int i = 0; i < argc && n < 4; i++) a[n++] = qz_ret(ctx, argv[i]);
+    int64_t r = slot > 0
+        ? ((qz_lam_fn)(uintptr_t)(uint32_t)slot)(0, a[0], a[1], a[2], a[3], QZ_UNDEF_HANDLE)
+        : QZ_UNDEF_HANDLE;
+    JSValue ret = qz_tojs(ctx, r);
+    if (constructed) {
+        if (JS_IsObject(ret) && !JS_IsException(ret)) { JS_FreeValue(ctx, obj); return ret; }
+        JS_FreeValue(ctx, ret);
+        return obj;
+    }
+    return ret;
+}
+
+__attribute__((export_name("fn_value")))
+int64_t qz_guest_fn_value(int32_t id, int32_t arity, int32_t hasThis, int32_t isNum,
+                          int32_t slot)
+{
+    (void)isNum;
     if (!g_current_rt) return 0;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return 0;
+    if (slot > 0) {
+        for (int32_t i = 0; i < g_fnval_n; i++) {
+            if (g_fnval_meta[i].id == id && g_fnval_meta[i].slot == slot) {
+                JSValue fn = JS_DupValue(ctx, g_fnval_fn[i]);
+                return qz_host_obj_handle(ctx, fn);
+            }
+        }
+        size_t nlen = 0;
+        const char *nm = qz_str_by_id(id, &nlen);
+        char name[128];
+        if (!nm || nlen >= 127) name[0] = '\0';
+        else { memcpy(name, nm, nlen); name[nlen] = '\0'; }
+        int32_t mi = g_fnval_n;
+        if (mi >= QZ_FNVAL_MAX) {
+            qz_set_throw(ctx, JS_NewString(ctx, "fn_value: too many top-level function values"));
+            return 0;
+        }
+        JSCFunctionType ft;
+        ft.generic_magic = qz_js_fnvalue_cb;
+        JSValue fn = JS_NewCFunction2(ctx, ft.generic, name, arity, JS_CFUNC_generic_magic, mi);
+        if (!JS_IsFunction(ctx, fn) || JS_IsException(fn)) {
+            return 0;
+        }
+        JS_SetConstructorBit(ctx, fn, true);
+        JSValue proto = JS_NewObject(ctx);
+        JS_DefinePropertyValueStr(ctx, fn, "prototype", JS_DupValue(ctx, proto), JS_PROP_WRITABLE);
+        JS_DefinePropertyValueStr(ctx, proto, "constructor", JS_DupValue(ctx, fn),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        g_fnval_meta[mi].id = id;
+        g_fnval_meta[mi].slot = slot;
+        g_fnval_meta[mi].hasThis = hasThis ? 1 : 0;
+        g_fnval_meta[mi].arity = arity;
+        g_fnval_meta[mi].fn_ptr = (void *)JS_VALUE_GET_PTR(fn);
+        g_fnval_fn[mi] = JS_DupValue(ctx, fn);
+        g_fnval_n = mi + 1;
+        JS_FreeValue(ctx, proto);
+        return qz_host_obj_handle(ctx, fn);
+    }
     size_t nlen = 0;
     const char *nm = qz_str_by_id(id, &nlen);
     if (!nm || nlen >= 128) return 0;

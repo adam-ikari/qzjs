@@ -3744,6 +3744,7 @@ function makeQzvm(strings, opts) {
     length_of: (v) => { const x = toJS(v); return ret(x == null ? undefined : x.length); },
     take_err: () => takeErr(),
     args_take: () => 0n,
+    method_ovf_get: () => 0n,
     log:  (v) => console.log("  [qz]", typeof toJS(v) === "string" ? toJS(v) : String(toJS(v))),
     // 字符串方法：recv + 方法名 id + 2 参（undefined 句柄 = 缺省）→ 结果字符串句柄。
     str_method: (recv, mid, a0, a1) => doStrMethod(recv, mid, a0, a1),

@@ -167,7 +167,7 @@ const QZ = {
   iter_close: { params: ["i64"], results: [] },                   // for-of: early-termination call (break/return) -> iterator.return?.()
   bigint_lit: { params: ["i32"], results: ["i64"] },              // BigInt literal (string id) -> BIG_HI handle
   bigint_binop: { params: ["i32", "i64", "i64"], results: ["i64"] },   // BigInt binary op (op, a, b); op: 0+ 1- 2* 3/ 4% 5=== 6!== 7< 8<= 9> 10>=
-  fn_value: { params: ["i32", "i32", "i32", "i32"], results: ["i64"] },   // top-level function as value: wrapped as a host function handle (arity = parameter count; 4th arg = target f64 ABI)
+  fn_value: { params: ["i32", "i32", "i32", "i32", "i32"], results: ["i64"] },   // top-level function as value: name id, arity, hasThis, isNum, shared-table trampoline slot (in-module)
   interp_fn_value: { params: ["i32"], results: ["i64"] },   // interp fallback function as value: host handle of the interpJs copy function, by name
   builtin_spread: { params: ["i32", "i64"], results: ["i64"] },        // builtin function + spread args
   spread_into: { params: ["i64", "i64"], results: ["i64"] },    // [...x]: merge into an array by the iteration protocol

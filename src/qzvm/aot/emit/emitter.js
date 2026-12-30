@@ -1095,20 +1095,57 @@ class Emitter {
         if (keepValue) M.localGet(t.v);
         this._expLeave();
     }
-    /* 顶层函数作值：包装为宿主函数句柄（fn_value 第 4 参 = 目标是否 f64 ABI）。
-     * num 目标必须由宿主按 f64 传参/返回——此前一律按 tagged 位型装箱，
-     * f64 导出收到 tagged 位型 → "Cannot convert a BigInt value to a number"。
-     * C 档按名查不到产物函数（单向导入）→ 原语设 TypeError，经 _emitErrCheck 转入 catch。*/
+    /* 顶层函数作值：包装为宿主函数句柄（fn_value 第 5 参 = in-module 共享表蹦床槽）。
+     * num 目标必须由宿主按 f64 传参/返回；in-module 档由产物蹦床 reinterpret 适配。
+     * 独立档第 5 参恒 0；in-module 档按名查不到产物函数时仍由 C 侧报错。*/
     _emitFnValue(name) {
         const M = this.m;
         const real = this._fnName(name);
         const ci = this.fnMode && this.fnMode.get(real);
+        const arity = (this._fnParams && this._fnParams.get(real)) || 0;
+        const hasThis = !!(this._fnHasThis && this._fnHasThis.get(real));
+        const isNum = !!(ci && ci.mode === "num");
+        let slot = 0;
+        if (this._inModuleLink && arity <= 4) {
+            this._fnValSlots = this._fnValSlots || new Map();
+            let st = this._fnValSlots.get(real);
+            if (!st) {
+                const tn = "__fnval" + this._fnValSlots.size + "$t";
+                this._trampSlots = this._trampSlots || new Map();
+                const rets = this.m.funcResults(real);
+                const isVoid = rets ? rets.length === 0 : !!(ci && ci.void);
+                slot = (this._inModuleTableCap || INMOD_TABLE_CAP) + this._trampSlots.size;
+                this._trampSlots.set(tn, slot);
+                st = { tn, slot, real, arity, isNum, isVoid };
+                this._fnValSlots.set(real, st);
+            } else slot = st.slot;
+        }
         M.i32Const(this._strId(real));
-        M.i32Const((this._fnParams && this._fnParams.get(real)) || 0);
-        M.i32Const(this._fnHasThis && this._fnHasThis.get(real) ? 1 : 0);
-        M.i32Const(ci && ci.mode === "num" ? 1 : 0);
+        M.i32Const(arity);
+        M.i32Const(hasThis ? 1 : 0);
+        M.i32Const(isNum ? 1 : 0);
+        M.i32Const(slot);
         M.call("qz.fn_value");
         this._emitErrCheck();
+    }
+    /* 顶层函数值蹦床：统一闭包 ABI (i32 env, i64 a0..a3, i64 ovf)→i64。
+     * tagged 目标直传；num 目标按位型 reinterpret（JS 数值即 f64 位型）。*/
+    emitFnValueTramps() {
+        if (!this._fnValSlots || !this._fnValSlots.size) return;
+        const M = this.m;
+        for (const st of this._fnValSlots.values()) {
+            M.declareFunc(st.tn, ["i32", "i64", "i64", "i64", "i64", "i64"], ["i64"]);
+            M.startBody(st.tn, []);
+            for (let i = 0; i < st.arity; i++) {
+                M.localGet(1 + i);
+                if (st.isNum) M.f64ReinterpretI64();
+            }
+            M.call(st.real);
+            if (st.isVoid) M.i64ConstBits(0, 0x7ff90000);
+            else if (st.isNum) M.i64ReinterpretF64();
+            M.return_();
+            M.endBody();
+        }
     }
     // 第 6 参 = 溢出实参数组（args[3..]）：闭包形参 >4 时宿主按 meta.n 展开（本 ABI 仅 4 个实参槽）
     // o[Symbol.<wellknown>] ≡ o["@@<name>"]：类/对象字面量的 [Symbol.x] 成员在 this.classes 里登记为 @@<x>（物化时挂真 Symbol）。
@@ -2611,7 +2648,7 @@ class Emitter {
             .concat(realParams.length > 4 ? ["$ovf"] : []);            // 前 4 槽 + 可选 $ovf（实参 4.. 数组）
         this._inStaticMethod = false;                      // 须在 _mEnter 前复位：实例 env 取法依赖此标志
         this._mEnter(methName(cname, mth.accessor === "set" ? mth.name + "$set" : mth.name), cname, params, mth.node.body, isVoid, mth.node.parameters,
-            undefined, this._methUsesArgs(mth.node) && (!mth.accessor || this._inModuleLink), mth.accessor || null);
+            undefined, this._methUsesArgs(mth.node), mth.accessor || null);
         this._emitOvfParamUnpack(mth.node.parameters, params);   // >4 形参：从 $ovf 数组解包到各自 local
         this._emitFnDeclClosures(mth.node.body);
         this.emitTaggedBlock(mth.node.body);

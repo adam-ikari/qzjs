@@ -1684,6 +1684,7 @@ function compileTS(input, outWasm, opts = {}) {
         em.emitLambdaBodies();
         if (emitClassesToWasm) em.emitClassBodies();
         em.emitLambdaBodies();   // 类体发射期间惰性登记的闭包（对象字面量访问器/方法）
+        em.emitFnValueTramps();
         for (const cname of em._classList) {
             const c = em.classes.get(cname);
             for (const mth of c.methods) { const en = methName(cname, mth.accessor === "set" ? mth.name + "$set" : mth.name); m.exportFn(en, en); }
