@@ -65,6 +65,20 @@ const corpus = [
   out.push(-2147483649 >> 0, -1 << 1, 4294967297 >>> 1);
   return out.join("|");
 }` },
+  { name: 'p61-closure-env-isolation', fn: 'f', ts: `export function f(): any {
+  function make() { let n = 0; return function () { n++; return n; }; }
+  const c1 = make(), c2 = make();
+  const a = c1() + "," + c1() + "," + c2();
+  function makePair() {
+    let n = 0;
+    const inc = () => { n++; return n; };
+    const get = () => n;
+    return { inc: inc, get: get };
+  }
+  const p = makePair(); p.inc(); p.inc();
+  const q = makePair();
+  return a + "|" + p.get() + "|" + q.get() + "|" + p.inc();
+}` },
 ];
 
 let fail = 0;

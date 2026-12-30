@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T15:29:03"
+updated: "2026-12-30T15:40:04"
 ---
 
 <!-- compiled_truth -->
@@ -79,6 +79,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **guest 位运算 ToInt32 / 无符号右移（batch 60，2026-12-30）**：guest 原语的 `bnot`/`band`/`bor`/`bxor`/`shl`/`shr`/`ushr` 与 `to_i32` 统一用 `qz_bit_i32`（ECMAScript ToInt32：截断后 mod 2^32 再环绕，NaN/±Inf→0）替代 C `(int32_t)double` 强转；`ushr` 返回 unsigned 32-bit 数值（`-1 >>> 0 === 4294967295`），`shl/shr` 返回 signed int32。修复 guest 在越界操作数/负数上的静默错值（旧 corpus 中 `num-bitwise` 等）；`e2e_esemantics.mjs` 新增 `p60-bitwise-toint32`（160/160）。host 档 `qzvm.js` 的 `to_i32` 用 JS `x|0`、位运算用原生 JS 语义作为对照。
+
+
+
+- **guest 环境索引 0 哨兵（batch 61，2026-12-30）**：`env_new` 现在保留索引 0 为「无环境」哨兵，真实环境层从 1 开始；`env_def`/`env_set`/`env_get` 拒绝/返回 undefined 处理 `envIdx<=0`，避免 emitter 以 `blk=0` 表示无父层时第一个真实环境成为后续环境的父层，导致 `env_set` 沿链覆写外层闭包变量（`closure-counter` 从 `"1|2|3"` 修正为 `"1|2|1"`，`makePair()` 各实例计数隔离）。`e2e_esemantics.mjs` 新增 `p61-closure-env-isolation`（161/161）。
 
 
 ## Timeline
@@ -348,5 +352,17 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - time: 2026-12-30T15:29:03
   kind: decision
   summary: "batch 60：guest bnot/band/bor/bxor/shl/shr/ushr/to_i32 用 ToInt32 替换 C 强转，修正越界/负数位运算；e2e 160/160"
+  source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T15:40:04
+  kind: decision
+  summary: "guest env 索引 0 预留哨兵，真实环境从 1 开始避免闭包共享"
+  source: "guest_entry.c env_new/env_def/env_get/env_set + e2e_esemantics p61-closure-env-isolation"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T15:40:04
+  kind: decision
+  summary: "batch 61：guest env 0 保留为无环境哨兵，修复不同 make()/makePair() 实例共享父层闭包变量；e2e 161/161"
   source: "guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]
