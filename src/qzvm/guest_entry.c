@@ -2325,6 +2325,21 @@ static int64_t qz_ret(JSContext *ctx, JSValue r)
     /* 固定槽：undefined = 0x7FF9|0，null = 0x7FF9|1（emitter 约定，见 _emitUndefined/_emitNull）。*/
     if (JS_IsUndefined(r)) return ((int64_t)0x7FF9 << 48);
     if (JS_IsNull(r))      return ((int64_t)0x7FF9 << 48) | 1;
+    /* 缓存对象/数组回到原内存句柄：保持嵌套对象别名（Object.assign 共享引用、
+     * Map 存取同一数组）与身份比较（===）。 */
+    if (JS_IsObject(r)) {
+        void *rp = JS_VALUE_GET_PTR(r);
+        if (JS_IsArray(r)) {
+            for (int i = 0; i < g_arr_cache_n; i++)
+                if (!JS_IsUndefined(g_arr_cache[i].js) && JS_VALUE_GET_PTR(g_arr_cache[i].js) == rp)
+                    return ((int64_t)0x7FFB << 48) | g_arr_cache[i].off;
+        }
+        for (int i = 0; i < g_pojo_cache_n; i++)
+            if (!JS_IsUndefined(g_pojo_cache[i].js) && JS_VALUE_GET_PTR(g_pojo_cache[i].js) == rp) {
+                uint64_t tag = g_pojo_cache[i].is_inst ? 0x7FFEULL : 0x7FF9ULL;
+                return (int64_t)((tag << 48) | g_pojo_cache[i].off);
+            }
+    }
     int idx = g_handle_count;
     if (idx >= QZ_MAX_HANDLES) { JS_FreeValue(ctx, r); return 0; }   /* 表满：释放 r（避免泄漏）+ 返回 undefined（0x7FF9|0），不递增计数 */
     g_handle_count = idx + 1;
@@ -5042,6 +5057,8 @@ int64_t qz_guest_spread_into(int64_t dst, int64_t src)
         }
         JS_FreeValue(ctx, iter);
     }
+    if (((uint64_t)dst >> 48) == 0x7FFB)
+        qz_arr_writeback((uint32_t)((uint64_t)dst & 0xFFFFFFFFu), d);
     int64_t r = qz_ret(ctx, d);
     JS_FreeValue(ctx, d); JS_FreeValue(ctx, s);
     return r;
