@@ -9823,8 +9823,8 @@ int32_t qz_guest_instanceof_builtin(int64_t x, int32_t id)
     return result;
 }
 
-/* 实例 instanceof 用户类：实例头 [off:i32] = clsId。类元数据（父链）本层不可达
- * （emitter 未向产物传 classMeta），故只做自反/直接相等判定。*/
+/* 实例 instanceof 用户类：实例头 [off:i32] = clsId；沿 classMeta 父链比对，
+ * 与 instanceof_dyn 一致。*/
 __attribute__((export_name("instanceof_op")))
 int64_t qz_guest_instanceof_op(int64_t obj, int32_t clsId)
 {
@@ -9848,7 +9848,15 @@ int64_t qz_guest_instanceof_op(int64_t obj, int32_t clsId)
     }
     if ((u >> 48) != 0x7FFE) return (int64_t)((uint64_t)0x7FFC << 48) | 0;
     int32_t cid = *(int32_t *)(uintptr_t)(uint32_t)(u & 0xFFFFFFFFu);
-    return (int64_t)((uint64_t)0x7FFC << 48) | (cid == clsId ? 1 : 0);
+    int32_t cur = cid, guard = 0;
+    while (cur >= 0 && guard++ < 64) {
+        if (cur == clsId) return (int64_t)((uint64_t)0x7FFC << 48) | 1;
+        uint32_t moff = qz_clsmeta_item_off(cur);
+        if (!moff) break;
+        int32_t p; memcpy(&p, (const unsigned char *)(uintptr_t)moff + 4, 4);
+        cur = p;
+    }
+    return (int64_t)((uint64_t)0x7FFC << 48);
 }
 
 /* tagged → 真假。数值：非 0 且非 NaN。字符串：非空。其余句柄：真。

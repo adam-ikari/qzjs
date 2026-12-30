@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T15:40:04"
+updated: "2026-12-30T15:53:30"
 ---
 
 <!-- compiled_truth -->
@@ -83,6 +83,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **guest 环境索引 0 哨兵（batch 61，2026-12-30）**：`env_new` 现在保留索引 0 为「无环境」哨兵，真实环境层从 1 开始；`env_def`/`env_set`/`env_get` 拒绝/返回 undefined 处理 `envIdx<=0`，避免 emitter 以 `blk=0` 表示无父层时第一个真实环境成为后续环境的父层，导致 `env_set` 沿链覆写外层闭包变量（`closure-counter` 从 `"1|2|3"` 修正为 `"1|2|1"`，`makePair()` 各实例计数隔离）。`e2e_esemantics.mjs` 新增 `p61-closure-env-isolation`（161/161）。
+
+
+
+- **guest `instanceof_op` 沿父链比对（batch 62，2026-12-30）**：静态类右值 `instanceof_op` 不再只比实例 clsId 直接相等，而是复用 `qz_clsmeta_item_off` 沿 `classMeta` 父链查找（与 `instanceof_dyn` 一致），修复 `b instanceof A` 对派生类实例返回 false 的问题；`e2e_esemantics.mjs` 新增 `p62-instanceof-parent` 覆盖三级继承与负例（162/162）。
 
 
 ## Timeline
@@ -364,5 +368,17 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - time: 2026-12-30T15:40:04
   kind: decision
   summary: "batch 61：guest env 0 保留为无环境哨兵，修复不同 make()/makePair() 实例共享父层闭包变量；e2e 161/161"
+  source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T15:53:30
+  kind: decision
+  summary: "guest instanceof_op 沿 classMeta 父链比对"
+  source: "guest_entry.c instanceof_op + e2e_esemantics p62-instanceof-parent"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T15:53:30
+  kind: decision
+  summary: "batch 62：guest instanceof_op 沿 classMeta 父链查找，修复派生类 instanceof 基类；e2e 162/162"
   source: "guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]

@@ -79,6 +79,18 @@ const corpus = [
   const q = makePair();
   return a + "|" + p.get() + "|" + q.get() + "|" + p.inc();
 }` },
+  { name: 'p62-instanceof-parent', fn: 'f', ts: `class A { x: any = 1; }
+class B extends A { y: any = 2; }
+class C extends B { z: any = 3; }
+class D {}
+export function f(): any {
+  const c = new C();
+  const values: any = [
+    c instanceof C, c instanceof B, c instanceof A, c instanceof D,
+    new B() instanceof A, new B() instanceof C,
+  ];
+  return values.map((v: any) => v ? 1 : 0).join("");
+}` },
 ];
 
 let fail = 0;
