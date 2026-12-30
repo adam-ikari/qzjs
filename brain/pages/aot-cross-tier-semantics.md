@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T17:01:55"
+updated: "2026-12-30T17:04:23"
 ---
 
 <!-- compiled_truth -->
@@ -111,6 +111,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **typeof 动态类值 + 可选链调用接收者（batch 67，2026-12-30）**：`typeof` 的 0x7FFE 分支用 `qz.is_clsvalue` 区分类值（"function"）与实例（"object"）；可选调用 `o.m?.(...)`/`o.nested?.fn2?.(...)` 对属性访问求值接收者一次并通过 `qz.call_value` 第 7 参传入 `this`，修复 `arr?.map?.(...)`。e2e 新增 `p70-class-expr-typeof`、`p71-optional-chain-receiver`（171/171），corpus15 对应用例清零。
+
+
+
+- **对象字面量计算键方法（batch 67，2026-12-30）**：`qz_guest_object_set_method_key` 不再抛错，改为把 `qz_closure_materialize` 包装的闭包经 `JS_ValueToAtom` 写到宿主对象，支持 `[Symbol.iterator]()` 自定义迭代器；corpus7 `iter-custom-symbol`、corpus15 `iterator-custom-object` 通过。新增 `p72-custom-symbol-iterator`（e2e 172/172）。
 
 
 ## Timeline
@@ -477,4 +481,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 67：POJO 物化 state=4 环处理；typeof 类值 function；可选调用传 recv；e2e 171/171"
   source: "guest_entry.c + tagged.js + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:04:23
+  kind: decision
+  summary: "guest 支持对象字面量计算键方法（[Symbol.iterator]）"
+  source: "guest_entry.c object_set_method_key + e2e p72"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:04:23
+  kind: decision
+  summary: "batch 67：实现 object_set_method_key，自定义 Symbol.iterator 迭代器通过；e2e 172/172"
+  source: "guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]

@@ -8483,11 +8483,18 @@ void qz_guest_object_set_method(int64_t obj, int32_t nameStrId, int64_t slot)
 __attribute__((export_name("object_set_method_key")))
 void qz_guest_object_set_method_key(int64_t obj, int64_t key, int64_t slot)
 {
-    (void)obj; (void)key; (void)slot;
     JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
-    if (ctx) qz_set_throw(ctx, JS_NewTypeError(ctx,
-        "in-module 档不支持对象字面量计算键名方法（Symbol.iterator 等）；"
-        "改为具名函数赋值或类方法，或在独立档（JS 宿主）运行"));
+    if (!ctx) return;
+    JSValue o = qz_tojs(ctx, obj);
+    JSValue k = qz_tojs(ctx, key);
+    JSAtom a = JS_ValueToAtom(ctx, k);
+    if (a != JS_ATOM_NULL) {
+        JSValue fn = qz_closure_materialize(ctx, (uint32_t)slot);
+        if (JS_SetProperty(ctx, o, a, fn) < 0) qz_set_throw(ctx, JS_GetException(ctx));
+        JS_FreeAtom(ctx, a);
+    }
+    JS_FreeValue(ctx, k);
+    JS_FreeValue(ctx, o);
 }
 
 /* ── M6b: 内建全局分派（builtin 系列 + instanceof 内建） ─────────────

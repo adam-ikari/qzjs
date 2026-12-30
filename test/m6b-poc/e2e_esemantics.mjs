@@ -181,6 +181,22 @@ export function f(): any {
   out.push(arr?.map?.((x: any) => x * 10).join(","));
   return out.join("|");
 }` },
+  { name: 'p72-custom-symbol-iterator', fn: 'f', ts: `export function f(): any {
+  const range: any = {
+    from: 1, to: 3,
+    [Symbol.iterator]() {
+      let cur = this.from, last = this.to;
+      return { next: () => cur <= last ? { value: cur++, done: false } : { value: undefined, done: true } };
+    }
+  };
+  const out: any = [];
+  out.push([...range].join(","));
+  out.push(Array.from(range).join(","));
+  let sum = 0;
+  for (const v of range) sum += v;
+  out.push(sum);
+  return out.join("|");
+}` },
 ];
 
 let fail = 0;
