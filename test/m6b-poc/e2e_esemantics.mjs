@@ -433,6 +433,10 @@ export function f(): any {
   c.p = 7;
   return c.v;
 }` },
+  { name: 'p101-closure-tostring-source', fn: 'f', ts: `export function f(): any {
+  const add = (x: any) => x + 1;
+  return add.toString();
+}` },
 ];
 
 let fail = 0;

@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T23:36:41"
+updated: "2026-12-31T00:21:48"
 ---
 
 <!-- compiled_truth -->
@@ -723,4 +723,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Batch 88: setter-only class accessors serialized (union of getters/setters) in clsmeta_ser and qzc loader; qzc loader updated to 52-byte classMeta header with staticOrder; guest setter dispatch fills args_take with assigned value for arguments[0]; p100 added, e2e 200/200, qzc TS e2e pass."
   source: setter accessor fix
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-31T00:21:48
+  kind: decision
+  summary: "Batch 89: lamsynth lambda table rows expanded to 36 bytes with source offset/len in clsmeta_ser and qzc loader; guest closure materialization defines own toString returning stripped lambda source, matching standalone/V8. Fixes corpus27 instanceof-custom-hasinstance; p101 added (e2e 201/201)."
+  source: closure toString fix
   affects: [aot-cross-tier-semantics]

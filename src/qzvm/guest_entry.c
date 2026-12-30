@@ -920,13 +920,13 @@ void qz_guest_set_lamsynth(int32_t base, int32_t count)
 static const unsigned char *qz_lam_row(int32_t slot)
 {
     if (!g_lamsynth_base || slot < 0) return NULL;
-    /* 表布局：[slotBase:i32][count:i32] 后跟 count 个 28 字节行：
-     * (slot:i32, synth:i32, n:i32, rest:i32, fnLen:i32, nameOff:i32, nameLen:i32)。*/
+    /* 表布局：[slotBase:i32][count:i32] 后跟 count 个 36 字节行：
+     * (slot, synth, n, rest, fnLen, nameOff, nameLen, srcOff, srcLen)，均为 i32。*/
     const unsigned char *b = (const unsigned char *)(uintptr_t)g_lamsynth_base;
     int32_t n;
     memcpy(&n, b + 4, 4);
     for (int32_t i = 0; i < n; i++) {
-        const unsigned char *row = b + 8 + i * 28;
+        const unsigned char *row = b + 8 + i * 36;
         int32_t sl;
         memcpy(&sl, row, 4);
         if (sl == slot) return row;
@@ -965,6 +965,31 @@ static void qz_lam_fn_meta(int32_t slot, int32_t *plen, const char **pname, int3
         *pname = (const char *)(uintptr_t)(uint32_t)nameOff;
         *pnamelen = nameLen;
     }
+}
+static void qz_lam_src(int32_t slot, const char **psrc, int32_t *psrclen)
+{
+    *psrc = NULL; *psrclen = 0;
+    const unsigned char *row = qz_lam_row(slot);
+    if (!row) return;
+    int32_t srcOff = 0, srcLen = 0;
+    memcpy(&srcOff, row + 28, 4);
+    memcpy(&srcLen, row + 32, 4);
+    if (srcOff > 0 && srcLen > 0) {
+        *psrc = (const char *)(uintptr_t)(uint32_t)srcOff;
+        *psrclen = srcLen;
+    }
+}
+static JSValue qz_lam_src_tostring_cb(JSContext *ctx, JSValueConst this_val,
+                                      int argc, JSValueConst *argv, int magic,
+                                      JSValueConst *func_data)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    int32_t slot = 0;
+    JS_ToInt32(ctx, &slot, func_data[0]);
+    const char *src = NULL; int32_t srcLen = 0;
+    qz_lam_src(slot, &src, &srcLen);
+    return src && srcLen > 0 ? JS_NewStringLen(ctx, src, (size_t)srcLen)
+                             : JS_NewStringLen(ctx, "", 0);
 }
 static int64_t qz_host_obj_handle(JSContext *ctx, JSValue r);
 
@@ -1049,6 +1074,14 @@ static JSValue qz_closure_materialize(JSContext *ctx, uint32_t off)
             JS_FreeValue(ctx, JS_GetException(ctx));
         if (name && nameLen > 0 && JS_DefinePropertyValueStr(ctx, fn, "name", JS_NewStringLen(ctx, name, (size_t)nameLen), JS_PROP_CONFIGURABLE) < 0)
             JS_FreeValue(ctx, JS_GetException(ctx));
+        const char *src = NULL; int32_t srcLen = 0;
+        qz_lam_src(slot, &src, &srcLen);
+        if (src && srcLen > 0) {
+            JSValue dslot = JS_NewInt32(ctx, slot);
+            JSValue tos = JS_NewCFunctionData(ctx, qz_lam_src_tostring_cb, 0, 0, 1, &dslot);
+            if (JS_DefinePropertyValueStr(ctx, fn, "toString", tos, JS_PROP_CONFIGURABLE) < 0)
+                JS_FreeValue(ctx, JS_GetException(ctx));
+        }
         JSValue proto = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, fn, "prototype", proto);   /* 转移所有权 */
     }
