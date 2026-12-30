@@ -821,37 +821,53 @@ void qz_guest_set_lamsynth(int32_t base, int32_t count)
     g_lamsynth_count = count;
 }
 
-static int qz_lam_synth_this(int32_t slot)
+static const unsigned char *qz_lam_row(int32_t slot)
 {
-    if (!g_lamsynth_base || slot < 0) return 0;
-    /* 表布局：[slotBase:i32][count:i32] 后跟 count 个 (slot:i32, synth:i32, n:i32, rest:i32)。*/
+    if (!g_lamsynth_base || slot < 0) return NULL;
+    /* 表布局：[slotBase:i32][count:i32] 后跟 count 个 28 字节行：
+     * (slot:i32, synth:i32, n:i32, rest:i32, fnLen:i32, nameOff:i32, nameLen:i32)。*/
     const unsigned char *b = (const unsigned char *)(uintptr_t)g_lamsynth_base;
     int32_t n;
     memcpy(&n, b + 4, 4);
     for (int32_t i = 0; i < n; i++) {
-        int32_t sl, sy;
-        memcpy(&sl, b + 8 + i * 16, 4);
-        memcpy(&sy, b + 12 + i * 16, 4);
-        if (sl == slot) return sy;
+        const unsigned char *row = b + 8 + i * 28;
+        int32_t sl;
+        memcpy(&sl, row, 4);
+        if (sl == slot) return row;
     }
-    return 0;
+    return NULL;
+}
+
+static int qz_lam_synth_this(int32_t slot)
+{
+    const unsigned char *row = qz_lam_row(slot);
+    int32_t sy = 0;
+    if (row) memcpy(&sy, row + 4, 4);
+    return sy;
 }
 
 static void qz_lam_info(int32_t slot, int32_t *pn, int32_t *prest)
 {
     *pn = 0; *prest = 0;
-    if (!g_lamsynth_base || slot < 0) return;
-    const unsigned char *b = (const unsigned char *)(uintptr_t)g_lamsynth_base;
-    int32_t n;
-    memcpy(&n, b + 4, 4);
-    for (int32_t i = 0; i < n; i++) {
-        int32_t sl;
-        memcpy(&sl, b + 8 + i * 16, 4);
-        if (sl == slot) {
-            memcpy(pn, b + 16 + i * 16, 4);
-            memcpy(prest, b + 20 + i * 16, 4);
-            return;
-        }
+    const unsigned char *row = qz_lam_row(slot);
+    if (row) {
+        memcpy(pn, row + 8, 4);
+        memcpy(prest, row + 12, 4);
+    }
+}
+
+static void qz_lam_fn_meta(int32_t slot, int32_t *plen, const char **pname, int32_t *pnamelen)
+{
+    *plen = 0; *pname = NULL; *pnamelen = 0;
+    const unsigned char *row = qz_lam_row(slot);
+    if (!row) return;
+    int32_t nameOff = 0, nameLen = 0;
+    memcpy(plen, row + 16, 4);
+    memcpy(&nameOff, row + 20, 4);
+    memcpy(&nameLen, row + 24, 4);
+    if (nameOff > 0 && nameLen > 0) {
+        *pname = (const char *)(uintptr_t)(uint32_t)nameOff;
+        *pnamelen = nameLen;
     }
 }
 static int64_t qz_host_obj_handle(JSContext *ctx, JSValue r);
@@ -929,6 +945,14 @@ static JSValue qz_closure_materialize(JSContext *ctx, uint32_t off)
     /* CFunctionData 产出的函数没有 .prototype，但 JS 函数都有（`new f()` 取它
      * 当实例原型；`f.prototype.m = …` 要能落上去）。补一个普通对象原型。*/
     if (JS_IsFunction(ctx, fn) && !JS_IsException(fn)) {
+        int32_t slot = 0, fnLen = 0, nameLen = 0;
+        const char *name = NULL;
+        memcpy(&slot, (const void *)(uintptr_t)off, 4);
+        qz_lam_fn_meta(slot, &fnLen, &name, &nameLen);
+        if (fnLen > 0 && JS_DefinePropertyValueStr(ctx, fn, "length", JS_NewInt32(ctx, fnLen), JS_PROP_CONFIGURABLE) < 0)
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        if (name && nameLen > 0 && JS_DefinePropertyValueStr(ctx, fn, "name", JS_NewStringLen(ctx, name, (size_t)nameLen), JS_PROP_CONFIGURABLE) < 0)
+            JS_FreeValue(ctx, JS_GetException(ctx));
         JSValue proto = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, fn, "prototype", proto);   /* 转移所有权 */
     }
@@ -1808,6 +1832,7 @@ static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t s
             size_t elen = 0;
             const char *es = JS_ToCStringLen(ctx, &elen, e);
             if (es) {
+                if (elen > 0 && es[0] == '#') { JS_FreeCString(ctx, es); JS_FreeValue(ctx, e); continue; }
                 const qz_pmeta_t *am = qz_pmeta_find(off, es, elen);
                 if (am && am->is_acc == 3) { JS_FreeCString(ctx, es); JS_FreeValue(ctx, e); continue; }
                 if (am && (am->is_acc == 1 || am->is_acc == 2)) {
@@ -1854,6 +1879,7 @@ static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t s
         memcpy(&noff, b + 4 + i * 8, 4);
         memcpy(&nlen, b + 8 + i * 8, 4);
         if (nlen == 5 && memcmp((const void *)(uintptr_t)noff, "__cls", 5) == 0) continue;  /* 头槽不是属性 */
+        if (nlen > 0 && *(const char *)(uintptr_t)noff == '#') continue;   /* 私有字段不进反射面 */
         uint32_t foff = (uint32_t)(i + 1) * 8;
         if (foff + 8 > (uint32_t)sz) continue;
         int64_t raw = 0;
@@ -1867,6 +1893,7 @@ static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t s
     for (uint32_t i = 0; i < g_pmeta_n; i++) {   /* 非字段名 extra 值 */
         qz_pmeta_t *m = &g_pmeta[i];
         if (m->off != off || !m->has_extra || m->is_acc) continue;
+        if (m->nlen > 0 && m->name[0] == '#') continue;
         JSValue xv = (m->val == (int64_t)0x7FF9000000000000ULL) ? JS_UNDEFINED : qz_tojs(ctx, m->val);
         if (qz_pojo_put_prop(ctx, o, m->name, m->nlen, xv, m) < 0) return -1;
     }
@@ -5994,6 +6021,21 @@ static int64_t qz_arr_at(int64_t arr, int32_t i)
     return r;
 }
 
+/* 索引是否存在（区分空槽与显式 undefined）；回调方法按 HasProperty 跳过空槽。*/
+static int qz_arr_has(int64_t arr, int32_t i)
+{
+    if (!g_current_rt) return 0;
+    JSContext *ctx = qz_get_active_jsctx(g_current_rt);
+    if (!ctx) return 0;
+    JSValue a = qz_tojs(ctx, arr);
+    JSAtom at = JS_NewAtomUInt32(ctx, (uint32_t)i);
+    int has = at != JS_ATOM_NULL ? JS_HasProperty(ctx, a, at) : 0;
+    if (has < 0) JS_FreeValue(ctx, JS_GetException(ctx));
+    if (at != JS_ATOM_NULL) JS_FreeAtom(ctx, at);
+    JS_FreeValue(ctx, a);
+    return has > 0;
+}
+
 /* 回调返回值 → 真假（走 tagged truthy 语义：数值非零/非空串/对象/true）。*/
 static int qz_tagged_truthy(int64_t v);
 
@@ -6024,12 +6066,14 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
         JSValue out = JS_NewArray(ctx);
         int32_t oi = 0;
         int64_t scal = undef;
+        int skipHoles = strcmp(nm, "find") != 0 && strcmp(nm, "findIndex") != 0;
         for (int32_t i = 0; i < n; i++) {
+            if (skipHoles && !qz_arr_has(recv, i)) continue;
             int64_t el = qz_arr_at(recv, i);
             /* 第 4 槽 = thisArg（map/filter/forEach/find/findIndex/some/every 的第 2 实参）；
              * 作为 closure_call 的 recv 传给带合成 this 的 lambda。 */
             int64_t rv = qz_guest_closure_call(cb, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef, seed);
-            if (!strcmp(nm, "map")) { JS_SetPropertyUint32(ctx, out, (uint32_t)oi++, qz_tojs(ctx, rv)); }
+            if (!strcmp(nm, "map")) { JS_SetPropertyUint32(ctx, out, (uint32_t)i, qz_tojs(ctx, rv)); }
             else if (!strcmp(nm, "filter")) { if (qz_tagged_truthy(rv)) JS_SetPropertyUint32(ctx, out, (uint32_t)oi++, qz_tojs(ctx, el)); }
             else if (!strcmp(nm, "forEach")) { /* 丢弃 */ }
             else if (!strcmp(nm, "find")) { if (qz_tagged_truthy(rv)) { scal = el; goto done; } }
@@ -6042,6 +6086,7 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
         if (!strcmp(nm, "some")) { JS_FreeValue(ctx, out); return ((int64_t)0x7FFC << 48); }
         if (!strcmp(nm, "every")) { JS_FreeValue(ctx, out); return ((int64_t)0x7FFC << 48) | 1; }
         if (!strcmp(nm, "forEach")) { JS_FreeValue(ctx, out); return undef; }
+        if (!strcmp(nm, "map")) JS_SetPropertyStr(ctx, out, "length", JS_NewInt32(ctx, n));
         { int64_t rr = qz_ret(ctx, out); JS_FreeValue(ctx, out); return rr; }
     done:
         JS_FreeValue(ctx, out);
@@ -6051,12 +6096,17 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
         int64_t acc = seed;
         int32_t start = n - 1;
         int hasSeed = argc >= 0 ? argc > 1 : seed != undef;
-        if (!hasSeed) { acc = qz_arr_at(recv, n - 1); start = n - 2; }
-        if (n == 0 && !hasSeed) {
-            qz_set_throw(ctx, JS_NewTypeError(ctx, "Reduce of empty array with no initial value"));
-            return undef;
+        if (!hasSeed) {
+            int32_t first = -1;
+            for (int32_t i = n - 1; i >= 0; i--) if (qz_arr_has(recv, i)) { first = i; break; }
+            if (first < 0) {
+                qz_set_throw(ctx, JS_NewTypeError(ctx, "Reduce of empty array with no initial value"));
+                return undef;
+            }
+            acc = qz_arr_at(recv, first); start = first - 1;
         }
         for (int32_t i = start; i >= 0; i--) {
+            if (!qz_arr_has(recv, i)) continue;
             int64_t el = qz_arr_at(recv, i);
             acc = qz_guest_closure_call(cb, acc, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef);
         }
@@ -6070,15 +6120,20 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
         /* 初值是否提供：argc ≥ 0 时由实参个数判定（显式 undefined 也是初值）；
          * 旧约定（argc < 0）只能看值是否为 undefined 句柄。 */
         int hasSeed = argc >= 0 ? argc > 1 : seed != (int64_t)(((uint64_t)0x7FF9) << 48);
-        if (!hasSeed) { acc = qz_arr_at(recv, 0); start = 1; }
-        /* 空数组无初值 → JS 语义抛 TypeError（与宿主档 a.reduce(fn) 一致）。
-         * C 侧 JS_Throw* 不可达产物 __err，故经 qz_set_throw 存槽，由 emitter
-         * _emitErrCheck 调 qz.take_err 取回写入 __err → catch 绑定拿到 TypeError 句柄。 */
-        if (n == 0 && !hasSeed) {
-            qz_set_throw(ctx, JS_NewTypeError(ctx, "Reduce of empty array with no initial value"));
-            return undef;   /* 返回值被 errcheck 丢弃（__err≠0 → 转 catch） */
+        if (!hasSeed) {
+            int32_t first = -1;
+            for (int32_t i = 0; i < n; i++) if (qz_arr_has(recv, i)) { first = i; break; }
+            /* 空数组/全空槽无初值 → JS 语义抛 TypeError（与宿主档 a.reduce(fn) 一致）。
+             * C 侧 JS_Throw* 不可达产物 __err，故经 qz_set_throw 存槽，由 emitter
+             * _emitErrCheck 调 qz.take_err 取回写入 __err → catch 绑定拿到 TypeError 句柄。 */
+            if (first < 0) {
+                qz_set_throw(ctx, JS_NewTypeError(ctx, "Reduce of empty array with no initial value"));
+                return undef;   /* 返回值被 errcheck 丢弃（__err≠0 → 转 catch） */
+            }
+            acc = qz_arr_at(recv, first); start = first + 1;
         }
         for (int32_t i = start; i < n; i++) {
+            if (!qz_arr_has(recv, i)) continue;
             int64_t el = qz_arr_at(recv, i);
             int64_t nv = qz_guest_closure_call(cb, acc, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef);
             acc = nv;

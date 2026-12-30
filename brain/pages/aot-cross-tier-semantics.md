@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T14:49:07"
+updated: "2026-12-30T15:15:07"
 ---
 
 <!-- compiled_truth -->
@@ -71,6 +71,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **类原型对象与实例原型链跨档对齐（batch 58，2026-12-30）**：host `qzvm.js` 与 guest `guest_entry.c` 现在把 `C.prototype` 实体化为真实原型对象（`constructor`、非枚举方法/访问器、symbol 键、父类/内建原型链），实例物化时挂到该原型；原型与实例读取共用同一方法 wrapper 身份（guest `g_cls_inst_fn_cache`、host `mkInstMethod` + `originalProtoMethods`），并支持原型数据属性读取与方法覆写后的动态派发（`method_call` 检测原型当前值非编译期 wrapper 时调用覆盖函数）。`Object.getPrototypeOf`/`Reflect.getPrototypeOf` 符合类原型链语义。emitter 在程序触及 `.prototype`/`getPrototypeOf`/`isPrototypeOf` 时置 `usesProto`，让实例/POJO 内存读走 `qz.prop_get` 以回落原型链；`qz_pojo_keys_get` 改为只读自有隐藏键表，避免原型上的隐藏键列表污染实例物化；guest `in_op`/`Reflect.has` 对 Error 子类实例的 `stack` 不再继承 QuickJS `Error.prototype.stack`。新增 `test/aot-corpus/audit_corpus58.js`（11 例）并接入 `e2e_esemantics.mjs`（135/135）。
+
+
+
+- **静态初始化重入 / guest 函数元数据 / 数组空槽 / 私有字段（batch 59，2026-12-30）**：`_emitStaticsGuardBody` 在进入静态初始化守卫后**先** `statics_mark` 再按源码序求值字段/static 块，修复 `static c = initC()` 而 `initC` 读取 `S.b` 时重入同一初始化序列导致 wasm 自递归栈溢出（c10 `static-block-order`，V8 `"5|6|12"`）；host/guest 两档同改。guest lambda 元数据表扩为每闭包 28 字节行（slot/synth/n/rest/fnLen/nameOff/nameLen，所有闭包而不只是 synthThis），`compile-ts.js` 产出 `fnLen`（首默认值/rest 前形参数）与 `displayName`，生产 loader 与 `test/m6b-poc/clsmeta_ser.mjs` 同步；`guest_entry.c` 物化闭包时设置 `.length`/`.name`。guest 数组回调（map/filter/forEach/some/every/reduce/reduceRight）用 `JS_HasProperty` 区分数值与空槽：空槽跳过、`map` 保留空槽、`reduce` 无初值找首个既有索引（全空槽抛 TypeError）；`new Array(3).filter/reduce` 对齐 V8。guest `qz_pojo_fill_props` 跳过 `#` 前缀私有字段键（实例 self 槽不进 Object.keys/反射面）。`e2e_esemantics.mjs` 纳入 `audit_corpus10.js`（159/159）；host corpus 全量 0 diff，`test_aot.js`、`test_m6b_e2e.sh`、`test_inmodule_guest_e2e.sh` 全 PASS。
 
 
 ## Timeline
@@ -317,4 +321,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "类原型对象与实例原型链跨档对齐（batch 58）：C.prototype 实体化、方法身份共享、原型数据属性/覆写派发、usesProto、隐藏键自有化、Error stack in/Reflect.has 过滤，新增 corpus58 11 例"
   source: "src/qzvm/aot/emit/compile-ts.js + qzvm.js + guest_entry.c + test/aot-corpus/audit_corpus58.js"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T15:15:07
+  kind: decision
+  summary: "静态初始化先 mark 防重入；guest 闭包 length/name、数组空槽、私有字段反射对齐"
+  source: "src/qzvm/aot/emit/tagged-core.js + emit/compile-ts.js + qzc_loader_source.js + guest_entry.c + e2e_esemantics corpus10"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T15:15:07
+  kind: decision
+  summary: "batch 59：静态初始化守卫提前 statics_mark 修复递归；guest 函数 length/name 元数据、数组回调空槽、私有字段键过滤对齐 V8；e2e corpus10 159/159"
+  source: "audit_corpus10 + guest_entry.c + tagged-core.js"
   affects: [aot-cross-tier-semantics]

@@ -110,6 +110,9 @@ Emitter.prototype._emitStaticsGuardBody = function (c) {
     M.i32Const(this._staticClassKey(cname)); M.call("qz.statics_ready");
     M.i32Eqz();
     M.ifBlock("void");
+    /* 先标记已初始化再求值字段/static 块：initializer 递归读本类静态（例如
+     * `static c = initC()` 而 initC 读 `S.b`）时不再重入整段初始化序列。 */
+    M.i32Const(this._staticClassKey(cname)); M.call("qz.statics_mark");
     /* 类方法捕获 env 在**首次类初始化**时建立（声明式类的 `new A()` 经 new_dynamic
      * 不触发 class_value，这里补上）。此后 statics_ready 标记 → 不再重复。 */
     { const ci0 = c.captured && c.captured.length ? c : null;
@@ -126,7 +129,6 @@ Emitter.prototype._emitStaticsGuardBody = function (c) {
             this._inStaticMethod = savedSM;
         }
     }
-    M.i32Const(this._staticClassKey(cname)); M.call("qz.statics_mark");
     M.end();
     this._curClassObj = savedCCO; this._inStaticMethod = savedSM2; this._inStaticInit = savedSI2;
 };

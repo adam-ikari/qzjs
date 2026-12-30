@@ -133,22 +133,33 @@ export function serializeFields(L, mem, fields) {
 // Layout: [slotBase:i32][count:i32] followed by count (slot:i32, synth:i32) pairs.
 export function serializeLamSynth(L, mem, lamMeta, trampSlots) {
   if (!lamMeta || !trampSlots) return 0;
+  const byName = new Map(Object.values(lamMeta).filter(Boolean).map(m => [m.name, m]));
   const rows = [];
   for (const [fname, slot] of trampSlots) {
-    const base = fname.replace(/\$t$/, '');
-    const meta = Object.values(lamMeta).find(m => m && m.name === base);
-    if (meta && meta.synthThis) rows.push([slot, meta.n, meta.rest ? 1 : 0]);
+    const meta = byName.get(fname.replace(/\$t$/, ''));
+    if (!meta) continue;
+    const nameBuf = Buffer.from(meta.displayName || '', 'utf8');
+    const fnLen = meta.fnLen !== undefined ? meta.fnLen : Math.max(0, meta.n - (meta.synthThis ? 1 : 0) - (meta.rest ? 1 : 0));
+    rows.push({ slot, meta, nameBuf, fnLen });
   }
   if (!rows.length) return 0;
-  const base = L.alloc(8 + rows.length * 16 + 16);
+  const nameBytes = rows.reduce((a, r) => a + r.nameBuf.length, 0);
+  const base = L.alloc(8 + rows.length * 28 + nameBytes + 8);
   const v = new DataView(mem.buffer);
   v.setInt32(base, 0, true);
   v.setInt32(base + 4, rows.length, true);
-  rows.forEach(([s, n, rest], i) => {
-    v.setInt32(base + 8 + i * 16, s, true);
-    v.setInt32(base + 12 + i * 16, 1, true);
-    v.setInt32(base + 16 + i * 16, n, true);
-    v.setInt32(base + 20 + i * 16, rest, true);
+  let nameOff = 0;
+  rows.forEach((r, i) => {
+    const ro = base + 8 + i * 28;
+    v.setInt32(ro, r.slot, true);
+    v.setInt32(ro + 4, r.meta.synthThis ? 1 : 0, true);
+    v.setInt32(ro + 8, r.meta.n, true);
+    v.setInt32(ro + 12, r.meta.rest ? 1 : 0, true);
+    v.setInt32(ro + 16, r.fnLen, true);
+    v.setInt32(ro + 20, base + 8 + rows.length * 28 + nameOff, true);
+    v.setInt32(ro + 24, r.nameBuf.length, true);
+    if (r.nameBuf.length) new Uint8Array(mem.buffer, base + 8 + rows.length * 28 + nameOff, r.nameBuf.length).set(r.nameBuf);
+    nameOff += r.nameBuf.length;
   });
   L.__set_lamsynth(base, rows.length);
   return base;

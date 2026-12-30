@@ -365,25 +365,35 @@ module.exports = String.raw`(async function () {
 
     function setLambdaSynth(lambdas, slots) {
         if (!lambdas || !slots || !slots.length) return;
-        const values = Object.values(lambdas);
-        const rows = slots.filter(([name]) => {
-            const base = name.replace(/\$t$/, "");
-            const item = values.find(m => m && m.name === base);
-            return item && item.synthThis;
-        }).map(([name, slot]) => {
-            const item = values.find(m => m && m.name === name.replace(/\$t$/, ""));
-            return [slot, item.n, item.rest ? 1 : 0];
-        });
+        const byName = new Map(Object.values(lambdas).filter(Boolean).map(m => [m.name, m]));
+        const rows = [];
+        for (const [name, slot] of slots) {
+            const item = byName.get(name.replace(/\$t$/, ""));
+            if (!item) continue;
+            const nameBytes = utf8.encode(item.displayName || "");
+            const fnLen = item.fnLen !== undefined ? item.fnLen
+                : Math.max(0, item.n - (item.synthThis ? 1 : 0) - (item.rest ? 1 : 0));
+            rows.push({ slot, item, nameBytes, fnLen });
+        }
         if (!rows.length) return;
-        const base = alloc(8 + rows.length * 16 + 16);
+        const nameTotal = rows.reduce((a, r) => a + r.nameBytes.length, 0);
+        const base = alloc(8 + rows.length * 28 + nameTotal + 8);
         const view = new DataView(memory.buffer);
         view.setInt32(base, 0, true);
         view.setInt32(base + 4, rows.length, true);
-        rows.forEach(([slot, n, rest], i) => {
-            view.setInt32(base + 8 + i * 16, slot, true);
-            view.setInt32(base + 12 + i * 16, 1, true);
-            view.setInt32(base + 16 + i * 16, n, true);
-            view.setInt32(base + 20 + i * 16, rest, true);
+        const nameStart = base + 8 + rows.length * 28;
+        let nameOff = 0;
+        rows.forEach((r, i) => {
+            const ro = base + 8 + i * 28;
+            view.setInt32(ro, r.slot, true);
+            view.setInt32(ro + 4, r.item.synthThis ? 1 : 0, true);
+            view.setInt32(ro + 8, r.item.n, true);
+            view.setInt32(ro + 12, r.item.rest ? 1 : 0, true);
+            view.setInt32(ro + 16, r.fnLen, true);
+            view.setInt32(ro + 20, nameStart + nameOff, true);
+            view.setInt32(ro + 24, r.nameBytes.length, true);
+            if (r.nameBytes.length) new Uint8Array(memory.buffer, nameStart + nameOff, r.nameBytes.length).set(r.nameBytes);
+            nameOff += r.nameBytes.length;
         });
         ex.__set_lamsynth(base, rows.length);
     }

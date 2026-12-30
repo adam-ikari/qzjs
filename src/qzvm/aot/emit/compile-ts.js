@@ -1911,7 +1911,19 @@ function compileTS(input, outWasm, opts = {}) {
     for (const [lamNode, meta] of em._lamById.entries()) {
         let src = null;
         try { const sf0 = lamNode.getSourceFile && lamNode.getSourceFile(); if (sf0) src = stripTsTypes(lamNode, sf0); } catch (_) {}
-        lamMeta[m._funcIdx[meta.fname]] = { name: meta.fname, n: meta.n, rest: !!meta.rest, synthThis: !!meta.synthThis, src, needsArgs: !!(lamNode && lamNode._qzNeedsArgs) };
+        let displayName = "";
+        let fnLen = 0;
+        try {
+            if (lamNode && lamNode.name && ts.isIdentifier(lamNode.name)) displayName = lamNode.name.text;
+            else if (lamNode && lamNode.parent && ts.isVariableDeclaration(lamNode.parent) && ts.isIdentifier(lamNode.parent.name)) displayName = lamNode.parent.name.text;
+            else if (lamNode && lamNode.parent && (ts.isPropertyAssignment(lamNode.parent) || ts.isPropertyDeclaration(lamNode.parent)) && lamNode.parent.name && ts.isIdentifier(lamNode.parent.name)) displayName = lamNode.parent.name.text;
+            const ps0 = lamNode && lamNode.parameters ? lamNode.parameters : [];
+            for (const pr of ps0) {
+                if (pr.dotDotDotToken || pr.initializer) break;
+                fnLen++;
+            }
+        } catch (_) {}
+        lamMeta[m._funcIdx[meta.fname]] = { name: meta.fname, n: meta.n, rest: !!meta.rest, synthThis: !!meta.synthThis, fnLen, displayName, src, needsArgs: !!(lamNode && lamNode._qzNeedsArgs) };
     }
     const classMeta = em._clsMetaBuild || [];
     return { dbgInterp, module: m, wasm, strings: em.strings || [], fields: em.fieldMap ? [...em.fieldMap.keys()] : [], funcMeta, lamMeta, classMeta, interpJs, trampSlots: em._trampSlots || new Map(),

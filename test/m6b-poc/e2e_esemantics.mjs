@@ -41,6 +41,7 @@ const oracle = (src, fn) => {
 };
 
 const corpus = [
+  ...require('../../test/aot-corpus/audit_corpus10.js'),
   ...require('../../test/aot-corpus/audit_corpus48.js'),
   ...require('../../test/aot-corpus/audit_corpus49.js'),
   ...require('../../test/aot-corpus/audit_corpus50.js'),
