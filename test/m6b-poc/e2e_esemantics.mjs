@@ -348,6 +348,11 @@ export function f(): any {
   const c = new C();
   return [c.m(), new C().m(), c instanceof C].join("|");
 }` },
+  { name: 'p92-nested-closure-arguments-provider', fn: 'f', ts: `export function f(): any {
+  const fn = function (a: number, b: number) { const g = () => arguments.length; return g(); };
+  function decl(x: number) { return arguments[0] + ":" + arguments.length; }
+  return fn(4, 5, 6) + "|" + decl(7, 8);
+}` },
 ];
 
 let fail = 0;

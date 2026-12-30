@@ -1972,6 +1972,9 @@ class Emitter {
             }
         }
         lam._qzSupCtx = supCtx;
+        // 被调 lambda 的显式实参数组标记须在调用方发射前确定（与 _emitLambdaBody 同判据）；
+        // 否则首趟 collect 看不到 provider 的 qz.* 导入，次趟才看到 → 未注册 import。
+        lam._qzNeedsArgs = (!ts.isArrowFunction(lam) || !!lam._qzSynthThis) && usesArguments(lam.body);
         /* 表槽提前分配：闭包值在**调用方**函数体发射时就要写入槽号，而蹦床
          * 是在被调 lambda 的函数体发射末尾才生成——顺序上更晚。故此处先占号，
          * 蹦床生成时复用同一槽。 */
@@ -2108,8 +2111,7 @@ class Emitter {
         const lamLoopSaveDecls = new Array(this._loopSaveCount).fill("i32");
         // 本 lambda 的局部若被（嵌套）lambda 捕获 → 建自身 env（__parent 链到 blk）
         // 箭头不自建 arguments（JS：继承外层函数的）；合成 self 形参的箭头源自方法/函数表达式 → 自有。
-        const lamNeedsArgs = (!ts.isArrowFunction(lam) || !!lam._qzSynthThis) && usesArguments(lam.body);
-        lam._qzNeedsArgs = lamNeedsArgs;
+        const lamNeedsArgs = lam._qzNeedsArgs;
         const ownCap = this._probeCaptured(lam.body, lamNeedsArgs ? params.concat(["arguments"]) : params, locals);
         const envDecls = ownCap.length ? ["i32"] : [];
         const bodyLocals = locals.map(() => "i64").concat(["i64", "i64", "i64"]).concat(extra).concat(sT).concat(objPool).concat(restKeyPool)
