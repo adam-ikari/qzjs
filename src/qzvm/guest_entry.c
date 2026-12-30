@@ -3564,6 +3564,16 @@ void qz_guest_prop_set(int64_t obj, int32_t keyId, int64_t val)
             }
         }
     }
+    if (JS_IsNull(o) || JS_IsUndefined(o)) {
+        size_t klen_n = 0;
+        const char *kstr = qz_str_by_id(keyId, &klen_n);
+        JS_ThrowTypeError(ctx, "cannot set property '%s' of %s", kstr ? kstr : "?",
+                          JS_IsNull(o) ? "null" : "undefined");
+        JSValue ex = JS_GetException(ctx);
+        if (!JS_IsException(ex)) qz_set_throw(ctx, ex); else JS_FreeValue(ctx, ex);
+        JS_FreeValue(ctx, k); JS_FreeValue(ctx, o);
+        return;
+    }
     qz_set_prop_key(ctx, o, k, qz_tojs(ctx, val));
     JS_FreeValue(ctx, o); JS_FreeValue(ctx, k);
 }
@@ -4597,8 +4607,18 @@ int64_t qz_guest_prop_get(int64_t recv, int32_t keyId)
             }
         }
     }
+    if (JS_IsNull(o) || JS_IsUndefined(o)) {
+        size_t klen_n = 0;
+        const char *kstr = qz_str_by_id(keyId, &klen_n);
+        JS_ThrowTypeError(ctx, "cannot read property '%s' of %s", kstr ? kstr : "?",
+                          JS_IsNull(o) ? "null" : "undefined");
+        JSValue ex = JS_GetException(ctx);
+        if (!JS_IsException(ex)) qz_set_throw(ctx, ex); else JS_FreeValue(ctx, ex);
+        JS_FreeValue(ctx, o); JS_FreeValue(ctx, k);
+        return 0;
+    }
     JSValue vr = JS_UNDEFINED;
-    if (!JS_IsNull(o) && !JS_IsUndefined(o)) {
+    {
         size_t klen = 0;
         const char *kstr = JS_ToCStringLen(ctx, &klen, k);
         if (kstr) { vr = JS_GetPropertyStr(ctx, o, kstr); JS_FreeCString(ctx, kstr); }

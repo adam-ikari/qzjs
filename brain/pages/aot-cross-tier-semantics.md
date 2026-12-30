@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T17:56:57"
+updated: "2026-12-30T18:21:19"
 ---
 
 <!-- compiled_truth -->
@@ -131,6 +131,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **动态调用 rest 形参闭包打包（batch 71，2026-12-30）**：闭包元数据 `[off+16]` 标志改为位域（bit0=arrow，bit1=rest），guest 箭头判定改 `&1`；`qz_guest_closure_call` 在收到溢出数组且闭包带 rest 标志时，将 `a0..a2` + 溢出数组重建为 rest 数组放入 rest 槽（支持 `(...xs)` 与前缀固定参），修复 corpus12 `higher-order-callbacks-arities`；新增 `p76-dynamic-rest-closure`（e2e 176/176）。
+
+
+
+- **空值属性访问抛 TypeError（batch 72，2026-12-30）**：`qz_guest_prop_get` / `qz_guest_prop_set` 在接收者为 null/undefined 时抛 TypeError（写 `qz_set_throw`），read/write 发射点的 `_emitErrCheck` 捕获并转入 catch；修复 corpus14 `undefined-access-matrix`/`this-bind-matrix`、corpus17 `error-shapes`；新增 `p77-nullish-property-throws`（e2e 177/177）。
 
 
 ## Timeline
@@ -557,4 +561,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 71：闭包 flags 位域 arrow|rest，closure_call 打包动态 rest 实参；higher-order arities 修复"
   source: "guest_entry.c + tagged.js + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T18:21:19
+  kind: decision
+  summary: "null/undefined 属性读写抛 TypeError"
+  source: "guest_entry.c prop_get/prop_set + e2e p77"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T18:21:19
+  kind: decision
+  summary: "batch 72：prop_get/prop_set 空值抛 TypeError，错误形状/空值访问矩阵修复"
+  source: "guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]

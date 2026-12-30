@@ -244,6 +244,14 @@ export function f(): any {
   const b = apply6((head: any, ...xs: any[]) => head + "|" + xs.length + ":" + xs.join(""));
   return a + "#" + b;
 }` },
+  { name: 'p77-nullish-property-throws', fn: 'f', ts: `export function f(): any {
+  const out: any = [];
+  try { (null as any).x; } catch (e: any) { out.push(e instanceof TypeError ? 1 : 0); }
+  try { (undefined as any).foo = 1; } catch (e: any) { out.push(e instanceof TypeError ? 1 : 0); }
+  const u: any = undefined;
+  try { u.a; } catch (e: any) { out.push(e instanceof TypeError ? 1 : 0); }
+  return out.join("");
+}` },
 ];
 
 let fail = 0;
