@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T16:20:13"
+updated: "2026-12-30T16:30:41"
 ---
 
 <!-- compiled_truth -->
@@ -95,6 +95,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **guest `+` 的 ToPrimitive(default)（batch 64，2026-12-30）**：guest `add` 不再把所有句柄当字符串直接 `JS_ToString` 拼接；对象先走 OrdinaryToPrimitive（`valueOf` 后 `toString`），任一 primitive 为字符串时做字符串拼接，否则数值相加；`string_concat` 复用同一 `qz_guest_add` 路径（对齐宿主 `toJS(a)+toJS(b)`）。修复 `1+true`、`!0+1`、数组/对象拼接以及类 `valueOf`/`toString` 分派（`n+1`、`""+n`、`String(n)`）；`e2e_esemantics.mjs` 新增 `p64-add-toprimitive`（164/164）。
+
+
+
+- **guest 句柄表数组长度写入 + for-in 键枚举（batch 65，2026-12-30）**：`_emitStoreLength` 对 in-module 句柄表对象/数组（0x7FF9 且低 32 位低于 arena 基址）改走 `qz.set_index`，不再把句柄下标当内存基址写字段（`slice()` 结果 `b.length = 2` 正确截断）。guest `builtin` 新增 `Object.keysIn`：沿原型链收集自有及继承可枚举字符串键并去重，修复类实例与 POJO 的 `for-in` 键为空。`e2e_esemantics.mjs` 新增 `p65-array-length-forin`（165/165）。
 
 
 ## Timeline
@@ -413,4 +417,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 64：guest add/string_concat 实现 JS + ToPrimitive 语义，修复 boolean/对象 valueOf 拼接与加法；e2e 164/164"
   source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:30:41
+  kind: decision
+  summary: "修复 guest handle-table 数组 length 写入与 Object.keysIn/for-in 键枚举"
+  source: "tagged.js _emitStoreLength + guest_entry.c Object.keysIn + e2e p65-array-length-forin"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:30:41
+  kind: decision
+  summary: "batch 65：句柄表数组 length 写入走 set_index；guest 实现 Object.keysIn 支持 for-in 自有+继承键；e2e 165/165"
+  source: "tagged.js + guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]

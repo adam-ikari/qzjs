@@ -9283,6 +9283,42 @@ int64_t qz_guest_builtin(int32_t id, int32_t n, int64_t a0, int64_t a1,
     char nm[128];
     memcpy(nm, name, len); nm[len] = '\0';
 
+    /* for-in 键：自有 + 原型链可枚举字符串键（宿主 Object.keysIn 同语义）。 */
+    if (!strcmp(nm, "Object.keysIn")) {
+        JSValue o = qz_tojs(ctx, a0);
+        JSValue out = JS_NewArray(ctx);
+        uint32_t idx = 0;
+        JSValue p = JS_IsObject(o) ? JS_DupValue(ctx, o) : JS_UNDEFINED;
+        for (int depth = 0; depth < 64 && JS_IsObject(p); depth++) {
+            JSPropertyEnum *tab = NULL; uint32_t pn = 0;
+            if (JS_GetOwnPropertyNames(ctx, &tab, &pn, p,
+                    JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+                for (uint32_t i = 0; i < pn; i++) {
+                    JSValue kv = JS_AtomToValue(ctx, tab[i].atom);
+                    int dup = 0;
+                    for (uint32_t j = 0; j < idx && !dup; j++) {
+                        JSValue prev = JS_GetPropertyUint32(ctx, out, j);
+                        if (JS_IsSameValue(ctx, prev, kv)) dup = 1;
+                        JS_FreeValue(ctx, prev);
+                    }
+                    if (dup) JS_FreeValue(ctx, kv);
+                    else JS_SetPropertyUint32(ctx, out, idx++, kv);
+                    JS_FreeAtom(ctx, tab[i].atom);
+                }
+                js_free(ctx, tab);
+            }
+            JSValue next = JS_GetPrototype(ctx, p);
+            JS_FreeValue(ctx, p);
+            if (JS_IsException(next)) { JS_FreeValue(ctx, next); p = JS_UNDEFINED; break; }
+            p = next;
+        }
+        JS_FreeValue(ctx, p);
+        JS_FreeValue(ctx, o);
+        int64_t r = qz_ret(ctx, out);
+        JS_FreeValue(ctx, out);
+        return r;
+    }
+
     /* 类值反射面（静态字段/方法/访问器 + 固有 length/name/prototype）。
      * 类值不能进 qz_tojs（低 32 位是 clsId），必须在通用内建分派前分流。 */
     {
