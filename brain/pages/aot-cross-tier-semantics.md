@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T15:53:30"
+updated: "2026-12-30T16:04:29"
 ---
 
 <!-- compiled_truth -->
@@ -87,6 +87,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **guest `instanceof_op` 沿父链比对（batch 62，2026-12-30）**：静态类右值 `instanceof_op` 不再只比实例 clsId 直接相等，而是复用 `qz_clsmeta_item_off` 沿 `classMeta` 父链查找（与 `instanceof_dyn` 一致），修复 `b instanceof A` 对派生类实例返回 false 的问题；`e2e_esemantics.mjs` 新增 `p62-instanceof-parent` 覆盖三级继承与负例（162/162）。
+
+
+
+- **guest 字符串关系比较按 UTF-16（batch 63，2026-12-30）**：`lt`/`gt`/`le`/`ge` 在两个操作数均为字符串时用 `JS_ToCStringLenUTF16` 按 UTF-16 code unit 字典序比较（ECMA IsLessThan）；混合类型仍走 `JS_ToFloat64` 数值比较。修复旧 corpus `str-compare` 中 `"a"<"b"` 等全部为 0 的问题；`e2e_esemantics.mjs` 新增 `p63-string-relational`（163/163）。
 
 
 ## Timeline
@@ -380,5 +384,17 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - time: 2026-12-30T15:53:30
   kind: decision
   summary: "batch 62：guest instanceof_op 沿 classMeta 父链查找，修复派生类 instanceof 基类；e2e 162/162"
+  source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:04:29
+  kind: decision
+  summary: "guest lt/gt/le/ge 对字符串按 UTF-16 code unit 比较"
+  source: "guest_entry.c qz_js_str_cmp + e2e_esemantics p63-string-relational"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:04:29
+  kind: decision
+  summary: "batch 63：guest 关系运算字符串按 UTF-16 字典序比较；e2e 163/163"
   source: "guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]

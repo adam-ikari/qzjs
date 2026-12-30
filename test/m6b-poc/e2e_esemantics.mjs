@@ -91,6 +91,14 @@ export function f(): any {
   ];
   return values.map((v: any) => v ? 1 : 0).join("");
 }` },
+  { name: 'p63-string-relational', fn: 'f', ts: `export function f(): any {
+  const out: any = [];
+  out.push("a" < "b" ? 1 : 0, "Z" < "a" ? 1 : 0, "10" < "9" ? 1 : 0);
+  out.push("b" > "a" ? 1 : 0, "a" <= "a" ? 1 : 0, "b" >= "c" ? 1 : 0);
+  out.push("\\u00e9" < "z" ? 1 : 0, "z" < "\\u00e9" ? 1 : 0);
+  out.push("2" < 10 ? 1 : 0, "10" < "2" ? 1 : 0);
+  return out.join("|");
+}` },
 ];
 
 let fail = 0;
