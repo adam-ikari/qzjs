@@ -336,6 +336,11 @@ export function f(): any {
   const G = function () { return 1; };
   return [("prototype" in (F as any)), ("prototype" in (G as any))].join("|");
 }` },
+  { name: 'p90-closure-length-name-fresh', fn: 'f', ts: `export function f(): any {
+  function g(a: any, b: any, c: any): any { return 0; }
+  const h = (x: any) => x;
+  return [g.length, h.length, g.name, h.name, g.name === "g" ? 1 : 0].join("|");
+}` },
 ];
 
 let fail = 0;

@@ -902,6 +902,12 @@ static int32_t g_lamsynth_count = 0;
 __attribute__((export_name("__set_lamsynth")))
 void qz_guest_set_lamsynth(int32_t base, int32_t count)
 {
+    /* 新模块加载：bump arena 偏移与蹦床槽会复用，旧模块物化的闭包函数（name/length/体）必须失效。 */
+    if (g_current_rt) {
+        JSContext *ctx0 = qz_get_active_jsctx(g_current_rt);
+        if (ctx0) for (uint32_t i = 0; i < (uint32_t)g_clo_count; i++) JS_FreeValue(ctx0, g_clo_cache[i]);
+    }
+    g_clo_count = 0;
     g_lamsynth_base = (uint32_t)base;
     g_lamsynth_count = count;
 }
@@ -4443,7 +4449,7 @@ void qz_restore_handles(int32_t saved)
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return;
     int s = (int)saved;
-    if (s < 2) s = 2;   /* never free undefined/null slots */
+    if (s < 3) s = 3;   /* never free undefined/null/HOLE slots */
     for (int i = s; i < g_handle_count; i++)
         JS_FreeValue(ctx, g_handles[i]);
     g_handle_count = s;
