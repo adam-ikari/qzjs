@@ -377,6 +377,17 @@ export function f(): any { const c = new C(); return c.m(1, 2, 3, 4, 5); }` },
   const E = mk(9);
   return [new K().m(), K.s, new E().m()].join("|");
 }` },
+  { name: 'p96-dynamic-super-props-and-method-value', fn: 'f', ts: `export function f(): any {
+  class A { v: any = 7; m(): any { return 3; } }
+  const mk = (B: any) => class extends B {
+    m(): any { super.v = 2; return super.v === undefined ? "u" : "d"; }
+  };
+  const C = mk(A);
+  class D extends A { f(): any { const g = super.m; return typeof g; } }
+  const c: any = new C();
+  const d: any = new D();
+  return c.m() + ":" + c.v + ":" + d.f();
+}` },
 ];
 
 let fail = 0;
