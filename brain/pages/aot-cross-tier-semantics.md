@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-29T16:00:20"
+updated: "2026-12-30T14:05:23"
 ---
 
 <!-- compiled_truth -->
@@ -65,6 +65,8 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **类值 defineProperty 跨档对齐（batch 56，2026-12-29）**：host `qzvm.js` 与 guest `guest_entry.c` 的类值自有属性统一为每类一张 canonical own-property 表（`clsStateMap.props` / `g_clsprops`），涵盖 `length`/`name`/`prototype`、静态字段/方法/访问器及 freeze/seal/extensible 状态；删除 `clsDefs`/`g_static_del`/`g_clsflags` 等补丁层。`Object.defineProperty`/`Object.defineProperties`/`Reflect.defineProperty` 按 V8 规则实现：新属性缺省 `w/e/c=false`，既有属性保留未给字段，non-configurable 校验（不可改 enumerable/configurable、不可 data↔accessor、writable=false 时 value 需 SameValue、accessor get/set 需同一函数值），data↔accessor 转换，`Reflect` Apply 失败返回 false、语法错误抛 TypeError，`Object.defineProperties` 先做全部描述符 ToPropertyDescriptor 校验再应用。guest 增加动态字符串键 intern 表，支持未出现在 emitter 字符串表中的运行期属性名；反射/枚举/展开/`Object.assign`/描述符读取均走同一张表。新增 `test/aot-corpus/audit_corpus56.js` 17 例并在 `e2e_esemantics` 注册。
+
+- **派生冻结/密封判定与 well-known symbol 属性读取（batch 57，2026-12-30）**：`Object.isFrozen`/`Object.isSealed` 改为按实际自有属性描述符派生（host 类值 `clsIsFrozenDerived/clsIsSealedDerived` 遍历 canonical `clsStateMap.props`；host POJO/实例 `pojoIsSealedOrFrozen` 遍历 `pojoOwnStringKeys` + `symProps`；guest 类值 `qz_class_is_sealed_derived/qz_class_is_frozen_derived` 遍历 `g_clsprops`），不再只读 freeze/seal 标志。emitter `o[Symbol.x]` 读取改走真实 symbol 键的 `qz.get_index`（与写路径一致），不再折叠成内部 `"@@x"` 字符串；host/guest `get_index` 在实例 symbol 键未命中自有属性时回落类原型 getter/method（guest 方法提取仍 loud）。新增 `audit_corpus57.js` 18 例，host 全量 corpus 0 diff、guest e2e 124/124、test_aot/test_m6b_e2e/test_inmodule_guest_e2e 全 PASS。已知剩余边界：guest 类值 `C.prototype` 为空对象（原型反射未实现）、host/guest 字符串索引 `C["@@toStringTag"]` 仍与内部符号名冲突、类计算属性静态字段编译期 loud。
 
 
 ## Timeline
@@ -293,4 +295,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "修复 compiled_truth 误含旧 Timeline；恢复正文并保留 batch 56 canonical own-property 表结论"
   source: "brain read-page snapshot; batch 56 implementation"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T14:05:23
+  kind: decision
+  summary: "batch 57：派生 isFrozen/isSealed + well-known symbol 读取跨档对齐；audit_corpus57 18/18"
+  source: "src/qzvm/aot/qzvm.js + src/qzvm/guest_entry.c + src/qzvm/aot/emit/tagged.js + test/aot-corpus/audit_corpus57.js"
   affects: [aot-cross-tier-semantics]

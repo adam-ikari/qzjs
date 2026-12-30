@@ -3438,6 +3438,15 @@ int64_t qz_guest_get_index(int64_t obj, int64_t key)
               if (st.exists) {
                   qz_symprop_t *rec = qz_symprop_find(moff, kk0);
                   rv = st.is_acc ? (st.get_clo ? qz_symprop_invoke_acc(ctx, obj, rec, 0, 0) : QZ_UNDEF_HANDLE) : st.val;
+                  JS_FreeValue(ctx, kk0);
+                  return rv;
+              }
+              if ((uint16_t)((uint64_t)obj >> 48) == 0x7FFE) {
+                  int32_t sid = qz_sym_meta_sid(ctx, kk0);
+                  if (sid >= 0) {
+                      JS_FreeValue(ctx, kk0);
+                      return qz_guest_prop_get(obj, sid);
+                  }
               }
               JS_FreeValue(ctx, kk0);
               return rv;
@@ -4299,6 +4308,8 @@ int64_t qz_guest_prop_get(int64_t recv, int32_t keyId)
                 if (mslot) { JS_FreeValue(ctx, k); JS_FreeValue(ctx, o); qz_set_throw(ctx, JS_NewTypeError(ctx, "C 档提取实例方法作值暂不支持")); return (int64_t)((uint64_t)0x7FF9 << 48); }
             }
         }
+        { int32_t mn = 0; int32_t mslot = qz_clsmeta_method_chain(clsId, keyId, &mn, NULL);
+          if (mslot) { JS_FreeValue(ctx, k); JS_FreeValue(ctx, o); qz_set_throw(ctx, JS_NewTypeError(ctx, "C 档提取实例方法作值暂不支持")); return (int64_t)((uint64_t)0x7FF9 << 48); } }
     }
     /* POJO 内存块（0x7FF9|off，off ≥ POJO 基址）：字段读内存槽，与 emitter 的
      * 直读快路径同源。此前掉到下方 JS 物化副本：闭包字段（对象方法）读成
@@ -7140,6 +7151,29 @@ static qz_clsprop_t *qz_clsprop_own_live(int32_t clsId, int32_t sid)
     if (k < 0) return NULL;
     return g_clsprops[k].kind ? &g_clsprops[k] : NULL;
 }
+static int qz_class_is_sealed_derived(int32_t clsId)
+{
+    qz_clsstate_load(clsId);
+    qz_clsstate_t *s = qz_clsstate_of(clsId);
+    if (!s || !(s->frozen || s->sealed || s->nonext)) return 0;
+    for (int32_t i = 0; i < g_clsprops_n; i++) {
+        const qz_clsprop_t *p = &g_clsprops[i];
+        if (p->clsId == clsId && p->kind != 0 && p->c) return 0;
+    }
+    return 1;
+}
+static int qz_class_is_frozen_derived(int32_t clsId)
+{
+    qz_clsstate_load(clsId);
+    qz_clsstate_t *s = qz_clsstate_of(clsId);
+    if (!s || !(s->frozen || s->sealed || s->nonext)) return 0;
+    for (int32_t i = 0; i < g_clsprops_n; i++) {
+        const qz_clsprop_t *p = &g_clsprops[i];
+        if (p->clsId != clsId || p->kind == 0) continue;
+        if (p->c || (p->kind == 1 && p->w)) return 0;
+    }
+    return 1;
+}
 static int qz_class_name_is_internal_sid(int32_t sid) { return qz_class_name_internal(sid); }
 
 static int64_t qz_static_chain_get(int32_t clsId, int32_t nameStrId, int32_t *hit)
@@ -8869,9 +8903,9 @@ int64_t qz_guest_builtin(int32_t id, int32_t n, int64_t a0, int64_t a1,
                 return (int64_t)(((uint64_t)0x7FFC << 48) | 1u);
             }
             if (!strcmp(nm, "Object.isFrozen"))
-                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(qz_clsflag_get(cls0, 0) ? 1u : 0u));
+                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(qz_class_is_frozen_derived(cls0) ? 1u : 0u));
             if (!strcmp(nm, "Object.isSealed"))
-                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)((qz_clsflag_get(cls0, 1) || qz_clsflag_get(cls0, 0)) ? 1u : 0u));
+                return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(qz_class_is_sealed_derived(cls0) ? 1u : 0u));
             if (!strcmp(nm, "Object.isExtensible") || !strcmp(nm, "Reflect.isExtensible")) {
                 int ex = !(qz_clsflag_get(cls0, 0) || qz_clsflag_get(cls0, 1) || qz_clsflag_get(cls0, 2));
                 return (int64_t)(((uint64_t)0x7FFC << 48) | (uint32_t)(ex ? 1u : 0u));

@@ -1034,14 +1034,6 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         return;
     }
     if (ts.isElementAccessExpression(e)) {
-        const sk0 = this._symKeyName(e.argumentExpression);
-        if (sk0) {                                            // o[Symbol.iterator] ≡ o["@@iterator"]
-            const ts2 = this._expEnter();
-            this.emitTaggedExpr(e.expression); ts2 && this.m.localSet(ts2.v);
-            this._emitPropReadFromLocal(ts2.v, sk0);
-            this._expLeave();
-            return;
-        }
         // o[k]：字符串键（动态）→ 宿主 qz.get_index（POJO 按字段名表 / 宿主对象按索引）；
         //       数值键 → wasm 内存快路径（数组 dataOff + i*8）。
         const Mi = this.m, t = this._expEnter();
