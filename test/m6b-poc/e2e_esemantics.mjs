@@ -160,6 +160,12 @@ export function f(): any {
   out.push(M.n);
   return out.join("|");
 }` },
+  { name: 'p69-json-circular', fn: 'f', ts: `export function f(): any {
+  const o: any = {};
+  o.self = o;
+  try { JSON.stringify(o); return "threw-expected"; }
+  catch (e: any) { return "caught:" + (e instanceof TypeError ? 1 : 0); }
+}` },
 ];
 
 let fail = 0;

@@ -2036,18 +2036,23 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
     if (hit >= 0) {
         JSValue cached = g_pojo_cache[hit].js;
         int st = g_pojo_cache[hit].state;
+        if (st == 4) return JS_DupValue(ctx, cached);   /* 正在填充（自引用/环）→ 返回同一部分对象 */
         g_pojo_cache[hit].is_inst = is_inst;
         if (is_inst) qz_inst_obj_set_proto(ctx, cached, off);
+        g_pojo_cache[hit].state = 4;   /* 本次填充期间递归物化同一对象直接复用 */
         if (wantState == 0) {
             if (st == 0 && qz_pojo_clear_props(ctx, cached) == 0 &&
                 qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
+                g_pojo_cache[hit].state = 0;
                 g_pojo_cache[hit].sz = sz;
                 return JS_DupValue(ctx, cached);
             }
         } else if (wantState == 1) {
             if (st == 1) {
-                if (g_pojo_cache[hit].sig == sig && g_pojo_cache[hit].sz == sz)
+                if (g_pojo_cache[hit].sig == sig && g_pojo_cache[hit].sz == sz) {
+                    g_pojo_cache[hit].state = 1;
                     return JS_DupValue(ctx, cached);
+                }
             } else if (st == 0) {
                 if (qz_pojo_clear_props(ctx, cached) == 0 &&
                     qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
@@ -2061,6 +2066,7 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
         } else if (wantState == 2) {
             if (st == 2) {
                 if (qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
+                    g_pojo_cache[hit].state = 2;
                     g_pojo_cache[hit].sz = sz;
                     return JS_DupValue(ctx, cached);
                 }
@@ -2076,6 +2082,7 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
         } else { /* 仅 preventExtensions：保持既有属性可配置/可写 */
             if (st == 3) {
                 if (qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
+                    g_pojo_cache[hit].state = 3;
                     g_pojo_cache[hit].sz = sz;
                     return JS_DupValue(ctx, cached);
                 }
@@ -2096,7 +2103,16 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
     if (is_inst) qz_inst_obj_set_proto(ctx, o, off);
     if (JS_IsArray(carryKeys)) qz_pojo_keys_define(ctx, o, carryKeys);
     else JS_FreeValue(ctx, carryKeys);
+    if (g_pojo_cache_n >= QZ_POJO_CACHE_MAX) qz_pojo_cache_clear(ctx);
+    int slot = g_pojo_cache_n++;
+    g_pojo_cache[slot].off = off;
+    g_pojo_cache[slot].sz = sz;
+    g_pojo_cache[slot].state = 4;   /* 填充中：递归物化同一对象（自引用）直接复用 */
+    g_pojo_cache[slot].is_inst = is_inst;
+    g_pojo_cache[slot].sig = sig;
+    g_pojo_cache[slot].js = JS_DupValue(ctx, o);
     if (qz_pojo_fill_props(ctx, o, off, sz, is_inst) < 0) {
+        qz_pojo_cache_evict(ctx, slot);
         JS_FreeValue(ctx, o);
         return JS_NewObject(ctx);
     }
@@ -2104,14 +2120,9 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
     if (fFrozen) JS_FreezeObject(ctx, o);
     else if (fSealed) JS_SealObject(ctx, o);
     else if (fNonext) JS_PreventExtensions(ctx, o);
-    if (g_pojo_cache_n >= QZ_POJO_CACHE_MAX) qz_pojo_cache_clear(ctx);
-    g_pojo_cache[g_pojo_cache_n].off = off;
-    g_pojo_cache[g_pojo_cache_n].sz = sz;
-    g_pojo_cache[g_pojo_cache_n].state = state;
-    g_pojo_cache[g_pojo_cache_n].is_inst = is_inst;
-    g_pojo_cache[g_pojo_cache_n].sig = sig;
-    g_pojo_cache[g_pojo_cache_n].js = JS_DupValue(ctx, o);
-    g_pojo_cache_n++;
+    g_pojo_cache[slot].state = state;
+    g_pojo_cache[slot].sz = sz;
+    g_pojo_cache[slot].sig = sig;
     return o;
 }
 

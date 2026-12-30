@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T16:45:21"
+updated: "2026-12-30T16:57:47"
 ---
 
 <!-- compiled_truth -->
@@ -103,6 +103,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **Symbol.toPrimitive / 闭包 arguments / 静态类链式方法（batch 66，2026-12-30）**：guest `qz_to_primitive_default` 优先调用 `[Symbol.toPrimitive](hint)`（默认 hint="default"，返回对象/非函数抛 TypeError）；`_emitClosureCall` 对被调 lambda 标记 `_qzNeedsArgs` 时用 `_emitMethodArgsForProvider` 把全量实参写入 `__args`；guest `method_call` 的静态类分支改用 `qz_clsvalue_of` 识别所有类值而不仅是动态类表达式，修复 `M.inc().inc().get()`。`e2e_esemantics.mjs` 新增 `p66-symbol-toprimitive`、`p67-closure-arguments`、`p68-static-method-chain`（168/168）。
+
+
+
+- **POJO 物化自引用/环处理（batch 67，2026-12-30）**：`qz_pojo_materialize` 新建与缓存命中路径在填充属性前先把缓存项标记为填充中（state=4）并插入缓存，递归物化同一 offset 时直接返回同一部分对象，填充成功后再恢复状态/冻结标记；自引用对象的 `JSON.stringify` 由 QuickJS 抛 TypeError 且可被 try/catch 捕获。`e2e_esemantics.mjs` 新增 `p69-json-circular`（169/169）。
 
 
 ## Timeline
@@ -445,4 +449,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 66：实现 guest Symbol.toPrimitive；闭包包内 arguments 注入；静态类值 method_call 走 clsvalue_of；e2e 168/168"
   source: "guest_entry.c + emitter.js + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:57:47
+  kind: decision
+  summary: "guest POJO 物化注册填充中缓存项，支持自引用对象与 JSON 循环检测"
+  source: "guest_entry.c qz_pojo_materialize + e2e p69-json-circular"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:57:47
+  kind: decision
+  summary: "batch 67：POJO 物化使用 state=4 填充中缓存项解决自引用递归，json-circular 通过；e2e 169/169"
+  source: "guest_entry.c + e2e_esemantics"
   affects: [aot-cross-tier-semantics]
