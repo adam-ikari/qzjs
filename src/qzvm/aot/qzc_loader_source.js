@@ -383,20 +383,24 @@ module.exports = String.raw`(async function () {
             const item = byName.get(name.replace(/\$t$/, ""));
             if (!item) continue;
             const nameBytes = utf8.encode(item.displayName || "");
+            const srcBytes = utf8.encode(item.src || "");
             const fnLen = item.fnLen !== undefined ? item.fnLen
                 : Math.max(0, item.n - (item.synthThis ? 1 : 0) - (item.rest ? 1 : 0));
-            rows.push({ slot, item, nameBytes, fnLen });
+            rows.push({ slot, item, nameBytes, srcBytes, fnLen });
         }
         if (!rows.length) return;
         const nameTotal = rows.reduce((a, r) => a + r.nameBytes.length, 0);
-        const base = alloc(8 + rows.length * 28 + nameTotal + 8);
+        const srcTotal = rows.reduce((a, r) => a + r.srcBytes.length, 0);
+        const base = alloc(8 + rows.length * 36 + nameTotal + srcTotal + 8);
         const view = new DataView(memory.buffer);
         view.setInt32(base, 0, true);
         view.setInt32(base + 4, rows.length, true);
-        const nameStart = base + 8 + rows.length * 28;
-        let nameOff = 0;
+        const rowStart = base + 8;
+        const nameStart = rowStart + rows.length * 36;
+        const srcStart = nameStart + nameTotal;
+        let nameOff = 0, srcOff = 0;
         rows.forEach((r, i) => {
-            const ro = base + 8 + i * 28;
+            const ro = rowStart + i * 36;
             view.setInt32(ro, r.slot, true);
             view.setInt32(ro + 4, r.item.synthThis ? 1 : 0, true);
             view.setInt32(ro + 8, r.item.n, true);
@@ -404,8 +408,12 @@ module.exports = String.raw`(async function () {
             view.setInt32(ro + 16, r.fnLen, true);
             view.setInt32(ro + 20, nameStart + nameOff, true);
             view.setInt32(ro + 24, r.nameBytes.length, true);
+            view.setInt32(ro + 28, srcStart + srcOff, true);
+            view.setInt32(ro + 32, r.srcBytes.length, true);
             if (r.nameBytes.length) new Uint8Array(memory.buffer, nameStart + nameOff, r.nameBytes.length).set(r.nameBytes);
+            if (r.srcBytes.length) new Uint8Array(memory.buffer, srcStart + srcOff, r.srcBytes.length).set(r.srcBytes);
             nameOff += r.nameBytes.length;
+            srcOff += r.srcBytes.length;
         });
         ex.__set_lamsynth(base, rows.length);
     }

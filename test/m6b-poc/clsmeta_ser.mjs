@@ -132,8 +132,9 @@ export function serializeFields(L, mem, fields) {
   return base;
 }
 
-// lambda synthThis table: tells the C side which trampoline table slots receive a receiver (`this` param).
-// Layout: [slotBase:i32][count:i32] followed by count (slot:i32, synth:i32) pairs.
+// lambda synthThis table: trampoline slot metadata plus display name and source text for Function.prototype.toString.
+// Layout: [slotBase:i32][count:i32] followed by count 36-byte rows:
+// (slot, synth, n, rest, fnLen, nameOff, nameLen, srcOff, srcLen); name/src bytes follow rows.
 export function serializeLamSynth(L, mem, lamMeta, trampSlots) {
   if (!lamMeta || !trampSlots) return 0;
   const byName = new Map(Object.values(lamMeta).filter(Boolean).map(m => [m.name, m]));
@@ -142,27 +143,36 @@ export function serializeLamSynth(L, mem, lamMeta, trampSlots) {
     const meta = byName.get(fname.replace(/\$t$/, ''));
     if (!meta) continue;
     const nameBuf = Buffer.from(meta.displayName || '', 'utf8');
+    const srcBuf = Buffer.from(meta.src || '', 'utf8');
     const fnLen = meta.fnLen !== undefined ? meta.fnLen : Math.max(0, meta.n - (meta.synthThis ? 1 : 0) - (meta.rest ? 1 : 0));
-    rows.push({ slot, meta, nameBuf, fnLen });
+    rows.push({ slot, meta, nameBuf, srcBuf, fnLen });
   }
   if (!rows.length) return 0;
   const nameBytes = rows.reduce((a, r) => a + r.nameBuf.length, 0);
-  const base = L.alloc(8 + rows.length * 28 + nameBytes + 8);
+  const srcBytes = rows.reduce((a, r) => a + r.srcBuf.length, 0);
+  const rowBase = base => base + 8;
+  const nameBase = base => rowBase(base) + rows.length * 36;
+  const srcBase = base => nameBase(base) + nameBytes;
+  const base = L.alloc(8 + rows.length * 36 + nameBytes + srcBytes + 8);
   const v = new DataView(mem.buffer);
   v.setInt32(base, 0, true);
   v.setInt32(base + 4, rows.length, true);
-  let nameOff = 0;
+  let nameOff = 0, srcOff = 0;
   rows.forEach((r, i) => {
-    const ro = base + 8 + i * 28;
+    const ro = rowBase(base) + i * 36;
     v.setInt32(ro, r.slot, true);
     v.setInt32(ro + 4, r.meta.synthThis ? 1 : 0, true);
     v.setInt32(ro + 8, r.meta.n, true);
     v.setInt32(ro + 12, r.meta.rest ? 1 : 0, true);
     v.setInt32(ro + 16, r.fnLen, true);
-    v.setInt32(ro + 20, base + 8 + rows.length * 28 + nameOff, true);
+    v.setInt32(ro + 20, nameBase(base) + nameOff, true);
     v.setInt32(ro + 24, r.nameBuf.length, true);
-    if (r.nameBuf.length) new Uint8Array(mem.buffer, base + 8 + rows.length * 28 + nameOff, r.nameBuf.length).set(r.nameBuf);
+    v.setInt32(ro + 28, srcBase(base) + srcOff, true);
+    v.setInt32(ro + 32, r.srcBuf.length, true);
+    if (r.nameBuf.length) new Uint8Array(mem.buffer, nameBase(base) + nameOff, r.nameBuf.length).set(r.nameBuf);
+    if (r.srcBuf.length) new Uint8Array(mem.buffer, srcBase(base) + srcOff, r.srcBuf.length).set(r.srcBuf);
     nameOff += r.nameBuf.length;
+    srcOff += r.srcBuf.length;
   });
   L.__set_lamsynth(base, rows.length);
   return base;
