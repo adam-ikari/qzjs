@@ -2632,11 +2632,13 @@ Emitter.prototype._emitDestructuringAssign = function (left, rhsLocal) {
     const M = this.m;
     if (ts.isArrayLiteralExpression(left)) {
         {   // 非 wasm 数组/字符串 → 迭代协议收集（同绑定解构，否则可迭代源按下标读得 undefined）
+            const spreadL = left.elements.some(el => ts.isSpreadElement(el));
+            const limL = spreadL ? -1 : left.elements.length;
             M.localGet(rhsLocal); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffbn); M.i64Eq();
             M.localGet(rhsLocal); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffan); M.i64Eq();
             M.i32Or(); M.i32Eqz();
             M.ifBlock("void");
-            M.localGet(rhsLocal); M.call("qz.iter_array"); M.localSet(rhsLocal);
+            M.localGet(rhsLocal); M.i32Const(limL); M.call("qz.iter_array_n"); M.localSet(rhsLocal);
             M.end();
         }
         let i = 0;
