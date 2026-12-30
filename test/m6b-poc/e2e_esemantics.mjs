@@ -160,6 +160,60 @@ export function f(): any {
   out.push(M.n);
   return out.join("|");
 }` },
+  { name: 'p69-json-circular', fn: 'f', ts: `export function f(): any {
+  const o: any = {};
+  o.self = o;
+  try { JSON.stringify(o); return "threw-expected"; }
+  catch (e: any) { return "caught:" + (e instanceof TypeError ? 1 : 0); }
+}` },
+  { name: 'p70-class-expr-typeof', fn: 'f', ts: `export function f(): any {
+  const C: any = class { v: any = 10; };
+  return new C().v + "|" + typeof C;
+}` },
+  { name: 'p71-optional-chain-receiver', fn: 'f', ts: `export function f(): any {
+  const out: any = [];
+  const o: any = { fn: (x: any) => x * 2, nested: { fn2: (x: any) => x + 1 } };
+  out.push(o.fn?.(5), o.missing?.(5));
+  out.push(o.nested?.fn2?.(10), o.missing?.fn2?.(10));
+  out.push(o.fn?.(o.nested?.fn2?.(3)));
+  const arr: any = [1, 2];
+  out.push(arr?.[0], arr?.[5]);
+  out.push(arr?.map?.((x: any) => x * 10).join(","));
+  return out.join("|");
+}` },
+  { name: 'p72-custom-symbol-iterator', fn: 'f', ts: `export function f(): any {
+  const range: any = {
+    from: 1, to: 3,
+    [Symbol.iterator]() {
+      let cur = this.from, last = this.to;
+      return { next: () => cur <= last ? { value: cur++, done: false } : { value: undefined, done: true } };
+    }
+  };
+  const out: any = [];
+  out.push([...range].join(","));
+  out.push(Array.from(range).join(","));
+  let sum = 0;
+  for (const v of range) sum += v;
+  out.push(sum);
+  return out.join("|");
+}` },
+  { name: 'p73-spread-getters-order', fn: 'f', ts: `export function f(): any {
+  let reads = 0;
+  const src: any = { get a(): any { reads++; return 1; }, b: 2 };
+  const copy: any = { ...src };
+  const o: any = {};
+  const keys: any = ["z", "y", "x"];
+  for (const k of keys) o[k] = k.toUpperCase();
+  delete o.y;
+  o.y2 = "!";
+  const { a, ...rest } = { a: 1, b: 2, c: 3 };
+  const merged: any = { ...rest, d: 4 };
+  return [
+    reads, copy.a, copy.b, Object.keys(copy).join(","),
+    Object.keys(o).join(","), JSON.stringify(o),
+    a, Object.keys(rest).join(","), JSON.stringify(merged), Object.keys(merged).join(",")
+  ].join("|");
+}` },
 ];
 
 let fail = 0;

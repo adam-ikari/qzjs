@@ -713,6 +713,15 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         M.localGet(this.scratch); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffdn); M.i64Eq();   // 宿主对象 → "object"
         M.i32Or();
         M.ifBlock("i64");
+        M.localGet(this.scratch); M.i64Const(48n); M.i64ShrU(); M.i64Const(0x7ffen); M.i64Eq();
+        M.ifBlock("i64");
+        M.localGet(this.scratch); M.call("qz.is_clsvalue");
+        M.ifBlock("i64");
+        this._emitStrLitHandle("function");
+        M.else_();
+        this._emitStrLitHandle("object");
+        M.end();
+        M.else_();
         // 0x7FF9|0 → "undefined"（null 亦映射 0x7FF9|0；JS typeof null="object" —— null 字面量
         // 由 emitTaggedExpr 直接产 0x7FF9|0，与 undefined 同表示，故 null 也报 "undefined"。
         // 已知限制：null/undefined 句柄不区分（表示层统一），typeof 优先报 "undefined"。）
@@ -737,6 +746,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
         M.end();
         M.else_();
         this._emitStrLitHandle("object");
+        M.end();
         M.end();
         M.end();
         M.else_();
@@ -851,6 +861,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
                     Ma.i32Or();
                     Ma.i32Const((this.usesDynAcc || this.usesNonEnumProps) ? 0 : 1); Ma.i32And();   // defineProperty / Error 子类非枚举属性 → 一律走 obj_merge
                     Ma.localGet(ta.w); Ma.call("qz.is_clsvalue"); Ma.i32Eqz(); Ma.i32And();          // 类值（同 tag 0x7FFE）不可按实例内存槽合并
+                    if (this._emitNotMemBase(ta.w)) { Ma.i32Eqz(); Ma.i32And(); }                     // 句柄表对象/数组不可按内存槽合并
                     Ma.ifBlock("void");
                     // 槽级合并：仅当源槽≠undefined 才写入（JS：后展开段只覆盖其自有键；undefined 槽不覆盖）
                     // 槽 0（偏移 8 = __cls）是类/写保护标记，不是用户字段；复制从偏移 16 起，否则源冻结标志会抄进 dst
@@ -1187,17 +1198,37 @@ Emitter.prototype.emitTaggedExpr = function (e) {
     if (ts.isNewExpression(e)) { this._emitNewCall(e); return; }
     if (ts.isCallExpression(e) && e.questionDotToken) {
         const M = this.m, t = this._expEnter();
+        const px = e.expression;
+        const emitInvoke = (recv) => {
+            M.localGet(t.v);
+            for (let i = 0; i < 4; i++) { if (i < e.arguments.length) this.emitTaggedExpr(e.arguments[i]); else this._emitUndefined(); }
+            this._emitUndefined();                                // 第 6 参（溢出实参）：可选调用不打包
+            if (recv) M.localGet(recv); else this._emitUndefined(); // 第 7 参（recv）
+            M.call("qz.call_value");
+            this._emitErrCheck();
+        };
+        if (ts.isPropertyAccessExpression(px)) {
+            this.emitTaggedExpr(px.expression); M.localSet(t.y);  // recv（只求值一次）
+            if (px.questionDotToken) {
+                M.localGet(t.y); M.call("qz.is_nullish");
+                M.ifBlock("i64"); this._emitUndefined(); M.else_();
+            }
+            if (px.name.text === "length") this._emitLengthOf(t.y); else this._emitPropReadFromLocal(t.y, px.name.text);
+            M.localSet(t.v);
+            M.localGet(t.v); M.call("qz.is_nullish");
+            M.ifBlock("i64"); this._emitUndefined(); M.else_();
+            emitInvoke(t.y);
+            M.end();
+            if (px.questionDotToken) M.end();
+            this._expLeave();
+            return;
+        }
         this.emitTaggedExpr(e.expression); M.localSet(t.v);        // 被调值（只求值一次）
         M.localGet(t.v); M.call("qz.is_nullish");
         M.ifBlock("i64");
         this._emitUndefined();
         M.else_();
-        M.localGet(t.v);
-        for (let i = 0; i < 4; i++) { if (i < e.arguments.length) this.emitTaggedExpr(e.arguments[i]); else this._emitUndefined(); }
-        this._emitUndefined();                                    // 第 6 参（溢出实参）：可选调用不打包
-        this._emitUndefined();                                    // 第 7 参（recv）
-        M.call("qz.call_value");
-        this._emitErrCheck();
+        emitInvoke(null);
         M.end();
         this._expLeave();
         return;

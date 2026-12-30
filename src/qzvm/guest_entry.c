@@ -1928,7 +1928,6 @@ static int qz_pojo_fill_props(JSContext *ctx, JSValue o, uint32_t off, int32_t s
                     if (arc < 0) { JS_FreeValue(ctx, keys); return -1; }
                     continue;
                 }
-                if (am && am->has_extra) { JS_FreeCString(ctx, es); JS_FreeValue(ctx, e); continue; }
             }
             int matched = 0;
             for (int32_t i = 0; i < count && es; i++) {
@@ -1995,7 +1994,12 @@ static int qz_pojo_clear_props(JSContext *ctx, JSValue o)
         return -1;
     }
     int ok = 0;
+    JSAtom keysAtom = qz_pojo_keys_atom(ctx);
     for (uint32_t i = 0; i < n; i++) {
+        if (keysAtom != JS_ATOM_NULL && tab[i].atom == keysAtom) {
+            JS_FreeAtom(ctx, tab[i].atom);
+            continue;   /* 保留隐藏键序名单，跨缓存刷新延续插入序 */
+        }
         if (ok == 0) {
             int del = JS_DeleteProperty(ctx, o, tab[i].atom, 0);
             if (del < 0) { JS_FreeValue(ctx, JS_GetException(ctx)); ok = -1; }
@@ -2036,18 +2040,23 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
     if (hit >= 0) {
         JSValue cached = g_pojo_cache[hit].js;
         int st = g_pojo_cache[hit].state;
+        if (st == 4) return JS_DupValue(ctx, cached);   /* 正在填充（自引用/环）→ 返回同一部分对象 */
         g_pojo_cache[hit].is_inst = is_inst;
         if (is_inst) qz_inst_obj_set_proto(ctx, cached, off);
+        g_pojo_cache[hit].state = 4;   /* 本次填充期间递归物化同一对象直接复用 */
         if (wantState == 0) {
             if (st == 0 && qz_pojo_clear_props(ctx, cached) == 0 &&
                 qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
+                g_pojo_cache[hit].state = 0;
                 g_pojo_cache[hit].sz = sz;
                 return JS_DupValue(ctx, cached);
             }
         } else if (wantState == 1) {
             if (st == 1) {
-                if (g_pojo_cache[hit].sig == sig && g_pojo_cache[hit].sz == sz)
+                if (g_pojo_cache[hit].sig == sig && g_pojo_cache[hit].sz == sz) {
+                    g_pojo_cache[hit].state = 1;
                     return JS_DupValue(ctx, cached);
+                }
             } else if (st == 0) {
                 if (qz_pojo_clear_props(ctx, cached) == 0 &&
                     qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
@@ -2061,6 +2070,7 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
         } else if (wantState == 2) {
             if (st == 2) {
                 if (qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
+                    g_pojo_cache[hit].state = 2;
                     g_pojo_cache[hit].sz = sz;
                     return JS_DupValue(ctx, cached);
                 }
@@ -2076,6 +2086,7 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
         } else { /* 仅 preventExtensions：保持既有属性可配置/可写 */
             if (st == 3) {
                 if (qz_pojo_fill_props(ctx, cached, off, sz, is_inst) == 0) {
+                    g_pojo_cache[hit].state = 3;
                     g_pojo_cache[hit].sz = sz;
                     return JS_DupValue(ctx, cached);
                 }
@@ -2096,7 +2107,16 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
     if (is_inst) qz_inst_obj_set_proto(ctx, o, off);
     if (JS_IsArray(carryKeys)) qz_pojo_keys_define(ctx, o, carryKeys);
     else JS_FreeValue(ctx, carryKeys);
+    if (g_pojo_cache_n >= QZ_POJO_CACHE_MAX) qz_pojo_cache_clear(ctx);
+    int slot = g_pojo_cache_n++;
+    g_pojo_cache[slot].off = off;
+    g_pojo_cache[slot].sz = sz;
+    g_pojo_cache[slot].state = 4;   /* 填充中：递归物化同一对象（自引用）直接复用 */
+    g_pojo_cache[slot].is_inst = is_inst;
+    g_pojo_cache[slot].sig = sig;
+    g_pojo_cache[slot].js = JS_DupValue(ctx, o);
     if (qz_pojo_fill_props(ctx, o, off, sz, is_inst) < 0) {
+        qz_pojo_cache_evict(ctx, slot);
         JS_FreeValue(ctx, o);
         return JS_NewObject(ctx);
     }
@@ -2104,14 +2124,9 @@ static JSValue qz_pojo_materialize(JSContext *ctx, uint32_t off, int is_inst)
     if (fFrozen) JS_FreezeObject(ctx, o);
     else if (fSealed) JS_SealObject(ctx, o);
     else if (fNonext) JS_PreventExtensions(ctx, o);
-    if (g_pojo_cache_n >= QZ_POJO_CACHE_MAX) qz_pojo_cache_clear(ctx);
-    g_pojo_cache[g_pojo_cache_n].off = off;
-    g_pojo_cache[g_pojo_cache_n].sz = sz;
-    g_pojo_cache[g_pojo_cache_n].state = state;
-    g_pojo_cache[g_pojo_cache_n].is_inst = is_inst;
-    g_pojo_cache[g_pojo_cache_n].sig = sig;
-    g_pojo_cache[g_pojo_cache_n].js = JS_DupValue(ctx, o);
-    g_pojo_cache_n++;
+    g_pojo_cache[slot].state = state;
+    g_pojo_cache[slot].sz = sz;
+    g_pojo_cache[slot].sig = sig;
     return o;
 }
 
@@ -4274,6 +4289,20 @@ void qz_guest_spread_order(int64_t dst, int64_t src)
                 if (es && !skip) qz_note_key(ctx, d, es, elen);
                 JS_FreeCString(ctx, es);
                 JS_FreeValue(ctx, e);
+            }
+        } else {
+            JSPropertyEnum *tab = NULL;
+            uint32_t n = 0;
+            if (JS_GetOwnPropertyNames(ctx, &tab, &n, s, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+                for (uint32_t i = 0; i < n; i++) {
+                    JSValue kv = JS_AtomToValue(ctx, tab[i].atom);
+                    size_t elen = 0;
+                    const char *es = JS_ToCStringLen(ctx, &elen, kv);
+                    if (es) { qz_note_key(ctx, d, es, elen); JS_FreeCString(ctx, es); }
+                    JS_FreeValue(ctx, kv);
+                    JS_FreeAtom(ctx, tab[i].atom);
+                }
+                js_free(ctx, tab);
             }
         }
         JS_FreeValue(ctx, arr);
@@ -8472,11 +8501,18 @@ void qz_guest_object_set_method(int64_t obj, int32_t nameStrId, int64_t slot)
 __attribute__((export_name("object_set_method_key")))
 void qz_guest_object_set_method_key(int64_t obj, int64_t key, int64_t slot)
 {
-    (void)obj; (void)key; (void)slot;
     JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
-    if (ctx) qz_set_throw(ctx, JS_NewTypeError(ctx,
-        "in-module 档不支持对象字面量计算键名方法（Symbol.iterator 等）；"
-        "改为具名函数赋值或类方法，或在独立档（JS 宿主）运行"));
+    if (!ctx) return;
+    JSValue o = qz_tojs(ctx, obj);
+    JSValue k = qz_tojs(ctx, key);
+    JSAtom a = JS_ValueToAtom(ctx, k);
+    if (a != JS_ATOM_NULL) {
+        JSValue fn = qz_closure_materialize(ctx, (uint32_t)slot);
+        if (JS_SetProperty(ctx, o, a, fn) < 0) qz_set_throw(ctx, JS_GetException(ctx));
+        JS_FreeAtom(ctx, a);
+    }
+    JS_FreeValue(ctx, k);
+    JS_FreeValue(ctx, o);
 }
 
 /* ── M6b: 内建全局分派（builtin 系列 + instanceof 内建） ─────────────

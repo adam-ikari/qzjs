@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T16:45:21"
+updated: "2026-12-30T17:21:22"
 ---
 
 <!-- compiled_truth -->
@@ -103,6 +103,22 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **Symbol.toPrimitive / 闭包 arguments / 静态类链式方法（batch 66，2026-12-30）**：guest `qz_to_primitive_default` 优先调用 `[Symbol.toPrimitive](hint)`（默认 hint="default"，返回对象/非函数抛 TypeError）；`_emitClosureCall` 对被调 lambda 标记 `_qzNeedsArgs` 时用 `_emitMethodArgsForProvider` 把全量实参写入 `__args`；guest `method_call` 的静态类分支改用 `qz_clsvalue_of` 识别所有类值而不仅是动态类表达式，修复 `M.inc().inc().get()`。`e2e_esemantics.mjs` 新增 `p66-symbol-toprimitive`、`p67-closure-arguments`、`p68-static-method-chain`（168/168）。
+
+
+
+- **POJO 物化自引用/环处理（batch 67，2026-12-30）**：`qz_pojo_materialize` 新建与缓存命中路径在填充属性前先把缓存项标记为填充中（state=4）并插入缓存，递归物化同一 offset 时直接返回同一部分对象，填充成功后再恢复状态/冻结标记；自引用对象的 `JSON.stringify` 由 QuickJS 抛 TypeError 且可被 try/catch 捕获。`e2e_esemantics.mjs` 新增 `p69-json-circular`（169/169）。
+
+
+
+- **typeof 动态类值 + 可选链调用接收者（batch 67，2026-12-30）**：`typeof` 的 0x7FFE 分支用 `qz.is_clsvalue` 区分类值（"function"）与实例（"object"）；可选调用 `o.m?.(...)`/`o.nested?.fn2?.(...)` 对属性访问求值接收者一次并通过 `qz.call_value` 第 7 参传入 `this`，修复 `arr?.map?.(...)`。e2e 新增 `p70-class-expr-typeof`、`p71-optional-chain-receiver`（171/171），corpus15 对应用例清零。
+
+
+
+- **对象字面量计算键方法（batch 67，2026-12-30）**：`qz_guest_object_set_method_key` 不再抛错，改为把 `qz_closure_materialize` 包装的闭包经 `JS_ValueToAtom` 写到宿主对象，支持 `[Symbol.iterator]()` 自定义迭代器；corpus7 `iter-custom-symbol`、corpus15 `iterator-custom-object` 通过。新增 `p72-custom-symbol-iterator`（e2e 172/172）。
+
+
+
+- **对象展开与 POJO 键序（batch 68，2026-12-30）**：`{...src}` 展开对句柄表对象（0x7FF9 低 32 位 < arena 基址）改走 `qz.obj_merge`，不再按内存槽复制（修复 spread getter 不触发/复制全字段）；`qz_pojo_clear_props` 保留隐藏键序 Symbol，`qz_pojo_fill_props` 的键名单循环不再跳过 extra 键（按名单顺序落属性），`spread_order` 无隐藏名单时回退自有可枚举键枚举。修复 corpus11 `prop-order-runtime-keys`/`rest-spread-objects`、corpus `num-to-string-radix-obj`、corpus18 `spread-getters`（除数组元素身份相等）；新增 `p73-spread-getters-order`（e2e 173/173）。
 
 
 ## Timeline
@@ -445,4 +461,52 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 66：实现 guest Symbol.toPrimitive；闭包包内 arguments 注入；静态类值 method_call 走 clsvalue_of；e2e 168/168"
   source: "guest_entry.c + emitter.js + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:57:47
+  kind: decision
+  summary: "guest POJO 物化注册填充中缓存项，支持自引用对象与 JSON 循环检测"
+  source: "guest_entry.c qz_pojo_materialize + e2e p69-json-circular"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T16:57:47
+  kind: decision
+  summary: "batch 67：POJO 物化使用 state=4 填充中缓存项解决自引用递归，json-circular 通过；e2e 169/169"
+  source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:01:55
+  kind: decision
+  summary: "guest POJO 自引用物化；typeof 动态类值；可选链调用接收者"
+  source: "guest_entry.c + tagged.js + e2e p69-p71"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:01:55
+  kind: decision
+  summary: "batch 67：POJO 物化 state=4 环处理；typeof 类值 function；可选调用传 recv；e2e 171/171"
+  source: "guest_entry.c + tagged.js + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:04:23
+  kind: decision
+  summary: "guest 支持对象字面量计算键方法（[Symbol.iterator]）"
+  source: "guest_entry.c object_set_method_key + e2e p72"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:04:23
+  kind: decision
+  summary: "batch 67：实现 object_set_method_key，自定义 Symbol.iterator 迭代器通过；e2e 172/172"
+  source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:21:22
+  kind: decision
+  summary: "对象展开走 obj_merge/键序名单保留/extra 键按名单物化"
+  source: "guest_entry.c + tagged.js + e2e p73"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:21:22
+  kind: decision
+  summary: "batch 68：修复对象展开 getter 与动态键序（spread_order fallback、clear_props 保留键序符号、fill_props 按名单含 extras）；e2e 173/173"
+  source: "guest_entry.c + tagged.js + e2e_esemantics"
   affects: [aot-cross-tier-semantics]
