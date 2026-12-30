@@ -476,8 +476,10 @@ function compileTS(input, outWasm, opts = {}) {
             if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression)
                 && n.expression.expression.text === "Object" && /^(freeze|seal|preventExtensions)$/.test(n.expression.name.text)) usesFreeze = true;
             if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression)
-                && /^(Object|Reflect)$/.test(n.expression.expression.text) && n.expression.name.text === "setPrototypeOf") usesProto = true;
+                && /^(Object|Reflect)$/.test(n.expression.expression.text)
+                && /^(setPrototypeOf|getPrototypeOf)$/.test(n.expression.name.text)) usesProto = true;
             if ((ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) && n.name && ts.isIdentifier(n.name) && n.name.text === "__proto__") usesProto = true;
+            if (ts.isPropertyAccessExpression(n) && (n.name.text === "prototype" || n.name.text === "isPrototypeOf")) usesProto = true;
             if (ts.isPropertyAccessExpression(n)) push(n.name.text);
             else if (ts.isPropertyAssignment(n) || ts.isPropertyDeclaration(n)) push(n.name.text);
             else if (ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) push(n.name.text);

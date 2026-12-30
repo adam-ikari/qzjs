@@ -50,6 +50,7 @@ const corpus = [
   ...require('../../test/aot-corpus/audit_corpus55.js'),
   ...require('../../test/aot-corpus/audit_corpus56.js'),
   ...require('../../test/aot-corpus/audit_corpus57.js'),
+  ...require('../../test/aot-corpus/audit_corpus58.js'),
   { name: 'pojo-identity', fn: 'f', ts: `export function f(): any {
   const a: any = { x: 1 }, b: any = { x: 1 };
   const m: any = new Map();
