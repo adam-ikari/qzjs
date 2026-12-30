@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T19:39:27"
+updated: "2026-12-30T20:15:41"
 ---
 
 <!-- compiled_truth -->
@@ -632,5 +632,17 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 - time: 2026-12-30T19:39:27
   kind: decision
   summary: "Guest BigInt binop evaluates JS operators via QuickJS helper; Reflect.construct class values delegate to new_dynamic."
+  source: src/qzvm/guest_entry.c
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T20:15:41
+  kind: decision
+  summary: "Batch 77: reserve guest handle slot 2 so array holes do not alias host objects"
+  source: CHANGELOG batch77
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T20:15:41
+  kind: decision
+  summary: "Guest handle allocation starts at 3; 0x7FF9|2 is HOLE (decodes as undefined, excluded from strict-equality table detection)."
   source: src/qzvm/guest_entry.c
   affects: [aot-cross-tier-semantics]

@@ -871,7 +871,7 @@ int64_t qz_guest_add(int64_t a, int64_t b)
  * PoC 简化: static array + 不释放（泄漏接受）；refcount + 生命周期管理完整落地工程。 */
 #define QZ_MAX_HANDLES 65536
 static JSValue g_handles[QZ_MAX_HANDLES];
-static int g_handle_count = 2;   /* 槽 0=undefined / 1=null（emitter 固定约定），真实句柄从 2 起 */
+static int g_handle_count = 3;   /* 槽 0=undefined / 1=null / 2=HOLE（emitter 固定约定），真实句柄从 3 起 */
 
 /* ── M6b: toJS/ret C 最小版（112 原语基础——统一 NaN-box 编解码）────────── */
 /* toJS(b): i64 NaN-box → JSValue。数值(f64 位型) → JS_NewFloat64;
@@ -2241,9 +2241,9 @@ static JSValue qz_tojs(JSContext *ctx, int64_t b)
         return JS_NewStringLen(ctx, mem + 4, len);
     }
     if (tag == 0x7FFC) return JS_NewBool(ctx, (int)(b & 1));  /* 布尔句柄 */
-    if (tag == 0x7FF9) {  /* handle table；idx 0=undefined / 1=null 固定槽（emitter 约定）*/
+    if (tag == 0x7FF9) {  /* handle table；idx 0=undefined / 1=null / 2=HOLE 固定槽（emitter 约定）*/
         uint32_t idx = (uint32_t)(b & 0xFFFFFFFF);
-        if (idx == 0) return JS_UNDEFINED;
+        if (idx == 0 || idx == 2) return JS_UNDEFINED;
         if (idx == 1) return JS_NULL;
         if (idx >= QZ_POJO_MIN_OFF) return qz_pojo_materialize(ctx, idx, 0);   /* in-module POJO（句柄表索引不可能这么大）*/
         if (idx < (uint32_t)g_handle_count) return JS_DupValue(ctx, g_handles[idx]);
@@ -2747,8 +2747,8 @@ static int qz_strict_eq(JSContext *ctx, int64_t a, int64_t b)
      * WeakRef(o).deref() 的 0x7FF9 句柄）也要物化后按 JS 引用比较，缓存保证同一
      * 内存对象得到同一 JS 对象（同 tag 两个内存对象仍可按偏移直比）。
      * 闭包 0x7FFF 不可物化，不在此列。 */
-    int aTab = (ta == 0x7FFD) || (ta == 0x7FF9 && (uint32_t)ua >= 2 && (uint32_t)ua < QZ_POJO_MIN_OFF);
-    int bTab = (tb == 0x7FFD) || (tb == 0x7FF9 && (uint32_t)ub >= 2 && (uint32_t)ub < QZ_POJO_MIN_OFF);
+    int aTab = (ta == 0x7FFD) || (ta == 0x7FF9 && (uint32_t)ua >= 3 && (uint32_t)ua < QZ_POJO_MIN_OFF);
+    int bTab = (tb == 0x7FFD) || (tb == 0x7FF9 && (uint32_t)ub >= 3 && (uint32_t)ub < QZ_POJO_MIN_OFF);
     int aMem = qz_is_mem_obj(a), bMem = qz_is_mem_obj(b);
     if ((aTab && bTab) || (aTab && bMem) || (bTab && aMem) || (aMem && bMem && ta != tb)) {
         JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);

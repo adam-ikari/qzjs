@@ -316,6 +316,14 @@ export function f(): any {
   const obj: any = Reflect.construct(P, [3, 4]);
   return [obj.a, obj.b, obj.sum(), obj instanceof P].join("|");
 }` },
+  { name: 'p87-spread-accessor-object-identity', fn: 'f', ts: `export function f(): any {
+  let reads = 0;
+  const src: any = { get a(): any { reads++; return 1; }, b: 2 };
+  const out: any = [];
+  const arr: any = [...[src]];
+  const copy: any = { ...src };
+  return [arr.length, arr[0] === src, arr[0] === undefined, copy.a, copy.b, reads].join("|");
+}` },
 ];
 
 let fail = 0;
