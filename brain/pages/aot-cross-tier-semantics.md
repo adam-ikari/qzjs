@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T19:02:17"
+updated: "2026-12-30T19:12:04"
 ---
 
 <!-- compiled_truth -->
@@ -138,6 +138,9 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - Batch 73 (2026-12-30): object spread/assign now boxes primitive string sources (`obj_merge`) and routes >4-arg `Object.assign` with a memory target through memory merges (`builtin_spread`); dynamic rest closures with <4 args pack provided slots; array spread converts holes to undefined; fast push/pop sync cached JS arrays (`arr_cache_push`/`arr_cache_pop`) so `values()` iterators stay live; guest missing method lookups throw TypeError. Fixes corpus13/25/30/33/37 cases; e2e_esemantics 182/182.
+
+
+- Batch 74 (2026-12-30): guest `instanceof_op`/`instanceof_dyn` now dispatch static `Symbol.hasInstance` (`@@hasInstance`) methods along the class chain and check JS prototype chains for host-object receivers (`B.prototype instanceof A`). Fixes corpus27 `instanceof-custom-hasinstance` and corpus35 `static-inherit-super`; e2e_esemantics 183/183.
 
 
 ## Timeline
@@ -588,4 +591,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Align guest object spread/assign primitive sources and >4-arg target writeback; pack rest arrays for small-arity dynamic closures; preserve live array iteration cache; throw TypeError for missing host methods."
   source: "src/qzvm/guest_entry.c, src/qzvm/aot/emit/tagged.js, test/m6b-poc/e2e_esemantics.mjs"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T19:12:03
+  kind: decision
+  summary: "Batch 74: class Symbol.hasInstance dispatch and prototype-chain instanceof in guest"
+  source: PR batch74
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T19:12:04
+  kind: decision
+  summary: "Dispatch class static @@hasInstance before class-chain checks and fall back to host-object prototype-chain checks in guest instanceof paths."
+  source: src/qzvm/guest_entry.c
   affects: [aot-cross-tier-semantics]
