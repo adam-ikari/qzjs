@@ -212,7 +212,7 @@ class Emitter {
             }
         };
         const walk = (n) => {
-            if (ts.isClassDeclaration(n)) { if (n.name && !this._inModuleLink) names.push(n.name.text); return; }   // 函数内 class 声明名是局部（JS 档每求值物化 clone；C 档仍提升）
+            if (ts.isClassDeclaration(n)) { if (n.name) names.push(n.name.text); return; }   // 函数内 class 声明名是局部（每求值物化 clone）
             if (ts.isClassExpression(n)) return;
             if (ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)
                 || ts.isConstructorDeclaration(n)) return;                     // 对象字面量方法/访问器同理（各自编译为独立闭包）
@@ -2353,7 +2353,7 @@ class Emitter {
             const _dynNode = parent ? parent.expression : null;
             const _isDynParent = !!_dynNode && !(ts.isIdentifier(_dynNode)
                 && ((this.classes.has(this._className(_dynNode.text)) && this._isClassValueIdent(_dynNode)) || this._isBuiltinIdent(_dynNode)));   // a shadowing local -> runtime parent (dynamic)
-            const clsExprSupported = (_isClsExpr || _isNestedDecl) && !_isTopAlias && !this._inModuleLink && !_isDynParent
+            const clsExprSupported = (_isClsExpr || _isNestedDecl) && !_isTopAlias && !_isDynParent
                 && !staticFields.some(f => f.name.startsWith("#"));   // 嵌套 class 声明与类表达式同：每求值 clone + env + sei 静态初始化
             /* 静态块是否**写模块级外部绑定**（赋值目标基名在 declaredNames 但非捕获名，如 TDZ 的 `C2.x = n`）→ 该来源不安全。
              * 纯 lambda/局部声明块（closure）不写外部 → 安全，可并入捕获 env。 */
