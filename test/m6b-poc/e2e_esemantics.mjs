@@ -166,6 +166,21 @@ export function f(): any {
   try { JSON.stringify(o); return "threw-expected"; }
   catch (e: any) { return "caught:" + (e instanceof TypeError ? 1 : 0); }
 }` },
+  { name: 'p70-class-expr-typeof', fn: 'f', ts: `export function f(): any {
+  const C: any = class { v: any = 10; };
+  return new C().v + "|" + typeof C;
+}` },
+  { name: 'p71-optional-chain-receiver', fn: 'f', ts: `export function f(): any {
+  const out: any = [];
+  const o: any = { fn: (x: any) => x * 2, nested: { fn2: (x: any) => x + 1 } };
+  out.push(o.fn?.(5), o.missing?.(5));
+  out.push(o.nested?.fn2?.(10), o.missing?.fn2?.(10));
+  out.push(o.fn?.(o.nested?.fn2?.(3)));
+  const arr: any = [1, 2];
+  out.push(arr?.[0], arr?.[5]);
+  out.push(arr?.map?.((x: any) => x * 10).join(","));
+  return out.join("|");
+}` },
 ];
 
 let fail = 0;

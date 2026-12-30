@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-30T16:57:47"
+updated: "2026-12-30T17:01:55"
 ---
 
 <!-- compiled_truth -->
@@ -107,6 +107,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
 
 
 - **POJO 物化自引用/环处理（batch 67，2026-12-30）**：`qz_pojo_materialize` 新建与缓存命中路径在填充属性前先把缓存项标记为填充中（state=4）并插入缓存，递归物化同一 offset 时直接返回同一部分对象，填充成功后再恢复状态/冻结标记；自引用对象的 `JSON.stringify` 由 QuickJS 抛 TypeError 且可被 try/catch 捕获。`e2e_esemantics.mjs` 新增 `p69-json-circular`（169/169）。
+
+
+
+- **typeof 动态类值 + 可选链调用接收者（batch 67，2026-12-30）**：`typeof` 的 0x7FFE 分支用 `qz.is_clsvalue` 区分类值（"function"）与实例（"object"）；可选调用 `o.m?.(...)`/`o.nested?.fn2?.(...)` 对属性访问求值接收者一次并通过 `qz.call_value` 第 7 参传入 `this`，修复 `arr?.map?.(...)`。e2e 新增 `p70-class-expr-typeof`、`p71-optional-chain-receiver`（171/171），corpus15 对应用例清零。
 
 
 ## Timeline
@@ -461,4 +465,16 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "batch 67：POJO 物化使用 state=4 填充中缓存项解决自引用递归，json-circular 通过；e2e 169/169"
   source: "guest_entry.c + e2e_esemantics"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:01:55
+  kind: decision
+  summary: "guest POJO 自引用物化；typeof 动态类值；可选链调用接收者"
+  source: "guest_entry.c + tagged.js + e2e p69-p71"
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-30T17:01:55
+  kind: decision
+  summary: "batch 67：POJO 物化 state=4 环处理；typeof 类值 function；可选调用传 recv；e2e 171/171"
+  source: "guest_entry.c + tagged.js + e2e_esemantics"
   affects: [aot-cross-tier-semantics]
