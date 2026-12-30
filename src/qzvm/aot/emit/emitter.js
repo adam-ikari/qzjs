@@ -1402,7 +1402,10 @@ class Emitter {
             this._expLeave();
             return;
         }
-        if (cp) {
+        const calleeNeedsArgs = !!(this._fnNodes && this._fnNodes.get(fn) && this._fnNodes.get(fn)._qzNeedsArgs);
+        if (calleeNeedsArgs) {
+            this._emitMethodArgsForProvider(args, cp0raw || (this._fnNodes.get(fn) && this._fnNodes.get(fn).parameters));
+        } else if (cp) {
             this._emitMethodArgs(cp, args);        // 已知形参表：4 槽（含 rest 打包；>4 的 ovf 分支在上方 call_value 路径已处理）
         } else {
             for (let i = 0; i < 4; i++) {

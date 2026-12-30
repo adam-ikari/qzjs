@@ -131,6 +131,35 @@ export function f(): any {
   out.push(pk.sort().join(","));
   return out.join("|");
 }` },
+  { name: 'p66-symbol-toprimitive', fn: 'f', ts: `class T {
+  v: any;
+  constructor(v: any) { this.v = v; }
+  [Symbol.toPrimitive](hint: any): any { return hint === "number" ? 42 : "H" + hint; }
+}
+export function f(): any {
+  const t = new T(1);
+  const out: any = [];
+  out.push(t + 0);
+  out.push(\`\${t}\`);
+  out.push(t == "Hdefault" ? 1 : 0);
+  out.push(Number(t));
+  return out.join("|");
+}` },
+  { name: 'p67-closure-arguments', fn: 'f', ts: `export function f(): any {
+  function g() { return arguments.length + ":" + arguments[0]; }
+  return g(9, 8);
+}` },
+  { name: 'p68-static-method-chain', fn: 'f', ts: `class M {
+  static n: any = 0;
+  static inc(): any { M.n++; return M; }
+  static get(): any { return M.n; }
+}
+export function f(): any {
+  const out: any = [];
+  out.push(M.inc().inc().get());
+  out.push(M.n);
+  return out.join("|");
+}` },
 ];
 
 let fail = 0;
