@@ -2210,7 +2210,13 @@ function makeQzvm(strings, opts) {
       return st.done ? 1n : 0n;   // i64 flag（宿主返回 i64 必须 BigInt）
     },
     iter_val: (h) => ret(handles[idxOf(h)].val),
-    iter_close: (h) => { if ((BigInt.asUintN(64, h) >> 48n) !== HOST_HI) return; const st = handles[idxOf(h)]; if (st && st.it && typeof st.it.return === "function") try { st.it.return(); } catch (_) {} },   // 非 HOST（wasm 数组/字符串等）→ no-op
+    iter_close: (h) => {
+      if ((BigInt.asUintN(64, h) >> 48n) !== HOST_HI) return;
+      const st = handles[idxOf(h)];
+      if (!st || !st.it || st.done) return;   // 非 HOST（wasm 数组/字符串等）或迭代器已自然结束 → no-op（与 guest iter_close 一致）
+      if (typeof st.it.return === "function") try { st.it.return(); } catch (_) {}
+      st.done = true;
+    },
     bigint_lit: (sid) => { handles.push(BigInt(strings[sid])); return (BIG_HI << 48n) | BigInt(handles.length - 1); },
     bigint_binop: (op, a, b) => {
       const x = handles[idxOf(a)], y = handles[idxOf(b)];

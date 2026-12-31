@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-31T00:21:48"
+updated: "2026-12-31T09:50:13"
 ---
 
 <!-- compiled_truth -->
@@ -729,4 +729,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Batch 89: lamsynth lambda table rows expanded to 36 bytes with source offset/len in clsmeta_ser and qzc loader; guest closure materialization defines own toString returning stripped lambda source, matching standalone/V8. Fixes corpus27 instanceof-custom-hasinstance; p101 added (e2e 201/201)."
   source: closure toString fix
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-31T09:50:13
+  kind: decision
+  summary: "Batch 90: host qzvm.js iter_close skips iterators with done=true and marks done after close, matching guest semantics; for-of normal completion no longer calls return() after natural done. Fixes corpus37 iterator-early-exit; p102 added (e2e 202/202)."
+  source: standalone iterator close fix
   affects: [aot-cross-tier-semantics]
