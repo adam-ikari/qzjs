@@ -454,6 +454,39 @@ export function f(): any {
   for (const v of mk([1, 2, 3])) sum += v;
   return closed + "|" + first + "|" + sum;
 }` },
+  { name: 'p103-non-iterable-spread-throws', fn: 'f', ts: `export function f(): any {
+  const s: any = { 0: "x", 1: "y", length: 2 };
+  const mark = (fn: () => any) => { try { fn(); return "no"; } catch (e: any) { return e instanceof TypeError ? "T" : "E"; } };
+  return [
+    mark(() => [...s]),
+    mark(() => { const [a, b] = s; return a + b; }),
+    mark(() => Array.from(s).join(""))
+  ].join("|");
+}` },
+  { name: 'p104-noncallable-new-and-primitive-write-throw', fn: 'f', ts: `export function f(): any {
+  const cb: any = undefined, C: any = undefined, s: any = "abc";
+  const mark = (fn: () => any) => { try { fn(); return "no"; } catch (e: any) { return e instanceof TypeError ? "T" : "E"; } };
+  return [
+    mark(() => cb()), mark(() => new C()), mark(() => { s[0] = "z"; return s; })
+  ].join("|");
+}` },
+  { name: 'p105-brand-check-nonobject-throws', fn: 'f', ts: `class V { #v: any = 1; static has(x: any): any { return #v in x; } }
+export function f(): any {
+  const mark = (fn: () => any) => { try { fn(); return "no"; } catch (e: any) { return e instanceof TypeError ? "T" : "E"; } };
+  return [mark(() => V.has(null)), mark(() => V.has(5)), V.has(new V())].join("|");
+}` },
+  { name: 'p106-bigint-ushr-throws', fn: 'f', ts: `export function f(): any {
+  const mark = (fn: () => any) => { try { fn(); return "no"; } catch (e: any) { return e instanceof TypeError ? "T" : "E"; } };
+  const a: any = 10n, b: any = 3n;
+  return [mark(() => a >>> b), mark(() => a >>> 1), mark(() => String(a & b)), mark(() => String(a << b))].join("|");
+}` },
+  { name: 'p107-finally-pending-error-continues', fn: 'f', ts: `export function f(): any {
+  const log: any = [];
+  try {
+    try { throw "x"; } catch (e: any) { throw "y"; } finally { log.push("f:" + (1 + 1)); log.push("g"); }
+  } catch (e: any) { log.push("c:" + e); }
+  return log.join("|");
+}` },
 ];
 
 let fail = 0;

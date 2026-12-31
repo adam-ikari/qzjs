@@ -170,6 +170,7 @@ Emitter.prototype.emitTaggedStmt = function (s) {
         M.ifBlock("void");
         M.localGet(arrL); M.call("qz.iter_new"); M.localSet(arrL);
         M.end();
+        this._emitErrCheck(false, true);
         M.i32Const(0); M.localSet(idxL);                         // i = 0（数组模式）
         M.block(); this.depth++; M.loop(); this.depth++;
         // 条件：数组模式 = idx >= 本轮长度（live）；宿主模式 = iter_pull 返回 done（!=0）
@@ -961,6 +962,7 @@ Emitter.prototype.emitTaggedExpr = function (e) {
             for (const el of e.elements) {
                 if (ts.isSpreadElement(el)) {                         // [...x]：迭代协议（数组/字符串/迭代器/Map/Set）
                     Mt.localGet(t.v); this.emitTaggedExpr(el.expression); Mt.call("qz.spread_into"); Mt.localSet(t.v);
+                    this._emitErrCheck(false, true);
                     continue;
                 }
                 Mt.localGet(t.v);                                     // [..a, x]：把单元素数组 concat 进去
@@ -2458,6 +2460,7 @@ Emitter.prototype._emitNewCall = function (e, argSrc, spreadArr) {
             if (i < e.arguments.length) this.emitTaggedExpr(e.arguments[i]); else this._emitUndefined();
         }
         M2.call("qz.new_dynamic");
+        this._emitErrCheck(true, true);
         this._expLeave();
         return;
     }
@@ -2514,6 +2517,7 @@ Emitter.prototype._emitNewCall = function (e, argSrc, spreadArr) {
                     M2.localGet(tg2.w);
                     for (let i = 0; i < 4; i++) { if (i < e.arguments.length) this._emitElemOf(ta.v, ts.factory.createNumericLiteral(i)); else this._emitUndefined(); }
                     M2.call("qz.new_dynamic");
+                    this._emitErrCheck(true, true);
                     this._expLeave();
                 } else {
                     this.emitTaggedExpr(tgt); M2.localSet(tg2.w);        // 类对象 → 槽（先求值，避免嵌套副作用）
@@ -2522,6 +2526,7 @@ Emitter.prototype._emitNewCall = function (e, argSrc, spreadArr) {
                         if (i < e.arguments.length) this.emitTaggedExpr(e.arguments[i]); else this._emitUndefined();
                     }
                     M2.call("qz.new_dynamic");
+                    this._emitErrCheck(true, true);
                 }
                 this._expLeave();
                 return;
@@ -2635,6 +2640,7 @@ Emitter.prototype._emitDestructuringAssign = function (left, rhsLocal) {
             M.ifBlock("void");
             M.localGet(rhsLocal); M.i32Const(limL); M.call("qz.iter_array_n"); M.localSet(rhsLocal);
             M.end();
+            this._emitErrCheck(false, true);
         }
         let i = 0;
         for (const el of left.elements) {
@@ -3180,10 +3186,12 @@ Emitter.prototype.emitTaggedBinary = function (e) {
     if (COMPOUND[op] !== undefined) {
         if (ts.isPropertyAccessExpression(e.left)) {
             this.emitTaggedExpr(e.left); this.emitTaggedExpr(e.right); this._emitBinOp(COMPOUND[op]);
+            this._emitErrCheck(true, true);
             this._emitStoreProp(e.left); return;
         }
         if (ts.isElementAccessExpression(e.left)) {
             this.emitTaggedExpr(e.left); this.emitTaggedExpr(e.right); this._emitBinOp(COMPOUND[op]);
+            this._emitErrCheck(true, true);
             if (this._hasSideEffects(e.left.expression) || this._hasSideEffects(e.left.argumentExpression))
                 throw new Error("[tagged] 元素复合赋值 o[带副作用] op= v 的求值顺序未实现");
             this._emitStoreElem(e.left); return;
@@ -3191,6 +3199,7 @@ Emitter.prototype.emitTaggedBinary = function (e) {
         if (COMPOUND[op] === ts.SyntaxKind.PlusToken) this._concatInPlace = this._concatSafe(e.left);
         this._emitVarGet(e.left.text); this.emitTaggedExpr(e.right);
         this._emitBinOp(COMPOUND[op]);
+        this._emitErrCheck(true, true);
         this._emitVarStore(e.left.text, this.scratchB); return;
     }
     if (op === ts.SyntaxKind.BarBarEqualsToken || op === ts.SyntaxKind.AmpersandAmpersandEqualsToken) {
@@ -3249,6 +3258,7 @@ Emitter.prototype.emitTaggedBinary = function (e) {
     if (op === ts.SyntaxKind.PlusToken) this._concatInPlace = this._concatSafe(e.left);
     this.emitTaggedExpr(e.left); this.emitTaggedExpr(e.right);
     this._emitBinOp(op);
+    this._emitErrCheck(true, true);
 };
 // 短路逻辑（值语义，真短路）：结果留 tagged i64。
 //  && : truthy(a) ? b : a；|| : truthy(a) ? a : b

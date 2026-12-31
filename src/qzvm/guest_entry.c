@@ -2890,12 +2890,23 @@ int64_t qz_guest_bnot(int64_t a)
     return r;
 }
 
+/* BigInt 句柄判定：0x7FF8|低32≠0（低32=0 是 canonical NaN）。 */
+static int qz_tag_is_bigint(int64_t v)
+{
+    uint64_t u = (uint64_t)v;
+    return (uint16_t)(u >> 48) == 0x7FF8 && (uint32_t)u != 0;
+}
+
 __attribute__((export_name("band")))
 int64_t qz_guest_band(int64_t a, int64_t b)
 {
     if (!g_current_rt) return a;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return a;
+    if (qz_tag_is_bigint(a) || qz_tag_is_bigint(b)) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "cannot mix BigInt and other types, use explicit conversions"));
+        return 0;
+    }
     JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
     double fa = 0, fb = 0;
     JS_ToFloat64(ctx, &fa, va);
@@ -2912,6 +2923,10 @@ int64_t qz_guest_bor(int64_t a, int64_t b)
     if (!g_current_rt) return a;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return a;
+    if (qz_tag_is_bigint(a) || qz_tag_is_bigint(b)) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "cannot mix BigInt and other types, use explicit conversions"));
+        return 0;
+    }
     JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
     double fa = 0, fb = 0;
     JS_ToFloat64(ctx, &fa, va);
@@ -2928,6 +2943,10 @@ int64_t qz_guest_bxor(int64_t a, int64_t b)
     if (!g_current_rt) return a;
     JSContext *ctx = qz_get_active_jsctx(g_current_rt);
     if (!ctx) return a;
+    if (qz_tag_is_bigint(a) || qz_tag_is_bigint(b)) {
+        qz_set_throw(ctx, JS_NewTypeError(ctx, "cannot mix BigInt and other types, use explicit conversions"));
+        return 0;
+    }
     JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);
     double fa = 0, fb = 0;
     JS_ToFloat64(ctx, &fa, va);
@@ -2947,6 +2966,10 @@ int64_t qz_guest_bxor(int64_t a, int64_t b)
         if (!g_current_rt) return a;                                          \
         JSContext *ctx = qz_get_active_jsctx(g_current_rt);                   \
         if (!ctx) return a;                                                   \
+        if (qz_tag_is_bigint(a) || qz_tag_is_bigint(b)) {                     \
+            qz_set_throw(ctx, JS_NewTypeError(ctx, "BigInt operand has no 32-bit bitwise semantic")); \
+            return 0;                                                         \
+        }                                                                     \
         JSValue va = qz_tojs(ctx, a), vb = qz_tojs(ctx, b);                   \
         double fa = 0, fb = 0;                                                \
         JS_ToFloat64(ctx, &fa, va);                                           \
@@ -3316,11 +3339,19 @@ static JSValue qz_get_prop_key(JSContext *ctx, JSValue obj, JSValue key)
 /* 设属性（失败静默，同非严格模式赋值）。val 所有权被接管。*/
 static void qz_set_prop_key(JSContext *ctx, JSValue obj, JSValue key, JSValue val)
 {
-    if (!JS_IsObject(obj)) { JS_FreeValue(ctx, val); return; }
+    if (!JS_IsObject(obj)) {   /* strict 赋值给原始值 → TypeError（字符串索引/属性只读）*/
+        JS_FreeValue(ctx, val);
+        JS_ThrowTypeError(ctx, "Cannot set property on %s",
+                          JS_IsNull(obj) ? "null" : JS_IsUndefined(obj) ? "undefined" : "primitive");
+        JSValue ex = JS_GetException(ctx);
+        if (!JS_IsException(ex)) qz_set_throw(ctx, ex); else JS_FreeValue(ctx, ex);
+        return;
+    }
     JSAtom atom = JS_ValueToAtom(ctx, key);
     if (atom == JS_ATOM_NULL) { JS_FreeValue(ctx, JS_GetException(ctx)); JS_FreeValue(ctx, val); return; }
-    JS_SetProperty(ctx, obj, atom, val);   /* 接管 val */
+    int rc = JS_SetProperty(ctx, obj, atom, val);   /* 接管 val */
     JS_FreeAtom(ctx, atom);
+    if (rc < 0) { JSValue ex = JS_GetException(ctx); if (!JS_IsException(ex)) qz_set_throw(ctx, ex); else JS_FreeValue(ctx, ex); }
 }
 
 /* ── 全局字段表：字段名 → 全局槽索引 ─────────────────────────────────────
@@ -4963,7 +4994,7 @@ static JSValue qz_get_iterator(JSContext *ctx, JSValueConst v)
     JSValue symC = JS_GetPropertyStr(ctx, g, "Symbol");
     JSValue symIt = JS_GetPropertyStr(ctx, symC, "iterator");
     JS_FreeValue(ctx, symC); JS_FreeValue(ctx, g);
-    if (!JS_IsSymbol(symIt)) { JS_FreeValue(ctx, symIt); return JS_EXCEPTION; }
+    if (!JS_IsSymbol(symIt)) { JS_FreeValue(ctx, symIt); return JS_ThrowTypeError(ctx, "value is not iterable"); }
     JSAtom atom = JS_ValueToAtom(ctx, symIt);
     JSValue method = JS_UNDEFINED;
     if (atom != JS_ATOM_NULL) {
@@ -4971,9 +5002,13 @@ static JSValue qz_get_iterator(JSContext *ctx, JSValueConst v)
         JS_FreeAtom(ctx, atom);
     }
     JS_FreeValue(ctx, symIt);
-    if (JS_IsException(method) || !JS_IsFunction(ctx, method)) {
+    if (JS_IsException(method)) {
         JS_FreeValue(ctx, method);
         return JS_EXCEPTION;
+    }
+    if (!JS_IsFunction(ctx, method)) {
+        JS_FreeValue(ctx, method);
+        return JS_ThrowTypeError(ctx, "value is not iterable");
     }
     JSValue iter = JS_Call(ctx, method, v, 0, NULL);
     JS_FreeValue(ctx, method);
@@ -4992,7 +5027,7 @@ int64_t qz_guest_iter_new(int64_t target)
     JSValue t = qz_tojs(ctx, target);
     JSValue iter = qz_get_iterator(ctx, t);
     JS_FreeValue(ctx, t);
-    if (JS_IsException(iter)) { JS_FreeValue(ctx, iter); return ITER_FAIL; }
+    if (JS_IsException(iter)) { qz_propagate_throw(ctx); return ITER_FAIL; }
     JSValue next = JS_GetPropertyStr(ctx, iter, "next");
     if (g_iterCount == g_iterCap) {
         uint32_t ncap = g_iterCap ? g_iterCap * 2 : 32;
@@ -5074,35 +5109,39 @@ static int64_t qz_guest_iter_array_limited(int64_t v, int32_t limit)
     JSValue t = qz_tojs(ctx, v);
     JSValue out = JS_NewArray(ctx);
     JSValue iter = qz_get_iterator(ctx, t);
-    if (!JS_IsException(iter)) {
-        JSValue next = JS_GetPropertyStr(ctx, iter, "next");
-        uint32_t n = 0;
-        int done = 0;
-        for (;;) {
-            if (limit >= 0 && n >= (uint32_t)limit) break;
-            JSValue res = JS_Call(ctx, next, iter, 0, NULL);
-            if (JS_IsException(res)) { JS_FreeValue(ctx, res); done = 1; break; }
-            JSValue donev = JS_GetPropertyStr(ctx, res, "done");
-            int isDone = JS_ToBool(ctx, donev);
-            JS_FreeValue(ctx, donev);
-            if (isDone) { JS_FreeValue(ctx, res); done = 1; break; }
-            JSValue val = JS_GetPropertyStr(ctx, res, "value");
-            JS_SetPropertyUint32(ctx, out, n++, val);   /* 接管 val */
-            JS_FreeValue(ctx, res);
-        }
-        if (!done && limit >= 0) {
-            JSValue ret = JS_GetPropertyStr(ctx, iter, "return");
-            if (JS_IsFunction(ctx, ret)) {
-                JSValue rr = JS_Call(ctx, ret, iter, 0, NULL);
-                if (JS_IsException(rr)) JS_FreeValue(ctx, JS_GetException(ctx));
-                JS_FreeValue(ctx, rr);
-            }
-            JS_FreeValue(ctx, ret);
-        }
-        JS_FreeValue(ctx, next);
+    if (JS_IsException(iter)) {
+        JS_FreeValue(ctx, t); JS_FreeValue(ctx, out);
+        qz_propagate_throw(ctx);
+        return (int64_t)((uint64_t)0x7FF9 << 48);
     }
+    JSValue next = JS_GetPropertyStr(ctx, iter, "next");
+    uint32_t n = 0;
+    int done = 0, threw = 0;
+    for (;;) {
+        if (limit >= 0 && n >= (uint32_t)limit) break;
+        JSValue res = JS_Call(ctx, next, iter, 0, NULL);
+        if (JS_IsException(res)) { qz_propagate_throw(ctx); threw = 1; break; }
+        JSValue donev = JS_GetPropertyStr(ctx, res, "done");
+        int isDone = JS_ToBool(ctx, donev);
+        JS_FreeValue(ctx, donev);
+        if (isDone) { JS_FreeValue(ctx, res); done = 1; break; }
+        JSValue val = JS_GetPropertyStr(ctx, res, "value");
+        JS_SetPropertyUint32(ctx, out, n++, val);   /* 接管 val */
+        JS_FreeValue(ctx, res);
+    }
+    if (!threw && !done && limit >= 0) {
+        JSValue ret = JS_GetPropertyStr(ctx, iter, "return");
+        if (JS_IsFunction(ctx, ret)) {
+            JSValue rr = JS_Call(ctx, ret, iter, 0, NULL);
+            if (JS_IsException(rr)) { threw = 1; qz_propagate_throw(ctx); }
+            else JS_FreeValue(ctx, rr);
+        }
+        JS_FreeValue(ctx, ret);
+    }
+    JS_FreeValue(ctx, next);
     JS_FreeValue(ctx, iter);
     JS_FreeValue(ctx, t);
+    if (threw) { JS_FreeValue(ctx, out); return (int64_t)((uint64_t)0x7FF9 << 48); }
     int64_t r = qz_ret(ctx, out);
     JS_FreeValue(ctx, out);
     return r;
@@ -5178,22 +5217,27 @@ int64_t qz_guest_spread_into(int64_t dst, int64_t src)
         JS_FreeValue(ctx, lv);
         uint32_t n = (uint32_t)f;
         JSValue iter = qz_get_iterator(ctx, s);
-        if (!JS_IsException(iter)) {
-            JSValue next = JS_GetPropertyStr(ctx, iter, "next");
-            for (;;) {
-                JSValue res = JS_Call(ctx, next, iter, 0, NULL);
-                if (JS_IsException(res)) { JS_FreeValue(ctx, res); break; }
-                JSValue done = JS_GetPropertyStr(ctx, res, "done");
-                int isDone = JS_ToBool(ctx, done);
-                JS_FreeValue(ctx, done);
-                if (isDone) { JS_FreeValue(ctx, res); break; }
-                JSValue val = JS_GetPropertyStr(ctx, res, "value");
-                JS_SetPropertyUint32(ctx, d, n++, val);
-                JS_FreeValue(ctx, res);
-            }
-            JS_FreeValue(ctx, next);
+        if (JS_IsException(iter)) {
+            qz_propagate_throw(ctx);
+            JS_FreeValue(ctx, d); JS_FreeValue(ctx, s);
+            return dst;
         }
+        JSValue next = JS_GetPropertyStr(ctx, iter, "next");
+        int threw = 0;
+        for (;;) {
+            JSValue res = JS_Call(ctx, next, iter, 0, NULL);
+            if (JS_IsException(res)) { qz_propagate_throw(ctx); threw = 1; break; }
+            JSValue done = JS_GetPropertyStr(ctx, res, "done");
+            int isDone = JS_ToBool(ctx, done);
+            JS_FreeValue(ctx, done);
+            if (isDone) { JS_FreeValue(ctx, res); break; }
+            JSValue val = JS_GetPropertyStr(ctx, res, "value");
+            JS_SetPropertyUint32(ctx, d, n++, val);
+            JS_FreeValue(ctx, res);
+        }
+        JS_FreeValue(ctx, next);
         JS_FreeValue(ctx, iter);
+        if (threw) { JS_FreeValue(ctx, d); JS_FreeValue(ctx, s); return dst; }
     }
     if (((uint64_t)dst >> 48) == 0x7FFB)
         qz_arr_writeback((uint32_t)((uint64_t)dst & 0xFFFFFFFFu), d);
@@ -6332,7 +6376,11 @@ int64_t qz_guest_closure_call(int64_t handle, int64_t a0, int64_t a1, int64_t a2
         JSContext *ctx = qz_get_active_jsctx(g_current_rt);
         if (!ctx) return 0;
         JSValue fn = qz_tojs(ctx, handle);
-        if (!JS_IsFunction(ctx, fn)) { JS_FreeValue(ctx, fn); return 0; }
+        if (!JS_IsFunction(ctx, fn)) {
+            JS_FreeValue(ctx, fn);
+            qz_set_throw(ctx, JS_NewTypeError(ctx, "closure_call: value is not callable"));
+            return 0;
+        }
         JSValue argv[16];
         int argc = qz_collect_args(ctx, argv, 4, qz_tojs(ctx, a0), qz_tojs(ctx, a1),
                                    qz_tojs(ctx, a2), qz_tojs(ctx, a3), JS_UNDEFINED, -1);
@@ -6359,7 +6407,11 @@ int64_t qz_guest_closure_call(int64_t handle, int64_t a0, int64_t a1, int64_t a2
         JS_FreeValue(ctx, self); JS_FreeValue(ctx, fn);
         return out;
     }
-    if (tag != 0x7FFF && tag != 0x7FFB) return 0;   /* 非闭包值 */
+    if (tag != 0x7FFF && tag != 0x7FFB) {   /* 非闭包值（数字/字符串/undefined 等）→ TypeError */
+        JSContext *ctx = qz_get_active_jsctx(g_current_rt);
+        if (ctx) qz_set_throw(ctx, JS_NewTypeError(ctx, "closure_call: value is not callable"));
+        return 0;
+    }
 
     uint32_t off = (uint32_t)(u & 0xFFFFFFFFu);
     extern uint32_t qz_bump_base_addr(void);
@@ -7260,7 +7312,11 @@ int64_t qz_guest_new_dynamic(int64_t clsVal, int64_t a0, int64_t a1, int64_t a2,
         /* 闭包值走物化函数（qz_tojs 的 0x7FFF 分支已带缓存），
          * 这样 f.prototype 上的属性（ctor.prototype.m = …）对构造出的实例可见。*/
         JSValue fn = qz_tojs(cx, clsVal);
-        if (!JS_IsFunction(cx, fn)) { JS_FreeValue(cx, fn); return 0; }
+        if (!JS_IsFunction(cx, fn)) {
+            JS_FreeValue(cx, fn);
+            qz_set_throw(cx, JS_NewTypeError(cx, "new: target is not a constructor"));
+            return (int64_t)((uint64_t)0x7FF9 << 48);
+        }
         JSValue proto = JS_GetPropertyStr(cx, fn, "prototype");
         JSValue obj = JS_NewObjectProto(cx, JS_IsObject(proto) ? proto : JS_NULL);
         JS_FreeValue(cx, proto);
@@ -7270,8 +7326,13 @@ int64_t qz_guest_new_dynamic(int64_t clsVal, int64_t a0, int64_t a1, int64_t a2,
         int64_t selfH = qz_ret(cx, JS_DupValue(cx, obj));
         JSValue res = JS_Call(cx, fn, obj, argc, argv);
         for (int i = 0; i < argc; i++) JS_FreeValue(cx, argv[i]);
-        if (!JS_IsException(res)) JS_FreeValue(cx, res);
-        else JS_FreeValue(cx, res);
+        if (JS_IsException(res)) {
+            JSValue ex = JS_GetException(cx);
+            if (!JS_IsException(ex)) qz_set_throw(cx, ex); else JS_FreeValue(cx, ex);
+            JS_FreeValue(cx, obj); JS_FreeValue(cx, fn);
+            return (int64_t)((uint64_t)0x7FF9 << 48);
+        }
+        JS_FreeValue(cx, res);
         JS_FreeValue(cx, obj); JS_FreeValue(cx, fn);
         return selfH;
     }
@@ -7279,7 +7340,11 @@ int64_t qz_guest_new_dynamic(int64_t clsVal, int64_t a0, int64_t a1, int64_t a2,
         JSContext *cx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
         if (!cx) return 0;
         JSValue fn = qz_tojs(cx, clsVal);
-        if (!JS_IsFunction(cx, fn)) { JS_FreeValue(cx, fn); return 0; }
+        if (!JS_IsFunction(cx, fn)) {
+            JS_FreeValue(cx, fn);
+            qz_set_throw(cx, JS_NewTypeError(cx, "new: target is not a constructor"));
+            return (int64_t)((uint64_t)0x7FF9 << 48);
+        }
         JSValue argv[4];
         int argc = qz_collect_args(cx, argv, 4, qz_tojs(cx, a0), qz_tojs(cx, a1),
                                    qz_tojs(cx, a2), qz_tojs(cx, a3), JS_UNDEFINED, -1);
@@ -7296,7 +7361,11 @@ int64_t qz_guest_new_dynamic(int64_t clsVal, int64_t a0, int64_t a1, int64_t a2,
         int64_t out = qz_host_obj_handle(cx, res);
         return out;
     }
-    if (ctag != 0x7FFE) return 0;
+    if (ctag != 0x7FFE) {
+        JSContext *cx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
+        if (cx) qz_set_throw(cx, JS_NewTypeError(cx, "new: target is not a constructor"));
+        return (int64_t)((uint64_t)0x7FF9 << 48);
+    }
     int32_t clsId = (int32_t)(cu & 0xFFFFFFFFu);
     uint32_t off = qz_clsmeta_item_off(clsId);
     if (!off) return 0;
@@ -7930,6 +7999,17 @@ int64_t qz_guest_instanceof_dyn(int64_t x, int64_t rhs)
 __attribute__((export_name("brand_check")))
 int64_t qz_guest_brand_check(int64_t x, int32_t clsId)
 {
+    uint64_t u = (uint64_t)x;
+    uint16_t hi = (uint16_t)(u >> 48);
+    uint32_t low = (uint32_t)(u & 0xFFFFFFFFu);
+    int isObj = (hi == 0x7FF9 && low >= 8) || hi == 0x7FFE || hi == 0x7FFD || hi == 0x7FFB || hi == 0x7FFF;
+    if (!isObj) {
+        if (g_current_rt) {
+            JSContext *ctx = qz_get_active_jsctx(g_current_rt);
+            if (ctx) qz_set_throw(ctx, JS_NewTypeError(ctx, "Cannot use 'in' operator on non-object"));
+        }
+        return 0;
+    }
     int64_t r = qz_guest_instanceof_dyn(x, (int64_t)((uint64_t)0x7FFE << 48 | (uint32_t)clsId));
     return r;
 }

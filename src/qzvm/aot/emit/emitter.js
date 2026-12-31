@@ -306,7 +306,8 @@ class Emitter {
               Mt.i32Or(); Mt.i32Eqz();
               Mt.ifBlock("void");
               Mt.localGet(this.scratch); Mt.i32Const(lim); Mt.call("qz.iter_array_n"); Mt.localSet(this.scratch);
-              Mt.end(); }
+              Mt.end();
+              this._emitErrCheck(false, true); }
             let i = 0;
             for (const el of name.elements) {
                 if (ts.isOmittedExpression(el)) { i++; continue; }
@@ -1066,20 +1067,41 @@ class Emitter {
     }
     // 调用点错误检查（try 内）：栈顶是调用结果 → 存入临时槽，__err≠0 则跳到最近的 $err；否则恢复结果。
     // 跨函数 throw 的落地点：被调函数设 __err 并正常返回，调用方在此转成异常路径。
-    _emitErrCheck(keepValue = true) {
+    _emitErrCheck(keepValue = true, guestOnly = false) {
         const M = this.m, t = this._expEnter();
         if (keepValue) M.localSet(t.v);
-        if (this._inModuleLink) {
-            // C 侧原语抛的可捕获异常（reduce 空数组/冻结写入）存 g_throw_val，
-            // 经 qz.take_err 取回写入 __err(global1)。仅在 __err 尚未被用户 throw
-            // 设定时轮询——否则会覆盖用户已抛的值（user throw 直接 globalSet(1)）。
-            M.globalGet(1); M.i64Eqz();
+        if (guestOnly && !this._inModuleLink) { if (keepValue) M.localGet(t.v); this._expLeave(); return; }
+        if (guestOnly) {
+            // 只响应本次 C 原语新抛的错（qz.take_err 返回值），不看已有挂起 __err：
+            // finally 体内执行表达式时 __err 可能已被外层 throw 占位，不能提前截断。
+            const g = this._expEnter();
+            M.call("qz.take_err"); M.localSet(g.v);
+            M.localGet(g.v); M.i64Eqz(); M.i32Eqz();
             M.ifBlock("void");
-            M.call("qz.take_err"); M.globalSet(1);
+            M.localGet(g.v); M.globalSet(1);
+            this._emitErrBranch();
+            M.end();
+            this._expLeave();
+        } else {
+            if (this._inModuleLink) {
+                // C 侧原语抛的可捕获异常（reduce 空数组/冻结写入）存 g_throw_val，
+                // 经 qz.take_err 取回写入 __err(global1)。仅在 __err 尚未被用户 throw
+                // 设定时轮询——否则会覆盖用户已抛的值（user throw 直接 globalSet(1)）。
+                M.globalGet(1); M.i64Eqz();
+                M.ifBlock("void");
+                M.call("qz.take_err"); M.globalSet(1);
+                M.end();
+            }
+            M.globalGet(1); M.i64Eqz(); M.i32Eqz();                  // __err != 0 ?
+            M.ifBlock("void");
+            this._emitErrBranch();
             M.end();
         }
-        M.globalGet(1); M.i64Eqz(); M.i32Eqz();                  // __err != 0 ?
-        M.ifBlock("void");
+        if (keepValue) M.localGet(t.v);
+        this._expLeave();
+    }
+    _emitErrBranch() {
+        const M = this.m;
         if (this._tryStack.length) {
             const d = (this.depth + 1) - this._tryStack[this._tryStack.length - 1].errBrk;   // +1：本 if 自身多一层 block
             const target = M._blockTypes[M._blockTypes.length - 1 - d];
@@ -1091,9 +1113,6 @@ class Emitter {
             if (!this._fnVoid) this._emitUndefined();
             M.return_();
         }
-        M.end();
-        if (keepValue) M.localGet(t.v);
-        this._expLeave();
     }
     /* 顶层函数作值：包装为宿主函数句柄（fn_value 第 5 参 = in-module 共享表蹦床槽）。
      * num 目标必须由宿主按 f64 传参/返回；in-module 档由产物蹦床 reinterpret 适配。
@@ -1528,6 +1547,7 @@ class Emitter {
             M.ifBlock("void");
             M.localGet(valLocal); M.i32Const(limP); M.call("qz.iter_array_n"); M.localSet(valLocal);
             M.end();
+            this._emitErrCheck(false, true);
             let i = 0;
             for (const el of pat.elements) {
                 if (ts.isOmittedExpression(el)) { i++; continue; }
