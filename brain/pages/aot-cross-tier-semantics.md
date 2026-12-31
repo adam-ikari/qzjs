@@ -4,7 +4,7 @@ title: "AOT 跨档语义一致性：闭包/数组/动态类的两档对齐"
 category: decision
 status: active
 created: "2026-10-19T18:41:21"
-updated: "2026-12-31T09:50:13"
+updated: "2026-12-31T13:56:45"
 ---
 
 <!-- compiled_truth -->
@@ -735,4 +735,10 @@ AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须*
   kind: decision
   summary: "Batch 90: host qzvm.js iter_close skips iterators with done=true and marks done after close, matching guest semantics; for-of normal completion no longer calls return() after natural done. Fixes corpus37 iterator-early-exit; p102 added (e2e 202/202)."
   source: standalone iterator close fix
+  affects: [aot-cross-tier-semantics]
+
+- time: 2026-12-31T13:56:45
+  kind: decision
+  summary: "Batch 91: guest error propagation + guest-only emitter error checks. Guest raises catchable TypeErrors/propagates exceptions in prop set, iterator creation/array pull/spread, closure_call, new_dynamic, brand_check, BigInt bitwise/shift (excluding canonical NaN 0x7FF8|0). _emitErrCheck(keepValue, guestOnly) polls qz.take_err return value directly so finally blocks with pending __err keep executing. Fixed corpus24/25/30/31/40/47 cases; full in-module sweep 1385 pass/2 known (timezone envdiff, raw POJO harness); e2e_esemantics p103-p107, 207/207."
+  source: src/qzvm/guest_entry.c src/qzvm/aot/emit/emitter.js
   affects: [aot-cross-tier-semantics]
