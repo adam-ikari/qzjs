@@ -437,6 +437,23 @@ export function f(): any {
   const add = (x: any) => x + 1;
   return add.toString();
 }` },
+  { name: 'p102-iterator-close-natural-done', fn: 'f', ts: `export function f(): any {
+  let closed = 0;
+  const mk = (vals: any) => ({
+    [Symbol.iterator]() {
+      let i = 0;
+      return {
+        next: () => (i < vals.length ? { value: vals[i++], done: false } : { value: undefined, done: true }),
+        return: () => { closed++; return { value: undefined, done: true }; }
+      };
+    }
+  });
+  for (const v of mk([1, 2, 3])) { if (v === 2) break; }
+  const [first] = mk([9, 8]) as any;
+  let sum = 0;
+  for (const v of mk([1, 2, 3])) sum += v;
+  return closed + "|" + first + "|" + sum;
+}` },
 ];
 
 let fail = 0;
