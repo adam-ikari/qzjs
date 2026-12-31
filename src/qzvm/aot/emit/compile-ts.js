@@ -1812,6 +1812,7 @@ function compileTS(input, outWasm, opts = {}) {
         const c1 = em1.classes.get(cn);
         return c1 && [...(c1.methods || []), ...(c1.staticMethods || [])].some(m1 => m1.node && m1.node.parameters.length > 4);
     })) contract.add("qz.method_ovf_get");
+    if (opts.inModuleLink && em1._classList.length) contract.add("qz.wasm_threw");
     // 字面量段 [STR_BASE, litEnd) 是编译期常量；arena 接在其后（对齐到 8）。
     const litEnd = Math.max((em1._litCursor || STR_BASE) | 0, STR_BASE);
     const arenaBase = opts.inModuleLink ? undefined : ((litEnd + 7) & ~7);
@@ -1838,11 +1839,20 @@ function compileTS(input, outWasm, opts = {}) {
                  * >4 形参的方法额外带第 6 槽 $ovf；动态派发无该槽 → 补 undefined（直接调用仍走完整 ovf）。*/
                 const rets = m.funcResults(mthName) || [];
                 m.declareFunc(tn, ["i64", "i64", "i64", "i64", "i64"], ["i64"]);
-                m.startBody(tn, []);
+                m.startBody(tn, em._inModuleLink ? ["i64"] : []);
                 for (let k = 0; k < 5; k++) m.localGet(k);
                 if (needsOvf) m.call("qz.method_ovf_get");
                 m.call(mthName);
                 if (!rets.length) em._emitUndefined();
+                if (em._inModuleLink) {
+                    m.localSet(5);
+                    m.globalGet(1); m.i64Eqz(); m.i32Eqz();
+                    m.ifBlock("void");
+                      m.globalGet(1); m.call("qz.wasm_threw");
+                      m.i64Const(0n); m.globalSet(1);
+                    m.end();
+                    m.localGet(5);
+                }
                 m.return_();
                 m.endBody();
                 const base = em._inModuleLink ? inModuleTableCap : 1;

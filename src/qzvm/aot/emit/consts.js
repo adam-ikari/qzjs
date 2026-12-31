@@ -182,6 +182,7 @@ const QZ = {
   obj_assign: { params: ["i32", "i64", "i64", "i64", "i64"], results: ["i64"] },
   oom: { params: [], results: [] },   // bump arena out of range: the host throws RangeError (instead of an unreachable trap, so the host can catch it)
   take_err: { params: [], results: ["i64"] },   // take the C-side pending throw (reduce on empty array/frozen write) -> writes __err, errcheck turns it into catch
+  wasm_threw: { params: ["i64"], results: [] },   // in-module: trampoline reports a product throw (__err) to guest C before clearing __err
   save_handles:    { params: [], results: ["i32"] },   // loop-level handle table save (for per-iter QuickJS object free)
   restore_handles: { params: ["i32"], results: [] },   // loop-level handle table restore (free handles above saved count)
 };

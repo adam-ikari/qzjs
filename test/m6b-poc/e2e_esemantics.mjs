@@ -487,6 +487,49 @@ export function f(): any {
   } catch (e: any) { log.push("c:" + e); }
   return log.join("|");
 }` },
+  { name: 'p108-callback-throw-aborts', fn: 'f', ts: `export function f(): any {
+  const log: any = [];
+  try {
+    [1, 2, 3, 4].forEach((x: any) => { log.push(x); if (x === 2) throw new RangeError("stop"); });
+    return "no:" + log.join("");
+  } catch (e: any) {
+    return (e instanceof RangeError ? "R:" : "E:") + log.join("");
+  }
+}` },
+  { name: 'p109-map-sort-reduce-callback-throw', fn: 'f', ts: `export function f(): any {
+  const out: any = [];
+  try { [1, 2, 3].map((x: any) => { if (x === 1) throw new RangeError("m"); return x; }); out.push("m:no"); }
+  catch (e: any) { out.push("m:" + (e instanceof RangeError)); }
+  try { [3, 1, 2].sort((a: any, b: any) => { if (a === 1) throw new RangeError("s"); return a - b; }); out.push("s:no"); }
+  catch (e: any) { out.push("s:" + (e instanceof RangeError)); }
+  try { [1, 2, 3].reduce((a: any, b: any) => { if (b === 2) throw new RangeError("r"); return a + b; }, 0); out.push("r:no"); }
+  catch (e: any) { out.push("r:" + (e instanceof RangeError)); }
+  return out.join("|");
+}` },
+  { name: 'p110-iterator-next-return-throw', fn: 'f', ts: `export function f(): any {
+  const out: any = [];
+  const s1: any = { [Symbol.iterator]() { let i = 0; return { next() { if (i++ === 1) throw new RangeError("n"); return { value: i, done: false }; } }; } };
+  try { for (const x of s1) {} out.push("n:no"); }
+  catch (e: any) { out.push("n:" + (e instanceof RangeError)); }
+  const s2: any = { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, return() { throw new RangeError("c"); } }; } };
+  try { for (const x of s2) break; out.push("c:no"); }
+  catch (e: any) { out.push("c:" + (e instanceof RangeError)); }
+  return out.join("|");
+}` },
+  { name: 'p111-finally-pending-survives-calls', fn: 'f', ts: `function retOverride(): any {
+  try { try { throw new RangeError("q"); } finally { return "ret"; } } catch (e: any) { return "caught"; }
+}
+export function f(): any {
+  const log: any = [];
+  const o: any = { m() { log.push("m"); return 1; } };
+  try {
+    try { throw new RangeError("x"); } finally { log.push("a"); o.m(); log.push("c"); }
+  } catch (e: any) { log.push("caught:" + e.message); }
+  log.push(retOverride());
+  try { try { throw new RangeError("q"); } finally { throw new TypeError("w"); } }
+  catch (e: any) { log.push((e instanceof TypeError ? "T:" : "E:") + e.message); }
+  return log.join("|");
+}` },
 ];
 
 let fail = 0;

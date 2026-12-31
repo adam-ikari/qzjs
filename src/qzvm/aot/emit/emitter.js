@@ -1152,9 +1152,10 @@ class Emitter {
     emitFnValueTramps() {
         if (!this._fnValSlots || !this._fnValSlots.size) return;
         const M = this.m;
+        const bridge = this._inModuleLink;
         for (const st of this._fnValSlots.values()) {
             M.declareFunc(st.tn, ["i32", "i64", "i64", "i64", "i64", "i64"], ["i64"]);
-            M.startBody(st.tn, []);
+            M.startBody(st.tn, bridge ? ["i64"] : []);
             for (let i = 0; i < st.arity; i++) {
                 M.localGet(1 + i);
                 if (st.isNum) M.f64ReinterpretI64();
@@ -1162,6 +1163,15 @@ class Emitter {
             M.call(st.real);
             if (st.isVoid) M.i64ConstBits(0, 0x7ff90000);
             else if (st.isNum) M.i64ReinterpretF64();
+            if (bridge) {
+                M.localSet(6);
+                M.globalGet(1); M.i64Eqz(); M.i32Eqz();
+                M.ifBlock("void");
+                  M.globalGet(1); M.call("qz.wasm_threw");
+                  M.i64Const(0n); M.globalSet(1);
+                M.end();
+                M.localGet(6);
+            }
             M.return_();
             M.endBody();
         }
@@ -2222,14 +2232,26 @@ class Emitter {
     _emitLambdaTrampoline(fname, nParams) {
         const M = this.m, tn = fname + "$t";
         const hasOvf = nParams > 4;
+        const bridge = this._inModuleLink;   // 只有 in-module 档共享 C 侧宿主需要错误桥
         M.declareFunc(tn, ["i32", "i64", "i64", "i64", "i64", "i64"], ["i64"]);
-        M.startBody(tn, []);
+        M.startBody(tn, bridge ? ["i64"] : []);
         /* 蹦床统一 6 参（i32 env + 5×i64：a0..a3 + ovf），与 C 侧 funcref 表类型一致。
          * 闭包体按自己的形参个数精确转发；无 ovf 的 lambda 忽略第 6 槽。 */
         M.localGet(0);
         for (let i = 0; i < Math.min(nParams, 4); i++) M.localGet(1 + i);
         if (hasOvf) M.localGet(5);
         M.call(fname);
+        if (bridge) {
+            /* C 侧按 table slot 调进来（直接闭包调用或 JS 物化回调）：__err 属产物全局，
+             * C 读不到，故把错误交给 qz.wasm_threw 并存进 C 侧待处理槽，再清 __err 返回。*/
+            M.localSet(6);
+            M.globalGet(1); M.i64Eqz(); M.i32Eqz();
+            M.ifBlock("void");
+              M.globalGet(1); M.call("qz.wasm_threw");
+              M.i64Const(0n); M.globalSet(1);
+            M.end();
+            M.localGet(6);
+        }
         M.return_();
         M.endBody();
         const f = this.m._funcIdx[tn];

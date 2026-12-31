@@ -214,6 +214,7 @@ Emitter.prototype.emitTaggedStmt = function (s) {
         this.depth--; M.end();                                  // end brk（iter_close 移到 block 外：wasm br 到 block = 跳到 end 后，故 brIf(1) 落到此处）
         // 正常完成 / break → iter_close（brk block 外：brIf(1) done 与 break 均跳到 brk.end 后 → 落到此处）
         M.localGet(arrL); M.call("qz.iter_close");
+        this._emitErrCheck(false, true);
         this.forOfCount--;
         return;
     }
@@ -263,6 +264,16 @@ Emitter.prototype.emitTaggedStmt = function (s) {
     if (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s) || ts.isModuleDeclaration(s)
         || s.kind === ts.SyntaxKind.ImportDeclaration || s.kind === ts.SyntaxKind.ExportDeclaration) return;   // TS 类型层/导入导出：擦除
     throw new Error("[tagged] 不支持的语句: " + ts.SyntaxKind[s.kind]);
+};
+// finally 体执行前先保存并清掉 __err：finally 内任意调用都不能看到/清掉外层挂起异常；
+// 正常执行完后再恢复（若 finally 内 throw/return/break，则跳过恢复，按 JS 语义覆盖外层异常）。
+Emitter.prototype._emitFinallySave = function (node, tagged) {
+    const M = this.m, t = this._expEnter();
+    M.globalGet(1); M.localSet(t.v);
+    M.i64Const(0n); M.globalSet(1);
+    if (tagged) this.emitTaggedBlock(node); else this.emitBlock(node);
+    M.localGet(t.v); M.globalSet(1);
+    this._expLeave();
 };
 // try/catch/finally：__err(global1) + 结构化 br。
 //   block $done → block $err → <try> → br $done | end $err → <catch> → end $done → <finally>
@@ -324,7 +335,7 @@ Emitter.prototype.emitTry = function (s, tagged) {
     this.depth--; M.end();                         // end $done
     if (fin) {
         this._finallyStack.pop();
-        if (tagged) this.emitTaggedBlock(fin); else this.emitBlock(fin);
+        this._emitFinallySave(fin, tagged);
         if (!c) this._emitErrCheck(false);         // try-finally（无 catch）：finally 后必须重新抛出
     }
 };
@@ -341,7 +352,7 @@ Emitter.prototype._emitPendingFinally = function (tagged, forThrow) {
         this._finallyStack = st.slice(0, i);        // 防重入：finally 体内的 return/throw 不再重复跑本层
         { const savedTry = this._tryStack;          // 本 try 已退出：体内 throw 应归向外层 try（否则 br 回本 try 的 $err → 落回正常路径 finally → 重复执行）
           this._tryStack = (this._tryStack || []).slice(0, e.tryDepth === undefined ? 0 : e.tryDepth);
-          try { if (tagged) this.emitTaggedBlock(e.node); else this.emitBlock(e.node); }
+          try { this._emitFinallySave(e.node, tagged); }
           finally { this._tryStack = savedTry; } }
     }
     this._finallyStack = st;
