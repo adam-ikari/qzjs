@@ -119,6 +119,12 @@ static int   g_result_len = 0;
  * 写入 __err → catch 绑定拿到该 TypeError/RangeError 句柄。 */
 static JSValue g_throw_val;
 static int g_throw_set = 0;
+/* 产物全局 __err 无法被 C 直接读：产物 trampoline（闭包/类方法/ctor）退出时
+ * 若 __err≠0，先调 qz.wasm_threw(__err) 报到此处并清零 __err。C 在直接 wasm
+ * 路径经 qz.take_err 取回；在 JS 包装回调里转成 QuickJS 异常。 */
+static int64_t g_wasm_threw_val = 0;
+static int g_wasm_threw_set = 0;
+static int qz_js_throw_pending_wasm(JSContext *ctx);
 
 #define QZ_GUEST_DRAIN_BUF 512
 
@@ -1038,6 +1044,7 @@ static JSValue qz_js_closure_cb(JSContext *ctx, JSValueConst this_val, int argc,
             }
             if (pn - 1 <= 3) a[pn - 1] = restH;
             int64_t r = qz_lam_dispatch(slot, env, a[0], a[1], a[2], a[3], undef);
+            if (qz_js_throw_pending_wasm(ctx)) return JS_EXCEPTION;
             return qz_tojs(ctx, r);
         }
         int64_t ovf = undef;
@@ -1049,10 +1056,12 @@ static JSValue qz_js_closure_cb(JSContext *ctx, JSValueConst this_val, int argc,
             JS_FreeValue(ctx, arr);
         }
         int64_t r = qz_lam_dispatch(slot, env, a[0], a[1], a[2], a[3], ovf);
+        if (qz_js_throw_pending_wasm(ctx)) return JS_EXCEPTION;
         return qz_tojs(ctx, r);
     }
     int64_t r = qz_lam_dispatch(slot, env, a[0], a[1], a[2], a[3], undef);
     (void)nargs;
+    if (qz_js_throw_pending_wasm(ctx)) return JS_EXCEPTION;
     return qz_tojs(ctx, r);
 }
 
@@ -2410,6 +2419,24 @@ static void qz_set_throw(JSContext *ctx, JSValue err)
     g_throw_set = 1;
 }
 
+__attribute__((export_name("wasm_threw")))
+void qz_guest_wasm_threw(int64_t err)
+{
+    g_wasm_threw_val = err;
+    g_wasm_threw_set = 1;
+}
+
+/* 在 JS 回调包装（QuickJS 调用）返回前把产物 throw 转成 QuickJS 异常。 */
+static int qz_js_throw_pending_wasm(JSContext *ctx)
+{
+    if (!g_wasm_threw_set) return 0;
+    int64_t h = g_wasm_threw_val;
+    g_wasm_threw_set = 0;
+    JSValue v = qz_tojs(ctx, h);
+    JS_Throw(ctx, v);
+    return 1;
+}
+
 /* emitter 的 qz.interp_fn_value：从 guest realm 的 __qzc_interp 取 JS 函数，
  * 转为 wasm 侧可经 call_value 调用的 tagged handle。 */
 __attribute__((export_name("interp_fn_value")))
@@ -2457,6 +2484,10 @@ int64_t qz_guest_interp_fn_value(int32_t name_id)
 __attribute__((export_name("take_err")))
 int64_t qz_guest_take_err(void)
 {
+    if (g_wasm_threw_set) {
+        g_wasm_threw_set = 0;
+        return g_wasm_threw_val;
+    }
     if (!g_throw_set) return 0;
     g_throw_set = 0;
     JSContext *ctx = g_current_rt ? qz_get_active_jsctx(g_current_rt) : NULL;
@@ -5054,7 +5085,7 @@ int64_t qz_guest_iter_pull(int64_t handle)
     QzIter *it = NULL;
     if (!qz_iter_slot((uint32_t)((uint64_t)handle & 0xFFFFFFFFu), &it) || it->done) return 1;
     JSValue res = JS_Call(ctx, it->next, it->iter, 0, NULL);
-    if (JS_IsException(res)) { JS_FreeValue(ctx, res); it->done = 1; return 1; }
+    if (JS_IsException(res)) { JS_FreeValue(ctx, res); it->done = 1; qz_propagate_throw(ctx); return 1; }
     JSValue done = JS_GetPropertyStr(ctx, res, "done");
     int isDone = JS_ToBool(ctx, done);
     JS_FreeValue(ctx, done);
@@ -5090,7 +5121,7 @@ void qz_guest_iter_close(int64_t handle)
         JSValue ret = JS_GetPropertyStr(ctx, it->iter, "return");
         if (JS_IsFunction(ctx, ret)) {
             JSValue r = JS_Call(ctx, ret, it->iter, 0, NULL);
-            JS_FreeValue(ctx, r);
+            if (JS_IsException(r)) qz_propagate_throw(ctx); else JS_FreeValue(ctx, r);
         }
         JS_FreeValue(ctx, ret);
         it->done = 1;
@@ -6563,6 +6594,7 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
         for (int32_t i = len - 1; i >= 0; i--) {
             int64_t el = qz_arr_at(recv, i);
             int64_t rv = qz_guest_closure_call(cb, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef, seed);
+            if (g_wasm_threw_set || g_throw_set) return undef;
             if (qz_tagged_truthy(rv)) return isIdx ? qz_ret(ctx, JS_NewInt32(ctx, i)) : el;
         }
         return isIdx ? qz_ret(ctx, JS_NewInt32(ctx, -1)) : undef;
@@ -6580,6 +6612,7 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
             /* 第 4 槽 = thisArg（map/filter/forEach/find/findIndex/some/every 的第 2 实参）；
              * 作为 closure_call 的 recv 传给带合成 this 的 lambda。 */
             int64_t rv = qz_guest_closure_call(cb, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef, seed);
+            if (g_wasm_threw_set || g_throw_set) { JS_FreeValue(ctx, out); return undef; }
             if (!strcmp(nm, "map")) { JS_SetPropertyUint32(ctx, out, (uint32_t)i, qz_tojs(ctx, rv)); }
             else if (!strcmp(nm, "filter")) { if (qz_tagged_truthy(rv)) JS_SetPropertyUint32(ctx, out, (uint32_t)oi++, qz_tojs(ctx, el)); }
             else if (!strcmp(nm, "forEach")) { /* 丢弃 */ }
@@ -6616,6 +6649,7 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
             if (!qz_arr_has(recv, i)) continue;
             int64_t el = qz_arr_at(recv, i);
             acc = qz_guest_closure_call(cb, acc, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef);
+            if (g_wasm_threw_set || g_throw_set) return undef;
         }
         return acc;
     }
@@ -6643,6 +6677,7 @@ static int64_t qz_array_callback_op(int64_t recv, const char *nm, int64_t cb, in
             if (!qz_arr_has(recv, i)) continue;
             int64_t el = qz_arr_at(recv, i);
             int64_t nv = qz_guest_closure_call(cb, acc, el, qz_ret(ctx, JS_NewInt32(ctx, i)), recv, undef, undef);
+            if (g_wasm_threw_set || g_throw_set) return undef;
             acc = nv;
         }
         return acc;
@@ -6732,6 +6767,7 @@ static int qz_sort_cmp(int64_t x, int64_t y, int64_t cb, int hasCb, int *err)
     }
     /* 比较器按规范以 this=undefined 调用（第 3 实参也不给）。 */
     int64_t rv = qz_guest_closure_call(cb, x, y, undef, undef, undef, undef);
+    if (g_wasm_threw_set || g_throw_set) { *err = 1; return 0; }
     JSValue v = qz_tojs(ctx, rv);
     double d = 0;
     int rc = JS_ToFloat64(ctx, &d, v);
@@ -6844,8 +6880,10 @@ static int64_t qz_arr_sort_op(int64_t recv, int64_t cb, int toSorted)
     }
     if (err) {
         free(it); free(tmp); JS_FreeValue(ctx, av.arr);
-        JSValue ex = JS_GetException(ctx);
-        if (!JS_IsException(ex)) qz_set_throw(ctx, ex); else JS_FreeValue(ctx, ex);
+        if (!g_wasm_threw_set && !g_throw_set) {
+            JSValue ex = JS_GetException(ctx);
+            if (!JS_IsException(ex)) qz_set_throw(ctx, ex); else JS_FreeValue(ctx, ex);
+        }
         return undef;
     }
     if (toSorted) {
@@ -8304,6 +8342,7 @@ static JSValue qz_js_inst_fn_cb(JSContext *ctx, JSValueConst this_val, int argc,
         : QZ_UNDEF_HANDLE;
     g_method_args = prevArgs;
     if (n > 4 && magic == 0 && !rest) g_method_ovf = 0;
+    if (qz_js_throw_pending_wasm(ctx)) return JS_EXCEPTION;
     return qz_tojs(ctx, r);
 }
 static JSValue qz_cls_inst_method_fn(JSContext *ctx, int32_t clsId, int32_t slot,
@@ -8459,6 +8498,7 @@ static JSValue qz_js_cls_fn_cb(JSContext *ctx, JSValueConst this_val, int argc,
         g_method_args = qz_args_array_from_js(ctx, argc, argv);
         if (slot > 0) ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a0, a1, a2, a3);
         g_method_args = prevArgs;
+        if (qz_js_throw_pending_wasm(ctx)) return JS_EXCEPTION;
         return JS_UNDEFINED;
     }
     if (magic == 0) {
@@ -8471,6 +8511,7 @@ static JSValue qz_js_cls_fn_cb(JSContext *ctx, JSValueConst this_val, int argc,
     g_method_args = qz_args_array_from_js(ctx, argc, argv);
     int64_t r = slot > 0 ? ((qz_cls_fn)(uintptr_t)(uint32_t)slot)(self, a0, a1, a2, a3) : QZ_UNDEF_HANDLE;
     g_method_args = prevArgs;
+    if (qz_js_throw_pending_wasm(ctx)) return JS_EXCEPTION;
     return qz_tojs(ctx, r);
 }
 static JSValue qz_cls_method_fn(JSContext *ctx, int32_t clsId, int32_t slot, int kind)
