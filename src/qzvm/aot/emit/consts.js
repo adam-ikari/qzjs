@@ -3,6 +3,12 @@
 "use strict";
 const ts = require("typescript");
 
+// QZ contract version: bump whenever the QZ primitive surface (consts.js QZ / host exports /
+// guest_entry.c) changes shape or semantics. Emitted products export it as __qz_contract;
+// the standalone host (qzvm.js) and in-module guest (guest_entry.c) echo their own version and
+// refuse a mismatch, so a product/host skew fails loudly instead of surfacing as silent drift.
+const QZ_CONTRACT_VERSION = 1;
+
 // ---------- qz.* import registration (tagged-mode runtime) ----------
 // Values are always i64: a number is the raw f64 bit pattern (NaN-box), a handle is high 16 bits 0x7FF9 | low 32-bit offset.
 // This representation is independent of host word size (wasm f64 is always IEEE-754 double; 32-bit hosts are lowered to soft/hard float by wamrc),
@@ -255,4 +261,4 @@ function symbolNameOf(expr) {
 function methName(cls, m) { return MTH_PREFIX + cls + "$" + m; }
 function staticMethName(cls, m) { return "__sm_" + cls + "$" + m; }
 
-module.exports = { QZ, registerQz, BUILTIN_GLOBALS, EMITTER_BUILTIN_CTORS, MTH_PREFIX, stripTsTypes, usesArguments, ctorName, symbolNameOf, methName, staticMethName };
+module.exports = { QZ, QZ_CONTRACT_VERSION, registerQz, BUILTIN_GLOBALS, EMITTER_BUILTIN_CTORS, MTH_PREFIX, stripTsTypes, usesArguments, ctorName, symbolNameOf, methName, staticMethName };
