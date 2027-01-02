@@ -272,6 +272,18 @@ const PURE_BUILTIN_CALLS = new Map([
     ["parseFloat", false],
 ]);
 
+/* One AST walk per SourceFile per pass; previously every function in the file
+ * re-walked the whole file. Cache is per pass (AST is transformed in between). */
+function builtinShadowsFor(sf, cache) {
+    let out = cache.get(sf);
+    if (!out) {
+        out = new Set();
+        collectShadowedGlobals(sf, out, BUILTIN_GLOBALS_SHADOW);
+        cache.set(sf, out);
+    }
+    return out;
+}
+
 function collectShadowedGlobals(n, out, names) {
     if (n === undefined) return;
     const add = (name) => { if (name && ts.isIdentifier(name) && names.has(name.text)) out.add(name.text); };
@@ -504,6 +516,7 @@ function containsClassLike(n) {
 
 function foldConstJsonReads(fns, fnSf) {
     let folded = 0;
+    const shadowCache = new Map();
     for (let k = 0; k < fns.length; k++) {
         const fn = fns[k];
         if (!fn.name || !fn.body) continue;
@@ -514,9 +527,7 @@ function foldConstJsonReads(fns, fnSf) {
         if (containsClassLike(fn)) continue;
         if (hasShadowedDeclNames(fn)) continue;
         ts.setParentRecursive(fn, false);
-        const shadow = new Set();
-        collectShadowedGlobals(sf, shadow, new Set(["JSON"]));
-        if (shadow.size) continue;
+        if (builtinShadowsFor(sf, shadowCache).has("JSON")) continue;
         const constLits = new Map();
         collectScalarConsts(fn.body, constLits, sf);
         const declarations = [];
@@ -833,6 +844,7 @@ function scalarizeLocalObjects(fns, fnSf) {
  */
 function hoistInvariantBuiltinCalls(fns, fnSf, onlyNames = null) {
     let counter = 0, hoisted = 0;
+    const shadowCache = new Map();
     for (let k = 0; k < fns.length; k++) {
         const fn = fns[k];
         if (!fn.body || !fn.name) continue;
@@ -841,9 +853,7 @@ function hoistInvariantBuiltinCalls(fns, fnSf, onlyNames = null) {
         if (!sf) continue;
         // 整个源文件里任何相关内建全局的遮蔽/改写都放弃：否则用户替换的
         // JSON.parse 等可能每轮有副作用，外提会改变调用次数。
-        const shadow = new Set();
-        collectShadowedGlobals(sf, shadow, BUILTIN_GLOBALS_SHADOW);
-        if (shadow.size) continue;
+        if (builtinShadowsFor(sf, shadowCache).size) continue;
         const constLits = new Map();
         collectScalarConsts(fn.body, constLits, sf);
 
@@ -1049,15 +1059,14 @@ function makeMemoCache(name, info, sourceCall, anchor) {
 
 function memoizeFiniteDomainCalls(fns, fnSf, onlyNames = null) {
     let counter = 0, memoized = 0;
+    const shadowCache = new Map();
     for (let k = 0; k < fns.length; k++) {
         const fn = fns[k];
         if (!fn.body || !fn.name) continue;
         if (onlyNames && !onlyNames.has(fn.name.text)) continue;
         const sf = fnSf.get(fn);
         if (!sf) continue;
-        const shadow = new Set();
-        collectShadowedGlobals(sf, shadow, BUILTIN_GLOBALS_SHADOW);
-        if (shadow.size) continue;
+        if (builtinShadowsFor(sf, shadowCache).size) continue;
         const arrays = new Map();
         collectConstArrays(fn.body, arrays, sf);
         const fnMutated = new Set();

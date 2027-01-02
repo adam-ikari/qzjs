@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [decision, aot, performance, f64, wasm, numeric]
 created: "2026-10-13T06:22:46"
-updated: "2026-12-10T11:36:30"
+updated: "2027-01-03T02:14:40"
 ---
 
 <!-- compiled_truth -->
@@ -216,4 +216,10 @@ num 快路径**已是原生裸 f64**（`emitter.js:4`、`:245`：`mode==="num"` 
   kind: evidence
   summary: "差分的指令数拆解（callgrind, build-thread 单进程）：每轮 Ir qzjs 406 vs 裸 qjs 404（+0.5%），启动 Ir 约 14.76M vs 1.63M（+13.1M）。结论：解释器稳态执行没有 qzjs 特有开销，Ir 差距几乎全在启动（polyfill 初始化），不是循环性能；之前 CI 墙钟的 0-16% 差属噪声/启动效应。"
   source: "callgrind 2026-12-10，N=1000 与 N=100000 斜率法"
+  affects: [aot-performance-model]
+
+- time: 2027-01-03T02:14:40
+  kind: note
+  summary: "AOT 编译期性能：compileTS 默认 lib 改为 lib.es2020.d.ts（去 DOM/WebWorker/ScriptHost）+ noCheck:true，Node build 路径与 qzc_driver 的 noLib+noCheck 对齐；pure-hoist 三处 collectShadowedGlobals 改为每 SourceFile 每 pass 缓存一次。样本 wasm 字节一致；fast-anything check 编译 1.31x（整体命令）+ hoist 3%。"
+  source: "fast-anything 优化会话 2027-01-03"
   affects: [aot-performance-model]

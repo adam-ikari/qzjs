@@ -345,23 +345,6 @@ class HpackError extends Error {
 }
 
 // ── UTF-8 (manual, dependency-free) ──
-function utf8Encode(str) {
-  var out = [];
-  for (var i = 0; i < str.length; i++) {
-    var c = str.charCodeAt(i);
-    if (c < 0x80) out.push(c);
-    else if (c < 0x800) { out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F)); }
-    else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < str.length) {
-      var c2 = str.charCodeAt(i + 1);
-      if (c2 >= 0xDC00 && c2 <= 0xDFFF) {
-        var cp = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00); i++;
-        out.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
-      } else out.push(0xEF, 0xBF, 0xBD);
-    } else if (c >= 0xD800 && c <= 0xDFFF) out.push(0xEF, 0xBF, 0xBD);
-    else out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
-  }
-  return Uint8Array.from(out);
-}
 function utf8Decode(bytes) {
   var s = '', i = 0, n = bytes.length;
   while (i < n) {
@@ -455,9 +438,22 @@ function decodeStr(buf, pos) {
   return [utf8Decode(bytes), p + len];
 }
 function encodeStr(arr, s) {
-  var bytes = utf8Encode(s);
-  encodeInt(arr, bytes.length, 7, 0x00); // H bit = 0 (raw)
-  for (var i = 0; i < bytes.length; i++) arr.push(bytes[i]);
+  encodeInt(arr, octetLen(s), 7, 0x00); // H bit = 0 (raw)
+  // Write UTF-8 directly into arr; avoids an intermediate array + Uint8Array
+  // allocation per header string.
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    if (c < 0x80) arr.push(c);
+    else if (c < 0x800) arr.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
+    else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length) {
+      var c2 = s.charCodeAt(i + 1);
+      if (c2 >= 0xDC00 && c2 <= 0xDFFF) {
+        var cp = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00); i++;
+        arr.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
+      } else arr.push(0xEF, 0xBF, 0xBD);
+    } else if (c >= 0xD800 && c <= 0xDFFF) arr.push(0xEF, 0xBF, 0xBD);
+    else arr.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+  }
 }
 
 // Octet (UTF-8) length of a JS string — HPACK table size counts octets, not
@@ -537,25 +533,22 @@ export class HPACKDecoder {
 }
 
 // ── Encoder (minimal, stateless) ──
-function staticExact(name, value) {
-  for (var i = 0; i < HPACK_STATIC_TABLE.length; i++) {
-    var e = HPACK_STATIC_TABLE[i];
-    if (e[0] === name && e[1] === value) return i + 1;
-  }
-  return 0;
-}
-function staticName(name) {
-  for (var i = 0; i < HPACK_STATIC_TABLE.length; i++)
-    if (HPACK_STATIC_TABLE[i][0] === name) return i + 1;
-  return 0;
+// Static-table lookups: Map instead of 61-entry linear scan per header name/value
+// (hpackEncode runs once per request; the scan was a visible per-request cost).
+var STATIC_EXACT = new Map();
+var STATIC_NAME = new Map();
+for (var si = 0; si < HPACK_STATIC_TABLE.length; si++) {
+  var se = HPACK_STATIC_TABLE[si];
+  STATIC_EXACT.set(se[0] + '\x00' + se[1], si + 1);
+  if (!STATIC_NAME.has(se[0])) STATIC_NAME.set(se[0], si + 1);
 }
 export function hpackEncode(headers) {
   var out = [];
   for (var i = 0; i < headers.length; i++) {
     var name = headers[i][0], value = headers[i][1];
-    var exact = staticExact(name, value);
+    var exact = STATIC_EXACT.get(name + '\x00' + value) || 0;
     if (exact) { encodeInt(out, exact, 7, 0x80); continue; }
-    var nameIdx = staticName(name);
+    var nameIdx = STATIC_NAME.get(name) || 0;
     if (nameIdx) { encodeInt(out, nameIdx, 4, 0x10); }   // 0001xxxx name ref
     else { encodeInt(out, 0, 4, 0x10); encodeStr(out, name); }
     encodeStr(out, value);

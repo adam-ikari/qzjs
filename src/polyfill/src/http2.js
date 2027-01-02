@@ -138,6 +138,9 @@ export class HTTP2Client {
     this._maxConcurrent = Infinity;
     this._peerHeaderTableSize = 4096;
     this._decoder = new HPACKDecoder(4096);
+    this._lastHeaders = null;    // last encoded header list (consecutive reuse)
+    this._lastHeaderBlock = null;
+    this._flushCb = this._flush.bind(this);
     this._hdr = null;            // in-progress header block {id, parts[], endStream}
     this._goawayLast = 0;
     this._onCloseCbs = [];
@@ -192,8 +195,7 @@ export class HTTP2Client {
     this._out.push(bytes);
     if (this._flushing) return;
     this._flushing = true;
-    var self = this;
-    queueMicrotask(function () { self._flush(); });
+    queueMicrotask(this._flushCb);
   }
   _flush() {
     this._flushing = false;
@@ -258,13 +260,32 @@ export class HTTP2Client {
     st.state = S_OPEN;
     this._active++;
     st.sendWindow = Math.min(st.sendWindow, this._peerInitialWindow());
-    var block = hpackEncode(st._headers);
+    var block = this._encodedHeaders(st._headers);
     this._sendHeaderBlock(st.id, block, false);
     // If end() was requested before the stream opened, flush it now.
     if (st.endQueued) { this._flushOut(st); if (!st.localEnded) this._endStreamFrame(st); }
   }
 
   _peerInitialWindow() { return this._initialWindowSize == null ? DEFAULT_WINDOW : this._initialWindowSize; }
+
+  /* hpackEncode is stateless (no dynamic table), so identical header lists
+   * always encode to the same block. Keep the last list to make repeated
+   * requests (same RPC/endpoint, multiplexed bursts) skip re-encoding without
+   * building a key string on every call. */
+  _encodedHeaders(headers) {
+    var last = this._lastHeaders;
+    if (last && last.length === headers.length) {
+      var same = true;
+      for (var i = 0; i < headers.length; i++) {
+        if (last[i][0] !== headers[i][0] || last[i][1] !== headers[i][1]) { same = false; break; }
+      }
+      if (same) return this._lastHeaderBlock;
+    }
+    var block = hpackEncode(headers);
+    this._lastHeaders = headers;
+    this._lastHeaderBlock = block;
+    return block;
+  }
 
   /* Split a header block into HEADERS (+ CONTINUATION) frames ≤ maxFrame. */
   _sendHeaderBlock(id, block, endStream) {
@@ -370,11 +391,19 @@ export class HTTP2Client {
       var sid = u32(buf, 5) & 0x7fffffff;
       if (flen > this._localMaxFrame) { this._goaway(ERR.FRAME_SIZE_ERROR, 'frame too large'); return; }
       if (len < 9 + flen) return; // need more
-      // Copy the payload out BEFORE consume() — consume() shifts the backing
-      // buffer in place (copyWithin), which would corrupt a live subarray view.
-      var payload = buf.slice(9, 9 + flen);
-      this._input.consume(9 + flen);
-      this._handleFrame(type, flags, sid, payload, flen);
+      var total = 9 + flen;
+      if (type === FRAME.DATA) {
+        // DATA payload is handed to user callbacks and may be retained; copy it
+        // out before consume() shifts the backing buffer in place (copyWithin).
+        var dataPayload = buf.slice(9, total);
+        this._input.consume(total);
+        this._handleFrame(type, flags, sid, dataPayload, flen);
+      } else {
+        // Control/header frames are handled synchronously; a view avoids a
+        // per-frame copy. Handlers that retain payload bytes copy explicitly.
+        this._handleFrame(type, flags, sid, buf.subarray(9, total), flen);
+        this._input.consume(total);
+      }
       if (this._state === 'closed') return;
     }
   }
@@ -445,21 +474,33 @@ export class HTTP2Client {
       var padLen = p[0]; p = p.subarray(1, plen - 1 - padLen);
     }
     if (flags & FLAG.PRIORITY) p = p.subarray(5);
-    this._hdr = { id: sid, parts: [p.slice ? p.slice() : Uint8Array.from(p)], endStream: !!(flags & FLAG.END_STREAM) };
-    if (flags & FLAG.END_HEADERS) this._finishHeaderBlock();
+    var endStream = !!(flags & FLAG.END_STREAM);
+    if (flags & FLAG.END_HEADERS) {
+      this._hdr = { id: sid, parts: [p], endStream: endStream };
+      this._finishHeaderBlock();
+    } else {
+      // Retained until CONTINUATION arrives; copy off the reusable input buffer.
+      this._hdr = { id: sid, parts: [p.slice()], endStream: endStream };
+    }
   }
   _onContinuation(flags, sid, payload) {
     if (!this._hdr || this._hdr.id !== sid) { this._goaway(ERR.PROTOCOL_ERROR, 'unexpected CONTINUATION'); return; }
-    this._hdr.parts.push(Uint8Array.from(payload));
-    if (flags & FLAG.END_HEADERS) this._finishHeaderBlock();
+    var last = !!(flags & FLAG.END_HEADERS);
+    this._hdr.parts.push(last ? payload : payload.slice());
+    if (last) this._finishHeaderBlock();
   }
   _finishHeaderBlock() {
     var h = this._hdr; this._hdr = null;
     var st = this._streams.get(h.id);
-    var total = 0, i;
-    for (i = 0; i < h.parts.length; i++) total += h.parts[i].length;
-    var block = new Uint8Array(total); var off = 0;
-    for (i = 0; i < h.parts.length; i++) { block.set(h.parts[i], off); off += h.parts[i].length; }
+    var block;
+    if (h.parts.length === 1) {
+      block = h.parts[0];
+    } else {
+      var total = 0, i;
+      for (i = 0; i < h.parts.length; i++) total += h.parts[i].length;
+      block = new Uint8Array(total); var off = 0;
+      for (i = 0; i < h.parts.length; i++) { block.set(h.parts[i], off); off += h.parts[i].length; }
+    }
     var headers;
     try { headers = this._decoder.decode(block); }
     catch (e) { this._goaway(ERR.COMPRESSION_ERROR, 'hpack: ' + e.message); return; }
@@ -474,11 +515,16 @@ export class HTTP2Client {
     if (flags & FLAG.PADDED) {
       var padLen = p[0]; p = p.subarray(1, flen - 1 - padLen);
     }
-    if (st.cb.onData && p.length) { try { st.cb.onData(Uint8Array.from(p)); } catch (e) {} }
+    // p is an owned copy (from _parse's DATA slice), so pass it without a second copy.
+    if (st.cb.onData && p.length) { try { st.cb.onData(p); } catch (e) {} }
     // Flow control: immediately replenish what we consumed (connection + stream).
+    // Emit both WINDOW_UPDATE frames in one allocation instead of two frames + payloads.
     if (flen > 0) {
-      this._send(frame(FRAME.WINDOW_UPDATE, 0, 0, u32Payload(flen)));
-      if (st) this._send(frame(FRAME.WINDOW_UPDATE, 0, sid, u32Payload(flen)));
+      var inc = flen & 0x7fffffff;
+      var wu = new Uint8Array(26);
+      writeWindowUpdate(wu, 0, 0, inc);
+      writeWindowUpdate(wu, 13, sid, inc);
+      this._send(wu);
     }
     if (flags & FLAG.END_STREAM) this._remoteEnd(st);
   }
@@ -625,6 +671,13 @@ export class HTTP2Client {
 
 function u32Payload(v) { var b = new Uint8Array(4); writeU32(b, 0, v); return b; }
 function writeU32(b, o, v) { b[o] = (v >>> 24) & 0xff; b[o + 1] = (v >> 16) & 0xff; b[o + 2] = (v >> 8) & 0xff; b[o + 3] = v & 0xff; }
+function writeWindowUpdate(b, o, sid, inc) {
+  b[o + 2] = 4; b[o + 3] = FRAME.WINDOW_UPDATE;
+  b[o + 5] = (sid >>> 24) & 0xff; b[o + 6] = (sid >> 16) & 0xff;
+  b[o + 7] = (sid >> 8) & 0xff; b[o + 8] = sid & 0xff;
+  b[o + 9] = (inc >>> 24) & 0xff; b[o + 10] = (inc >> 16) & 0xff;
+  b[o + 11] = (inc >> 8) & 0xff; b[o + 12] = inc & 0xff;
+}
 function toBytes(data) {
   if (data == null) return new Uint8Array(0);
   if (data instanceof Uint8Array) return data;
