@@ -660,6 +660,135 @@ static bool bridge_validate_path(qz_t *rt, const char *path)
     return false;
 }
 
+/* ── Strict-mode network allowlist ──
+ * Matching host:port entries against a target. Hosts compare case-insensitively
+ * (one trailing dot ignored); an entry starting with "*." matches subdomains
+ * only (not the bare suffix). Invalid entries never match (fail closed). */
+static int bridge_ascii_ieq(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return 0;
+    }
+    return 1;
+}
+
+static int bridge_net_host_match(const char *pattern, const char *host)
+{
+    size_t pl = strlen(pattern), hl = strlen(host);
+    if (pl && pattern[pl - 1] == '.') pl--;
+    if (hl && host[hl - 1] == '.') hl--;
+    if (pl == 0 || hl == 0) return 0;
+    if (pl >= 2 && pattern[0] == '*' && pattern[1] == '.') {
+        size_t sl = pl - 1;                 /* ".suffix" */
+        if (hl <= sl) return 0;
+        if (!bridge_ascii_ieq(host + (hl - sl), pattern + 1, sl)) return 0;
+        return host[hl - sl - 1] != '.';    /* needs a non-empty label before the suffix */
+    }
+    return pl == hl && bridge_ascii_ieq(host, pattern, hl);
+}
+
+static int bridge_net_entry_match(const char *entry, const char *host, int port)
+{
+    if (!entry || !*entry) return 0;
+    const char *colon = strrchr(entry, ':');
+    if (!colon || colon == entry || !colon[1]) return 0;
+    long pv = 0;
+    for (const char *c = colon + 1; *c; c++) {
+        if (*c < '0' || *c > '9') return 0;
+        pv = pv * 10 + (*c - '0');
+        if (pv > 65535) return 0;
+    }
+    if (pv != port) return 0;
+    size_t hlen = (size_t)(colon - entry);
+    if (hlen == 0 || hlen >= 256) return 0;
+    char pat[256];
+    memcpy(pat, entry, hlen);
+    pat[hlen] = '\0';
+    return bridge_net_host_match(pat, host);
+}
+
+int qz_net_allowed(qz_t *rt, const char *host, int port)
+{
+    if (!rt || !rt->config.strict_mode) return 1;
+    if (!host || !*host || port <= 0 || port > 65535) return 0;
+    if (!rt->strict_net_allow || !rt->strict_net_allow[0]) return 0;
+    for (char *const *e = rt->strict_net_allow; *e; e++)
+        if (bridge_net_entry_match(*e, host, port)) return 1;
+    return 0;
+}
+
+/* Extract host/port for the strict gate from an absolute URL. Only the
+ * schemes the runtime issues requests for (http/https/ws/wss) parse; any
+ * malformed or unsupported URL returns false so the gate fails closed. */
+static int bridge_url_host_port(const char *url, char *host, size_t hostcap, int *out_port)
+{
+    if (!url) return 0;
+    const char *sep = strstr(url, "://");
+    if (!sep || sep == url) return 0;
+    size_t sl = (size_t)(sep - url);
+    int defport;
+    if (sl == 4 && bridge_ascii_ieq(url, "http", 4)) defport = 80;
+    else if (sl == 5 && bridge_ascii_ieq(url, "https", 5)) defport = 443;
+    else if (sl == 2 && bridge_ascii_ieq(url, "ws", 2)) defport = 80;
+    else if (sl == 3 && bridge_ascii_ieq(url, "wss", 3)) defport = 443;
+    else return 0;
+
+    const char *p = sep + 3;
+    const char *end = p + strcspn(p, "/?#");
+    const char *at = NULL;
+    for (const char *q = p; q < end; q++) if (*q == '@') at = q;
+    if (at) p = at + 1;
+    if (p >= end) return 0;
+
+    const char *hstart = p, *hend = end, *pstart = NULL, *pend = NULL;
+    if (*p == '[') {
+        const char *rb = memchr(p, ']', (size_t)(end - p));
+        if (!rb) return 0;
+        hend = rb + 1;
+        if (hend < end) {
+            if (*hend != ':') return 0;
+            pstart = hend + 1;
+            pend = end;
+        }
+    } else {
+        const char *colon = NULL;
+        for (const char *q = p; q < end; q++) if (*q == ':') colon = q;
+        if (colon) { hend = colon; pstart = colon + 1; pend = end; }
+    }
+    if (hend <= hstart) return 0;
+    size_t hl = (size_t)(hend - hstart);
+    if (hl >= hostcap) return 0;
+    memcpy(host, hstart, hl);
+    host[hl] = '\0';
+
+    int port = defport;
+    if (pstart) {
+        if (pstart >= pend) return 0;
+        int v = 0;
+        for (const char *c = pstart; c < pend; c++) {
+            if (*c < '0' || *c > '9') return 0;
+            v = v * 10 + (*c - '0');
+            if (v > 65535) return 0;
+        }
+        if (v <= 0) return 0;
+        port = v;
+    }
+    *out_port = port;
+    return 1;
+}
+
+static int bridge_net_url_allowed(qz_t *rt, const char *url)
+{
+    if (!rt || !rt->config.strict_mode) return 1;
+    char host[256];
+    int port = 0;
+    if (!bridge_url_host_port(url, host, sizeof host, &port)) return 0;
+    return qz_net_allowed(rt, host, port);
+}
+
 /* ================================================================
  * Async primitives — direct uv_io_* calls (execution model A)
  *
@@ -897,6 +1026,13 @@ static JSValue js_pal_http_request(JSContext *ctx, JSValueConst this_val, int ar
         if (headers) JS_FreeCString(ctx, headers);
         return JS_EXCEPTION;
     }
+    if (!bridge_net_url_allowed(rt, url)) {
+        JSValue exc = JS_ThrowTypeError(ctx, "httpRequest denied by strict net_allowlist: %s", url);
+        JS_FreeCString(ctx, url);
+        JS_FreeCString(ctx, method);
+        JS_FreeCString(ctx, headers);
+        return exc;
+    }
 
     const char *body = NULL;
     size_t body_len = 0;
@@ -960,6 +1096,13 @@ static JSValue js_pal_http_request_stream(JSContext *ctx, JSValueConst this_val,
         if (method) JS_FreeCString(ctx, method);
         if (headers) JS_FreeCString(ctx, headers);
         return JS_EXCEPTION;
+    }
+    if (!bridge_net_url_allowed(rt, url)) {
+        JSValue exc = JS_ThrowTypeError(ctx, "httpRequestStream denied by strict net_allowlist: %s", url);
+        JS_FreeCString(ctx, url);
+        JS_FreeCString(ctx, method);
+        JS_FreeCString(ctx, headers);
+        return exc;
     }
 
     const char *body = NULL;
@@ -2789,6 +2932,10 @@ static char **bridge_argv_append_strict(qz_t *rt, char **argv, int n, int *out_n
     if (rt->strict_env_allow)
         for (char *const *p = rt->strict_env_allow; *p; p++) env_n++;
     extra += (env_n > 0 ? env_n : 1) * 2;   /* --env-allow; "" means deny all */
+    int net_n = 0;
+    if (rt->strict_net_allow)
+        for (char *const *p = rt->strict_net_allow; *p; p++) net_n++;
+    extra += net_n * 2;
     if (rt->hardware_concurrency > 0) extra += 2;
 
     char **na = (char **)calloc((size_t)(n + extra + 1), sizeof(char *));
@@ -2816,6 +2963,10 @@ static char **bridge_argv_append_strict(qz_t *rt, char **argv, int n, int *out_n
         ok = bridge_argv_push(na, &k, "--env-allow") &&
              bridge_argv_push(na, &k, "");
     }
+    if (ok && net_n > 0)
+        for (char *const *p = rt->strict_net_allow; ok && *p; p++)
+            ok = bridge_argv_push(na, &k, "--net-allow") &&
+                 bridge_argv_push(na, &k, *p);
     if (ok && rt->hardware_concurrency > 0)
         ok = bridge_argv_push(na, &k, "--hardware-concurrency") &&
              bridge_argv_push(na, &k, hcbuf);

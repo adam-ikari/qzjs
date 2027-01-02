@@ -775,20 +775,25 @@ export function setupHttpServer(pal) {
 
     var listener;
     var tls = options.tls;
-    if (tls && tls.cert && tls.key) {
-      /* h2 stack present and the user did not specify alpn: default to ['h2','http/1.1'] so the TLS port
-       * serves both h2 (gRPC) and HTTP/1.1. An explicit alpn wins. */
-      var tlsCfg = tls;
-      if (H2SessionClass && !tlsCfg.alpn) {
-        tlsCfg = {};
-        for (var tk in tls) {
-          if (typeof tls[tk] !== 'function' && tls[tk] !== undefined) tlsCfg[tk] = tls[tk];
+    try {
+      if (tls && tls.cert && tls.key) {
+        /* h2 stack present and the user did not specify alpn: default to ['h2','http/1.1'] so the TLS port
+         * serves both h2 (gRPC) and HTTP/1.1. An explicit alpn wins. */
+        var tlsCfg = tls;
+        if (H2SessionClass && !tlsCfg.alpn) {
+          tlsCfg = {};
+          for (var tk in tls) {
+            if (typeof tls[tk] !== 'function' && tls[tk] !== undefined) tlsCfg[tk] = tls[tk];
+          }
+          tlsCfg.alpn = ['h2', 'http/1.1'];
         }
-        tlsCfg.alpn = ['h2', 'http/1.1'];
+        listener = pal.tcpListen(port, hostname, 128, handleConnection, tlsCfg);
+      } else {
+        listener = pal.tcpListen(port, hostname, 128, handleConnection);
       }
-      listener = pal.tcpListen(port, hostname, 128, handleConnection, tlsCfg);
-    } else {
-      listener = pal.tcpListen(port, hostname, 128, handleConnection);
+    } catch (e) {
+      activeInstance = null;   /* listen failed (e.g. strict net deny / bind error): no server exists */
+      throw e;
     }
     var conns = [];
     activeServer.close = function() {

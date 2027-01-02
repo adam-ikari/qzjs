@@ -140,6 +140,7 @@ struct qz_t {
     char *strict_root;          /* sandbox_root 深拷贝（兼容字段） */
     char **strict_env_allow;    /* env 白名单深拷贝（NULL 结尾 char* 数组）*/
     char **strict_fs_allow;     /* strict fs 白名单深拷贝（NULL 结尾 char* 数组） */
+    char **strict_net_allow;    /* strict 网络白名单深拷贝（host:port，NULL 结尾 char* 数组） */
     unsigned hardware_concurrency;  /* navigator.hardwareConcurrency 快照 */
     /* 内部出站钩子（非公共 API）：仅主RT 子进程由 rt_main.c 挂
      * server_emit_cb → qz_post_to_host 走进程上行；宿主 rt 恒 NULL → 入邮箱。 */

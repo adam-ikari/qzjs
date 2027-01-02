@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [security, sandbox, P2]
 created: "2026-10-01T06:59:16"
-updated: "2026-12-28T00:17:43"
+updated: "2027-01-03T01:51:39"
 ---
 
 <!-- compiled_truth -->
@@ -15,36 +15,39 @@ updated: "2026-12-28T00:17:43"
 
 qzjs 是**引擎，不是沙箱**（qwrt-positioning：机制非政策）。严格模式是**引擎层 mechanism**——一个预设的安全边界开关，启用后可安全跑第三方/不可信 JS 代码。宿主选择是否启用（policy 在宿主），引擎不判断"该用哪档"。
 
-## 严格模式行为（2026-12-24 更新）
+## 严格模式行为（2027-01-03 更新）
 
 | 缺口 | strict 行为 |
 |---|---|
 |fs|白名单：`fs_allowlist`（NULL 结尾绝对路径）命中才放行；文件精确匹配，目录经 realpath 规范化后允许子树；拒绝相对路径、`..`、符号链接逃逸和前綴误匹配；空/NULL 列表拒绝全部 fs；`localStorage` 持久化路径同样校验|
 |processSpawn|仅允许 qzjs-rt（`binary_path` 被忽略）；进程控制只采用 Worker 模型，不实现 shell/execSync|
 |env|白名单：只注入 `env_allowlist` 列出的 env 变量，非全量 environ|
+|network|白名单：`net_allowlist`（NULL 结尾 `host:port`）；主机精确匹配（大小写不敏感，忽略一个尾点）或 `*.suffix` 仅匹配子域，端口精确；http/ws 默认 80、https/wss 默认 443；空/NULL/非法条目拒绝全部。C 边界 `qz_net_allowed` 在 `httpRequest`/`httpRequestStream`、`tcpConnect`、`tcpListen` 强制；Worker 不注册 TCP PAL（fetch 走 bridge 同样受限）|
 |navigator.hardwareConcurrency|strict 模式返回 1，不暴露宿主拓扑|
 
-## 配置接口（`qz_config_t`，ABI 5）
+## 配置接口（`qz_config_t`，ABI 6）
 
 ```c
 int strict_mode;
 const char *sandbox_root;          /* 兼容字段；fs 以 fs_allowlist 为准 */
 const char *const *env_allowlist;  /* NULL 结尾 env 名列表 */
 const char *const *fs_allowlist;   /* NULL 结尾绝对路径列表 */
+const char *const *net_allowlist;  /* NULL 结尾 host:port 列表 */
 unsigned hardware_concurrency;     /* 0=自动读 CPU 数，strict=1，>0=宿主值 */
 ```
 
-C helper：`qz_config_set_strict`、`qz_config_set_sandbox_root`、`qz_config_set_fs_allowlist`、`qz_config_set_env_allowlist`、`qz_config_set_hardware_concurrency`。
+C helper：`qz_config_set_strict`、`qz_config_set_sandbox_root`、`qz_config_set_fs_allowlist`、`qz_config_set_env_allowlist`、`qz_config_set_net_allowlist`、`qz_config_set_hardware_concurrency`。
 
-- 一次性配置（不可由 JS 放宽）；ISOLATED 经 argv 传给主RT，Worker 继承。
-- 校验在 C 原语入口（`bridge_validate_path`）执行，不能只靠 JS 包装。
+- 一次性配置（不可由 JS 放宽）；ISOLATED 经 argv（`--fs-allow`/`--env-allow`/`--net-allow`）传给主RT，Worker 继承（进程 worker 经 argv，线程 worker 深拷贝）；`QZ_STRICT_ENV`/`QZ_STRICT_NET` 为 CLI 环境入口。
+- 校验在 C 原语入口（`bridge_validate_path`、`qz_net_allowed`）执行，不能只靠 JS 包装。
 - `localStoragePath()` 的 `QZ_LOCALSTORAGE_FILE`/HOME 路径纳入同一白名单。
+- fetch 在 `httpRequestStream` 同步拒绝时以 TypeError reject（`whenBodyReady` deliver 捕获）；`serve()` 的 `tcpListen` 被拒时清理 `activeInstance`，不会卡死后续 `serve()`。
 
 ## 范围
 
-- **纳入**：fs 白名单、processSpawn 限制、env 白名单、localStorage 路径、hardwareConcurrency 降级。
-- **不纳入**：出站网络（tcp/http）、完整 shell/进程控制（已明确不实现 shell）。
-- 测试：`test/test_strict_mode_gtest.cpp`（白名单命中/拒绝、文件精确、目录边界、空列表、worker 继承、localStorage、内部全局不存在）。
+- **纳入**：fs 白名单、processSpawn 限制、env 白名单、network 白名单（出站 HTTP/WebSocket/TCP 与监听）、localStorage 路径、hardwareConcurrency 降级。
+- **不纳入**：完整 shell/进程控制（已明确不实现 shell）；DAP 调试器面、CTL 控制面（自带 LOCAL+SO_PEERCRED 档位）。
+- 测试：`test/test_strict_mode_gtest.cpp`（白名单命中/拒绝、文件精确、目录边界、空列表、worker 继承、localStorage、内部全局不存在、net 匹配/HTTP 拒绝与放行/fetch reject）、`test/test_strict_network_e2e.sh`（真实 libuv CLI + Worker：默认拒绝、QZ_STRICT_NET 放行、未列端口仍拒、worker fetch 继承）。
 
 
 ## Timeline
@@ -98,3 +101,15 @@ C helper：`qz_config_set_strict`、`qz_config_set_sandbox_root`、`qz_config_se
   summary: "内部全局收口完成：__native__/__native_inject__ 与 __qz_* 内部符号从用户全局移除（测试构建白盒镜像；引擎 __qz_async_context__ 例外）。全量离线测试通过。"
   source: "2026-12-24 收口验证"
   affects: [strict-mode-sandbox, qzjs-qzvm-wasm-node-boundary]
+
+- time: 2027-01-03T01:51:39
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: strict net allowlist implementation
+  affects: [strict-mode-sandbox]
+
+- time: 2027-01-03T01:51:39
+  kind: decision
+  summary: "新增严格模式网络白名单 net_allowlist（ABI 6）：C 边界 httpRequest/httpRequestStream/tcpConnect/tcpListen 强制；IPv4/IPv6/通配/默认端口/空表 fail closed；argv/--net-allow + QZ_STRICT_NET + 进程/线程 worker 继承；fetch 同步 TypeError reject 与 serve 监听失败清理 activeInstance；gtest 20 项 + 新 e2e 通过。"
+  source: "test_strict_mode_gtest + test_strict_network_e2e.sh"
+  affects: [strict-mode-sandbox]

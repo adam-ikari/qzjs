@@ -65,6 +65,7 @@ qzjs 是**面向可信脚本的可嵌入运行时**，不是运行不可信代�
 | 文件系统 | 宿主可访问的任意路径（仅拒 `..`） | 由 `fs_allowlist` 白名单控制：文件条目精确匹配，目录条目经 `realpath` 规范化后允许其子树；拒绝符号链接逃逸与前缀误匹配；拒绝相对路径；空列表拒绝全部 |
 | 派生进程 | `pal.processSpawn` → `execv` JS 指定的任意二进制 | 忽略 JS 传入的 `binary_path`，强制解析自身的 `qzjs-rt`（`/proc/self/exe` 同目录、`QZ_RT_SERVER`、编译期 `QZ_RT_PATH`）；嵌套 worker 照常 |
 | 环境 | 全量 `globalThis.env`（CLI）/ 无（嵌入式默认） | 只暴露 `env_allowlist` 列出的 key；空表 → `env = {}` |
+| 网络 | 允许出站 TCP/HTTP/WS 与 `serve()` 监听 | 由 `net_allowlist` 白名单控制（`host:port` 条目；主机精确匹配或 `*.suffix` 子域通配，端口精确；默认端口：http/ws 80、https/wss 443）；在 `httpRequest`/`tcpConnect`/`tcpListen` 层强制；空表/NULL 拒绝全部 |
 
 在 `qz_create` 时一次性开启（运行期不可降级——JS 无法自关）：
 
@@ -73,16 +74,18 @@ qz_config_t cfg; qz_config_init(&cfg);
 cfg.strict_mode   = 1;
 cfg.fs_allowlist  = (const char *const[]){"/srv/sandbox", NULL};
 cfg.env_allowlist = (const char *const[]){"PATH","HOME",NULL};
+cfg.net_allowlist = (const char *const[]){"api.example.com:443", "*.internal.example:8443", NULL};
 qz_t *rt = qz_create(&cfg);
 ```
 
-CLI：`qzjs --strict-sandbox=/srv/sandbox script.js`（白名单默认 `PATH,HOME,LANG`，用 `QZ_STRICT_ENV=KEY1,KEY2` 覆盖）。
+CLI：`qzjs --strict-sandbox=/srv/sandbox script.js`（环境白名单默认 `PATH,HOME,LANG`，用 `QZ_STRICT_ENV=KEY1,KEY2` 覆盖；网络默认拒绝，需用 `QZ_STRICT_NET=host:port,...` 显式放行）。
 
 这些字段在 `qzjs.h` 中同样提供便捷 setter：`qz_config_set_strict`、
 `qz_config_set_sandbox_root`、`qz_config_set_fs_allowlist`、
-`qz_config_set_env_allowlist` 与 `qz_config_set_hardware_concurrency`。
+`qz_config_set_env_allowlist`、`qz_config_set_net_allowlist` 与
+`qz_config_set_hardware_concurrency`。
 
-**严格模式不覆盖**（仍需 OS 层隔离）：出站网络（tcp/http）、DAP 调试器面、CTL 控制面端点（后者用其自有的 `LOCAL` + `SO_PEERCRED` 档位）。
+**严格模式不覆盖**（仍需 OS 层隔离）：DAP 调试器面、CTL 控制面端点（后者用其自有的 `LOCAL` + `SO_PEERCRED` 档位）。网络白名单是引擎层机制，不能替代对任意进程的 OS 防火墙隔离。
 
 ## 部署指引
 

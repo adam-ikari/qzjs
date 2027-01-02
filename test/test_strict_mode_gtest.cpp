@@ -67,6 +67,20 @@ HostCtx *host_create_strict_allow(const char *const *allowlist) {
     return h;
 }
 
+// Create a strict runtime with a net allowlist (NULL/empty denies all network).
+HostCtx *host_create_strict_net(const char *const *net) {
+    auto *h = new HostCtx();
+    qz_config_t cfg;
+    qz_config_init(&cfg);
+    cfg.initial_script = kTestBootstrap;
+    cfg.strict_mode = 1;
+    cfg.net_allowlist = net;
+    h->rt = qz_create(&cfg);
+    if (!h->rt) { delete h; return nullptr; }
+    host_test_install_internal_pal(h);
+    return h;
+}
+
 // Create a strict (sandbox_root non-empty) or default (nullptr) runtime.
 HostCtx *host_create_strict(const char *sandbox_root) {
     if (!sandbox_root) {
@@ -320,4 +334,103 @@ TEST_F(StrictModeTest, DanglingSymlinkWriteDenied) {
     EXPECT_NE(0, lstat(outside_new.c_str(), &st)) << "write escaped through dangling symlink";
     unlink(dangling.c_str());
     unlink(outside_new.c_str());
+}
+
+// ── Strict-mode network gate ──
+
+TEST(StrictNetMatchTest, EntryMatchingRules) {
+    qz_t rt = {};
+    char e1[] = "api.example.com:443";
+    char e2[] = "*.example.org:8443";
+    char e3[] = "127.0.0.1:8080";
+    char *list[] = { e1, e2, e3, nullptr };
+    rt.config.strict_mode = 1;
+    rt.strict_net_allow = list;
+    EXPECT_EQ(1, qz_net_allowed(&rt, "api.example.com", 443));
+    EXPECT_EQ(1, qz_net_allowed(&rt, "API.Example.COM", 443));
+    EXPECT_EQ(1, qz_net_allowed(&rt, "api.example.com.", 443));
+    EXPECT_EQ(0, qz_net_allowed(&rt, "api.example.com", 80));
+    EXPECT_EQ(0, qz_net_allowed(&rt, "evil.example.com", 443));
+    EXPECT_EQ(1, qz_net_allowed(&rt, "127.0.0.1", 8080));
+    EXPECT_EQ(1, qz_net_allowed(&rt, "a.example.org", 8443));
+    EXPECT_EQ(1, qz_net_allowed(&rt, "a.b.example.org", 8443));
+    EXPECT_EQ(0, qz_net_allowed(&rt, "example.org", 8443));
+    EXPECT_EQ(0, qz_net_allowed(&rt, "badexample.org", 8443));
+    EXPECT_EQ(0, qz_net_allowed(&rt, ".example.org", 8443));
+
+    rt.config.strict_mode = 0;
+    EXPECT_EQ(1, qz_net_allowed(&rt, "anything.example", 1)) << "non-strict must not gate";
+
+    rt.config.strict_mode = 1;
+    rt.strict_net_allow = nullptr;
+    EXPECT_EQ(0, qz_net_allowed(&rt, "api.example.com", 443)) << "NULL allowlist denies all";
+
+    char e4[] = "api.example.com";
+    char e5[] = "api.example.com:0";
+    char e6[] = "api.example.com:44x";
+    char *bad[] = { e4, e5, e6, nullptr };
+    rt.strict_net_allow = bad;
+    EXPECT_EQ(0, qz_net_allowed(&rt, "api.example.com", 443)) << "malformed entries fail closed";
+}
+
+TEST_F(StrictModeTest, StrictHttpRequestDeniedByDefault) {
+    host_destroy(h);
+    h = host_create_strict_net(nullptr);
+    ASSERT_NE(nullptr, h);
+    std::string v;
+    ASSERT_TRUE(host_value(h,
+        "try { __native__.httpRequest('http://api.example.com/data','GET','{}',null); 'allowed'; }"
+        " catch (e) { 'denied:' + e.name + ':' + (e.message.indexOf('strict net_allowlist') >= 0); }", &v));
+    EXPECT_EQ("denied:TypeError:true", v);
+}
+
+TEST_F(StrictModeTest, StrictHttpRequestPortMismatchDenied) {
+    host_destroy(h);
+    char entry[] = "api.example.com:80";
+    char *list[] = { entry, nullptr };
+    h = host_create_strict_net(list);
+    ASSERT_NE(nullptr, h);
+    std::string v;
+    ASSERT_TRUE(host_value(h,
+        "try { __native__.httpRequest('http://api.example.com:81/data','GET','{}',null); 'allowed'; }"
+        " catch (e) { 'denied:' + e.name; }", &v));
+    EXPECT_EQ("denied:TypeError", v);
+}
+
+TEST_F(StrictModeTest, StrictHttpRequestAllowedByNetAllowlist) {
+    host_destroy(h);
+    char entry[] = "api.example.com:80";
+    char *list[] = { entry, nullptr };
+    h = host_create_strict_net(list);
+    ASSERT_NE(nullptr, h);
+    const char *resp =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/plain\r\n"
+        "Content-Length: 2\r\n"
+        "\r\n"
+        "ok";
+    ASSERT_EQ(0, mock_tcp_respond(&h->rt->loop, resp, strlen(resp)));
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _nr = 'pending';"
+        "__native__.httpRequest('http://api.example.com/data','GET','{}',null)"
+        ".then(function(d){ _nr = 'ok:' + JSON.parse(d).body; }, function(e){ _nr = 'err:' + e; });"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_nr", "ok:ok", &v)) << v;
+}
+
+TEST_F(StrictModeTest, StrictFetchRejectsWithGateError) {
+    host_destroy(h);
+    h = host_create_strict_net(nullptr);
+    ASSERT_NE(nullptr, h);
+    std::string out;
+    ASSERT_TRUE(host_eval(h,
+        "var _fr = 'pending';"
+        "fetch('http://api.example.com/data').then(function(){ _fr = 'ok'; },"
+        "function(e){ _fr = 'err:' + (e && e.name) + ':' + (e && e.message); });"
+        "0", &out));
+    std::string v;
+    ASSERT_TRUE(host_poll_until_value(h, "_fr", "err:TypeError", &v)) << v;
+    EXPECT_NE(std::string::npos, v.find("strict net_allowlist")) << v;
 }

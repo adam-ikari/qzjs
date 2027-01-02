@@ -627,6 +627,8 @@ int rt_main_entry(int argc, char **argv)
     int fs_allow_n = 0, fs_allow_cap = 0;
     char **env_allow = NULL;
     int env_allow_n = 0, env_allow_cap = 0;
+    char **net_allow = NULL;
+    int net_allow_n = 0, net_allow_cap = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--qzjs-worker") == 0) {
@@ -691,6 +693,9 @@ int rt_main_entry(int argc, char **argv)
                 return 1;
         } else if (strcmp(argv[i], "--env-allow") == 0 && i + 1 < argc) {
             if (qz_arg_push_str(&env_allow, &env_allow_n, &env_allow_cap, argv[++i]) < 0)
+                return 1;
+        } else if (strcmp(argv[i], "--net-allow") == 0 && i + 1 < argc) {
+            if (qz_arg_push_str(&net_allow, &net_allow_n, &net_allow_cap, argv[++i]) < 0)
                 return 1;
         } else if (strcmp(argv[i], "--hardware-concurrency") == 0 && i + 1 < argc) {
             hc_arg = (unsigned)strtoul(argv[++i], NULL, 10);
@@ -935,9 +940,31 @@ int rt_main_entry(int argc, char **argv)
                     }
                 }
             }
+            if (net_allow_n > 0) {
+                rt->strict_net_allow = net_allow;
+                net_allow = NULL;
+            } else {
+                const char *spec = getenv("QZ_STRICT_NET");
+                if (spec && *spec) {
+                    const char *start = spec;
+                    int nn = 0, ncap = 0;
+                    for (;;) {
+                        const char *comma = strchr(start, ',');
+                        size_t len = comma ? (size_t)(comma - start) : strlen(start);
+                        if (len && len < 256) {
+                            char tok[256];
+                            memcpy(tok, start, len); tok[len] = '\0';
+                            if (qz_arg_push_str(&rt->strict_net_allow, &nn, &ncap, tok) < 0) break;
+                        }
+                        if (!comma) break;
+                        start = comma + 1;
+                    }
+                }
+            }
         }
         qz_free_strlist(fs_allow);
         qz_free_strlist(env_allow);
+        qz_free_strlist(net_allow);
     }
     /* 运行时 CA 信任库：父进程（qzjs --ca）经环境变量传递 —— 与 strict 模式
      * 同一条路（子进程 exec 后继承 environ，无需改 argv 协议）。
@@ -1270,6 +1297,10 @@ int rt_main_entry(int argc, char **argv)
         for (char **p = rt->strict_fs_allow; *p; p++) free(*p);
         free(rt->strict_fs_allow);
     }
+    if (rt->strict_net_allow) {
+        for (char **p = rt->strict_net_allow; *p; p++) free(*p);
+        free(rt->strict_net_allow);
+    }
     free(rt);
     free(bytecode);
     free(script);
@@ -1293,6 +1324,10 @@ fail:
     if (rt->strict_fs_allow) {
         for (char **p = rt->strict_fs_allow; *p; p++) free(*p);
         free(rt->strict_fs_allow);
+    }
+    if (rt->strict_net_allow) {
+        for (char **p = rt->strict_net_allow; *p; p++) free(*p);
+        free(rt->strict_net_allow);
     }
     free(rt);
     return 1;

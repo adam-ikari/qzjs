@@ -211,6 +211,10 @@ static void qz_worker_release_runtime(qz_worker_t *w)
             for (char **p = w->self->strict_fs_allow; *p; p++) free(*p);
             free(w->self->strict_fs_allow);
         }
+        if (w->self->strict_net_allow) {
+            for (char **p = w->self->strict_net_allow; *p; p++) free(*p);
+            free(w->self->strict_net_allow);
+        }
         free(w->self);
         w->self = NULL;
     }
@@ -385,6 +389,40 @@ qz_worker_t *qz_worker_create(qz_t *parent, const char *script, int *out_err)
             if (!self->strict_fs_allow[i]) {
                 for (int j = 0; j < i; j++) free(self->strict_fs_allow[j]);
                 free(self->strict_fs_allow);
+                free(self->strict_root);
+                free(w->script);
+                free(self);
+                free(w);
+                if (out_err) *out_err = QZ_ERR_NO_MEMORY;
+                return NULL;
+            }
+        }
+    }
+    if (parent->strict_net_allow) {
+        int n = 0;
+        while (parent->strict_net_allow[n]) n++;
+        self->strict_net_allow = (char **)calloc((size_t)n + 1, sizeof(char *));
+        if (!self->strict_net_allow) {
+            free(self->strict_root);
+            if (self->strict_fs_allow) {
+                for (char **p = self->strict_fs_allow; *p; p++) free(*p);
+                free(self->strict_fs_allow);
+            }
+            free(w->script);
+            free(self);
+            free(w);
+            if (out_err) *out_err = QZ_ERR_NO_MEMORY;
+            return NULL;
+        }
+        for (int i = 0; i < n; i++) {
+            self->strict_net_allow[i] = strdup(parent->strict_net_allow[i]);
+            if (!self->strict_net_allow[i]) {
+                for (int j = 0; j < i; j++) free(self->strict_net_allow[j]);
+                free(self->strict_net_allow);
+                if (self->strict_fs_allow) {
+                    for (char **p = self->strict_fs_allow; *p; p++) free(*p);
+                    free(self->strict_fs_allow);
+                }
                 free(self->strict_root);
                 free(w->script);
                 free(self);

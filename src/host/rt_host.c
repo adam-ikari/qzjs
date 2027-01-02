@@ -345,12 +345,14 @@ int qz_host_start(qz_t *rt)
     hc_arg[0] = '\0';
     if (rt->config.hardware_concurrency > 0)
         snprintf(hc_arg, sizeof hc_arg, "%u", rt->config.hardware_concurrency);
-    int fs_n = 0, env_n = 0;
+    int fs_n = 0, env_n = 0, net_n = 0;
     if (rt->config.fs_allowlist)
         while (rt->config.fs_allowlist[fs_n]) fs_n++;
     if (rt->config.env_allowlist)
         while (rt->config.env_allowlist[env_n]) env_n++;
-    size_t argv_cap = 40 + (size_t)(fs_n + env_n) * 2;
+    if (rt->config.net_allowlist)
+        while (rt->config.net_allowlist[net_n]) net_n++;
+    size_t argv_cap = 40 + (size_t)(fs_n + env_n + net_n) * 2;
     char **argv = (char **)calloc(argv_cap, sizeof(char *));
     if (!argv) {
         qz_close_loop(&rt->loop);
@@ -444,6 +446,10 @@ int qz_host_start(qz_t *rt)
         for (int i = 0; i < env_n; i++) {
             argv[n++] = (char *)"--env-allow";
             argv[n++] = (char *)rt->config.env_allowlist[i];
+        }
+        for (int i = 0; i < net_n; i++) {
+            argv[n++] = (char *)"--net-allow";
+            argv[n++] = (char *)rt->config.net_allowlist[i];
         }
     }
     argv[n] = NULL;
@@ -630,6 +636,10 @@ void qz_host_destroy(qz_t *rt)
     if (rt->strict_fs_allow) {
         for (char **p = rt->strict_fs_allow; *p; p++) free(*p);
         free(rt->strict_fs_allow);
+    }
+    if (rt->strict_net_allow) {
+        for (char **p = rt->strict_net_allow; *p; p++) free(*p);
+        free(rt->strict_net_allow);
     }
     free(rt);
 }
