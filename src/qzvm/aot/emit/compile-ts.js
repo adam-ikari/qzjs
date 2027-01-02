@@ -77,7 +77,13 @@ function compileTS(input, outWasm, opts = {}) {
     // 引用经 tsc 解析后是同模块内的普通 call（名字域 = wasm 函数索引）。
     // module: None —— interp 回退要直接 emit 出可内联的 JS（见下方 interpJs），不希望 tsc 生成
     // require/exports 包装；wasm 路径只用 AST，不受影响。
-    const compilerOpts = { strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None, moduleResolution: ts.ModuleResolutionKind.NodeJs, ...(opts.compilerOptions || {}) };
+    /* target ES2020 defaults to lib.es2020.full.d.ts (ES2020 + DOM + WebWorker +
+     * ScriptHost). qzjs/qzc runtimes have no DOM and this compiler never consumes
+     * semantic diagnostics or DOM types, so selecting lib.es2020.d.ts alone cuts
+     * createProgram parse/bind time substantially; noCheck skips the semantic
+     * check pass (checker-based numeric inference still works; qzc_driver already
+     * uses noLib+noCheck). Callers can still override both via compilerOptions. */
+    const compilerOpts = { strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None, moduleResolution: ts.ModuleResolutionKind.NodeJs, lib: ["lib.es2020.d.ts"], noCheck: true, ...(opts.compilerOptions || {}) };
     const sys = opts.sys || ts.sys;
     const host = ts.createCompilerHost(compilerOpts);
     if (opts.sys) {
