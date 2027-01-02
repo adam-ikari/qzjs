@@ -78,6 +78,7 @@ confinement (seccomp, containers, chroot) for high-risk code.
 | Filesystem | any path the host can access (`..` rejected) | allowlisted by `fs_allowlist`: file entries exact-match, directory entries allow their subtree after `realpath`; symlink escapes and prefix lookalikes rejected; relative paths rejected; empty list denies all |
 | Process spawn | `pal.processSpawn` → `execv` of any binary JS names | JS-supplied `binary_path` ignored; runtime resolves its own `qzjs-rt` (`/proc/self/exe` sibling, `QZ_RT_SERVER`, or compile-time `QZ_RT_PATH`); nested workers keep working |
 | Environment | full `globalThis.env` (CLI) / none (embedded default) | only `env_allowlist` keys exposed; empty allowlist → `env = {}` |
+| Network | outbound TCP/HTTP/WS and `serve()` listeners allowed | allowlisted by `net_allowlist` (`host:port` entries; host exact or `*.suffix` subdomain wildcard, port exact; default ports apply: http/ws 80, https/wss 443); enforced at `httpRequest`/`tcpConnect`/`tcpListen`; empty/NULL list denies all |
 
 Enable at `qz_create` time (one-shot, cannot be relaxed at runtime — JS cannot
 turn it off on itself):
@@ -87,19 +88,23 @@ qz_config_t cfg; qz_config_init(&cfg);
 cfg.strict_mode   = 1;
 cfg.fs_allowlist  = (const char *const[]){"/srv/sandbox", NULL};
 cfg.env_allowlist = (const char *const[]){"PATH","HOME",NULL};
+cfg.net_allowlist = (const char *const[]){"api.example.com:443", "*.internal.example:8443", NULL};
 qz_t *rt = qz_create(&cfg);
 ```
 
-CLI: `qzjs --strict-sandbox=/srv/sandbox script.js` (allowlist defaults to
-`PATH,HOME,LANG`; override with `QZ_STRICT_ENV=KEY1,KEY2`).
+CLI: `qzjs --strict-sandbox=/srv/sandbox script.js` (environment allowlist
+defaults to `PATH,HOME,LANG`, override with `QZ_STRICT_ENV=KEY1,KEY2`;
+network is denied unless `QZ_STRICT_NET=host:port,...` allows entries).
 
 The same fields have convenience setters in `qzjs.h`: `qz_config_set_strict`,
 `qz_config_set_sandbox_root`, `qz_config_set_fs_allowlist`,
-`qz_config_set_env_allowlist` and `qz_config_set_hardware_concurrency`.
+`qz_config_set_env_allowlist`, `qz_config_set_net_allowlist` and
+`qz_config_set_hardware_concurrency`.
 
 **Not covered by strict mode** (still need OS-level confinement):
-outbound network access (tcp/http), the DAP debugger surface, the CTL control
-plane endpoint (use its own `LOCAL` + `SO_PEERCRED` tier for that).
+the DAP debugger surface, the CTL control plane endpoint (use its own `LOCAL` +
+`SO_PEERCRED` tier for that). Network gating is an engine-layer allowlist, not a
+substitute for OS firewall isolation of arbitrary processes.
 ## Deployment Guidance
 
 Because the runtime trusts its script, the security of a qzjs deployment is the

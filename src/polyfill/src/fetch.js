@@ -922,7 +922,16 @@ export function setupFetch(pal) {
       function deliver(bytes) {
         sentBodyBytes = bytes;
         sentBodyReady = true;
-        cb(bytes);
+        try {
+          cb(bytes);
+        } catch (e) {
+          /* Synchronous PAL failure (e.g. strict-mode net_allowlist denial of
+           * httpRequestStream) must reject the fetch promise; without this the
+           * throw escapes the promise body / becomes an unhandled rejection. */
+          if (aborted) return;
+          cleanupAbort();
+          reject(e);
+        }
       }
       if (requestBodyBytes && typeof requestBodyBytes.then === 'function') {
         requestBodyBytes.then(deliver, function(err) {

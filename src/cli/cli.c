@@ -44,11 +44,13 @@ static const char *g_control_pipe = NULL;
  * order become reproducible run to run (qz_config_t.random_seed). */
 static uint64_t g_random_seed = 0;
 /* Strict mode (--strict-sandbox=PATH): safely run third-party/untrusted code.
- * gz_fs confined to the root, processSpawn only qzjs-rt, env allowlist. The env
- * allowlist defaults to {PATH,HOME,LANG}; the QZ_STRICT_ENV environment
- * variable overrides it as a comma-separated list. */
+ * fs confined to the root, processSpawn only qzjs-rt, env allowlist, network
+ * denied unless QZ_STRICT_NET lists host:port entries. The env allowlist
+ * defaults to {PATH,HOME,LANG}; QZ_STRICT_ENV overrides it as a comma-separated
+ * list; QZ_STRICT_NET is a comma-separated host:port allowlist (unset = deny all). */
 static const char *g_strict_root = NULL;
 static char **g_strict_env_allow = NULL;
+static char **g_strict_net_allow = NULL;
 /* --ca <file>: TLS client appended PEM CA root (additive to system CAs). */
 static const char *g_ca_file = NULL;
 
@@ -83,7 +85,8 @@ static void usage(FILE *out) {
         "  --strict-sandbox=<dir>\n"
         "                      strict mode: confine fs to <dir>, spawn only\n"
         "                      qzjs-rt, expose only allowlisted env (env: QZ_STRICT_ENV,\n"
-        "                      default PATH,HOME,LANG). Use for untrusted scripts.\n"
+        "                      default PATH,HOME,LANG), deny network unless\n"
+        "                      QZ_STRICT_NET=host:port,... allows it. Use for untrusted scripts.\n"
         "  -h, --help          show this help\n"
         "  -v, --version       show version\n"
         "\n"
@@ -530,6 +533,37 @@ static const char *const *strict_env_allow(void) {
     return (const char *const *)g_strict_env_allow;
 }
 
+/* Strict network allowlist (QZ_STRICT_NET): comma-separated host:port entries.
+ * Unset/empty → NULL, which strict mode treats as deny-all network. */
+static const char *const *strict_net_allow(void) {
+    if (!g_strict_root) return NULL;
+    if (g_strict_net_allow)
+        return (const char *const *)g_strict_net_allow;
+    const char *spec = getenv("QZ_STRICT_NET");
+    if (!spec || !*spec) return NULL;
+    size_t n = 1;
+    for (const char *c = spec; *c; c++) if (*c == ',') n++;
+    g_strict_net_allow = (char **)calloc(n + 1, sizeof(char *));
+    if (!g_strict_net_allow) return NULL;
+    size_t i = 0;
+    const char *start = spec;
+    for (;;) {
+        const char *comma = strchr(start, ',');
+        size_t len = comma ? (size_t)(comma - start) : strlen(start);
+        if (len) {
+            char *tok = (char *)malloc(len + 1);
+            if (tok) {
+                memcpy(tok, start, len);
+                tok[len] = '\0';
+                g_strict_net_allow[i++] = tok;
+            }
+        }
+        if (!comma) break;
+        start = comma + 1;
+    }
+    return (const char *const *)g_strict_net_allow;
+}
+
 /* Strict mode application (--strict-sandbox parsed in main, applied to config
  * by each entry point). */
 static void apply_strict_mode(qz_config_t *cfg) {
@@ -540,6 +574,7 @@ static void apply_strict_mode(qz_config_t *cfg) {
     cfg->sandbox_root = g_strict_root;
     cfg->fs_allowlist = (const char *const *)strict_fs;
     cfg->env_allowlist = strict_env_allow();
+    cfg->net_allowlist = strict_net_allow();
     /* Under ISOLATED, JS runs in the qzjs-rt subprocess (exec rebuilds the rt
      * itself and does not inherit the parent cfg) — so it is passed via
      * environment variables and read back by rt_main.c at startup. exec keeps

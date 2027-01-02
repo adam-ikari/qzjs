@@ -212,6 +212,11 @@ int uv_io_tls_load_host_ca(qz_t *rt, struct mbedtls_x509_crt *chain);
 /* Abort a specific in-flight streaming HTTP op by id (pal.httpRequestAbort).
  * Safe to call with a stale/unknown id: no-op. */
 void uv_io_http_abort_by_id(qz_t *rt, uint64_t op_id);
+/* Strict-mode network gate (bridge.c): returns 1 when !strict_mode or when
+ * host:port matches rt->strict_net_allow (exact host or "*.suffix" subdomain
+ * wildcard, exact port). Enforced at the primitive boundaries: HTTP requests,
+ * tcpConnect and tcpListen. */
+int qz_net_allowed(qz_t *rt, const char *host, int port);
 void uv_io_http_request(qz_t *rt, const char *url, const char *method,
                         const char *headers, const char *body, size_t body_len,
                         qz_io_done_t cb, void *cb_data);

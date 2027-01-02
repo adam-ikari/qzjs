@@ -1399,6 +1399,7 @@ jobs:
           bash test/test_parent_death_watchdog_e2e.sh ./build/qzjs
           bash test/test_fs_async_nonblocking_e2e.sh ./build/qzjs
           bash test/test_strict_worker_e2e.sh ./build/qzjs
+          bash test/test_strict_network_e2e.sh ./build/qzjs
           # THREAD worker must not mount the process Web Storage proxy (K2:
           # calloc-zeroed worker config reported PROCESS under ISOLATED).
           bash test/test_worker_thread_storage_e2e.sh ./build/qzjs

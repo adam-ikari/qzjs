@@ -816,6 +816,13 @@ JSValue js_pal_tcp_connect(JSContext *ctx, JSValueConst this_val,
     qz_t *rt = qz_get_rt_from_ctx(ctx);
     if (!rt) { JS_FreeCString(ctx, host); return JS_ThrowTypeError(ctx, "tcpConnect: no runtime"); }
 
+    if (!qz_net_allowed(rt, host, (int)port)) {
+        JSValue exc = JS_ThrowTypeError(ctx, "tcpConnect denied by strict net_allowlist: %s:%d",
+                                        host, (int)port);
+        JS_FreeCString(ctx, host);
+        return exc;
+    }
+
     qz_tcp_client_t *c = js_mallocz(ctx, sizeof(*c));
     if (!c) { JS_FreeCString(ctx, host); return JS_ThrowTypeError(ctx, "tcpConnect: OOM"); }
 
@@ -1240,6 +1247,13 @@ JSValue js_pal_tcp_listen(JSContext *ctx, JSValueConst this_val,
 
     qz_t *rt = qz_get_rt_from_ctx(ctx);
     if (!rt) { JS_FreeCString(ctx, hostname); return JS_ThrowTypeError(ctx, "tcpListen: no runtime"); }
+
+    if (!qz_net_allowed(rt, hostname, (int)port)) {
+        JSValue exc = JS_ThrowTypeError(ctx, "tcpListen denied by strict net_allowlist: %s:%u",
+                                        hostname, (unsigned)port);
+        JS_FreeCString(ctx, hostname);
+        return exc;
+    }
 
     qz_tcp_listener_t *l = js_mallocz(ctx, sizeof(*l));
     if (!l) { JS_FreeCString(ctx, hostname); return JS_ThrowTypeError(ctx, "tcpListen: OOM"); }

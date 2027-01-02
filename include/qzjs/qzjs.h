@@ -17,7 +17,7 @@ typedef struct qz_t qz_t;
  * by value (qz_create copies the whole struct), so mixing versions would read past the
  * end of the host's struct on its stack; the abi_version gate turns that silent memory
  * unsafety into an explicit qz_create failure plus a diagnostic string. */
-#define QZ_ABI_VERSION 5
+#define QZ_ABI_VERSION 6
 
 /* Runtime ABI version on the library side. Hosts use it to check that "header at
  * compile time" and "library at runtime" are the same version -- with dynamic linking
@@ -173,6 +173,22 @@ typedef struct qz_config_s {
      * sysconf(_SC_NPROCESSORS_ONLN)); strict mode or failure falls back to 1.
      * >0 = host-provided value. Read-only from JS. */
     unsigned hardware_concurrency;
+    /* ── Strict-mode network allowlist ──
+     * Under strict_mode, all network access (outbound TCP/HTTP/WebSocket and
+     * inbound listeners) is denied unless the target host:port matches an
+     * entry. Entries are "host:port" strings:
+     *   - port is an exact decimal 1..65535;
+     *   - host is matched case-insensitively, either exactly (hostname or IP
+     *     literal) or with a "*.suffix" entry matching subdomains only (not
+     *     the bare suffix);
+     *   - for outbound HTTP the URL's host and explicit/default port are used
+     *     (http/ws default 80, https/wss default 443); for raw TCP the
+     *     requested host/port are used; for listeners the bind host/port are
+     *     used (default serve() host is 127.0.0.1).
+     * NULL or an empty list denies all network in strict mode. Ignored outside
+     * strict mode. The host keeps the array valid until qz_create() returns
+     * (copied internally). */
+    const char *const *net_allowlist;
 } qz_config_t;
 
 /* Initialize the ABI-gated fields (struct_size / abi_version) and zero the rest of
@@ -197,6 +213,7 @@ void qz_config_set_sandbox_root(qz_config_t *cfg, const char *root);
 void qz_config_set_fs_allowlist(qz_config_t *cfg, const char *const *paths);
 void qz_config_set_env_allowlist(qz_config_t *cfg, const char *const *names);
 void qz_config_set_hardware_concurrency(qz_config_t *cfg, unsigned value);
+void qz_config_set_net_allowlist(qz_config_t *cfg, const char *const *entries);
 
 /* Compile JS source into a bytecode blob. A standalone function (no qz_t/runtime
  * needed).

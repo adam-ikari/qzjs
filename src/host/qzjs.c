@@ -134,11 +134,36 @@ void qz_config_set_hardware_concurrency(qz_config_t *cfg, unsigned value)
     if (cfg) cfg->hardware_concurrency = value;
 }
 
+void qz_config_set_net_allowlist(qz_config_t *cfg, const char *const *entries)
+{
+    if (cfg) cfg->net_allowlist = entries;
+}
+
 static void qz_free_cstr_array(char **a)
 {
     if (!a) return;
     for (char **p = a; *p; p++) free(*p);
     free(a);
+}
+
+/* Deep-copy a NULL-terminated string list. Returns NULL for NULL src; an empty
+ * list yields a non-NULL array whose first slot is NULL. */
+static char **qz_dup_cstr_array(const char *const *src)
+{
+    if (!src) return NULL;
+    int n = 0;
+    while (src[n]) n++;
+    char **a = (char **)calloc((size_t)n + 1, sizeof(char *));
+    if (!a) return NULL;
+    for (int i = 0; i < n; i++) {
+        a[i] = strdup(src[i]);
+        if (!a[i]) {
+            for (int j = 0; j < i; j++) free(a[j]);
+            free(a);
+            return NULL;
+        }
+    }
+    return a;
 }
 
 
@@ -263,6 +288,18 @@ qz_t *qz_create(const qz_config_t *config)
                     free(rt);
                     return NULL;
                 }
+            }
+        }
+        if (config->net_allowlist) {
+            rt->strict_net_allow = qz_dup_cstr_array(config->net_allowlist);
+            if (!rt->strict_net_allow) {
+                qz_free_cstr_array(rt->strict_fs_allow);
+                qz_free_cstr_array(rt->strict_env_allow);
+                free(rt->strict_root);
+                free((void *)rt->config.initial_script);
+                free((void *)rt->config.initial_bytecode);
+                free(rt);
+                return NULL;
             }
         }
     }
@@ -412,6 +449,7 @@ void qz_destroy(qz_t *rt)
     free(rt->strict_root);
     qz_free_cstr_array(rt->strict_env_allow);
     qz_free_cstr_array(rt->strict_fs_allow);
+    qz_free_cstr_array(rt->strict_net_allow);
     free(rt);
 #endif
 }
