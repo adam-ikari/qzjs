@@ -59,7 +59,7 @@ function dceInterpJs(src, roots) {
 const fs = require("fs");
 const path = require("path");
 const { Module } = require("../wasm-encoder.js");
-const { registerQz, stripTsTypes, usesArguments, ctorName, symbolNameOf, methName, staticMethName } = require("./consts.js");
+const { QZ_CONTRACT_VERSION, registerQz, stripTsTypes, usesArguments, ctorName, symbolNameOf, methName, staticMethName } = require("./consts.js");
 const { SCRATCH, STR_BASE, STR_BUMP, INMOD_HOST_LIMIT, INMOD_STR_BUMP, INMOD_TABLE_CAP, INMOD_STR_BASE, INMOD_PAGES, memLayout, emitBumpAlloc, emitMemHelpers, emitStringHelpers, emitNumArrHelpers, numArrNames, funcMode, aotWorthiness } = require("./layout.js");
 const { Emitter } = require("./emitter.js");
 const { __extractFragments: extractFragments } = require("./extract.js");
@@ -1617,6 +1617,9 @@ function compileTS(input, outWasm, opts = {}) {
             emitStringHelpers(m);
             emitNumArrHelpers(m);
         }
+        // 契约版本回声：产物导出一个编译期写入的 i32 全局 __qz_contract；宿主绑定时比对自身实现版本，
+        // 版本漂移立刻 loud（而不是等某个原语类型/形状不对才在实例化或调用处炸）。
+        { const cg = m.addGlobal("i32", QZ_CONTRACT_VERSION); m.exportGlobal("__qz_contract", cg); }
         // AST 自动纯度判定：纯函数的循环不变调用外提，让 M7 能把剩余循环抽成 num 片段。
         // 判定由 pure-hoist.js 的 verifyPure 完成，不需要人工标注。
         hoistPureCalls(fns, fnSf, mutableModNames);

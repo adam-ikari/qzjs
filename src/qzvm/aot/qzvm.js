@@ -22,6 +22,9 @@ const STR_HI = 0x7ffan;                   // 字符串句柄高 16 位
 const BOOL_HI = 0x7ffcn;                  // 布尔句柄高 16 位（0x7FFC|低32=0/1）
 const INST_HI = 0x7ffen;                  // 类实例句柄高 16 位（0x7FFE|低32=内存 offset；[off:i32]=clsId）
 const HOST_TAG = 0x7ffd_0000_0000_0000n;  // 宿主对象句柄标记（0x7FFD|低32=handles 索引）
+/* QZ 契约版本：必须与 emit/consts.js 的 QZ_CONTRACT_VERSION 和 guest_entry.c 一致
+ * （check_qz_signatures.mjs 校验）。产物导出的 __qz_contract 与此不符即拒绝绑定。 */
+const QZ_CONTRACT_VERSION = 1;
 /* 引用计数块头（每个 bump 分配前置 16 字节）——必须与 emitter.js 的同名常量**逐字一致**，
  * 否则两侧对同一块内存的解释不同（链推进错位 = 静默 corruption）。
  *   [hdr+0]=rc  [hdr+4]=size(含头)  [hdr+8]=kind  [hdr+12]=nslots
@@ -456,6 +459,15 @@ function makeQzvm(strings, opts) {
   const tryRunModuleInit = () => {                      // 模块初始化：宿主各 bind 完成后调用一次（幂等）
     if (_modInitDone) return;
     _modInitDone = true;
+    /* 契约回声：产物编译期嵌入的契约版本必须与宿主实现版本一致。缺失 = 旧产物，跳过（兼容）；
+     * 有但不符 = 版本漂移，直接 loud，而不是让后续原语调用以静默错值暴露。 */
+    const cg = exportsRef && exportsRef.__qz_contract;
+    if (cg !== undefined) {
+      const v = (cg && typeof cg === "object") ? cg.value : cg;
+      if (v !== QZ_CONTRACT_VERSION)
+        throw new Error("AOT contract mismatch: product expects QZ contract v" + v
+                        + ", host implements v" + QZ_CONTRACT_VERSION);
+    }
     const f = exportsRef && exportsRef.__module_init;
     if (typeof f === "function") { try { f(); } catch (err) { throwValue(err); } }
     // 模块级对象已落定 → 记下 bump 高水位为永久基址；此后每次调用只回收该线以上。
@@ -4481,9 +4493,10 @@ function makeQzvm(strings, opts) {
     // 实参个数已知（全量数组），编码进 mid：缺省槽与显式 undefined/null 由此区分。
     return api.method_call(recv, mid | ((Math.min(a.length, 4) + 1) << 24), a0, a1, a2, a3, ovfA);
   };
+  api.elem_get_guard = (o, k) => api.get_index(o, k);   // guest elem_get_guard 的同一实现（表内保留原语）
   return api;
 }
-module.exports = { makeQzvm };
+module.exports = { makeQzvm, QZ_CONTRACT_VERSION };
 
 if (require.main === module) {
   const qz = makeQzvm(["a"]);

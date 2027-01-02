@@ -1,11 +1,12 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-31T07:53:26.791Z._
+_Auto-generated. Last updated 2027-01-02T16:58:09.785Z._
 
 - [a2-worker-robustness](pages/a2-worker-robustness.md) — category: decision | tags: [worker, suspend, transferable, robustness, gtest] | - **范围**：ROADMAP A2「多上下文 / Worker 健壮性」= 软挂起恢复边界、transferable 泄漏、worker 错误事件流全覆盖，交付 gtest + 压力。
 - [agent-notify-protocol](pages/agent-notify-protocol.md) — category: concept | tags: [agent-ops, protocol] | 汇报协议（用户裁决 2026-11-13，绑定 agent-ops）：
 - [aot-bigint-tagged-backend](pages/aot-bigint-tagged-backend.md) — category: decision | tags: [aot, wasm, bigint, qzvm, emitter] | # AOT BigInt tagged 后端（批 39，2026-10-18）
 - [aot-class-method-arguments-provider](pages/aot-class-method-arguments-provider.md) — category: decision | tags: [aot, arguments, class, abi] | ## 结论
+- [aot-contract-version-echo](pages/aot-contract-version-echo.md) — category: decision | tags: [aot, contract, verification] | <current best understanding — replace this with the real content>
 - [aot-cross-tier-semantics](pages/aot-cross-tier-semantics.md) — category: decision | AOT 两档（in-module = C 侧 libqzvm；独立档 = JS 宿主 qzvm.js）必须**语义等价**，差异只允许在「实现载体」。
 - [aot-experiment-verification](pages/aot-experiment-verification.md) — category: decision | status: archived | tags: [aot, wasm, wamr, assemblyscript, ts2c, qzvm, experiment] | # AOT 实验验证（experiment/aot 分支）
 - [aot-fn-value-f64-abi](pages/aot-fn-value-f64-abi.md) — category: decision | tags: [aot, fn-value, abi, funcmode] | ## 结论

@@ -179,6 +179,10 @@ async function runInModule(file) {
   for (const im of WebAssembly.Module.imports(prod))
     if (im.module === 'qz' && im.kind === 'function') qz[im.name] = L[im.name];
   const P = new WebAssembly.Instance(prod, { qz, wasi_snapshot_preview1: wasi.wasiImport }).exports;
+  /* Contract echo: the product's compiled-in QZ contract version must match the host's. */
+  const prodContract = P.__qz_contract && P.__qz_contract.value;
+  if (prodContract !== L.contract_version())
+    throw new Error(`contract mismatch: product v${prodContract} vs guest host v${L.contract_version()}`);
   /* Module init: mirrors the JS host tryRunModuleInit - module-level statements/class definitions
    * (including eager static block execution) run once, and the bump high-water mark is pinned as a
    * permanent base. It was missing before -> cases depending on module init simply did not run in the C tier. */
@@ -209,6 +213,10 @@ async function runStandalone(file) {
     ? hostMod.makeQzvm(info.strings, { fields: info.fields })
     : new hostMod.Qzvm(info.strings, { fields: info.fields });
   const { instance } = await WebAssembly.instantiate(readFileSync(wp), { qz: qz.api || qz });
+  const prodContract = instance.exports.__qz_contract && instance.exports.__qz_contract.value;
+  const hostContract = hostMod.QZ_CONTRACT_VERSION !== undefined ? hostMod.QZ_CONTRACT_VERSION : qz.QZ_CONTRACT_VERSION;
+  if (prodContract !== hostContract)
+    throw new Error(`contract mismatch: product v${prodContract} vs standalone host v${hostContract}`);
   if (qz.bindMem) qz.bindMem(instance.exports.memory);
   if (instance.exports.__bump && qz.bindBump) qz.bindBump(instance.exports.__bump);
   if (qz.bindClasses && info.classMeta) qz.bindClasses(instance.exports, info.classMeta);
@@ -242,4 +250,13 @@ for (const [file, cases] of LOADS) {
   }
 }
 if (failed) { console.error(`FAIL: ${failed} items`); process.exit(1); }
+/* Negative check: a product carrying a different contract version must be rejected loudly. */
+{
+  const hostMod = await import('../../src/qzvm/aot/qzvm.js');
+  const qz = hostMod.makeQzvm([]);
+  let threw = false;
+  try { qz.bindClasses({ __qz_contract: { value: 999 } }, null); }
+  catch (e) { threw = /AOT contract mismatch/.test(e.message); }
+  if (!threw) { console.error('FAIL: stale contract version was not rejected'); process.exit(1); }
+}
 console.log(`PASS: tiers agree (${compared} cross-tier comparisons)`);

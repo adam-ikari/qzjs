@@ -2426,6 +2426,15 @@ void qz_guest_wasm_threw(int64_t err)
     g_wasm_threw_set = 1;
 }
 
+/* AOT QZ 契约版本：必须与 src/qzvm/aot/emit/consts.js 的 QZ_CONTRACT_VERSION 一致
+ * （check_qz_signatures.mjs 校验）。产物导出的 __qz_contract 与此比对。 */
+#define QZ_AOT_CONTRACT_VERSION 1
+__attribute__((export_name("contract_version")))
+int32_t qz_guest_contract_version(void)
+{
+    return QZ_AOT_CONTRACT_VERSION;
+}
+
 /* 在 JS 回调包装（QuickJS 调用）返回前把产物 throw 转成 QuickJS 异常。 */
 static int qz_js_throw_pending_wasm(JSContext *ctx)
 {
